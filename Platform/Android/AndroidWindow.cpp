@@ -119,8 +119,15 @@ void AndroidWindow::OnInitWindow(ANativeWindow* window) {
         m_Width, m_Height, Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f)
     );
 
-    // Initialize ImGui Software Renderer with native display dimensions
+    // Initialize ImGui Software Renderer with native display dimensions and mobile scaling
     Interface::ImGuiSoftwareRenderer::Init(m_Width, m_Height);
+    Interface::ImGuiSoftwareRenderer::SetTouchMode(true);
+    // Adapt scale factor for mobile DPI / resolutions:
+    float mobileScale = 1.35f;
+    if (m_Width >= 1080 || m_Height >= 1080) {
+        mobileScale = 1.5f;
+    }
+    Interface::ImGuiSoftwareRenderer::SetScaleFactor(mobileScale);
 }
 
 void AndroidWindow::OnTermWindow() {

@@ -354,6 +354,60 @@ void TestImGuiSoftwareRendererHeadless() {
     std::cout << "  ✓ ImGuiSoftwareRenderer headless rendering passed!" << std::endl;
 }
 
+void TestMobileTouchScalingAndResponsiveLayout() {
+    std::cout << "[Test] Mobile Touch Scaling and Responsive Layout..." << std::endl;
+
+    // Test mobile portrait resolution (e.g. 720 x 1280)
+    const int mobileW = 720;
+    const int mobileH = 1280;
+
+    Interface::ImGuiSoftwareRenderer::Init(mobileW, mobileH);
+    Interface::ImGuiSoftwareRenderer::SetTouchMode(true);
+    assert(Interface::ImGuiSoftwareRenderer::IsTouchMode());
+    Interface::ImGuiSoftwareRenderer::SetScaleFactor(1.5f);
+    assert(std::abs(Interface::ImGuiSoftwareRenderer::GetScaleFactor() - 1.5f) < 1e-4f);
+
+    Renderer::Framebuffer fb(mobileW, mobileH, Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+
+    Interface::MainView mobileView;
+    mobileView.Initialize("tests/temp_saves/mobile_projects.cfg");
+    mobileView.SkipIntroAnimation();
+
+    // Render mobile portrait frames
+    for (int frame = 0; frame < 5; ++frame) {
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, mobileW, mobileH);
+        mobileView.UpdateAndRender();
+        ImGui::Render();
+
+        fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    }
+
+    // Verify non-empty framebuffer rendered
+    bool hasPixels = false;
+    for (size_t i = 0; i < fb.GetPixelCount(); ++i) {
+        if (fb.GetPixels32()[i] != Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f).ToRGBA8()) {
+            hasPixels = true;
+            break;
+        }
+    }
+    assert(hasPixels);
+
+    // Test modals in mobile view
+    mobileView.OpenCreateModal(true);
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, mobileW, mobileH);
+    mobileView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    mobileView.OpenCreateModal(false);
+
+    Interface::ImGuiSoftwareRenderer::Shutdown();
+    assert(!Interface::ImGuiSoftwareRenderer::IsTouchMode());
+    CleanTestDir("tests/temp_saves");
+    std::cout << "  ✓ Mobile touch scaling and responsive layout tests passed!" << std::endl;
+}
+
 int main() {
     std::cout << "Running Sharp Engine Main (Project Hub) Test Suite..." << std::endl;
     TestProjectNameValidation();
@@ -363,6 +417,7 @@ int main() {
     TestProjectRemoval();
     TestMainViewUIAndFiltering();
     TestImGuiSoftwareRendererHeadless();
+    TestMobileTouchScalingAndResponsiveLayout();
     std::cout << "All Sharp Engine Main tests completed successfully!" << std::endl;
     return 0;
 }
