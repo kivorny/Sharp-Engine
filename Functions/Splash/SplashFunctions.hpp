@@ -29,6 +29,9 @@ public:
     [[nodiscard]] float GetScale() const noexcept { return m_CurrentScale; }
     [[nodiscard]] float GetAlpha() const noexcept { return m_CurrentAlpha; }
     [[nodiscard]] float GetTimer() const noexcept { return m_Timer; }
+    [[nodiscard]] float GetGlow() const noexcept { return m_GlowIntensity; }
+    [[nodiscard]] float GetTotalElapsedTime() const noexcept { return m_TotalElapsedTime; }
+    [[nodiscard]] float GetTotalDuration() const noexcept { return m_FadeInDuration + m_PulseDuration + m_FadeOutDuration; }
 
     // Configuration
     void SetFadeInDuration(float duration) noexcept { m_FadeInDuration = duration; }
@@ -44,8 +47,11 @@ private:
     SplashState m_State = SplashState::FadeInScaleUp;
     float m_CurrentScale = 0.0f;
     float m_CurrentAlpha = 0.0f;
+    float m_GlowIntensity = 0.0f;
     float m_Timer = 0.0f;
+    float m_TotalElapsedTime = 0.0f;
 
+    // Configured so that total splash time is well under max 5.0 seconds (1.0s + 1.2s + 0.8s = 3.0s)
     float m_FadeInDuration = 1.0f;
     float m_PulseDuration = 1.2f;
     float m_FadeOutDuration = 0.8f;

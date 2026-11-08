@@ -98,6 +98,11 @@ void TestSplashStateMachineAndBounds() {
     assert(splash.GetState() == Functions::SplashState::Finished);
     assert(splash.IsFinished());
     assert(splash.GetAlpha() == 0.0f);
+    assert(splash.GetGlow() == 0.0f);
+
+    // Verify duration requirement: splash total duration must be <= 5.0 seconds
+    assert(splash.GetTotalDuration() <= 5.0f);
+    assert(splash.GetTotalDuration() > 0.0f);
 
     std::cout << "  ✓ Splash state machine tests passed!" << std::endl;
 }
