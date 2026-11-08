@@ -1,0 +1,20 @@
+#pragma once
+
+// Sharp Engine - 2D Core
+// Math
+#include "Engine/2D/Math/Vector2.hpp"
+#include "Engine/2D/Math/Transform2D.hpp"
+
+// Collision
+#include "Engine/2D/Collision/Collider2D.hpp"
+#include "Engine/2D/Collision/Collision2D.hpp"
+
+// Physics
+#include "Engine/2D/Physics/PhysicsMaterial2D.hpp"
+#include "Engine/2D/Physics/RigidBody2D.hpp"
+#include "Engine/2D/Physics/PhysicsWorld2D.hpp"
+
+// Renderer
+#include "Engine/2D/Renderer/Color.hpp"
+#include "Engine/2D/Renderer/Camera2D.hpp"
+#include "Engine/2D/Renderer/Renderer2D.hpp"
