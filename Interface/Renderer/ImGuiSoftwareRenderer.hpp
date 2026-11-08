@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Engine/2D/Renderer/Framebuffer.hpp"
+#include "Engine/2D/Renderer/Texture2D.hpp"
 #include "Engine/2D/Renderer/Window2D.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace Sharp::Interface {
@@ -25,6 +27,12 @@ public:
     // Renders ImDrawData directly into the Sharp Framebuffer
     static void RenderDrawData(ImDrawData* drawData, Renderer::Framebuffer& framebuffer);
 
+    // Texture registration for ImGui rendering (arbitrary Texture2D CPU textures)
+    static ImTextureID RegisterTexture(const std::shared_ptr<Renderer::Texture2D>& texture);
+    static ImTextureID RegisterTexture(const Renderer::Texture2D* texture);
+    static void UnregisterTexture(ImTextureID textureId);
+    static const Renderer::Texture2D* GetTexture(ImTextureID textureId);
+
     // Cleans up resources
     static void Shutdown();
 
@@ -38,7 +46,8 @@ private:
         const ImVec4& clipRect,
         const uint8_t* fontPixels,
         int fontWidth,
-        int fontHeight
+        int fontHeight,
+        const Renderer::Texture2D* customTexture
     );
 };
 

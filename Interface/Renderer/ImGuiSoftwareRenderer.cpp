@@ -11,6 +11,11 @@ namespace {
     int s_FontHeight = 0;
     bool s_Initialized = false;
 
+    // Custom textures registry
+    std::unordered_map<ImTextureID, const Renderer::Texture2D*> s_CustomTextures;
+    std::unordered_map<ImTextureID, std::shared_ptr<Renderer::Texture2D>> s_ManagedTextures;
+    uintptr_t s_NextTextureId = 100;
+
     // Fixed-point or float barycentric triangle rasterizer
     inline float EdgeFunction(float ax, float ay, float bx, float by, float cx, float cy) {
         return (cx - ax) * (by - ay) - (cy - ay) * (bx - ax);
@@ -117,10 +122,40 @@ void ImGuiSoftwareRenderer::ProcessInput() {
     }
 }
 
+ImTextureID ImGuiSoftwareRenderer::RegisterTexture(const std::shared_ptr<Renderer::Texture2D>& texture) {
+    if (!texture || !texture->IsValid()) return 0;
+    ImTextureID id = static_cast<ImTextureID>(s_NextTextureId++);
+    s_ManagedTextures[id] = texture;
+    s_CustomTextures[id] = texture.get();
+    return id;
+}
+
+ImTextureID ImGuiSoftwareRenderer::RegisterTexture(const Renderer::Texture2D* texture) {
+    if (!texture || !texture->IsValid()) return 0;
+    ImTextureID id = static_cast<ImTextureID>(s_NextTextureId++);
+    s_CustomTextures[id] = texture;
+    return id;
+}
+
+void ImGuiSoftwareRenderer::UnregisterTexture(ImTextureID textureId) {
+    s_CustomTextures.erase(textureId);
+    s_ManagedTextures.erase(textureId);
+}
+
+const Renderer::Texture2D* ImGuiSoftwareRenderer::GetTexture(ImTextureID textureId) {
+    auto it = s_CustomTextures.find(textureId);
+    if (it != s_CustomTextures.end()) {
+        return it->second;
+    }
+    return nullptr;
+}
+
 void ImGuiSoftwareRenderer::Shutdown() {
     if (s_Initialized) {
         ImGui::DestroyContext();
         s_FontPixelsRGBA.clear();
+        s_CustomTextures.clear();
+        s_ManagedTextures.clear();
         s_FontWidth = 0;
         s_FontHeight = 0;
         s_Initialized = false;
@@ -153,12 +188,25 @@ void ImGuiSoftwareRenderer::RenderDrawData(ImDrawData* drawData, Renderer::Frame
             clipRect.z -= drawData->DisplayPos.x;
             clipRect.w -= drawData->DisplayPos.y;
 
+            const Renderer::Texture2D* customTex = nullptr;
+            const uint8_t* fontPix = fontPixels;
+            int fw = fontW;
+            int fh = fontH;
+
+            // Check if this command uses a registered custom texture (or font texture ID 1)
+            if (pcmd->TextureId != (ImTextureID)1 && pcmd->TextureId != 0) {
+                customTex = GetTexture(pcmd->TextureId);
+                if (customTex) {
+                    fontPix = nullptr; // use custom texture
+                }
+            }
+
             for (unsigned int i = 0; i < pcmd->ElemCount; i += 3) {
                 const ImDrawVert& v0 = vtxBuffer[idxBuffer[pcmd->IdxOffset + i + 0]];
                 const ImDrawVert& v1 = vtxBuffer[idxBuffer[pcmd->IdxOffset + i + 1]];
                 const ImDrawVert& v2 = vtxBuffer[idxBuffer[pcmd->IdxOffset + i + 2]];
 
-                RasterizeTriangle(framebuffer, v0, v1, v2, clipRect, fontPixels, fontW, fontH);
+                RasterizeTriangle(framebuffer, v0, v1, v2, clipRect, fontPix, fw, fh, customTex);
             }
         }
     }
@@ -172,7 +220,8 @@ void ImGuiSoftwareRenderer::RasterizeTriangle(
     const ImVec4& clipRect,
     const uint8_t* fontPixels,
     int fontWidth,
-    int fontHeight
+    int fontHeight,
+    const Renderer::Texture2D* customTexture
 ) {
     const int fbWidth = fb.GetWidth();
     const int fbHeight = fb.GetHeight();
@@ -236,7 +285,14 @@ void ImGuiSoftwareRenderer::RasterizeTriangle(
             float u = b0Coord * v0.uv.x + b1Coord * v1.uv.x + b2Coord * v2.uv.x;
             float v = b0Coord * v0.uv.y + b1Coord * v1.uv.y + b2Coord * v2.uv.y;
 
-            if (fontPixels && fontWidth > 0 && fontHeight > 0) {
+            if (customTexture && customTexture->IsValid()) {
+                // Arbitrary Texture2D scaling with bilinear sampling
+                Renderer::Color texColor = customTexture->SampleBilinear(u, v);
+                r = (r * (texColor.r * 255.0f)) / 255.0f;
+                g = (g * (texColor.g * 255.0f)) / 255.0f;
+                b = (b * (texColor.b * 255.0f)) / 255.0f;
+                a = a * texColor.a;
+            } else if (fontPixels && fontWidth > 0 && fontHeight > 0) {
                 int tx = std::clamp(static_cast<int>(u * fontWidth), 0, fontWidth - 1);
                 int ty = std::clamp(static_cast<int>(v * fontHeight), 0, fontHeight - 1);
                 const uint8_t* texel = &fontPixels[(ty * fontWidth + tx) * 4];

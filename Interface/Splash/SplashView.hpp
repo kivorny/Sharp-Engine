@@ -1,0 +1,35 @@
+#pragma once
+
+#include "Functions/Splash/SplashFunctions.hpp"
+#include "Engine/2D/Renderer/Texture2D.hpp"
+#include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
+#include <memory>
+#include <string>
+
+namespace Sharp::Interface {
+
+class SplashView {
+public:
+    SplashView();
+    ~SplashView();
+
+    // Loads mascot logo (defaults to "Logo/logo.png") and registers it with ImGuiSoftwareRenderer
+    bool Initialize(const std::string& logoPath = "Logo/logo.png");
+
+    // Updates logic and renders the splash view into ImGui
+    void UpdateAndRender(float deltaTime);
+
+    // Access to underlying splash logic
+    [[nodiscard]] Functions::SplashFunctions& GetFunctions() noexcept { return m_Functions; }
+    [[nodiscard]] const Functions::SplashFunctions& GetFunctions() const noexcept { return m_Functions; }
+
+    [[nodiscard]] bool IsFinished() const noexcept { return m_Functions.IsFinished(); }
+
+private:
+    Functions::SplashFunctions m_Functions;
+    std::shared_ptr<Renderer::Texture2D> m_LogoTexture;
+    ImTextureID m_LogoTextureID = 0;
+    float m_BaseLogoSize = 256.0f;
+};
+
+} // namespace Sharp::Interface
