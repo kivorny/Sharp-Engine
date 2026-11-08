@@ -8,6 +8,7 @@
 // Collision
 #include "Engine/2D/Collision/Collider2D.hpp"
 #include "Engine/2D/Collision/Collision2D.hpp"
+#include "Engine/2D/Collision/SpatialHashGrid2D.hpp"
 
 // Physics
 #include "Engine/2D/Physics/PhysicsMaterial2D.hpp"
@@ -17,4 +18,5 @@
 // Renderer
 #include "Engine/2D/Renderer/Color.hpp"
 #include "Engine/2D/Renderer/Camera2D.hpp"
+#include "Engine/2D/Renderer/Texture2D.hpp"
 #include "Engine/2D/Renderer/Renderer2D.hpp"

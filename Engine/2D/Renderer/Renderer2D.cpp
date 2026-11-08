@@ -6,6 +6,7 @@ namespace Sharp::Renderer {
 struct Renderer2DStorage {
     std::vector<Vertex2D> vertices;
     std::vector<uint32_t> indices;
+    std::vector<RenderBatch2D> batches;
 
     Camera2D activeCamera;
     Math::Matrix3x3 viewProjMatrix;
@@ -20,12 +21,14 @@ static Renderer2DStorage s_Data;
 void Renderer2D::Init() {
     s_Data.vertices.reserve(MaxVertices);
     s_Data.indices.reserve(MaxIndices);
+    s_Data.batches.reserve(1024);
     s_Data.stats.Reset();
 }
 
 void Renderer2D::Shutdown() {
     s_Data.vertices.clear();
     s_Data.indices.clear();
+    s_Data.batches.clear();
     s_Data.backendCallback = nullptr;
 }
 
@@ -35,6 +38,7 @@ void Renderer2D::BeginScene(const Camera2D& camera) {
     s_Data.sceneActive = true;
     s_Data.vertices.clear();
     s_Data.indices.clear();
+    s_Data.batches.clear();
 }
 
 void Renderer2D::EndScene() {
@@ -56,8 +60,25 @@ void Renderer2D::Flush() {
     }
 
     s_Data.stats.drawCalls++;
-    s_Data.vertices.clear();
-    s_Data.indices.clear();
+}
+
+void Renderer2D::AddQuadBatch(const std::shared_ptr<Texture2D>& texture, uint32_t vertexCount, uint32_t indexCount) {
+    if (!s_Data.batches.empty()) {
+        auto& lastBatch = s_Data.batches.back();
+        if (lastBatch.texture == texture) {
+            lastBatch.vertexCount += vertexCount;
+            lastBatch.indexCount += indexCount;
+            return;
+        }
+    }
+
+    RenderBatch2D batch;
+    batch.vertexOffset = static_cast<uint32_t>(s_Data.vertices.size() - vertexCount);
+    batch.vertexCount = vertexCount;
+    batch.indexOffset = static_cast<uint32_t>(s_Data.indices.size() - indexCount);
+    batch.indexCount = indexCount;
+    batch.texture = texture;
+    s_Data.batches.push_back(batch);
 }
 
 void Renderer2D::DrawQuad(const Math::Vector2& position, const Math::Vector2& size, const Color& color) {
@@ -103,6 +124,47 @@ void Renderer2D::DrawQuad(const Math::Vector2& position, const Math::Vector2& si
     s_Data.indices.push_back(startIndex + 0);
 
     s_Data.stats.quadCount++;
+    AddQuadBatch(nullptr, 4, 6);
+}
+
+void Renderer2D::DrawQuad(const Math::Vector2& position, const Math::Vector2& size, const std::shared_ptr<Texture2D>& texture, const Math::Vector2& uvMin, const Math::Vector2& uvMax, const Color& tintColor) {
+    CheckFlush();
+
+    Math::Vector2 half = size * 0.5f;
+    uint32_t startIndex = static_cast<uint32_t>(s_Data.vertices.size());
+
+    std::array<Math::Vector2, 4> positions = {
+        position + Math::Vector2(-half.x, -half.y),
+        position + Math::Vector2( half.x, -half.y),
+        position + Math::Vector2( half.x,  half.y),
+        position + Math::Vector2(-half.x,  half.y)
+    };
+
+    std::array<Math::Vector2, 4> uvs = {
+        Math::Vector2(uvMin.x, uvMin.y),
+        Math::Vector2(uvMax.x, uvMin.y),
+        Math::Vector2(uvMax.x, uvMax.y),
+        Math::Vector2(uvMin.x, uvMax.y)
+    };
+
+    for (size_t i = 0; i < 4; ++i) {
+        Vertex2D v;
+        v.position = positions[i];
+        v.color = tintColor;
+        v.texCoord = uvs[i];
+        v.textureSlot = 0; // CPU texture
+        s_Data.vertices.push_back(v);
+    }
+
+    s_Data.indices.push_back(startIndex + 0);
+    s_Data.indices.push_back(startIndex + 1);
+    s_Data.indices.push_back(startIndex + 2);
+    s_Data.indices.push_back(startIndex + 2);
+    s_Data.indices.push_back(startIndex + 3);
+    s_Data.indices.push_back(startIndex + 0);
+
+    s_Data.stats.quadCount++;
+    AddQuadBatch(texture, 4, 6);
 }
 
 void Renderer2D::DrawRotatedQuad(const Math::Vector2& position, const Math::Vector2& size, float rotationRadians, const Color& color) {
@@ -146,6 +208,47 @@ void Renderer2D::DrawRotatedQuad(const Math::Vector2& position, const Math::Vect
     s_Data.indices.push_back(startIndex + 0);
 
     s_Data.stats.quadCount++;
+    AddQuadBatch(nullptr, 4, 6);
+}
+
+void Renderer2D::DrawRotatedQuad(const Math::Vector2& position, const Math::Vector2& size, float rotationRadians, const std::shared_ptr<Texture2D>& texture, const Math::Vector2& uvMin, const Math::Vector2& uvMax, const Color& tintColor) {
+    CheckFlush();
+
+    Math::Vector2 half = size * 0.5f;
+    uint32_t startIndex = static_cast<uint32_t>(s_Data.vertices.size());
+
+    std::array<Math::Vector2, 4> localPos = {
+        Math::Vector2(-half.x, -half.y).Rotated(rotationRadians),
+        Math::Vector2( half.x, -half.y).Rotated(rotationRadians),
+        Math::Vector2( half.x,  half.y).Rotated(rotationRadians),
+        Math::Vector2(-half.x,  half.y).Rotated(rotationRadians)
+    };
+
+    std::array<Math::Vector2, 4> uvs = {
+        Math::Vector2(uvMin.x, uvMin.y),
+        Math::Vector2(uvMax.x, uvMin.y),
+        Math::Vector2(uvMax.x, uvMax.y),
+        Math::Vector2(uvMin.x, uvMax.y)
+    };
+
+    for (size_t i = 0; i < 4; ++i) {
+        Vertex2D v;
+        v.position = position + localPos[i];
+        v.color = tintColor;
+        v.texCoord = uvs[i];
+        v.textureSlot = 0;
+        s_Data.vertices.push_back(v);
+    }
+
+    s_Data.indices.push_back(startIndex + 0);
+    s_Data.indices.push_back(startIndex + 1);
+    s_Data.indices.push_back(startIndex + 2);
+    s_Data.indices.push_back(startIndex + 2);
+    s_Data.indices.push_back(startIndex + 3);
+    s_Data.indices.push_back(startIndex + 0);
+
+    s_Data.stats.quadCount++;
+    AddQuadBatch(texture, 4, 6);
 }
 
 void Renderer2D::DrawLine(const Math::Vector2& p0, const Math::Vector2& p1, const Color& color) {
@@ -172,6 +275,7 @@ void Renderer2D::DrawLine(const Math::Vector2& p0, const Math::Vector2& p1, cons
     s_Data.indices.push_back(startIndex + 1);
 
     s_Data.stats.lineCount++;
+    AddQuadBatch(nullptr, 2, 2);
 }
 
 void Renderer2D::DrawCircle(const Math::Vector2& center, float radius, const Color& color, int segments) {
@@ -222,6 +326,10 @@ const std::vector<Vertex2D>& Renderer2D::GetVertexBuffer() {
 
 const std::vector<uint32_t>& Renderer2D::GetIndexBuffer() {
     return s_Data.indices;
+}
+
+const std::vector<RenderBatch2D>& Renderer2D::GetBatches() {
+    return s_Data.batches;
 }
 
 } // namespace Sharp::Renderer
