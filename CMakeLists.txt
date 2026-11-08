@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.16)
+project(SharpEngine LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Enable compiler warnings
+if(MSVC)
+    add_compile_options(/W4)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+# Include directories
+include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+
+# Engine 2D Library
+file(GLOB_RECURSE ENGINE_2D_SOURCES
+    "Engine/2D/*.cpp"
+)
+file(GLOB_RECURSE ENGINE_2D_HEADERS
+    "Engine/2D/*.hpp"
+)
+
+add_library(Engine2D STATIC ${ENGINE_2D_SOURCES} ${ENGINE_2D_HEADERS})
+target_include_directories(Engine2D PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+# Tests
+enable_testing()
+
+file(GLOB_RECURSE TEST_SOURCES
+    "tests/*.cpp"
+)
+
+if(TEST_SOURCES)
+    add_executable(SharpEngineTests ${TEST_SOURCES})
+    target_link_libraries(SharpEngineTests PRIVATE Engine2D)
+    add_test(NAME AllTests COMMAND SharpEngineTests)
+endif()
