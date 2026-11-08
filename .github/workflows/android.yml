@@ -1,0 +1,50 @@
+name: Android APK Build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK & NDK
+        id: setup-android
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK (version 25+)
+        run: |
+          yes | sdkmanager --install "ndk;25.2.9519653" "cmake;3.22.1"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --stacktrace
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-android.outputs.sdk-path }}/ndk/25.2.9519653
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p build/artifacts
+          find Platform/Android/build/outputs/apk/debug/ -name "*.apk" -exec cp {} build/artifacts/SharpEngine-debug.apk \;
+          ls -la build/artifacts/SharpEngine-debug.apk
+
+      - name: Upload SharpEngine-Android-APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SharpEngine-Android-APK
+          path: build/artifacts/SharpEngine-debug.apk
+          if-no-files-found: error
