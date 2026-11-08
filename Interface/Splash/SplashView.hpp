@@ -25,11 +25,14 @@ public:
 
     [[nodiscard]] bool IsFinished() const noexcept { return m_Functions.IsFinished(); }
 
+    void SetBaseLogoSize(float size) noexcept { m_BaseLogoSize = size; }
+    [[nodiscard]] float GetBaseLogoSize() const noexcept { return m_BaseLogoSize; }
+
 private:
     Functions::SplashFunctions m_Functions;
     std::shared_ptr<Renderer::Texture2D> m_LogoTexture;
     ImTextureID m_LogoTextureID = 0;
-    float m_BaseLogoSize = 256.0f;
+    float m_BaseLogoSize = 340.0f; // Significantly enlarged base logo size
 };
 
 } // namespace Sharp::Interface
