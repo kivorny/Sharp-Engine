@@ -1,6 +1,9 @@
 #pragma once
 
 // Sharp Engine - 2D Core
+// Core / Time
+#include "Engine/2D/Core/Time2D.hpp"
+
 // Math
 #include "Engine/2D/Math/Vector2.hpp"
 #include "Engine/2D/Math/Transform2D.hpp"
@@ -17,6 +20,10 @@
 
 // Input
 #include "Engine/2D/Input/Input.hpp"
+
+// Animation
+#include "Engine/2D/Animation/SpriteSheet2D.hpp"
+#include "Engine/2D/Animation/SpriteAnimation2D.hpp"
 
 // Renderer
 #include "Engine/2D/Renderer/Color.hpp"

@@ -910,6 +910,186 @@ void TestWindowInputIntegration() {
     std::cout << "  ✓ Window2D input integration passed!" << std::endl;
 }
 
+void TestTime2D() {
+    std::cout << "[Test] Time2D DeltaTime, TotalTime & TargetFPS..." << std::endl;
+
+    Time2D::Reset();
+    assert(Time2D::GetDeltaTime() == 0.0f);
+    assert(Time2D::GetTotalTime() == 0.0f);
+    assert(Time2D::GetFPS() == 0.0f);
+
+    // Initial update initializes clock
+    Time2D::Update();
+    assert(Time2D::GetDeltaTime() == 0.0f);
+
+    // Custom deterministic delta stepping
+    Time2D::SetCustomDeltaTime(0.0166667f); // ~60 FPS
+    Time2D::Update();
+    assert(std::abs(Time2D::GetDeltaTime() - 0.0166667f) < 1e-4f);
+    assert(std::abs(Time2D::GetTotalTime() - 0.0166667f) < 1e-4f);
+    assert(std::abs(Time2D::GetFPS() - 60.0f) < 1.0f);
+
+    Time2D::Update();
+    assert(std::abs(Time2D::GetTotalTime() - (0.0166667f * 2.0f)) < 1e-4f);
+
+    // Target FPS setter/getter
+    Time2D::SetTargetFPS(60);
+    assert(Time2D::GetTargetFPS() == 60);
+    Time2D::SetTargetFPS(0);
+    assert(Time2D::GetTargetFPS() == 0);
+
+    Time2D::Reset();
+    std::cout << "  ✓ Time2D tests passed!" << std::endl;
+}
+
+void TestSpriteSheet2D() {
+    std::cout << "[Test] SpriteSheet2D Frame UV Calculations & Grid Divisions..." << std::endl;
+
+    // Create a 64x32 texture (2 rows of 4 frames, each frame 16x16)
+    auto tex = Renderer::Texture2D::Create(64, 32);
+
+    // Method 1: Construct by frame size (16x16)
+    SpriteSheet2D sheet1(tex, 16, 16);
+    assert(sheet1.GetColumns() == 4);
+    assert(sheet1.GetRows() == 2);
+    assert(sheet1.GetTotalFrames() == 8);
+    assert(sheet1.GetFrameWidth() == 16);
+    assert(sheet1.GetFrameHeight() == 16);
+
+    // Test UV of frame 0 (col 0, row 0): [0, 0] to [16/64, 16/32] = [0, 0] to [0.25, 0.5]
+    float u0, v0, u1, v1;
+    bool ok = sheet1.GetFrameUV(0, u0, v0, u1, v1);
+    assert(ok);
+    assert(std::abs(u0 - 0.0f) < 1e-5f);
+    assert(std::abs(v0 - 0.0f) < 1e-5f);
+    assert(std::abs(u1 - 0.25f) < 1e-5f);
+    assert(std::abs(v1 - 0.5f) < 1e-5f);
+
+    // Test UV of frame 3 (col 3, row 0): [48/64, 0] to [64/64, 16/32] = [0.75, 0] to [1.0, 0.5]
+    ok = sheet1.GetFrameUV(3, u0, v0, u1, v1);
+    assert(ok);
+    assert(std::abs(u0 - 0.75f) < 1e-5f);
+    assert(std::abs(v0 - 0.0f) < 1e-5f);
+    assert(std::abs(u1 - 1.0f) < 1e-5f);
+    assert(std::abs(v1 - 0.5f) < 1e-5f);
+
+    // Test UV of frame 4 (col 0, row 1): [0, 16/32] to [16/64, 32/32] = [0, 0.5] to [0.25, 1.0]
+    ok = sheet1.GetFrameUV(4, u0, v0, u1, v1);
+    assert(ok);
+    assert(std::abs(u0 - 0.0f) < 1e-5f);
+    assert(std::abs(v0 - 0.5f) < 1e-5f);
+    assert(std::abs(u1 - 0.25f) < 1e-5f);
+    assert(std::abs(v1 - 1.0f) < 1e-5f);
+
+    // Test out of bounds index
+    ok = sheet1.GetFrameUV(8, u0, v0, u1, v1);
+    assert(!ok);
+
+    // Method 2: Construct by grid dimensions (4 columns, 2 rows)
+    auto sheet2 = SpriteSheet2D::CreateFromGrid(tex, 4, 2);
+    assert(sheet2->GetFrameWidth() == 16);
+    assert(sheet2->GetFrameHeight() == 16);
+    assert(sheet2->GetTotalFrames() == 8);
+
+    std::cout << "  ✓ SpriteSheet2D tests passed!" << std::endl;
+}
+
+void TestSpriteAnimation2D() {
+    std::cout << "[Test] SpriteAnimation2D Playback Modes, Progression & Flipping..." << std::endl;
+
+    auto tex = Renderer::Texture2D::Create(64, 32); // 4x2 frames of 16x16
+    auto sheet = SpriteSheet2D::CreateFromFrameSize(tex, 16, 16);
+
+    // 1. Loop Mode Test
+    // 3 frames: indices [0, 1, 2] at 10 FPS (0.1s per frame)
+    SpriteAnimation2D animLoop(sheet, {0, 1, 2}, 10.0f, AnimationPlayMode::Loop);
+    assert(animLoop.IsPlaying());
+    assert(!animLoop.IsPaused());
+    assert(!animLoop.IsFinished());
+    assert(animLoop.GetCurrentFrameIndex() == 0);
+
+    // Step 0.05s: still frame 0
+    animLoop.Update(0.05f);
+    assert(animLoop.GetCurrentFrameIndex() == 0);
+
+    // Step another 0.06s (total 0.11s): advances to frame 1
+    animLoop.Update(0.06f);
+    assert(animLoop.GetCurrentFrameIndex() == 1);
+
+    // Step 0.10s: advances to frame 2
+    animLoop.Update(0.10f);
+    assert(animLoop.GetCurrentFrameIndex() == 2);
+
+    // Step 0.10s: wraps around to frame 0
+    animLoop.Update(0.10f);
+    assert(animLoop.GetCurrentFrameIndex() == 0);
+    assert(!animLoop.IsFinished());
+
+    // 2. Once Mode Test
+    SpriteAnimation2D animOnce(sheet, {0, 1, 2}, 10.0f, AnimationPlayMode::Once);
+    animOnce.Update(0.10f); // -> frame 1
+    assert(animOnce.GetCurrentFrameIndex() == 1);
+    animOnce.Update(0.10f); // -> frame 2
+    assert(animOnce.GetCurrentFrameIndex() == 2);
+    assert(!animOnce.IsFinished());
+    animOnce.Update(0.10f); // -> finished, stops at frame 2
+    assert(animOnce.GetCurrentFrameIndex() == 2);
+    assert(animOnce.IsFinished());
+    assert(!animOnce.IsPlaying());
+
+    // 3. PingPong Mode Test
+    // Sequence: 0 -> 1 -> 2 -> 1 -> 0 -> 1 ...
+    SpriteAnimation2D animPingPong(sheet, {0, 1, 2}, 10.0f, AnimationPlayMode::PingPong);
+    assert(animPingPong.GetCurrentFrameIndex() == 0);
+    animPingPong.Update(0.10f);
+    assert(animPingPong.GetCurrentFrameIndex() == 1);
+    animPingPong.Update(0.10f);
+    assert(animPingPong.GetCurrentFrameIndex() == 2);
+    animPingPong.Update(0.10f); // bounce back to 1
+    assert(animPingPong.GetCurrentFrameIndex() == 1);
+    animPingPong.Update(0.10f); // bounce back to 0
+    assert(animPingPong.GetCurrentFrameIndex() == 0);
+    animPingPong.Update(0.10f); // bounce back to 1
+    assert(animPingPong.GetCurrentFrameIndex() == 1);
+
+    // 4. Flipping Test
+    float u0, v0, u1, v1;
+    animLoop.Restart();
+    animLoop.GetCurrentFrameUV(u0, v0, u1, v1);
+    // Unflipped frame 0: u0 < u1
+    assert(u0 < u1);
+    assert(v0 < v1);
+
+    // Flip horizontal: u0 and u1 swap
+    animLoop.SetFlipHorizontal(true);
+    float fu0, fv0, fu1, fv1;
+    animLoop.GetCurrentFrameUV(fu0, fv0, fu1, fv1);
+    assert(fu0 == u1 && fu1 == u0);
+
+    // Flip vertical: v0 and v1 swap
+    animLoop.SetFlipVertical(true);
+    animLoop.GetCurrentFrameUV(fu0, fv0, fu1, fv1);
+    assert(fu0 == u1 && fu1 == u0);
+    assert(fv0 == v1 && fv1 == v0);
+
+    // 5. Play / Pause / Stop controls
+    animLoop.Pause();
+    assert(animLoop.IsPaused());
+    animLoop.Update(0.5f); // Does not advance when paused
+    assert(animLoop.GetCurrentFrameIndex() == 0);
+
+    animLoop.Play();
+    assert(!animLoop.IsPaused());
+    animLoop.Update(0.10f);
+    assert(animLoop.GetCurrentFrameIndex() == 1);
+
+    animLoop.Stop();
+    assert(!animLoop.IsPlaying());
+    assert(animLoop.GetCurrentFrameIndex() == 0);
+
+    std::cout << "  ✓ SpriteAnimation2D tests passed!" << std::endl;
+}
+
 int main() {
     std::cout << "Running Sharp Engine 2D Test Suite..." << std::endl;
     TestMath();
@@ -930,6 +1110,9 @@ int main() {
     TestInputTouch();
     TestCameraScreenWorldAndMouse();
     TestWindowInputIntegration();
+    TestTime2D();
+    TestSpriteSheet2D();
+    TestSpriteAnimation2D();
     std::cout << "All Sharp Engine 2D tests completed successfully!" << std::endl;
     return 0;
 }
