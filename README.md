@@ -22,10 +22,10 @@ A Sharp Engine resolve isso com um **mini assistente integrado** que abre exatam
 ```
 Sharp-Engine/
 ├── AI/           — Mini assistente integrado da engine
+├── Engine/       — Núcleo da engine (core, renderização, física)
 ├── Export/       — Exportação para plataformas (Android, Desktop)
-├── Functions/    — Funções core da engine
+├── Functions/    — Funções utilitárias e sistemas da engine
 ├── Interface/    — UI do editor (Dear ImGui)
-├── Render/       — Pipeline de renderização (OpenGL/Vulkan)
 ├── Saves/        — Sistema de saves de projetos
 └── README.md
 ```
