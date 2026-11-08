@@ -33,6 +33,12 @@ public:
     static void UnregisterTexture(ImTextureID textureId);
     static const Renderer::Texture2D* GetTexture(ImTextureID textureId);
 
+    // Mobile / Touch UI scaling adaptation
+    static void SetTouchMode(bool enabled);
+    static bool IsTouchMode() noexcept;
+    static void SetScaleFactor(float scaleFactor);
+    static float GetScaleFactor() noexcept;
+
     // Cleans up resources
     static void Shutdown();
 

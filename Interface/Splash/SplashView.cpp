@@ -53,11 +53,12 @@ void SplashView::UpdateAndRender(float deltaTime) {
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     ImVec2 screenCenter(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
 
-    // Responsive scaling: use 36-42% of min screen dimension or m_BaseLogoSize, whichever looks best
-    float dynamicBase = std::max(m_BaseLogoSize, std::min(io.DisplaySize.x, io.DisplaySize.y) * 0.38f);
+    // Responsive scaling: adapt nicely to mobile portrait, landscape, and desktop
+    float minDim = std::min(io.DisplaySize.x, io.DisplaySize.y);
+    float dynamicBase = std::clamp(minDim * 0.42f, 180.0f, m_BaseLogoSize);
     float logoW = dynamicBase * scale;
     float logoH = dynamicBase * scale;
-    ImVec2 logoCenter(screenCenter.x, screenCenter.y - 35.0f);
+    ImVec2 logoCenter(screenCenter.x, screenCenter.y - (io.DisplaySize.y * 0.06f));
 
     // Modern backdrop glowing aura effect behind the logo
     if (glow > 0.01f) {
@@ -67,7 +68,7 @@ void SplashView::UpdateAndRender(float deltaTime) {
             float r = glowRadius * (1.0f + static_cast<float>(ring) * 0.18f);
             float ringAlpha = glow * (0.12f / static_cast<float>(ring));
             ImU32 auraCol = IM_COL32(56, 189, 248, static_cast<int>(ringAlpha * 255.0f));
-            drawList->AddCircleFilled(logoCenter, r, auraCol, 36);
+            drawList->AddCircleFilled(logoCenter, r, auraCol, 24);
         }
     }
 
