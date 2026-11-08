@@ -37,6 +37,17 @@ if(X11_FOUND)
     endif()
 endif()
 
+# Examples
+add_executable(SharpEngineSandbox2D examples/sandbox2d.cpp)
+target_link_libraries(SharpEngineSandbox2D PRIVATE Engine2D)
+if(X11_FOUND)
+    if(TARGET X11::X11)
+        target_link_libraries(SharpEngineSandbox2D PRIVATE X11::X11)
+    else()
+        target_link_libraries(SharpEngineSandbox2D PRIVATE ${X11_LIBRARIES})
+    endif()
+endif()
+
 # Tests
 enable_testing()
 
