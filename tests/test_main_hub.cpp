@@ -1,0 +1,368 @@
+#include "Functions/Main/MainFunctions.hpp"
+#include "Interface/Main/MainView.hpp"
+#include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
+#include "Engine/2D/Engine2D.hpp"
+#include <cassert>
+#include <iostream>
+#include <filesystem>
+#include <fstream>
+
+namespace fs = std::filesystem;
+using namespace Sharp;
+
+void CleanTestDir(const std::string& path) {
+    std::error_code ec;
+    if (fs::exists(path, ec)) {
+        fs::remove_all(path, ec);
+    }
+}
+
+void TestProjectNameValidation() {
+    std::cout << "[Test] Project Name Validation..." << std::endl;
+
+    std::string err;
+    // Valid names
+    assert(Functions::MainFunctions::ValidateProjectName("MyGame", &err));
+    assert(Functions::MainFunctions::ValidateProjectName("Game_2D", &err));
+    assert(Functions::MainFunctions::ValidateProjectName("Zone-Hero", &err));
+    assert(Functions::MainFunctions::ValidateProjectName("Projeto 2026", &err));
+
+    // Invalid names: empty or spaces
+    assert(!Functions::MainFunctions::ValidateProjectName("", &err));
+    assert(!err.empty());
+
+    assert(!Functions::MainFunctions::ValidateProjectName("   ", &err));
+    assert(!err.empty());
+
+    // Invalid filesystem characters
+    assert(!Functions::MainFunctions::ValidateProjectName("Game/Bad", &err));
+    assert(!Functions::MainFunctions::ValidateProjectName("Game\\Bad", &err));
+    assert(!Functions::MainFunctions::ValidateProjectName("Game:Bad", &err));
+    assert(!Functions::MainFunctions::ValidateProjectName("Game*Bad", &err));
+    assert(!Functions::MainFunctions::ValidateProjectName("Game?Bad", &err));
+    assert(!Functions::MainFunctions::ValidateProjectName("Game\"Bad", &err));
+    assert(!Functions::MainFunctions::ValidateProjectName("Game<Bad", &err));
+    assert(!Functions::MainFunctions::ValidateProjectName("Game>Bad", &err));
+    assert(!Functions::MainFunctions::ValidateProjectName("Game|Bad", &err));
+
+    // Dot or double dot
+    assert(!Functions::MainFunctions::ValidateProjectName(".", &err));
+    assert(!Functions::MainFunctions::ValidateProjectName("..", &err));
+
+    std::cout << "  ✓ Project Name Validation tests passed!" << std::endl;
+}
+
+void TestProjectCreation2DAnd3D() {
+    std::cout << "[Test] Project Creation 2D & 3D (Folders & Metadata)..." << std::endl;
+
+    const std::string testDir = "tests/temp_projects";
+    CleanTestDir(testDir);
+    const std::string savePath = "tests/temp_saves/projects.cfg";
+    CleanTestDir("tests/temp_saves");
+
+    std::string err;
+
+    // 1. Create 2D Project
+    bool ok2D = Functions::MainFunctions::CreateNewProject("TestGame2D", testDir, "2D", &err);
+    assert(ok2D);
+    assert(err.empty());
+
+    fs::path p2D = fs::path(testDir) / "TestGame2D";
+    assert(fs::exists(p2D));
+    assert(fs::is_directory(p2D));
+    assert(fs::is_directory(p2D / "Assets"));
+    assert(fs::is_directory(p2D / "Scenes"));
+    assert(fs::is_directory(p2D / "Scripts"));
+    assert(fs::exists(p2D / "project.sharp"));
+
+    // Verify metadata inside project.sharp
+    std::ifstream file2D(p2D / "project.sharp");
+    assert(file2D.is_open());
+    Functions::ProjectInfo info2D = Functions::ProjectInfo::Deserialize(file2D);
+    file2D.close();
+    assert(info2D.name == "TestGame2D");
+    assert(info2D.templateType == "2D");
+    assert(info2D.engineVersion == "0.1.0-alpha");
+    assert(info2D.lastModified > 0);
+
+    // 2. Create 3D Project
+    bool ok3D = Functions::MainFunctions::CreateNewProject("TestGame3D", testDir, "3D", &err);
+    assert(ok3D);
+
+    fs::path p3D = fs::path(testDir) / "TestGame3D";
+    assert(fs::exists(p3D));
+    assert(fs::is_directory(p3D / "Assets"));
+    assert(fs::is_directory(p3D / "Scenes"));
+    assert(fs::is_directory(p3D / "Scripts"));
+    assert(fs::exists(p3D / "project.sharp"));
+
+    std::ifstream file3D(p3D / "project.sharp");
+    assert(file3D.is_open());
+    Functions::ProjectInfo info3D = Functions::ProjectInfo::Deserialize(file3D);
+    file3D.close();
+    assert(info3D.name == "TestGame3D");
+    assert(info3D.templateType == "3D");
+
+    // Invalid template rejection
+    bool okBad = Functions::MainFunctions::CreateNewProject("BadTemplateProj", testDir, "VR", &err);
+    assert(!okBad);
+    assert(!err.empty());
+
+    CleanTestDir(testDir);
+    CleanTestDir("tests/temp_saves");
+    std::cout << "  ✓ Project Creation tests passed!" << std::endl;
+}
+
+void TestProjectPersistence() {
+    std::cout << "[Test] Project List Loading and Saving (projects.cfg)..." << std::endl;
+
+    const std::string savePath = "tests/temp_saves/test_projects.cfg";
+    CleanTestDir("tests/temp_saves");
+
+    std::vector<Functions::ProjectInfo> list;
+    Functions::ProjectInfo p1;
+    p1.name = "GameA";
+    p1.path = "/path/to/gameA";
+    p1.templateType = "2D";
+    p1.engineVersion = "0.1.0-alpha";
+    p1.lastModified = 1700000000;
+    p1.description = "2D Arcade Game";
+    list.push_back(p1);
+
+    Functions::ProjectInfo p2;
+    p2.name = "GameB";
+    p2.path = "/path/to/gameB";
+    p2.templateType = "3D";
+    p2.engineVersion = "0.1.0-alpha";
+    p2.lastModified = 1700005000;
+    p2.description = "3D Action RPG";
+    list.push_back(p2);
+
+    bool saved = Functions::MainFunctions::SaveProjectList(list, savePath);
+    assert(saved);
+    assert(fs::exists(savePath));
+
+    auto loaded = Functions::MainFunctions::LoadProjectList(savePath);
+    assert(loaded.size() == 2);
+    assert(loaded[0].name == "GameA");
+    assert(loaded[0].path == "/path/to/gameA");
+    assert(loaded[0].templateType == "2D");
+    assert(loaded[0].engineVersion == "0.1.0-alpha");
+    assert(loaded[0].lastModified == 1700000000);
+    assert(loaded[0].description == "2D Arcade Game");
+
+    assert(loaded[1].name == "GameB");
+    assert(loaded[1].templateType == "3D");
+
+    CleanTestDir("tests/temp_saves");
+    std::cout << "  ✓ Project Persistence tests passed!" << std::endl;
+}
+
+void TestProjectImport() {
+    std::cout << "[Test] Project Import Functionality..." << std::endl;
+
+    const std::string testDir = "tests/temp_import_project";
+    CleanTestDir(testDir);
+    fs::create_directories(testDir);
+
+    // Create a manual project.sharp
+    Functions::ProjectInfo original;
+    original.name = "ImportedProject";
+    original.path = testDir;
+    original.templateType = "3D";
+    original.engineVersion = "0.1.0-alpha";
+    original.description = "An imported sharp project";
+
+    std::ofstream pf(fs::path(testDir) / "project.sharp");
+    pf << original.Serialize();
+    pf.close();
+
+    std::vector<Functions::ProjectInfo> projectList;
+    std::string err;
+
+    // Test import via directory
+    bool imported = Functions::MainFunctions::ImportProject(testDir, projectList, &err);
+    assert(imported);
+    assert(err.empty());
+    assert(projectList.size() == 1);
+    assert(projectList[0].name == "ImportedProject");
+    assert(projectList[0].templateType == "3D");
+
+    // Test import via direct project.sharp file path
+    std::string sharpFilePath = (fs::path(testDir) / "project.sharp").string();
+    imported = Functions::MainFunctions::ImportProject(sharpFilePath, projectList, &err);
+    assert(imported);
+    // Should update existing entry, not duplicate
+    assert(projectList.size() == 1);
+
+    // Test import invalid path
+    bool badImport = Functions::MainFunctions::ImportProject("non/existent/path", projectList, &err);
+    assert(!badImport);
+    assert(!err.empty());
+
+    CleanTestDir(testDir);
+    std::cout << "  ✓ Project Import tests passed!" << std::endl;
+}
+
+void TestProjectRemoval() {
+    std::cout << "[Test] Project Removal from List and Disk..." << std::endl;
+
+    const std::string testDir = "tests/temp_remove_test";
+    CleanTestDir(testDir);
+
+    std::string err;
+    Functions::MainFunctions::CreateNewProject("Proj1", testDir, "2D", &err);
+    Functions::MainFunctions::CreateNewProject("Proj2", testDir, "3D", &err);
+
+    fs::path p1 = fs::path(testDir) / "Proj1";
+    fs::path p2 = fs::path(testDir) / "Proj2";
+
+    std::vector<Functions::ProjectInfo> list;
+    Functions::MainFunctions::ImportProject(p1.string(), list);
+    Functions::MainFunctions::ImportProject(p2.string(), list);
+    assert(list.size() == 2);
+
+    // 1. Remove Proj1 from list only (keep on disk)
+    bool removedList = Functions::MainFunctions::RemoveProjectFromList(p1.string(), list, false);
+    assert(removedList);
+    assert(list.size() == 1);
+    assert(list[0].name == "Proj2"); // Proj1 was removed, Proj2 remains
+    assert(fs::exists(p1)); // Still on disk
+
+    // 2. Remove remaining from list and delete from disk
+    std::string p2Path = list[0].path;
+    bool removedDisk = Functions::MainFunctions::RemoveProjectFromList(p2Path, list, true);
+    assert(removedDisk);
+    assert(list.empty());
+    assert(!fs::exists(p2Path)); // Removed from disk
+
+    CleanTestDir(testDir);
+    std::cout << "  ✓ Project Removal tests passed!" << std::endl;
+}
+
+void TestMainViewUIAndFiltering() {
+    std::cout << "[Test] MainView State, Filtering, and Modals..." << std::endl;
+
+    const std::string savePath = "tests/temp_saves/mainview_projects.cfg";
+    CleanTestDir("tests/temp_saves");
+
+    // Seed dummy projects
+    std::vector<Functions::ProjectInfo> seed;
+    Functions::ProjectInfo p1;
+    p1.name = "Zone Hero";
+    p1.path = "/games/zone_hero";
+    p1.templateType = "3D";
+    p1.engineVersion = "0.1.0-alpha";
+    seed.push_back(p1);
+
+    Functions::ProjectInfo p2;
+    p2.name = "Pixel Knight";
+    p2.path = "/games/pixel_knight";
+    p2.templateType = "2D";
+    p2.engineVersion = "0.1.0-alpha";
+    seed.push_back(p2);
+
+    Functions::ProjectInfo p3;
+    p3.name = "Space Invaders";
+    p3.path = "/games/space_invaders";
+    p3.templateType = "2D";
+    p3.engineVersion = "0.1.0-alpha";
+    seed.push_back(p3);
+
+    Functions::MainFunctions::SaveProjectList(seed, savePath);
+
+    Interface::MainView view;
+    view.Initialize(savePath);
+
+    assert(view.GetProjects().size() == 3);
+    assert(view.GetSelectedIndex() == 0);
+
+    // Test Search Filtering
+    view.SetSearchFilter("");
+    auto all = view.GetFilteredProjectIndices();
+    assert(all.size() == 3);
+
+    view.SetSearchFilter("zone");
+    auto filtered = view.GetFilteredProjectIndices();
+    assert(filtered.size() == 1);
+    assert(view.GetProjects()[filtered[0]].name == "Zone Hero");
+
+    view.SetSearchFilter("knight");
+    filtered = view.GetFilteredProjectIndices();
+    assert(filtered.size() == 1);
+    assert(view.GetProjects()[filtered[0]].name == "Pixel Knight");
+
+    view.SetSearchFilter("NON_EXISTENT");
+    filtered = view.GetFilteredProjectIndices();
+    assert(filtered.empty());
+
+    // Test Modal Flag toggles
+    assert(!view.IsCreateModalOpen());
+    view.OpenCreateModal(true);
+    assert(view.IsCreateModalOpen());
+    view.OpenCreateModal(false);
+    assert(!view.IsCreateModalOpen());
+
+    assert(!view.IsImportModalOpen());
+    view.OpenImportModal(true);
+    assert(view.IsImportModalOpen());
+    view.OpenImportModal(false);
+
+    assert(!view.IsDeleteModalOpen());
+    view.OpenDeleteModal(true);
+    assert(view.IsDeleteModalOpen());
+    view.OpenDeleteModal(false);
+
+    CleanTestDir("tests/temp_saves");
+    std::cout << "  ✓ MainView state & filtering tests passed!" << std::endl;
+}
+
+void TestImGuiSoftwareRendererHeadless() {
+    std::cout << "[Test] ImGuiSoftwareRenderer Headless UI Rasterization..." << std::endl;
+
+    const int w = 400;
+    const int h = 300;
+    Interface::ImGuiSoftwareRenderer::Init(w, h);
+
+    Renderer::Framebuffer fb(w, h, Renderer::Color::Black);
+
+    Interface::MainView view;
+    view.Initialize("tests/temp_saves/renderer_projects.cfg");
+
+    // Simulate 3 frames of UI rendering
+    for (int frame = 0; frame < 3; ++frame) {
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+        view.UpdateAndRender();
+        ImGui::Render();
+
+        fb.Clear(Renderer::Color::Black);
+        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    }
+
+    // Check that something was rendered (non-black pixels in framebuffer)
+    bool hasRenderedPixels = false;
+    for (size_t i = 0; i < fb.GetPixelCount(); ++i) {
+        if (fb.GetPixels32()[i] != Renderer::Color::Black.ToRGBA8()) {
+            hasRenderedPixels = true;
+            break;
+        }
+    }
+    assert(hasRenderedPixels);
+
+    Interface::ImGuiSoftwareRenderer::Shutdown();
+    CleanTestDir("tests/temp_saves");
+    std::cout << "  ✓ ImGuiSoftwareRenderer headless rendering passed!" << std::endl;
+}
+
+int main() {
+    std::cout << "Running Sharp Engine Main (Project Hub) Test Suite..." << std::endl;
+    TestProjectNameValidation();
+    TestProjectCreation2DAnd3D();
+    TestProjectPersistence();
+    TestProjectImport();
+    TestProjectRemoval();
+    TestMainViewUIAndFiltering();
+    TestImGuiSoftwareRendererHeadless();
+    std::cout << "All Sharp Engine Main tests completed successfully!" << std::endl;
+    return 0;
+}
