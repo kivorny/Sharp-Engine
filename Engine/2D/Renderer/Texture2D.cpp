@@ -106,4 +106,53 @@ void Texture2D::SetPixel(int32_t x, int32_t y, const Color& color) {
     SetPixel(x, y, c);
 }
 
+Color Texture2D::SampleNearest(float u, float v) const {
+    if (m_Width <= 0 || m_Height <= 0) return Color::Transparent;
+    u = u - std::floor(u);
+    v = v - std::floor(v);
+    int32_t px = std::clamp(static_cast<int32_t>(u * static_cast<float>(m_Width)), 0, m_Width - 1);
+    int32_t py = std::clamp(static_cast<int32_t>(v * static_cast<float>(m_Height)), 0, m_Height - 1);
+    return GetPixelColor(px, py);
+}
+
+Color Texture2D::SampleBilinear(float u, float v) const {
+    if (m_Width <= 0 || m_Height <= 0) return Color::Transparent;
+    u = u - std::floor(u);
+    v = v - std::floor(v);
+
+    float fx = u * static_cast<float>(m_Width) - 0.5f;
+    float fy = v * static_cast<float>(m_Height) - 0.5f;
+
+    int32_t x0 = static_cast<int32_t>(std::floor(fx));
+    int32_t y0 = static_cast<int32_t>(std::floor(fy));
+    int32_t x1 = x0 + 1;
+    int32_t y1 = y0 + 1;
+
+    float s = fx - static_cast<float>(x0);
+    float t = fy - static_cast<float>(y0);
+
+    x0 = std::clamp(x0, 0, m_Width - 1);
+    x1 = std::clamp(x1, 0, m_Width - 1);
+    y0 = std::clamp(y0, 0, m_Height - 1);
+    y1 = std::clamp(y1, 0, m_Height - 1);
+
+    Color c00 = GetPixelColor(x0, y0);
+    Color c10 = GetPixelColor(x1, y0);
+    Color c01 = GetPixelColor(x0, y1);
+    Color c11 = GetPixelColor(x1, y1);
+
+    auto bilerp = [s, t](float v00, float v10, float v01, float v11) -> float {
+        float top = (1.0f - s) * v00 + s * v10;
+        float bot = (1.0f - s) * v01 + s * v11;
+        return (1.0f - t) * top + t * bot;
+    };
+
+    return Color(
+        bilerp(c00.r, c10.r, c01.r, c11.r),
+        bilerp(c00.g, c10.g, c01.g, c11.g),
+        bilerp(c00.b, c10.b, c01.b, c11.b),
+        bilerp(c00.a, c10.a, c01.a, c11.a)
+    );
+}
+
 } // namespace Sharp::Renderer
