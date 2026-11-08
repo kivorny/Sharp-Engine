@@ -1,4 +1,5 @@
 #include "Engine/2D/Physics/RigidBody2D.hpp"
+#include <cstdint>
 #include <algorithm>
 
 namespace Sharp::Physics {

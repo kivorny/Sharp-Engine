@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include "Engine/2D/Math/Vector2.hpp"
 #include "Engine/2D/Collision/Collider2D.hpp"
 #include "Engine/2D/Physics/PhysicsMaterial2D.hpp"

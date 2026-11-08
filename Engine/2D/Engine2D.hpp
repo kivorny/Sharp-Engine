@@ -15,6 +15,9 @@
 #include "Engine/2D/Physics/RigidBody2D.hpp"
 #include "Engine/2D/Physics/PhysicsWorld2D.hpp"
 
+// Input
+#include "Engine/2D/Input/Input.hpp"
+
 // Renderer
 #include "Engine/2D/Renderer/Color.hpp"
 #include "Engine/2D/Renderer/Camera2D.hpp"

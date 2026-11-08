@@ -3,6 +3,7 @@
 #include "Engine/2D/Renderer/Framebuffer.hpp"
 #include <string>
 #include <memory>
+#include "Engine/2D/Input/Input.hpp"
 #include <vector>
 #include <cstdint>
 
@@ -34,6 +35,13 @@ public:
 
     // Poll window and input events (returns false if window should close)
     bool PollEvents();
+
+    // Manual event injection (for headless mode and automated testing)
+    void InjectKeyEvent(Input::KeyCode key, bool down);
+    void InjectMouseButtonEvent(Input::MouseButton button, bool down);
+    void InjectMouseMoveEvent(float x, float y);
+    void InjectMouseScrollEvent(float deltaX, float deltaY);
+    void InjectTouchEvent(const Input::TouchPoint& touch);
 
     // Blit Framebuffer to window display or presentation backbuffer
     void Present(const Framebuffer& framebuffer);
