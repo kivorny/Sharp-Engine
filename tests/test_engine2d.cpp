@@ -480,6 +480,207 @@ void TestRenderer() {
     std::cout << "  ✓ Renderer tests passed!" << std::endl;
 }
 
+void TestFramebuffer() {
+    std::cout << "[Test] Framebuffer Operations & Memory..." << std::endl;
+
+    Renderer::Framebuffer fb(100, 100, Renderer::Color::Black);
+    assert(fb.GetWidth() == 100);
+    assert(fb.GetHeight() == 100);
+    assert(fb.GetPixelCount() == 10000);
+    assert(fb.GetByteSize() == 40000);
+    assert(fb.IsValid());
+
+    // Initially all black (0xFF000000)
+    assert(fb.GetPixel(0, 0) == Renderer::Color::Black.ToRGBA8());
+    assert(fb.GetPixel(50, 50) == Renderer::Color::Black.ToRGBA8());
+
+    // Set pixel
+    fb.SetPixel(10, 10, Renderer::Color::Red);
+    assert(fb.GetPixel(10, 10) == Renderer::Color::Red.ToRGBA8());
+    Renderer::Color col10 = fb.GetPixelColor(10, 10);
+    assert(col10.r == 1.0f && col10.g == 0.0f && col10.b == 0.0f);
+
+    // Bounds clipping: writing outside bounds must not crash or modify internal memory
+    fb.SetPixel(-5, 10, Renderer::Color::Green);
+    fb.SetPixel(10, -5, Renderer::Color::Green);
+    fb.SetPixel(105, 10, Renderer::Color::Green);
+    fb.SetPixel(10, 105, Renderer::Color::Green);
+    assert(fb.GetPixel(-5, 10) == 0);
+    assert(fb.GetPixel(105, 10) == 0);
+
+    // Clear with another color
+    fb.Clear(Renderer::Color::Blue);
+    assert(fb.GetPixel(0, 0) == Renderer::Color::Blue.ToRGBA8());
+    assert(fb.GetPixel(10, 10) == Renderer::Color::Blue.ToRGBA8());
+
+    // Fast pointer access
+    uint32_t* ptr = fb.GetPixels32();
+    assert(ptr != nullptr);
+    assert(ptr[0] == Renderer::Color::Blue.ToRGBA8());
+
+    // Alpha blending helper test
+    // Blend Red over Green
+    uint32_t bgGreen = Renderer::Color(0.0f, 1.0f, 0.0f, 1.0f).ToRGBA8();
+    uint32_t halfRed = Renderer::Color(1.0f, 0.0f, 0.0f, 0.5f).ToRGBA8();
+    uint32_t blended = Renderer::Framebuffer::BlendPixel(bgGreen, halfRed);
+    Renderer::Color blendedColor = Renderer::Color::FromRGBA8(blended);
+    assert(std::abs(blendedColor.r - 0.5f) < 0.05f);
+    assert(std::abs(blendedColor.g - 0.5f) < 0.05f);
+    assert(blendedColor.b == 0.0f);
+
+    std::cout << "  ✓ Framebuffer tests passed!" << std::endl;
+}
+
+void TestSoftwareRendererPrimitives() {
+    std::cout << "[Test] SoftwareRenderer2D Primitives (Lines, Circles, Quads, Clipping)..." << std::endl;
+
+    auto fb = std::make_shared<Renderer::Framebuffer>(200, 200, Renderer::Color::Black);
+    Renderer::SoftwareRenderer2D renderer(fb);
+
+    // 1. Line drawing
+    renderer.DrawLine(10, 10, 50, 10, Renderer::Color::Red);
+    // Pixels on horizontal segment must be red
+    assert(fb->GetPixelColor(10, 10) == Renderer::Color::Red);
+    assert(fb->GetPixelColor(30, 10) == Renderer::Color::Red);
+    assert(fb->GetPixelColor(50, 10) == Renderer::Color::Red);
+    assert(fb->GetPixelColor(30, 11) == Renderer::Color::Black); // Outside the line
+
+    // 2. Line with clipping (starts off-screen, ends on-screen)
+    renderer.DrawLine(-50, 20, 20, 20, Renderer::Color::Green);
+    assert(fb->GetPixelColor(10, 20) == Renderer::Color::Green);
+    assert(fb->GetPixelColor(20, 20) == Renderer::Color::Green);
+
+    // 3. Circle drawing
+    renderer.DrawCircle(100, 100, 20, Renderer::Color::Blue);
+    assert(fb->GetPixelColor(120, 100) == Renderer::Color::Blue);
+    assert(fb->GetPixelColor(80, 100) == Renderer::Color::Blue);
+    assert(fb->GetPixelColor(100, 120) == Renderer::Color::Blue);
+    assert(fb->GetPixelColor(100, 80) == Renderer::Color::Blue);
+    assert(fb->GetPixelColor(100, 100) == Renderer::Color::Black); // Center unfilled
+
+    // 4. Filled circle
+    renderer.DrawFilledCircle(100, 100, 10, Renderer::Color::Yellow);
+    assert(fb->GetPixelColor(100, 100) == Renderer::Color::Yellow); // Center filled
+    assert(fb->GetPixelColor(105, 100) == Renderer::Color::Yellow);
+
+    // 5. Quad rasterization with rotation and scale
+    fb->Clear(Renderer::Color::Black);
+    renderer.DrawQuad({100.0f, 100.0f}, {40.0f, 40.0f}, Renderer::Color::Cyan);
+    assert(fb->GetPixelColor(100, 100) == Renderer::Color::Cyan);
+    assert(fb->GetPixelColor(90, 90) == Renderer::Color::Cyan);
+    assert(fb->GetPixelColor(110, 110) == Renderer::Color::Cyan);
+    assert(fb->GetPixelColor(50, 50) == Renderer::Color::Black); // Outside quad
+
+    // Rotated Quad
+    renderer.DrawRotatedQuad({50.0f, 50.0f}, {30.0f, 30.0f}, 0.785398f, Renderer::Color::Magenta);
+    assert(fb->GetPixelColor(50, 50) == Renderer::Color::Magenta);
+
+    // Quad partially out of screen (clipping check)
+    renderer.DrawQuad({-10.0f, 10.0f}, {40.0f, 40.0f}, Renderer::Color::Red);
+    assert(fb->GetPixelColor(0, 10) == Renderer::Color::Red);
+    assert(fb->GetPixelColor(5, 10) == Renderer::Color::Red);
+
+    std::cout << "  ✓ SoftwareRenderer2D primitives passed!" << std::endl;
+}
+
+void TestSoftwareRendererTextureAndAlpha() {
+    std::cout << "[Test] SoftwareRenderer2D Textures, Bilinear/Nearest & Alpha Blending..." << std::endl;
+
+    auto fb = std::make_shared<Renderer::Framebuffer>(64, 64, Renderer::Color::Black);
+    Renderer::SoftwareRenderer2D renderer(fb);
+
+    // Create a 2x2 texture:
+    // Top-left = Red, Top-right = Green
+    // Bottom-left = Blue, Bottom-right = Semi-transparent White (a = 0.5)
+    auto tex = Renderer::Texture2D::Create(2, 2);
+    tex->SetPixel(0, 0, Renderer::Color(1.0f, 0.0f, 0.0f, 1.0f));
+    tex->SetPixel(1, 0, Renderer::Color(0.0f, 1.0f, 0.0f, 1.0f));
+    tex->SetPixel(0, 1, Renderer::Color(0.0f, 0.0f, 1.0f, 1.0f));
+    tex->SetPixel(1, 1, Renderer::Color(1.0f, 1.0f, 1.0f, 0.5f));
+
+    // Test UV sampling on texture directly
+    Renderer::Color s00 = tex->SampleNearest(0.2f, 0.2f);
+    assert(s00.r == 1.0f && s00.g == 0.0f && s00.b == 0.0f);
+
+    Renderer::Color s10 = tex->SampleNearest(0.8f, 0.2f);
+    assert(s10.r == 0.0f && s10.g == 1.0f && s10.b == 0.0f);
+
+    Renderer::Color biCenter = tex->SampleBilinear(0.5f, 0.5f);
+    // Interpolation of 4 corners: R, G, B, W(0.5)
+    assert(biCenter.r > 0.0f && biCenter.g > 0.0f && biCenter.b > 0.0f);
+
+    // Draw textured quad onto framebuffer with Nearest
+    renderer.SetFilterMode(Renderer::TextureFilterMode::Nearest);
+    renderer.DrawTexturedQuad({32.0f, 32.0f}, {32.0f, 32.0f}, *tex);
+
+    // Top-left quad area should be red
+    Renderer::Color q00 = fb->GetPixelColor(20, 20);
+    assert(q00.r > 0.8f && q00.g < 0.2f && q00.b < 0.2f);
+
+    // Top-right quad area should be green
+    Renderer::Color q10 = fb->GetPixelColor(44, 20);
+    assert(q10.g > 0.8f && q10.r < 0.2f && q10.b < 0.2f);
+
+    // Draw semi-transparent overlay over the entire screen to test Alpha Blending
+    Renderer::Color semiBlack(0.0f, 0.0f, 0.0f, 0.5f);
+    renderer.DrawQuad({32.0f, 32.0f}, {64.0f, 64.0f}, semiBlack);
+
+    // Previously bright red pixel should now have dimmed intensity ~ 0.5
+    Renderer::Color blendedRed = fb->GetPixelColor(20, 20);
+    assert(blendedRed.r > 0.35f && blendedRed.r < 0.65f);
+
+    // Batch integration test
+    Renderer::Renderer2D::Init();
+    Renderer::Renderer2D::BeginScene(Renderer::Camera2D(64.0f, 64.0f));
+    Renderer::Renderer2D::DrawQuad({0.0f, 0.0f}, {16.0f, 16.0f}, tex);
+    Renderer::Renderer2D::EndScene();
+
+    fb->Clear(Renderer::Color::Black);
+    Renderer::Camera2D cam(64.0f, 64.0f);
+    cam.position = {0.0f, 0.0f};
+    renderer.RenderBatch(
+        Renderer::Renderer2D::GetVertexBuffer(),
+        Renderer::Renderer2D::GetIndexBuffer(),
+        Renderer::Renderer2D::GetBatches(),
+        &cam
+    );
+
+    // Verify center is rendered
+    Renderer::Color batchCenter = fb->GetPixelColor(32, 32);
+    assert(batchCenter != Renderer::Color::Black);
+
+    Renderer::Renderer2D::Shutdown();
+
+    std::cout << "  ✓ SoftwareRenderer2D textures & alpha blending passed!" << std::endl;
+}
+
+void TestWindowAndDisplay() {
+    std::cout << "[Test] Window2D & Framebuffer Presentation..." << std::endl;
+
+    auto window = Renderer::Window2D::Create("Sharp Engine Test", 64, 64, true); // Headless for test
+    assert(window != nullptr);
+    assert(window->IsOpen());
+    assert(window->GetWidth() == 64);
+    assert(window->GetHeight() == 64);
+    assert(window->IsHeadless());
+
+    Renderer::Framebuffer fb(64, 64, Renderer::Color::Cyan);
+    window->Present(fb);
+
+    const auto& presented = window->GetPresentedBuffer();
+    assert(presented.size() == 64 * 64);
+    assert(presented[0] == Renderer::Color::Cyan.ToRGBA8());
+    assert(presented[64 * 32 + 32] == Renderer::Color::Cyan.ToRGBA8());
+
+    bool running = window->PollEvents();
+    assert(running);
+
+    window->Close();
+    assert(!window->IsOpen());
+
+    std::cout << "  ✓ Window2D & presentation passed!" << std::endl;
+}
+
 int main() {
     std::cout << "Running Sharp Engine 2D Test Suite..." << std::endl;
     TestMath();
@@ -491,6 +692,10 @@ int main() {
     TestRenderBatchOutput();
     TestPhysics();
     TestRenderer();
+    TestFramebuffer();
+    TestSoftwareRendererPrimitives();
+    TestSoftwareRendererTextureAndAlpha();
+    TestWindowAndDisplay();
     std::cout << "All Sharp Engine 2D tests completed successfully!" << std::endl;
     return 0;
 }

@@ -17,6 +17,27 @@ void PhysicsWorld2D::AddBody(std::shared_ptr<RigidBody2D> body) {
 }
 
 void PhysicsWorld2D::RemoveBody(std::shared_ptr<RigidBody2D> body) {
+    if (!body) return;
+    uint32_t targetId = body->GetId();
+
+    // Trigger onCollisionExit / onTriggerExit for any pairs involving this body
+    for (auto it = activePairs.begin(); it != activePairs.end(); ) {
+        if (it->first.bodyAId == targetId || it->first.bodyBId == targetId) {
+            auto bA = it->second.bodyA.lock();
+            auto bB = it->second.bodyB.lock();
+            if (bA && bB) {
+                if (it->second.isTrigger) {
+                    if (onTriggerExit) onTriggerExit(*bA, *bB);
+                } else {
+                    if (onCollisionExit) onCollisionExit(*bA, *bB);
+                }
+            }
+            it = activePairs.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
     auto it = std::find(bodies.begin(), bodies.end(), body);
     if (it != bodies.end()) {
         bodies.erase(it);
@@ -24,6 +45,18 @@ void PhysicsWorld2D::RemoveBody(std::shared_ptr<RigidBody2D> body) {
 }
 
 void PhysicsWorld2D::Clear() {
+    for (const auto& [pairKey, state] : activePairs) {
+        auto bA = state.bodyA.lock();
+        auto bB = state.bodyB.lock();
+        if (bA && bB) {
+            if (state.isTrigger) {
+                if (onTriggerExit) onTriggerExit(*bA, *bB);
+            } else {
+                if (onCollisionExit) onCollisionExit(*bA, *bB);
+            }
+        }
+    }
+    activePairs.clear();
     bodies.clear();
 }
 

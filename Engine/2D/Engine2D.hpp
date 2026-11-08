@@ -20,3 +20,6 @@
 #include "Engine/2D/Renderer/Camera2D.hpp"
 #include "Engine/2D/Renderer/Texture2D.hpp"
 #include "Engine/2D/Renderer/Renderer2D.hpp"
+#include "Engine/2D/Renderer/Framebuffer.hpp"
+#include "Engine/2D/Renderer/SoftwareRenderer2D.hpp"
+#include "Engine/2D/Renderer/Window2D.hpp"

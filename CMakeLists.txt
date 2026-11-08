@@ -23,8 +23,14 @@ file(GLOB_RECURSE ENGINE_2D_HEADERS
     "Engine/2D/*.hpp"
 )
 
+find_package(X11 QUIET)
+
 add_library(Engine2D STATIC ${ENGINE_2D_SOURCES} ${ENGINE_2D_HEADERS})
 target_include_directories(Engine2D PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+if(X11_FOUND)
+    target_link_libraries(Engine2D PUBLIC ${X11_LIBRARIES})
+endif()
 
 # Tests
 enable_testing()

@@ -51,6 +51,10 @@ public:
     void SetPixel(int32_t x, int32_t y, const Color32& color);
     void SetPixel(int32_t x, int32_t y, const Color& color);
 
+    // UV sampling methods (support PNG & JPG textures)
+    [[nodiscard]] Color SampleNearest(float u, float v) const;
+    [[nodiscard]] Color SampleBilinear(float u, float v) const;
+
 private:
     int32_t m_Width = 0;
     int32_t m_Height = 0;
