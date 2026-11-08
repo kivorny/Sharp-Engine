@@ -1090,6 +1090,10 @@ void TestSpriteAnimation2D() {
     std::cout << "  ✓ SpriteAnimation2D tests passed!" << std::endl;
 }
 
+#ifdef SHARP_COMBINED_TESTS
+void RunEngine3DTests();
+#endif
+
 int main() {
     std::cout << "Running Sharp Engine 2D Test Suite..." << std::endl;
     TestMath();
@@ -1114,5 +1118,10 @@ int main() {
     TestSpriteSheet2D();
     TestSpriteAnimation2D();
     std::cout << "All Sharp Engine 2D tests completed successfully!" << std::endl;
+
+#ifdef SHARP_COMBINED_TESTS
+    RunEngine3DTests();
+#endif
+
     return 0;
 }

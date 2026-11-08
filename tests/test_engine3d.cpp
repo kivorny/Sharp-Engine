@@ -1,0 +1,399 @@
+#include "Engine/3D/Engine3D.hpp"
+#include <iostream>
+#include <cassert>
+#include <cmath>
+
+using namespace Sharp;
+
+void TestVector3Math() {
+    std::cout << "[Test] 3D Vector3 Math..." << std::endl;
+
+    Math::Vector3 a(1.0f, 2.0f, 3.0f);
+    Math::Vector3 b(4.0f, -5.0f, 6.0f);
+
+    // Addition & Subtraction
+    Math::Vector3 sum = a + b;
+    assert(sum.x == 5.0f && sum.y == -3.0f && sum.z == 9.0f);
+
+    Math::Vector3 diff = a - b;
+    assert(diff.x == -3.0f && diff.y == 7.0f && diff.z == -3.0f);
+
+    // Scalar mult & div
+    Math::Vector3 scaled = a * 2.0f;
+    assert(scaled.x == 2.0f && scaled.y == 4.0f && scaled.z == 6.0f);
+
+    Math::Vector3 div = scaled / 2.0f;
+    assert(div == a);
+
+    // Dot product
+    float dot = a.Dot(b);
+    assert(std::abs(dot - (1.0f * 4.0f + 2.0f * -5.0f + 3.0f * 6.0f)) < 1e-5f);
+    assert(std::abs(dot - 12.0f) < 1e-5f);
+
+    float staticDot = Math::Vector3::Dot(a, b);
+    assert(std::abs(staticDot - 12.0f) < 1e-5f);
+
+    // Cross product
+    Math::Vector3 xUnit(1.0f, 0.0f, 0.0f);
+    Math::Vector3 yUnit(0.0f, 1.0f, 0.0f);
+    Math::Vector3 zUnit = Math::Vector3::Cross(xUnit, yUnit);
+    assert(std::abs(zUnit.x - 0.0f) < 1e-5f);
+    assert(std::abs(zUnit.y - 0.0f) < 1e-5f);
+    assert(std::abs(zUnit.z - 1.0f) < 1e-5f);
+
+    Math::Vector3 negZUnit = Math::Vector3::Cross(yUnit, xUnit);
+    assert(negZUnit == -zUnit);
+
+    // Length and Normalization
+    Math::Vector3 v(0.0f, 3.0f, 4.0f);
+    assert(std::abs(v.LengthSquared() - 25.0f) < 1e-5f);
+    assert(std::abs(v.Length() - 5.0f) < 1e-5f);
+
+    Math::Vector3 norm = v.Normalized();
+    assert(std::abs(norm.Length() - 1.0f) < 1e-5f);
+    assert(std::abs(norm.x - 0.0f) < 1e-5f);
+    assert(std::abs(norm.y - 0.6f) < 1e-5f);
+    assert(std::abs(norm.z - 0.8f) < 1e-5f);
+
+    // Distance
+    float dist = Math::Vector3::Distance(Math::Vector3(0.0f, 0.0f, 0.0f), Math::Vector3(1.0f, 2.0f, 2.0f));
+    assert(std::abs(dist - 3.0f) < 1e-5f);
+
+    // Lerp
+    Math::Vector3 p0(0.0f, 10.0f, 20.0f);
+    Math::Vector3 p1(10.0f, 20.0f, 30.0f);
+    Math::Vector3 mid = Math::Vector3::Lerp(p0, p1, 0.5f);
+    assert(std::abs(mid.x - 5.0f) < 1e-5f);
+    assert(std::abs(mid.y - 15.0f) < 1e-5f);
+    assert(std::abs(mid.z - 25.0f) < 1e-5f);
+
+    // Constants
+    assert(Math::Vector3::Zero == Math::Vector3(0.0f, 0.0f, 0.0f));
+    assert(Math::Vector3::One == Math::Vector3(1.0f, 1.0f, 1.0f));
+    assert(Math::Vector3::Up == Math::Vector3(0.0f, 1.0f, 0.0f));
+    assert(Math::Vector3::Down == Math::Vector3(0.0f, -1.0f, 0.0f));
+    assert(Math::Vector3::Forward == Math::Vector3(0.0f, 0.0f, 1.0f));
+    assert(Math::Vector3::Back == Math::Vector3(0.0f, 0.0f, -1.0f));
+    assert(Math::Vector3::Left == Math::Vector3(-1.0f, 0.0f, 0.0f));
+    assert(Math::Vector3::Right == Math::Vector3(1.0f, 0.0f, 0.0f));
+
+    // Vector4 test
+    Math::Vector4 v4(1.0f, 2.0f, 3.0f, 4.0f);
+    assert(v4.x == 1.0f && v4.y == 2.0f && v4.z == 3.0f && v4.w == 4.0f);
+    Math::Vector3 v3From4 = v4.ToVector3();
+    assert(v3From4.x == 1.0f && v3From4.y == 2.0f && v3From4.z == 3.0f);
+    Math::Vector3 persDiv = v4.PerspectiveDivided();
+    assert(std::abs(persDiv.x - 0.25f) < 1e-5f);
+
+    std::cout << "  ✓ Vector3 and Vector4 tests passed!" << std::endl;
+}
+
+void TestMatrix4x4() {
+    std::cout << "[Test] 3D Matrix4x4..." << std::endl;
+
+    // Identity
+    Math::Matrix4x4 ident = Math::Matrix4x4::Identity();
+    Math::Vector3 pt(3.0f, 7.0f, 11.0f);
+    Math::Vector3 ptIdent = ident.MultiplyPoint(pt);
+    assert(std::abs(ptIdent.x - 3.0f) < 1e-5f);
+    assert(std::abs(ptIdent.y - 7.0f) < 1e-5f);
+    assert(std::abs(ptIdent.z - 11.0f) < 1e-5f);
+
+    // Translation
+    Math::Matrix4x4 trans = Math::Matrix4x4::Translation({5.0f, -2.0f, 4.0f});
+    Math::Vector3 ptTrans = trans.MultiplyPoint(pt);
+    assert(std::abs(ptTrans.x - 8.0f) < 1e-5f);
+    assert(std::abs(ptTrans.y - 5.0f) < 1e-5f);
+    assert(std::abs(ptTrans.z - 15.0f) < 1e-5f);
+
+    // Scale
+    Math::Matrix4x4 scale = Math::Matrix4x4::Scale({2.0f, 3.0f, 0.5f});
+    Math::Vector3 ptScale = scale.MultiplyPoint(pt);
+    assert(std::abs(ptScale.x - 6.0f) < 1e-5f);
+    assert(std::abs(ptScale.y - 21.0f) < 1e-5f);
+    assert(std::abs(ptScale.z - 5.5f) < 1e-5f);
+
+    // Rotation around Z (90 degrees = pi / 2)
+    Math::Matrix4x4 rotZ = Math::Matrix4x4::RotationZ(1.5707963f);
+    Math::Vector3 rotated = rotZ.MultiplyPoint({1.0f, 0.0f, 0.0f});
+    assert(std::abs(rotated.x - 0.0f) < 1e-4f);
+    assert(std::abs(rotated.y - 1.0f) < 1e-4f);
+    assert(std::abs(rotated.z - 0.0f) < 1e-4f);
+
+    // LookAt Matrix
+    Math::Vector3 eye(0.0f, 0.0f, 5.0f);
+    Math::Vector3 target(0.0f, 0.0f, 0.0f);
+    Math::Vector3 up(0.0f, 1.0f, 0.0f);
+    Math::Matrix4x4 view = Math::Matrix4x4::LookAt(eye, target, up);
+
+    // Target in view space should be at (0, 0, -5)
+    Math::Vector3 viewTarget = view.MultiplyPoint(target);
+    assert(std::abs(viewTarget.x) < 1e-4f);
+    assert(std::abs(viewTarget.y) < 1e-4f);
+    assert(std::abs(viewTarget.z - (-5.0f)) < 1e-4f);
+
+    // Eye in view space should be at (0, 0, 0)
+    Math::Vector3 viewEye = view.MultiplyPoint(eye);
+    assert(std::abs(viewEye.x) < 1e-4f);
+    assert(std::abs(viewEye.y) < 1e-4f);
+    assert(std::abs(viewEye.z) < 1e-4f);
+
+    // Perspective Projection
+    float fov = 1.04719755f; // 60 degrees
+    float aspect = 4.0f / 3.0f;
+    float nearP = 0.1f;
+    float farP = 100.0f;
+    Math::Matrix4x4 proj = Math::Matrix4x4::Perspective(fov, aspect, nearP, farP);
+
+    // Point on near plane along center: (0, 0, -nearP)
+    Math::Vector4 nearPoint(0.0f, 0.0f, -nearP, 1.0f);
+    Math::Vector4 clipNear = proj * nearPoint;
+    assert(std::abs(clipNear.w - nearP) < 1e-4f);
+    float ndcNearZ = clipNear.z / clipNear.w;
+    assert(std::abs(ndcNearZ - (-1.0f)) < 1e-4f); // Maps to -1 in NDC
+
+    // Point on far plane along center: (0, 0, -farP)
+    Math::Vector4 farPoint(0.0f, 0.0f, -farP, 1.0f);
+    Math::Vector4 clipFar = proj * farPoint;
+    float ndcFarZ = clipFar.z / clipFar.w;
+    assert(std::abs(ndcFarZ - 1.0f) < 1e-4f); // Maps to +1 in NDC
+
+    // Orthographic Projection
+    Math::Matrix4x4 ortho = Math::Matrix4x4::Orthographic(-10.0f, 10.0f, -5.0f, 5.0f, 0.1f, 100.0f);
+    Math::Vector3 orthoPt = ortho.MultiplyPoint({10.0f, 5.0f, -0.1f});
+    assert(std::abs(orthoPt.x - 1.0f) < 1e-4f);
+    assert(std::abs(orthoPt.y - 1.0f) < 1e-4f);
+    assert(std::abs(orthoPt.z - (-1.0f)) < 1e-4f);
+
+    // Matrix Inversion
+    Math::Matrix4x4 trs = trans * (rotZ * scale);
+    Math::Matrix4x4 invTRS = trs.Inversed();
+    Math::Matrix4x4 prod = trs * invTRS;
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            float expected = (row == col) ? 1.0f : 0.0f;
+            assert(std::abs(prod(row, col) - expected) < 1e-4f);
+        }
+    }
+
+    std::cout << "  ✓ Matrix4x4 tests passed!" << std::endl;
+}
+
+void TestTransform3D() {
+    std::cout << "[Test] 3D Transform3D & Quaternion..." << std::endl;
+
+    // Quaternion Identity
+    Math::Quaternion qIdent = Math::Quaternion::Identity();
+    assert(qIdent.x == 0.0f && qIdent.y == 0.0f && qIdent.z == 0.0f && qIdent.w == 1.0f);
+
+    // Quaternion FromEuler (90 deg around Y)
+    Math::Quaternion qRotY = Math::Quaternion::FromEuler(0.0f, 1.5707963f, 0.0f);
+    Math::Vector3 forwardRot = qRotY * Math::Vector3(0.0f, 0.0f, 1.0f);
+    assert(std::abs(forwardRot.x - 1.0f) < 1e-4f);
+    assert(std::abs(forwardRot.y - 0.0f) < 1e-4f);
+    assert(std::abs(forwardRot.z - 0.0f) < 1e-4f);
+
+    // Quaternion Slerp
+    Math::Quaternion qSlerp = Math::Quaternion::Slerp(qIdent, qRotY, 0.5f);
+    // At t=0.5, 45 deg rotation around Y
+    Math::Vector3 forwardHalf = qSlerp * Math::Vector3(0.0f, 0.0f, 1.0f);
+    assert(std::abs(forwardHalf.x - std::sin(0.785398f)) < 1e-3f);
+    assert(std::abs(forwardHalf.z - std::cos(0.785398f)) < 1e-3f);
+
+    // Transform3D
+    Math::Transform3D transform({10.0f, 20.0f, 30.0f}, qRotY, {2.0f, 2.0f, 2.0f});
+    Math::Matrix4x4 worldMat = transform.GetWorldMatrix();
+    assert(worldMat.m[15] == 1.0f);
+
+    // Local point (0, 0, 1) scaled by 2 -> (0, 0, 2), rotated 90 deg around Y -> (2, 0, 0), translated -> (12, 20, 30)
+    Math::Vector3 localPt(0.0f, 0.0f, 1.0f);
+    Math::Vector3 worldPt = worldMat.MultiplyPoint(localPt);
+    assert(std::abs(worldPt.x - 12.0f) < 1e-4f);
+    assert(std::abs(worldPt.y - 20.0f) < 1e-4f);
+    assert(std::abs(worldPt.z - 30.0f) < 1e-4f);
+
+    Math::Vector3 backToLocal = transform.InverseTransformPoint(worldPt);
+    assert(std::abs(backToLocal.x - localPt.x) < 1e-4f);
+    assert(std::abs(backToLocal.y - localPt.y) < 1e-4f);
+    assert(std::abs(backToLocal.z - localPt.z) < 1e-4f);
+
+    std::cout << "  ✓ Transform3D and Quaternion tests passed!" << std::endl;
+}
+
+void TestMesh3D() {
+    std::cout << "[Test] 3D Mesh3D Procedural Creation..." << std::endl;
+
+    // Cube
+    auto cube = Geometry::Mesh3D::CreateCube(2.0f);
+    assert(cube.GetVertexCount() == 24);
+    assert(cube.GetIndexCount() == 36);
+    assert(cube.GetTriangleCount() == 12);
+
+    // Front face (vertices 0..3) normal should be +Z
+    for (size_t i = 0; i < 4; ++i) {
+        assert(cube.vertices[i].normal == Math::Vector3(0.0f, 0.0f, 1.0f));
+    }
+
+    // Top face (vertices 8..11) normal should be +Y
+    for (size_t i = 8; i < 12; ++i) {
+        assert(cube.vertices[i].normal == Math::Vector3(0.0f, 1.0f, 0.0f));
+    }
+
+    // Plane
+    auto plane = Geometry::Mesh3D::CreatePlane(10.0f, 10.0f);
+    assert(plane.GetVertexCount() == 4);
+    assert(plane.GetIndexCount() == 6);
+    assert(plane.GetTriangleCount() == 2);
+    for (const auto& v : plane.vertices) {
+        assert(v.normal == Math::Vector3(0.0f, 1.0f, 0.0f));
+    }
+
+    std::cout << "  ✓ Mesh3D procedural generation passed!" << std::endl;
+}
+
+void TestDepthBuffer() {
+    std::cout << "[Test] 3D DepthBuffer..." << std::endl;
+
+    Renderer::DepthBuffer depthBuf(80, 60, 1.0f);
+    assert(depthBuf.GetWidth() == 80);
+    assert(depthBuf.GetHeight() == 60);
+    assert(depthBuf.GetPixelCount() == 4800);
+    assert(depthBuf.IsValid());
+
+    // Initially clear at 1.0f
+    assert(depthBuf.GetDepth(40, 30) == 1.0f);
+    assert(depthBuf.GetDepth(0, 0) == 1.0f);
+
+    // Test and Set closer depth (0.5 < 1.0) -> must succeed
+    bool pass1 = depthBuf.TestAndSet(40, 30, 0.5f);
+    assert(pass1);
+    assert(depthBuf.GetDepth(40, 30) == 0.5f);
+
+    // Test and Set further depth (0.7 >= 0.5) -> must fail and keep 0.5f
+    bool pass2 = depthBuf.TestAndSet(40, 30, 0.7f);
+    assert(!pass2);
+    assert(depthBuf.GetDepth(40, 30) == 0.5f);
+
+    // Test and Set even closer depth (0.2 < 0.5) -> must succeed and update
+    bool pass3 = depthBuf.TestAndSet(40, 30, 0.2f);
+    assert(pass3);
+    assert(depthBuf.GetDepth(40, 30) == 0.2f);
+
+    // Out of bounds checks
+    assert(!depthBuf.TestAndSet(-1, 30, 0.1f));
+    assert(!depthBuf.TestAndSet(80, 30, 0.1f));
+    assert(!depthBuf.TestAndSet(40, -1, 0.1f));
+    assert(!depthBuf.TestAndSet(40, 60, 0.1f));
+
+    // Depth value out of [0, 1] range checks
+    assert(!depthBuf.TestAndSet(40, 30, -0.1f));
+    assert(!depthBuf.TestAndSet(40, 30, 1.1f));
+
+    // Clear
+    depthBuf.Clear(0.8f);
+    assert(depthBuf.GetDepth(40, 30) == 0.8f);
+
+    std::cout << "  ✓ DepthBuffer tests passed!" << std::endl;
+}
+
+void TestSoftwareRenderer3D() {
+    std::cout << "[Test] 3D SoftwareRenderer3D Cube Rasterization..." << std::endl;
+
+    const int32_t width = 128;
+    const int32_t height = 128;
+
+    auto fb = std::make_shared<Renderer::Framebuffer>(width, height, Renderer::Color::Black);
+    auto depthBuf = std::make_shared<Renderer::DepthBuffer>(width, height, 1.0f);
+
+    Renderer::SoftwareRenderer3D renderer(fb, depthBuf);
+    renderer.SetLightDirection(Math::Vector3(0.5f, 1.0f, 0.5f));
+    renderer.SetAmbientIntensity(0.3f);
+    renderer.SetCullMode(Renderer::CullMode::Back);
+
+    // Setup camera
+    Renderer::Camera3D camera;
+    camera.position = Math::Vector3(0.0f, 0.0f, 3.0f);
+    camera.target = Math::Vector3(0.0f, 0.0f, 0.0f);
+    camera.up = Math::Vector3(0.0f, 1.0f, 0.0f);
+    camera.fov = 1.04719755f; // 60 deg
+    camera.aspectRatio = 1.0f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 100.0f;
+
+    // Create cube and rotated transform
+    auto cube = Geometry::Mesh3D::CreateCube(1.0f);
+    Math::Transform3D transform(
+        Math::Vector3(0.0f, 0.0f, 0.0f),
+        Math::Quaternion::FromEuler(0.4f, 0.6f, 0.0f),
+        Math::Vector3(1.0f, 1.0f, 1.0f)
+    );
+
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    renderer.DrawMesh(cube, transform, camera, Renderer::Color::Red);
+
+    // Center pixel of framebuffer (64, 64) should have been rendered with cube pixels!
+    uint32_t centerPixel = fb->GetPixel(64, 64);
+    Renderer::Color centerCol = fb->GetPixelColor(64, 64);
+    float centerDepth = depthBuf->GetDepth(64, 64);
+
+    // Pixel must not be black, and depth must be less than 1.0
+    assert(centerPixel != Renderer::Color::Black.ToRGBA8());
+    assert(centerCol.r > 0.1f);
+    assert(centerDepth < 1.0f && centerDepth > 0.0f);
+
+    // Far corner pixel (5, 5) should remain untouched (black and depth 1.0f)
+    uint32_t cornerPixel = fb->GetPixel(5, 5);
+    float cornerDepth = depthBuf->GetDepth(5, 5);
+    assert(cornerPixel == Renderer::Color::Black.ToRGBA8());
+    assert(cornerDepth == 1.0f);
+
+    // Count rendered non-black pixels to ensure significant portion of cube is drawn
+    size_t renderedPixelCount = 0;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            if (fb->GetPixel(x, y) != Renderer::Color::Black.ToRGBA8()) {
+                renderedPixelCount++;
+            }
+        }
+    }
+    // Cube at distance 3 with 60 deg FOV on 128x128 buffer should take hundreds to thousands of pixels
+    assert(renderedPixelCount > 300);
+
+    // Test Occlusion: Render a closer green plane/cube in front of the red cube
+    // Any overlap with closer object should overwrite the red pixels with green and update depth
+    auto frontCube = Geometry::Mesh3D::CreateCube(0.5f);
+    Math::Transform3D frontTransform(
+        Math::Vector3(0.0f, 0.0f, 0.8f), // closer to camera at (0, 0, 3)
+        Math::Quaternion::Identity(),
+        Math::Vector3(1.0f, 1.0f, 1.0f)
+    );
+
+    float preDepth = depthBuf->GetDepth(64, 64);
+    renderer.DrawMesh(frontCube, frontTransform, camera, Renderer::Color::Green);
+    float postDepth = depthBuf->GetDepth(64, 64);
+    Renderer::Color postCol = fb->GetPixelColor(64, 64);
+
+    // Front cube is closer, so depth must decrease and green component must dominate
+    assert(postDepth < preDepth);
+    assert(postCol.g > postCol.r);
+
+    std::cout << "  ✓ SoftwareRenderer3D rasterization & depth buffering passed!" << std::endl;
+}
+
+void RunEngine3DTests() {
+    std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
+    TestVector3Math();
+    TestMatrix4x4();
+    TestTransform3D();
+    TestMesh3D();
+    TestDepthBuffer();
+    TestSoftwareRenderer3D();
+    std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
+}
+
+#ifndef SHARP_COMBINED_TESTS
+int main() {
+    RunEngine3DTests();
+    return 0;
+}
+#endif
