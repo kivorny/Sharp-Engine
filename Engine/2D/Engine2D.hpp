@@ -3,6 +3,7 @@
 // Sharp Engine - 2D Core
 // Core / Time
 #include "Engine/2D/Core/Time2D.hpp"
+#include "Engine/2D/Core/Easing.hpp"
 
 // Math
 #include "Engine/2D/Math/Vector2.hpp"

@@ -93,6 +93,16 @@ if(X11_FOUND)
     endif()
 endif()
 
+add_executable(SharpEngineApp examples/sharp_engine_app.cpp)
+target_link_libraries(SharpEngineApp PRIVATE Interface Functions Engine2D)
+if(X11_FOUND)
+    if(TARGET X11::X11)
+        target_link_libraries(SharpEngineApp PRIVATE X11::X11)
+    else()
+        target_link_libraries(SharpEngineApp PRIVATE ${X11_LIBRARIES})
+    endif()
+endif()
+
 # Tests
 enable_testing()
 
@@ -137,7 +147,27 @@ if(X11_FOUND)
     endif()
 endif()
 
+add_executable(SharpEngineTestsSplash tests/test_splash_and_transitions.cpp)
+target_link_libraries(SharpEngineTestsSplash PRIVATE Interface Functions Engine2D)
+if(X11_FOUND)
+    if(TARGET X11::X11)
+        target_link_libraries(SharpEngineTestsSplash PRIVATE X11::X11)
+    else()
+        target_link_libraries(SharpEngineTestsSplash PRIVATE ${X11_LIBRARIES})
+    endif()
+endif()
+
 add_test(NAME AllTests COMMAND SharpEngineTests)
+set_tests_properties(AllTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
 add_test(NAME Engine2DTests COMMAND SharpEngineTests2D)
+set_tests_properties(Engine2DTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
 add_test(NAME Engine3DTests COMMAND SharpEngineTests3D)
+set_tests_properties(Engine3DTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
 add_test(NAME MainHubTests COMMAND SharpEngineTestsMain)
+set_tests_properties(MainHubTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_test(NAME SplashAndTransitionsTests COMMAND SharpEngineTestsSplash)
+set_tests_properties(SplashAndTransitionsTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
