@@ -1,4 +1,5 @@
 #include "Engine/2D/Renderer/Texture2D.hpp"
+#include "Engine/Platform/AndroidAssetManager.hpp"
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "Engine/Vendor/stb_image.h"
@@ -36,14 +37,19 @@ std::shared_ptr<Texture2D> Texture2D::LoadFromFile(const std::string& filepath) 
     int w = 0, h = 0, channels = 0;
     stbi_set_flip_vertically_on_load(false);
     uint8_t* data = stbi_load(filepath.c_str(), &w, &h, &channels, 4); // Force 4 channels (RGBA)
-    if (!data) {
-        return nullptr;
+    if (data) {
+        std::vector<uint8_t> pixels(data, data + (w * h * 4));
+        stbi_image_free(data);
+        return std::make_shared<Texture2D>(w, h, std::move(pixels));
     }
 
-    std::vector<uint8_t> pixels(data, data + (w * h * 4));
-    stbi_image_free(data);
+    // Fallback: If running on Android or file not accessible directly on filesystem, try APK assets
+    std::vector<uint8_t> assetData;
+    if (Sharp::Platform::AndroidAssetManager::ReadAsset(filepath, assetData)) {
+        return LoadFromMemory(assetData.data(), assetData.size());
+    }
 
-    return std::make_shared<Texture2D>(w, h, std::move(pixels));
+    return nullptr;
 }
 
 std::shared_ptr<Texture2D> Texture2D::LoadFromMemory(const uint8_t* data, size_t size) {

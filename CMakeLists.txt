@@ -18,9 +18,11 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 # Engine 2D Library
 file(GLOB_RECURSE ENGINE_2D_SOURCES
     "Engine/2D/*.cpp"
+    "Engine/Platform/*.cpp"
 )
 file(GLOB_RECURSE ENGINE_2D_HEADERS
     "Engine/2D/*.hpp"
+    "Engine/Platform/*.hpp"
 )
 
 # Engine 3D Library
@@ -90,11 +92,12 @@ if(ANDROID)
         ${ANDROID_NDK}/sources/android/native_app_glue
     )
     target_link_libraries(sharp_engine PRIVATE
+        -Wl,-u,ANativeActivity_onCreate
+        native_app_glue
         Engine2D
         Engine3D
         Functions
         Interface
-        native_app_glue
         android
         log
     )
