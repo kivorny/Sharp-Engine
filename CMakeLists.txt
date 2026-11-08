@@ -23,10 +23,22 @@ file(GLOB_RECURSE ENGINE_2D_HEADERS
     "Engine/2D/*.hpp"
 )
 
+# Engine 3D Library
+file(GLOB_RECURSE ENGINE_3D_SOURCES
+    "Engine/3D/*.cpp"
+)
+file(GLOB_RECURSE ENGINE_3D_HEADERS
+    "Engine/3D/*.hpp"
+)
+
 find_package(X11 QUIET)
 
 add_library(Engine2D STATIC ${ENGINE_2D_SOURCES} ${ENGINE_2D_HEADERS})
 target_include_directories(Engine2D PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_library(Engine3D STATIC ${ENGINE_3D_SOURCES} ${ENGINE_3D_HEADERS})
+target_include_directories(Engine3D PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(Engine3D PUBLIC Engine2D)
 
 if(X11_FOUND)
     target_compile_definitions(Engine2D PUBLIC SHARP_HAS_X11=1)
@@ -39,7 +51,7 @@ endif()
 
 # Examples
 add_executable(SharpEngineSandbox2D examples/sandbox2d.cpp)
-target_link_libraries(SharpEngineSandbox2D PRIVATE Engine2D)
+target_link_libraries(SharpEngineSandbox2D PRIVATE Engine2D Engine3D)
 if(X11_FOUND)
     if(TARGET X11::X11)
         target_link_libraries(SharpEngineSandbox2D PRIVATE X11::X11)
@@ -51,19 +63,37 @@ endif()
 # Tests
 enable_testing()
 
-file(GLOB_RECURSE TEST_SOURCES
-    "tests/*.cpp"
-)
-
-if(TEST_SOURCES)
-    add_executable(SharpEngineTests ${TEST_SOURCES})
-    target_link_libraries(SharpEngineTests PRIVATE Engine2D)
-    if(X11_FOUND)
-        if(TARGET X11::X11)
-            target_link_libraries(SharpEngineTests PRIVATE X11::X11)
-        else()
-            target_link_libraries(SharpEngineTests PRIVATE ${X11_LIBRARIES})
-        endif()
+add_executable(SharpEngineTests2D tests/test_engine2d.cpp)
+target_link_libraries(SharpEngineTests2D PRIVATE Engine2D Engine3D)
+if(X11_FOUND)
+    if(TARGET X11::X11)
+        target_link_libraries(SharpEngineTests2D PRIVATE X11::X11)
+    else()
+        target_link_libraries(SharpEngineTests2D PRIVATE ${X11_LIBRARIES})
     endif()
-    add_test(NAME AllTests COMMAND SharpEngineTests)
 endif()
+
+add_executable(SharpEngineTests3D tests/test_engine3d.cpp)
+target_link_libraries(SharpEngineTests3D PRIVATE Engine2D Engine3D)
+if(X11_FOUND)
+    if(TARGET X11::X11)
+        target_link_libraries(SharpEngineTests3D PRIVATE X11::X11)
+    else()
+        target_link_libraries(SharpEngineTests3D PRIVATE ${X11_LIBRARIES})
+    endif()
+endif()
+
+add_executable(SharpEngineTests tests/test_engine2d.cpp tests/test_engine3d.cpp)
+target_compile_definitions(SharpEngineTests PRIVATE SHARP_COMBINED_TESTS=1)
+target_link_libraries(SharpEngineTests PRIVATE Engine2D Engine3D)
+if(X11_FOUND)
+    if(TARGET X11::X11)
+        target_link_libraries(SharpEngineTests PRIVATE X11::X11)
+    else()
+        target_link_libraries(SharpEngineTests PRIVATE ${X11_LIBRARIES})
+    endif()
+endif()
+
+add_test(NAME AllTests COMMAND SharpEngineTests)
+add_test(NAME Engine2DTests COMMAND SharpEngineTests2D)
+add_test(NAME Engine3DTests COMMAND SharpEngineTests3D)
