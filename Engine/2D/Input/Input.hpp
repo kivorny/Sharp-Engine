@@ -122,6 +122,9 @@ public:
     // Touch injection
     static void SetTouch(const TouchPoint& touch);
     static void RemoveTouch(int32_t touchId);
+    static void SetTouchDown(int32_t touchId, const Math::Vector2& pos);
+    static void SetTouchPosition(int32_t touchId, const Math::Vector2& pos);
+    static void SetTouchUp(int32_t touchId, const Math::Vector2& pos);
 
     // Camera 2D Integration
     [[nodiscard]] static Math::Vector2 GetMouseWorldPosition(const Renderer::Camera2D& camera);

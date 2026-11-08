@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(SharpEngine LANGUAGES CXX)
+project(SharpEngine LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -72,102 +72,130 @@ if(X11_FOUND)
     endif()
 endif()
 
-# Examples
-add_executable(SharpEngineSandbox2D examples/sandbox2d.cpp)
-target_link_libraries(SharpEngineSandbox2D PRIVATE Engine2D Engine3D)
-if(X11_FOUND)
-    if(TARGET X11::X11)
-        target_link_libraries(SharpEngineSandbox2D PRIVATE X11::X11)
-    else()
-        target_link_libraries(SharpEngineSandbox2D PRIVATE ${X11_LIBRARIES})
+if(ANDROID)
+    # Android Platform Library and Native App Glue
+    include_directories(${ANDROID_NDK}/sources/android/native_app_glue)
+    add_library(native_app_glue STATIC
+        ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c
+    )
+    target_include_directories(native_app_glue PUBLIC ${ANDROID_NDK}/sources/android/native_app_glue)
+
+    # Sharp Engine Android NativeActivity Shared Library
+    add_library(sharp_engine SHARED
+        Platform/Android/AndroidWindow.cpp
+        Platform/Android/AndroidWindow.hpp
+    )
+    target_include_directories(sharp_engine PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${ANDROID_NDK}/sources/android/native_app_glue
+    )
+    target_link_libraries(sharp_engine PRIVATE
+        Engine2D
+        Engine3D
+        Functions
+        Interface
+        native_app_glue
+        android
+        log
+    )
+else()
+    # Desktop Examples
+    add_executable(SharpEngineSandbox2D examples/sandbox2d.cpp)
+    target_link_libraries(SharpEngineSandbox2D PRIVATE Engine2D Engine3D)
+    if(X11_FOUND)
+        if(TARGET X11::X11)
+            target_link_libraries(SharpEngineSandbox2D PRIVATE X11::X11)
+        else()
+            target_link_libraries(SharpEngineSandbox2D PRIVATE ${X11_LIBRARIES})
+        endif()
     endif()
-endif()
 
-add_executable(SharpEngineProjectHub examples/project_hub.cpp)
-target_link_libraries(SharpEngineProjectHub PRIVATE Interface Functions Engine2D)
-if(X11_FOUND)
-    if(TARGET X11::X11)
-        target_link_libraries(SharpEngineProjectHub PRIVATE X11::X11)
-    else()
-        target_link_libraries(SharpEngineProjectHub PRIVATE ${X11_LIBRARIES})
+    add_executable(SharpEngineProjectHub examples/project_hub.cpp)
+    target_link_libraries(SharpEngineProjectHub PRIVATE Interface Functions Engine2D)
+    if(X11_FOUND)
+        if(TARGET X11::X11)
+            target_link_libraries(SharpEngineProjectHub PRIVATE X11::X11)
+        else()
+            target_link_libraries(SharpEngineProjectHub PRIVATE ${X11_LIBRARIES})
+        endif()
     endif()
-endif()
 
-add_executable(SharpEngineApp examples/sharp_engine_app.cpp)
-target_link_libraries(SharpEngineApp PRIVATE Interface Functions Engine2D)
-if(X11_FOUND)
-    if(TARGET X11::X11)
-        target_link_libraries(SharpEngineApp PRIVATE X11::X11)
-    else()
-        target_link_libraries(SharpEngineApp PRIVATE ${X11_LIBRARIES})
+    add_executable(SharpEngineApp examples/sharp_engine_app.cpp)
+    target_link_libraries(SharpEngineApp PRIVATE Interface Functions Engine2D)
+    if(X11_FOUND)
+        if(TARGET X11::X11)
+            target_link_libraries(SharpEngineApp PRIVATE X11::X11)
+        else()
+            target_link_libraries(SharpEngineApp PRIVATE ${X11_LIBRARIES})
+        endif()
     endif()
-endif()
 
-# Tests
-enable_testing()
+    # Desktop Tests
+    enable_testing()
 
-add_executable(SharpEngineTests2D tests/test_engine2d.cpp)
-target_link_libraries(SharpEngineTests2D PRIVATE Engine2D Engine3D)
-if(X11_FOUND)
-    if(TARGET X11::X11)
-        target_link_libraries(SharpEngineTests2D PRIVATE X11::X11)
-    else()
-        target_link_libraries(SharpEngineTests2D PRIVATE ${X11_LIBRARIES})
+    add_executable(SharpEngineTests2D tests/test_engine2d.cpp)
+    target_link_libraries(SharpEngineTests2D PRIVATE Engine2D Engine3D)
+    if(X11_FOUND)
+        if(TARGET X11::X11)
+            target_link_libraries(SharpEngineTests2D PRIVATE X11::X11)
+        else()
+            target_link_libraries(SharpEngineTests2D PRIVATE ${X11_LIBRARIES})
+        endif()
     endif()
-endif()
 
-add_executable(SharpEngineTests3D tests/test_engine3d.cpp)
-target_link_libraries(SharpEngineTests3D PRIVATE Engine2D Engine3D)
-if(X11_FOUND)
-    if(TARGET X11::X11)
-        target_link_libraries(SharpEngineTests3D PRIVATE X11::X11)
-    else()
-        target_link_libraries(SharpEngineTests3D PRIVATE ${X11_LIBRARIES})
+    add_executable(SharpEngineTests3D tests/test_engine3d.cpp)
+    target_link_libraries(SharpEngineTests3D PRIVATE Engine2D Engine3D)
+    if(X11_FOUND)
+        if(TARGET X11::X11)
+            target_link_libraries(SharpEngineTests3D PRIVATE X11::X11)
+        else()
+            target_link_libraries(SharpEngineTests3D PRIVATE ${X11_LIBRARIES})
+        endif()
     endif()
-endif()
 
-add_executable(SharpEngineTests tests/test_engine2d.cpp tests/test_engine3d.cpp)
-target_compile_definitions(SharpEngineTests PRIVATE SHARP_COMBINED_TESTS=1)
-target_link_libraries(SharpEngineTests PRIVATE Engine2D Engine3D)
-if(X11_FOUND)
-    if(TARGET X11::X11)
-        target_link_libraries(SharpEngineTests PRIVATE X11::X11)
-    else()
-        target_link_libraries(SharpEngineTests PRIVATE ${X11_LIBRARIES})
+    add_executable(SharpEngineTests tests/test_engine2d.cpp tests/test_engine3d.cpp)
+    target_compile_definitions(SharpEngineTests PRIVATE SHARP_COMBINED_TESTS=1)
+    target_link_libraries(SharpEngineTests PRIVATE Engine2D Engine3D)
+    if(X11_FOUND)
+        if(TARGET X11::X11)
+            target_link_libraries(SharpEngineTests PRIVATE X11::X11)
+        else()
+            target_link_libraries(SharpEngineTests PRIVATE ${X11_LIBRARIES})
+        endif()
     endif()
-endif()
 
-add_executable(SharpEngineTestsMain tests/test_main_hub.cpp)
-target_link_libraries(SharpEngineTestsMain PRIVATE Interface Functions Engine2D)
-if(X11_FOUND)
-    if(TARGET X11::X11)
-        target_link_libraries(SharpEngineTestsMain PRIVATE X11::X11)
-    else()
-        target_link_libraries(SharpEngineTestsMain PRIVATE ${X11_LIBRARIES})
+    add_executable(SharpEngineTestsMain tests/test_main_hub.cpp)
+    target_link_libraries(SharpEngineTestsMain PRIVATE Interface Functions Engine2D)
+    if(X11_FOUND)
+        if(TARGET X11::X11)
+            target_link_libraries(SharpEngineTestsMain PRIVATE X11::X11)
+        else()
+            target_link_libraries(SharpEngineTestsMain PRIVATE ${X11_LIBRARIES})
+        endif()
     endif()
-endif()
 
-add_executable(SharpEngineTestsSplash tests/test_splash_and_transitions.cpp)
-target_link_libraries(SharpEngineTestsSplash PRIVATE Interface Functions Engine2D)
-if(X11_FOUND)
-    if(TARGET X11::X11)
-        target_link_libraries(SharpEngineTestsSplash PRIVATE X11::X11)
-    else()
-        target_link_libraries(SharpEngineTestsSplash PRIVATE ${X11_LIBRARIES})
+    add_executable(SharpEngineTestsSplash tests/test_splash_and_transitions.cpp)
+    target_link_libraries(SharpEngineTestsSplash PRIVATE Interface Functions Engine2D)
+    if(X11_FOUND)
+        if(TARGET X11::X11)
+            target_link_libraries(SharpEngineTestsSplash PRIVATE X11::X11)
+        else()
+            target_link_libraries(SharpEngineTestsSplash PRIVATE ${X11_LIBRARIES})
+        endif()
     endif()
+
+    add_test(NAME AllTests COMMAND SharpEngineTests)
+    set_tests_properties(AllTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_test(NAME Engine2DTests COMMAND SharpEngineTests2D)
+    set_tests_properties(Engine2DTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_test(NAME Engine3DTests COMMAND SharpEngineTests3D)
+    set_tests_properties(Engine3DTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_test(NAME MainHubTests COMMAND SharpEngineTestsMain)
+    set_tests_properties(MainHubTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_test(NAME SplashAndTransitionsTests COMMAND SharpEngineTestsSplash)
+    set_tests_properties(SplashAndTransitionsTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
-
-add_test(NAME AllTests COMMAND SharpEngineTests)
-set_tests_properties(AllTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-
-add_test(NAME Engine2DTests COMMAND SharpEngineTests2D)
-set_tests_properties(Engine2DTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-
-add_test(NAME Engine3DTests COMMAND SharpEngineTests3D)
-set_tests_properties(Engine3DTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-
-add_test(NAME MainHubTests COMMAND SharpEngineTestsMain)
-set_tests_properties(MainHubTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-
-add_test(NAME SplashAndTransitionsTests COMMAND SharpEngineTestsSplash)
-set_tests_properties(SplashAndTransitionsTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

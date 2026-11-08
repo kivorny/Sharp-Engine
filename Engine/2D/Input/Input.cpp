@@ -264,6 +264,42 @@ void Input::RemoveTouch(int32_t touchId) {
     );
 }
 
+void Input::SetTouchDown(int32_t touchId, const Math::Vector2& pos) {
+    TouchPoint touch;
+    touch.id = touchId;
+    touch.position = pos;
+    touch.delta = {0.0f, 0.0f};
+    touch.phase = TouchPhase::Began;
+    SetTouch(touch);
+
+    // Map primary/first touch to mouse position and left mouse down
+    SetMousePosition(pos);
+    SetMouseButtonState(MouseButton::Left, true);
+}
+
+void Input::SetTouchPosition(int32_t touchId, const Math::Vector2& pos) {
+    TouchPoint touch;
+    touch.id = touchId;
+    touch.position = pos;
+    touch.delta = {0.0f, 0.0f};
+    touch.phase = TouchPhase::Moved;
+    SetTouch(touch);
+
+    SetMousePosition(pos);
+}
+
+void Input::SetTouchUp(int32_t touchId, const Math::Vector2& pos) {
+    TouchPoint touch;
+    touch.id = touchId;
+    touch.position = pos;
+    touch.delta = {0.0f, 0.0f};
+    touch.phase = TouchPhase::Ended;
+    SetTouch(touch);
+
+    SetMousePosition(pos);
+    SetMouseButtonState(MouseButton::Left, false);
+}
+
 Math::Vector2 Input::GetMouseWorldPosition(const Renderer::Camera2D& camera) {
     return camera.ScreenToWorld(GetMousePosition());
 }

@@ -7,3 +7,8 @@ bin/
 *.exe
 .vscode/
 .idea/
+.gradle/
+**/build/
+.cxx/
+local.properties
+Saves/projects.cfg
