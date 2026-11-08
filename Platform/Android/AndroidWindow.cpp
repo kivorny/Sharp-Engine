@@ -1,6 +1,7 @@
 #include "Platform/Android/AndroidWindow.hpp"
 #include "Engine/2D/Engine2D.hpp"
 #include "Engine/2D/Input/Input.hpp"
+#include "Engine/Platform/AndroidAssetManager.hpp"
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
 #include "Interface/Splash/SplashView.hpp"
 #include "Interface/Main/MainView.hpp"
@@ -84,6 +85,10 @@ bool AndroidWindow::Init() {
     m_AppState->userData = this;
     m_AppState->onAppCmd = AppHandleCmd;
     m_AppState->onInputEvent = AppHandleInput;
+
+    if (m_AppState->activity && m_AppState->activity->assetManager) {
+        Sharp::Platform::AndroidAssetManager::SetAssetManager(m_AppState->activity->assetManager);
+    }
 
     return true;
 }

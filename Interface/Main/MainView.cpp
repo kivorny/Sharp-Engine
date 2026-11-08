@@ -78,9 +78,13 @@ void MainView::Initialize(const std::string& savesPath) {
         }
     }
 
-    // Default target dir is current working directory / Projects
-    fs::path current = fs::current_path() / "Projects";
-    std::string defaultPath = current.string();
+    // Default target dir: safely obtain current working directory or fallback
+    std::string defaultPath = "Projects";
+    std::error_code ec;
+    fs::path current = fs::current_path(ec);
+    if (!ec) {
+        defaultPath = (current / "Projects").string();
+    }
     std::strncpy(m_NewProjectDir, defaultPath.c_str(), sizeof(m_NewProjectDir) - 1);
     m_NewProjectDir[sizeof(m_NewProjectDir) - 1] = '\0';
 }

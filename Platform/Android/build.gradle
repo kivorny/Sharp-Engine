@@ -20,7 +20,7 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags "-std=c++17 -Wall -Wextra"
-                arguments "-DANDROID_STL=c++_shared"
+                arguments "-DANDROID_STL=c++_static"
             }
         }
     }
@@ -28,6 +28,7 @@ android {
     sourceSets {
         main {
             manifest.srcFile 'AndroidManifest.xml'
+            res.srcDirs = ['res']
             assets.srcDirs = ['../../Logo', '../../Saves']
         }
     }

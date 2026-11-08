@@ -1,6 +1,8 @@
 #include "Functions/Main/MainFunctions.hpp"
+#include "Engine/Platform/AndroidAssetManager.hpp"
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <chrono>
 #include <algorithm>
 
@@ -50,15 +52,27 @@ bool MainFunctions::ValidateProjectName(const std::string& name, std::string* ou
 std::vector<ProjectInfo> MainFunctions::LoadProjectList(const std::string& saveFilePath) {
     std::vector<ProjectInfo> list;
     std::ifstream file(saveFilePath);
-    if (!file.is_open()) {
-        return list;
+    std::stringstream bufferStream;
+    std::istream* streamPtr = nullptr;
+
+    if (file.is_open()) {
+        streamPtr = &file;
+    } else {
+        // Fallback to loading from Android APK assets
+        std::vector<uint8_t> assetData;
+        if (Sharp::Platform::AndroidAssetManager::ReadAsset(saveFilePath, assetData)) {
+            bufferStream.write(reinterpret_cast<const char*>(assetData.data()), assetData.size());
+            streamPtr = &bufferStream;
+        } else {
+            return list;
+        }
     }
 
     std::string line;
     ProjectInfo current;
     bool inProject = false;
 
-    while (std::getline(file, line)) {
+    while (std::getline(*streamPtr, line)) {
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
         }
