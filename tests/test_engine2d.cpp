@@ -681,6 +681,235 @@ void TestWindowAndDisplay() {
     std::cout << "  ✓ Window2D & presentation passed!" << std::endl;
 }
 
+void TestInputKeyboardLifecycle() {
+    std::cout << "[Test] Input Keyboard Lifecycle (Down, Pressed, Released)..." << std::endl;
+
+    Input::Input::Reset();
+
+    // Frame 1: Initial state - nothing pressed
+    Input::Input::NewFrame();
+    assert(!Input::Input::IsKeyDown(Input::KeyCode::W));
+    assert(!Input::Input::IsKeyPressed(Input::KeyCode::W));
+    assert(!Input::Input::IsKeyReleased(Input::KeyCode::W));
+
+    // Frame 2: Key W pressed down
+    Input::Input::NewFrame();
+    Input::Input::SetKeyState(Input::KeyCode::W, true);
+    assert(Input::Input::IsKeyDown(Input::KeyCode::W));
+    assert(Input::Input::IsKeyPressed(Input::KeyCode::W));
+    assert(!Input::Input::IsKeyReleased(Input::KeyCode::W));
+
+    // Frame 3: Key W held down
+    Input::Input::NewFrame();
+    // Still down
+    assert(Input::Input::IsKeyDown(Input::KeyCode::W));
+    assert(!Input::Input::IsKeyPressed(Input::KeyCode::W)); // Not newly pressed!
+    assert(!Input::Input::IsKeyReleased(Input::KeyCode::W));
+
+    // Frame 4: Key W released
+    Input::Input::NewFrame();
+    Input::Input::SetKeyState(Input::KeyCode::W, false);
+    assert(!Input::Input::IsKeyDown(Input::KeyCode::W));
+    assert(!Input::Input::IsKeyPressed(Input::KeyCode::W));
+    assert(Input::Input::IsKeyReleased(Input::KeyCode::W)); // Was down, now up!
+
+    // Frame 5: Remains released
+    Input::Input::NewFrame();
+    assert(!Input::Input::IsKeyDown(Input::KeyCode::W));
+    assert(!Input::Input::IsKeyPressed(Input::KeyCode::W));
+    assert(!Input::Input::IsKeyReleased(Input::KeyCode::W));
+
+    // Modifiers test (LeftShift triggers Shift)
+    Input::Input::NewFrame();
+    Input::Input::SetKeyState(Input::KeyCode::LeftShift, true);
+    assert(Input::Input::IsKeyDown(Input::KeyCode::LeftShift));
+    assert(Input::Input::IsKeyDown(Input::KeyCode::Shift));
+    assert(Input::Input::IsKeyPressed(Input::KeyCode::Shift));
+
+    Input::Input::NewFrame();
+    assert(!Input::Input::IsKeyPressed(Input::KeyCode::Shift));
+    assert(Input::Input::IsKeyDown(Input::KeyCode::Shift));
+
+    Input::Input::NewFrame();
+    Input::Input::SetKeyState(Input::KeyCode::LeftShift, false);
+    assert(!Input::Input::IsKeyDown(Input::KeyCode::Shift));
+    assert(Input::Input::IsKeyReleased(Input::KeyCode::Shift));
+
+    Input::Input::Reset();
+    std::cout << "  ✓ Keyboard lifecycle tests passed!" << std::endl;
+}
+
+void TestInputMouseAndScroll() {
+    std::cout << "[Test] Input Mouse Buttons, Motion, Delta & Scroll..." << std::endl;
+
+    Input::Input::Reset();
+
+    // 1. Mouse Buttons Lifecycle
+    Input::Input::NewFrame();
+    Input::Input::SetMouseButtonState(Input::MouseButton::Left, true);
+    assert(Input::Input::IsMouseButtonDown(Input::MouseButton::Left));
+    assert(Input::Input::IsMouseButtonPressed(Input::MouseButton::Left));
+    assert(!Input::Input::IsMouseButtonReleased(Input::MouseButton::Left));
+
+    Input::Input::NewFrame();
+    assert(Input::Input::IsMouseButtonDown(Input::MouseButton::Left));
+    assert(!Input::Input::IsMouseButtonPressed(Input::MouseButton::Left));
+    assert(!Input::Input::IsMouseButtonReleased(Input::MouseButton::Left));
+
+    Input::Input::NewFrame();
+    Input::Input::SetMouseButtonState(Input::MouseButton::Left, false);
+    assert(!Input::Input::IsMouseButtonDown(Input::MouseButton::Left));
+    assert(!Input::Input::IsMouseButtonPressed(Input::MouseButton::Left));
+    assert(Input::Input::IsMouseButtonReleased(Input::MouseButton::Left));
+
+    // 2. Mouse Motion and Delta
+    Input::Input::Reset();
+    Input::Input::NewFrame();
+    Input::Input::SetMousePosition({100.0f, 150.0f});
+    assert(Input::Input::GetMousePosition().x == 100.0f);
+    assert(Input::Input::GetMousePosition().y == 150.0f);
+    // Initial position has zero delta
+    assert(Input::Input::GetMouseDelta().x == 0.0f);
+    assert(Input::Input::GetMouseDelta().y == 0.0f);
+
+    // In same frame or next frame, move mouse
+    Input::Input::NewFrame();
+    Input::Input::SetMousePosition({115.0f, 140.0f});
+    assert(Input::Input::GetMousePosition().x == 115.0f);
+    assert(Input::Input::GetMousePosition().y == 140.0f);
+    assert(std::abs(Input::Input::GetMouseDelta().x - 15.0f) < 1e-4f);
+    assert(std::abs(Input::Input::GetMouseDelta().y - (-10.0f)) < 1e-4f);
+
+    // Next frame without movement -> delta resets to 0
+    Input::Input::NewFrame();
+    assert(std::abs(Input::Input::GetMouseDelta().x) < 1e-4f);
+    assert(std::abs(Input::Input::GetMouseDelta().y) < 1e-4f);
+    assert(Input::Input::GetMousePosition().x == 115.0f);
+
+    // 3. Mouse Scroll
+    Input::Input::SetMouseScrollDelta({0.0f, 3.0f});
+    assert(std::abs(Input::Input::GetMouseScrollDelta().y - 3.0f) < 1e-4f);
+
+    Input::Input::NewFrame();
+    assert(std::abs(Input::Input::GetMouseScrollDelta().y) < 1e-4f); // Reset on new frame
+
+    Input::Input::Reset();
+    std::cout << "  ✓ Mouse and scroll tests passed!" << std::endl;
+}
+
+void TestInputTouch() {
+    std::cout << "[Test] Input Touch Points & Mobile Support..." << std::endl;
+
+    Input::Input::Reset();
+
+    Input::Input::NewFrame();
+    assert(Input::Input::GetTouchCount() == 0);
+
+    // Began touch 0
+    Input::TouchPoint t0{0, {200.0f, 300.0f}, {0.0f, 0.0f}, Input::TouchPhase::Began};
+    Input::Input::SetTouch(t0);
+    assert(Input::Input::GetTouchCount() == 1);
+    assert(Input::Input::GetTouch(0).id == 0);
+    assert(Input::Input::GetTouch(0).phase == Input::TouchPhase::Began);
+
+    // Frame 2: Began becomes Stationary automatically on NewFrame
+    Input::Input::NewFrame();
+    assert(Input::Input::GetTouchCount() == 1);
+    assert(Input::Input::GetTouch(0).phase == Input::TouchPhase::Stationary);
+
+    // Move touch 0
+    Input::TouchPoint t0Moved{0, {220.0f, 310.0f}, {0.0f, 0.0f}, Input::TouchPhase::Moved};
+    Input::Input::SetTouch(t0Moved);
+    assert(Input::Input::GetTouch(0).phase == Input::TouchPhase::Moved);
+    assert(std::abs(Input::Input::GetTouch(0).delta.x - 20.0f) < 1e-4f);
+    assert(std::abs(Input::Input::GetTouch(0).delta.y - 10.0f) < 1e-4f);
+
+    // End touch 0
+    Input::TouchPoint t0Ended{0, {220.0f, 310.0f}, {0.0f, 0.0f}, Input::TouchPhase::Ended};
+    Input::Input::SetTouch(t0Ended);
+    assert(Input::Input::GetTouch(0).phase == Input::TouchPhase::Ended);
+
+    // Next frame: ended touch is removed
+    Input::Input::NewFrame();
+    assert(Input::Input::GetTouchCount() == 0);
+
+    Input::Input::Reset();
+    std::cout << "  ✓ Touch tests passed!" << std::endl;
+}
+
+void TestCameraScreenWorldAndMouse() {
+    std::cout << "[Test] Camera2D ScreenToWorld, WorldToScreen & Input Mouse Coordinate Conversion..." << std::endl;
+
+    Renderer::Camera2D camera(800.0f, 600.0f);
+    camera.position = {50.0f, -25.0f};
+    camera.zoom = 2.0f;
+    camera.rotation = 0.0f;
+
+    // Viewport center is (400, 300) in screen coordinates
+    Math::Vector2 screenCenter(400.0f, 300.0f);
+    Math::Vector2 worldFromCenter = camera.ScreenToWorld(screenCenter);
+    // At center of screen, world pos must match camera.position
+    assert(std::abs(worldFromCenter.x - 50.0f) < 1e-3f);
+    assert(std::abs(worldFromCenter.y - (-25.0f)) < 1e-3f);
+
+    // Convert world position back to screen
+    Math::Vector2 screenBack = camera.WorldToScreen(worldFromCenter);
+    assert(std::abs(screenBack.x - screenCenter.x) < 1e-3f);
+    assert(std::abs(screenBack.y - screenCenter.y) < 1e-3f);
+
+    // Test with rotation
+    camera.rotation = 1.5707963f; // 90 degrees
+    Math::Vector2 rotWorld = camera.ScreenToWorld({500.0f, 300.0f});
+    Math::Vector2 rotScreen = camera.WorldToScreen(rotWorld);
+    assert(std::abs(rotScreen.x - 500.0f) < 1e-2f);
+    assert(std::abs(rotScreen.y - 300.0f) < 1e-2f);
+
+    // Test Input::GetMouseWorldPosition
+    camera.rotation = 0.0f;
+    Input::Input::Reset();
+    Input::Input::NewFrame();
+    Input::Input::SetMousePosition(screenCenter);
+    Math::Vector2 mouseWorld = Input::Input::GetMouseWorldPosition(camera);
+    assert(std::abs(mouseWorld.x - 50.0f) < 1e-3f);
+    assert(std::abs(mouseWorld.y - (-25.0f)) < 1e-3f);
+
+    Input::Input::Reset();
+    std::cout << "  ✓ Camera screen-to-world & mouse position tests passed!" << std::endl;
+}
+
+void TestWindowInputIntegration() {
+    std::cout << "[Test] Window2D Input Event Integration & Injection..." << std::endl;
+
+    auto window = Renderer::Window2D::Create("Input Integration Test", 800, 600, true);
+    assert(window != nullptr);
+
+    Input::Input::Reset();
+    Input::Input::NewFrame();
+
+    // Inject key via Window2D
+    window->InjectKeyEvent(Input::KeyCode::Space, true);
+    assert(Input::Input::IsKeyDown(Input::KeyCode::Space));
+    assert(Input::Input::IsKeyPressed(Input::KeyCode::Space));
+
+    // Inject mouse move via Window2D
+    window->InjectMouseMoveEvent(350.0f, 250.0f);
+    assert(Input::Input::GetMousePosition().x == 350.0f);
+    assert(Input::Input::GetMousePosition().y == 250.0f);
+
+    // Inject mouse scroll
+    window->InjectMouseScrollEvent(0.0f, 1.0f);
+    assert(Input::Input::GetMouseScrollDelta().y == 1.0f);
+
+    // Inject touch
+    window->InjectTouchEvent({1, {50.0f, 50.0f}, {0.0f, 0.0f}, Input::TouchPhase::Began});
+    assert(Input::Input::GetTouchCount() == 1);
+    assert(Input::Input::GetTouch(0).id == 1);
+
+    window->Close();
+    Input::Input::Reset();
+    std::cout << "  ✓ Window2D input integration passed!" << std::endl;
+}
+
 int main() {
     std::cout << "Running Sharp Engine 2D Test Suite..." << std::endl;
     TestMath();
@@ -696,6 +925,11 @@ int main() {
     TestSoftwareRendererPrimitives();
     TestSoftwareRendererTextureAndAlpha();
     TestWindowAndDisplay();
+    TestInputKeyboardLifecycle();
+    TestInputMouseAndScroll();
+    TestInputTouch();
+    TestCameraScreenWorldAndMouse();
+    TestWindowInputIntegration();
     std::cout << "All Sharp Engine 2D tests completed successfully!" << std::endl;
     return 0;
 }

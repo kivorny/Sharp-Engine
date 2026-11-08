@@ -3,12 +3,24 @@
 #include <cstring>
 #include <cstdlib>
 
-#if defined(__linux__) && !defined(__ANDROID__)
-#include <X11/Xlib.h>
-#include <X11/Xutil.h>
-#define HAS_X11 1
+#if defined(SHARP_HAS_X11) && SHARP_HAS_X11
+    #if defined(__has_include)
+        #if __has_include(<X11/Xlib.h>) && __has_include(<X11/Xutil.h>)
+            #include <X11/Xlib.h>
+            #include <X11/Xutil.h>
+            #include <X11/keysym.h>
+            #define HAS_X11 1
+        #else
+            #define HAS_X11 0
+        #endif
+    #else
+        #include <X11/Xlib.h>
+        #include <X11/Xutil.h>
+        #include <X11/keysym.h>
+        #define HAS_X11 1
+    #endif
 #else
-#define HAS_X11 0
+    #define HAS_X11 0
 #endif
 
 namespace Sharp::Renderer {
@@ -71,7 +83,13 @@ bool Window2D::Init() {
     );
 
     XStoreName(display, window, m_Config.title.c_str());
-    XSelectInput(display, window, ExposureMask | KeyPressMask | StructureNotifyMask);
+    XSelectInput(display, window,
+        ExposureMask |
+        KeyPressMask | KeyReleaseMask |
+        ButtonPressMask | ButtonReleaseMask |
+        PointerMotionMask |
+        StructureNotifyMask
+    );
     XMapWindow(display, window);
 
     GC gc = XCreateGC(display, window, 0, nullptr);
@@ -106,6 +124,59 @@ void Window2D::Close() {
     m_IsOpen = false;
 }
 
+#if HAS_X11
+namespace {
+
+Input::KeyCode XKeySymToSharpKey(KeySym sym) {
+    if (sym >= XK_a && sym <= XK_z) {
+        return static_cast<Input::KeyCode>(static_cast<uint16_t>(Input::KeyCode::A) + (sym - XK_a));
+    }
+    if (sym >= XK_A && sym <= XK_Z) {
+        return static_cast<Input::KeyCode>(static_cast<uint16_t>(Input::KeyCode::A) + (sym - XK_A));
+    }
+    if (sym >= XK_0 && sym <= XK_9) {
+        return static_cast<Input::KeyCode>(static_cast<uint16_t>(Input::KeyCode::Num0) + (sym - XK_0));
+    }
+    if (sym >= XK_F1 && sym <= XK_F12) {
+        return static_cast<Input::KeyCode>(static_cast<uint16_t>(Input::KeyCode::F1) + (sym - XK_F1));
+    }
+
+    switch (sym) {
+        case XK_space: return Input::KeyCode::Space;
+        case XK_Return: return Input::KeyCode::Enter;
+        case XK_Escape: return Input::KeyCode::Escape;
+        case XK_Tab: return Input::KeyCode::Tab;
+        case XK_BackSpace: return Input::KeyCode::Backspace;
+        case XK_Insert: return Input::KeyCode::Insert;
+        case XK_Delete: return Input::KeyCode::Delete;
+        case XK_Right: return Input::KeyCode::Right;
+        case XK_Left: return Input::KeyCode::Left;
+        case XK_Down: return Input::KeyCode::Down;
+        case XK_Up: return Input::KeyCode::Up;
+        case XK_Page_Up: return Input::KeyCode::PageUp;
+        case XK_Page_Down: return Input::KeyCode::PageDown;
+        case XK_Home: return Input::KeyCode::Home;
+        case XK_End: return Input::KeyCode::End;
+        case XK_Caps_Lock: return Input::KeyCode::CapsLock;
+        case XK_Scroll_Lock: return Input::KeyCode::ScrollLock;
+        case XK_Num_Lock: return Input::KeyCode::NumLock;
+        case XK_Print: return Input::KeyCode::PrintScreen;
+        case XK_Pause: return Input::KeyCode::Pause;
+        case XK_Shift_L: return Input::KeyCode::LeftShift;
+        case XK_Shift_R: return Input::KeyCode::RightShift;
+        case XK_Control_L: return Input::KeyCode::LeftControl;
+        case XK_Control_R: return Input::KeyCode::RightControl;
+        case XK_Alt_L: return Input::KeyCode::LeftAlt;
+        case XK_Alt_R: return Input::KeyCode::RightAlt;
+        case XK_Super_L: return Input::KeyCode::LeftSuper;
+        case XK_Super_R: return Input::KeyCode::RightSuper;
+        default: return Input::KeyCode::Unknown;
+    }
+}
+
+} // anonymous namespace
+#endif
+
 bool Window2D::PollEvents() {
     if (!m_IsOpen) return false;
 
@@ -118,12 +189,64 @@ bool Window2D::PollEvents() {
             if (event.type == DestroyNotify) {
                 m_IsOpen = false;
                 return false;
+            } else if (event.type == KeyPress || event.type == KeyRelease) {
+                bool isDown = (event.type == KeyPress);
+                KeySym sym = XLookupKeysym(&event.xkey, 0);
+                Input::KeyCode code = XKeySymToSharpKey(sym);
+                if (code != Input::KeyCode::Unknown) {
+                    Input::Input::SetKeyState(code, isDown);
+                }
+            } else if (event.type == ButtonPress || event.type == ButtonRelease) {
+                bool isDown = (event.type == ButtonPress);
+                unsigned int button = event.xbutton.button;
+                if (button == Button1) {
+                    Input::Input::SetMouseButtonState(Input::MouseButton::Left, isDown);
+                } else if (button == Button2) {
+                    Input::Input::SetMouseButtonState(Input::MouseButton::Middle, isDown);
+                } else if (button == Button3) {
+                    Input::Input::SetMouseButtonState(Input::MouseButton::Right, isDown);
+                } else if (button == Button4) {
+                    // Scroll up
+                    if (isDown) {
+                        Input::Input::SetMouseScrollDelta({0.0f, 1.0f});
+                    }
+                } else if (button == Button5) {
+                    // Scroll down
+                    if (isDown) {
+                        Input::Input::SetMouseScrollDelta({0.0f, -1.0f});
+                    }
+                }
+            } else if (event.type == MotionNotify) {
+                Input::Input::SetMousePosition({
+                    static_cast<float>(event.xmotion.x),
+                    static_cast<float>(event.xmotion.y)
+                });
             }
         }
     }
 #endif
 
     return m_IsOpen;
+}
+
+void Window2D::InjectKeyEvent(Input::KeyCode key, bool down) {
+    Input::Input::SetKeyState(key, down);
+}
+
+void Window2D::InjectMouseButtonEvent(Input::MouseButton button, bool down) {
+    Input::Input::SetMouseButtonState(button, down);
+}
+
+void Window2D::InjectMouseMoveEvent(float x, float y) {
+    Input::Input::SetMousePosition({x, y});
+}
+
+void Window2D::InjectMouseScrollEvent(float deltaX, float deltaY) {
+    Input::Input::SetMouseScrollDelta({deltaX, deltaY});
+}
+
+void Window2D::InjectTouchEvent(const Input::TouchPoint& touch) {
+    Input::Input::SetTouch(touch);
 }
 
 void Window2D::Present(const Framebuffer& framebuffer) {
