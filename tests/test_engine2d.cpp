@@ -1,7 +1,19 @@
 #include "Engine/2D/Engine2D.hpp"
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "Engine/Vendor/stb_image_write.h"
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <vector>
 
 using namespace Sharp;
 
@@ -132,6 +144,285 @@ void TestPhysics() {
     std::cout << "  ✓ Physics tests passed!" << std::endl;
 }
 
+void TestCollisionLifecycleEvents() {
+    std::cout << "[Test] Collision Lifecycle Events (Enter, Stay, Exit)..." << std::endl;
+
+    Physics::PhysicsWorld2D world({0.0f, 0.0f});
+
+    int solidEnterCount = 0;
+    int solidStayCount = 0;
+    int solidExitCount = 0;
+
+    int triggerEnterCount = 0;
+    int triggerStayCount = 0;
+    int triggerExitCount = 0;
+
+    world.onCollisionEnter = [&](Physics::RigidBody2D&, Physics::RigidBody2D&, const Collision::CollisionManifold2D&) {
+        solidEnterCount++;
+    };
+    world.onCollisionStay = [&](Physics::RigidBody2D&, Physics::RigidBody2D&, const Collision::CollisionManifold2D&) {
+        solidStayCount++;
+    };
+    world.onCollisionExit = [&](Physics::RigidBody2D&, Physics::RigidBody2D&) {
+        solidExitCount++;
+    };
+
+    world.onTriggerEnter = [&](Physics::RigidBody2D&, Physics::RigidBody2D&, const Collision::CollisionManifold2D&) {
+        triggerEnterCount++;
+    };
+    world.onTriggerStay = [&](Physics::RigidBody2D&, Physics::RigidBody2D&, const Collision::CollisionManifold2D&) {
+        triggerStayCount++;
+    };
+    world.onTriggerExit = [&](Physics::RigidBody2D&, Physics::RigidBody2D&) {
+        triggerExitCount++;
+    };
+
+    // Solid collision test
+    auto solidA = world.CreateBody(Physics::BodyType2D::Kinematic);
+    solidA->position = {0.0f, 0.0f};
+    solidA->collider = std::make_shared<Collision::CircleCollider2D>(Math::Vector2{0.0f, 0.0f}, 1.0f);
+    solidA->UpdateColliderTransform();
+
+    auto solidB = world.CreateBody(Physics::BodyType2D::Kinematic);
+    solidB->position = {1.5f, 0.0f}; // Overlapping: 1.5 < 1.0 + 1.0
+    solidB->collider = std::make_shared<Collision::CircleCollider2D>(Math::Vector2{1.5f, 0.0f}, 1.0f);
+    solidB->UpdateColliderTransform();
+
+    // Frame 1: Initial contact -> onCollisionEnter
+    world.Step(1.0f / 60.0f);
+    assert(solidEnterCount == 1);
+    assert(solidStayCount == 0);
+    assert(solidExitCount == 0);
+
+    // Frame 2: Still touching -> onCollisionStay
+    world.Step(1.0f / 60.0f);
+    assert(solidEnterCount == 1);
+    assert(solidStayCount == 1);
+    assert(solidExitCount == 0);
+
+    // Frame 3: Still touching -> onCollisionStay again
+    world.Step(1.0f / 60.0f);
+    assert(solidEnterCount == 1);
+    assert(solidStayCount == 2);
+    assert(solidExitCount == 0);
+
+    // Move solidB away so they separate
+    solidB->position = {10.0f, 0.0f};
+    solidB->UpdateColliderTransform();
+
+    // Frame 4: Separation -> onCollisionExit
+    world.Step(1.0f / 60.0f);
+    assert(solidEnterCount == 1);
+    assert(solidStayCount == 2);
+    assert(solidExitCount == 1);
+
+    // Frame 5: Fully separated -> no more events
+    world.Step(1.0f / 60.0f);
+    assert(solidEnterCount == 1);
+    assert(solidStayCount == 2);
+    assert(solidExitCount == 1);
+
+    // Now test Trigger events
+    world.Clear();
+    auto trigA = world.CreateBody(Physics::BodyType2D::Kinematic);
+    trigA->position = {0.0f, 0.0f};
+    auto trigColA = std::make_shared<Collision::BoxCollider2D>(Math::Vector2{0.0f, 0.0f}, Math::Vector2{2.0f, 2.0f});
+    trigColA->isTrigger = true;
+    trigA->collider = trigColA;
+    trigA->UpdateColliderTransform();
+
+    auto trigB = world.CreateBody(Physics::BodyType2D::Kinematic);
+    trigB->position = {0.5f, 0.0f};
+    auto trigColB = std::make_shared<Collision::BoxCollider2D>(Math::Vector2{0.5f, 0.0f}, Math::Vector2{2.0f, 2.0f});
+    trigB->collider = trigColB;
+    trigB->UpdateColliderTransform();
+
+    // Frame 1: onTriggerEnter
+    world.Step(1.0f / 60.0f);
+    assert(triggerEnterCount == 1);
+    assert(triggerStayCount == 0);
+    assert(triggerExitCount == 0);
+
+    // Frame 2: onTriggerStay
+    world.Step(1.0f / 60.0f);
+    assert(triggerEnterCount == 1);
+    assert(triggerStayCount == 1);
+    assert(triggerExitCount == 0);
+
+    // Move apart
+    trigB->position = {10.0f, 0.0f};
+    trigB->UpdateColliderTransform();
+
+    // Frame 3: onTriggerExit
+    world.Step(1.0f / 60.0f);
+    assert(triggerEnterCount == 1);
+    assert(triggerStayCount == 1);
+    assert(triggerExitCount == 1);
+
+    std::cout << "  ✓ Collision lifecycle events passed!" << std::endl;
+}
+
+void TestBroadphaseFiltering() {
+    std::cout << "[Test] Broadphase Spatial Hash Filtering..." << std::endl;
+
+    Collision::SpatialHashGrid2D grid(2.0f);
+
+    // Insert 2 far apart bodies: (0, 0) and (100, 100)
+    grid.Insert(1, Collision::AABB{ {-0.5f, -0.5f}, {0.5f, 0.5f} }, false);
+    grid.Insert(2, Collision::AABB{ {99.5f, 99.5f}, {100.5f, 100.5f} }, false);
+
+    auto pairs = grid.ComputeOverlappingPairs();
+    assert(pairs.empty()); // Distant objects filtered!
+
+    // Insert a body close to body 1: (0.8, 0) overlapping with body 1
+    grid.Insert(3, Collision::AABB{ {0.3f, -0.5f}, {1.3f, 0.5f} }, false);
+    pairs = grid.ComputeOverlappingPairs();
+    assert(pairs.size() == 1);
+    assert((pairs[0].idA == 1 && pairs[0].idB == 3) || (pairs[0].idA == 3 && pairs[0].idB == 1));
+
+    // Verify Static vs Static filtering:
+    grid.Clear();
+    grid.Insert(10, Collision::AABB{ {-1.0f, -1.0f}, {1.0f, 1.0f} }, true); // Static
+    grid.Insert(11, Collision::AABB{ {0.0f, 0.0f}, {2.0f, 2.0f} }, true);   // Static
+    pairs = grid.ComputeOverlappingPairs();
+    assert(pairs.empty()); // Static vs Static must be skipped!
+
+    // But Static vs Dynamic should be reported
+    grid.Insert(12, Collision::AABB{ {0.0f, 0.0f}, {2.0f, 2.0f} }, false);  // Dynamic
+    pairs = grid.ComputeOverlappingPairs();
+    assert(pairs.size() == 2); // (10, 12) and (11, 12)
+
+    std::cout << "  ✓ Broadphase filtering passed!" << std::endl;
+}
+
+void TestTextureRGBA() {
+    std::cout << "[Test] CPU Texture Loading & RGBA Pixels..." << std::endl;
+
+    // Create a 4x4 image in memory with known RGBA colors
+    int width = 4;
+    int height = 4;
+    std::vector<uint8_t> rawPixels(width * height * 4, 0);
+
+    // Top-left = Red
+    rawPixels[0] = 255; rawPixels[1] = 0; rawPixels[2] = 0; rawPixels[3] = 255;
+    // Bottom-right (x=3, y=3) = Blue
+    size_t brIndex = (3 * width + 3) * 4;
+    rawPixels[brIndex + 0] = 0; rawPixels[brIndex + 1] = 0; rawPixels[brIndex + 2] = 255; rawPixels[brIndex + 3] = 255;
+
+    // Encode to PNG memory buffer via stb_image_write
+    int pngLen = 0;
+    unsigned char* pngData = stbi_write_png_to_mem(rawPixels.data(), width * 4, width, height, 4, &pngLen);
+    assert(pngData != nullptr);
+    assert(pngLen > 0);
+
+    // Decode using our Texture2D::LoadFromMemory
+    auto texture = Renderer::Texture2D::LoadFromMemory(pngData, static_cast<size_t>(pngLen));
+    STBIW_FREE(pngData);
+
+    assert(texture != nullptr);
+    assert(texture->GetWidth() == 4);
+    assert(texture->GetHeight() == 4);
+    assert(texture->GetChannels() == 4);
+    assert(texture->GetByteSize() == 4 * 4 * 4);
+
+    // Verify GetPixel
+    Renderer::Color32 c00 = texture->GetPixel(0, 0);
+    assert(c00.r == 255 && c00.g == 0 && c00.b == 0 && c00.a == 255);
+
+    Renderer::Color32 c33 = texture->GetPixel(3, 3);
+    assert(c33.r == 0 && c33.g == 0 && c33.b == 255 && c33.a == 255);
+
+    // Test SetPixel and GetPixelColor
+    texture->SetPixel(1, 1, Renderer::Color32{128, 64, 32, 255});
+    Renderer::Color col11 = texture->GetPixelColor(1, 1);
+    assert(std::abs(col11.r - (128.0f / 255.0f)) < 1e-2f);
+    assert(std::abs(col11.g - (64.0f / 255.0f)) < 1e-2f);
+
+    std::cout << "  ✓ Texture RGBA tests passed!" << std::endl;
+}
+
+void TestCapsuleCollision() {
+    std::cout << "[Test] Capsule2D Collision & Raycast..." << std::endl;
+
+    // Capsule: center (0, 0), height = 4.0, radius = 0.5. Segment from (0, -1.5) to (0, 1.5).
+    Collision::CapsuleCollider2D cap({0.0f, 0.0f}, 4.0f, 0.5f);
+
+    // Circle at (0.8, 0), radius 0.5 -> distance to segment is 0.8 < 0.5 + 0.5 = 1.0 (Collide!)
+    Collision::CircleCollider2D circleNear({0.8f, 0.0f}, 0.5f);
+    auto m1 = Collision::Collision2D::TestCapsuleVsCircle(cap, circleNear);
+    assert(m1.hasCollision);
+    assert(std::abs(m1.penetrationDepth - 0.2f) < 1e-3f);
+
+    // Circle far away (5, 0)
+    Collision::CircleCollider2D circleFar({5.0f, 0.0f}, 0.5f);
+    auto m2 = Collision::Collision2D::TestCapsuleVsCircle(cap, circleFar);
+    assert(!m2.hasCollision);
+
+    // Capsule vs Box
+    Collision::BoxCollider2D boxNear({0.8f, 0.0f}, {1.0f, 1.0f});
+    auto m3 = Collision::Collision2D::TestCapsuleVsBox(cap, boxNear);
+    assert(m3.hasCollision);
+
+    // Capsule vs Capsule
+    Collision::CapsuleCollider2D cap2({0.8f, 0.0f}, 4.0f, 0.5f);
+    auto m4 = Collision::Collision2D::TestCapsuleVsCapsule(cap, cap2);
+    assert(m4.hasCollision);
+
+    // Raycast Capsule
+    Collision::Ray2D ray({-5.0f, 0.0f}, {1.0f, 0.0f}, 10.0f);
+    Collision::RaycastHit2D hit;
+    bool didHit = Collision::Collision2D::RaycastCapsule(ray, cap, hit);
+    assert(didHit);
+    assert(std::abs(hit.distance - 4.5f) < 1e-3f); // -5 to -0.5 is 4.5
+    assert(hit.normal.x < 0.0f);
+
+    // Miss ray
+    Collision::Ray2D missRay({-5.0f, 10.0f}, {1.0f, 0.0f}, 10.0f);
+    didHit = Collision::Collision2D::RaycastCapsule(missRay, cap, hit);
+    assert(!didHit);
+
+    std::cout << "  ✓ Capsule2D collision & raycast passed!" << std::endl;
+}
+
+void TestRenderBatchOutput() {
+    std::cout << "[Test] RenderBatch2D Output Preparation..." << std::endl;
+
+    Renderer::Renderer2D::Init();
+    Renderer::Camera2D cam(800.0f, 600.0f);
+
+    auto texA = Renderer::Texture2D::Create(2, 2, {255, 0, 0, 255});
+    auto texB = Renderer::Texture2D::Create(2, 2, {0, 255, 0, 255});
+
+    Renderer::Renderer2D::BeginScene(cam);
+
+    // Draw 2 quads with texA (should merge into 1 batch)
+    Renderer::Renderer2D::DrawQuad({0.0f, 0.0f}, {10.0f, 10.0f}, texA);
+    Renderer::Renderer2D::DrawQuad({20.0f, 0.0f}, {10.0f, 10.0f}, texA);
+
+    // Draw 1 quad with texB (should form a new batch)
+    Renderer::Renderer2D::DrawQuad({50.0f, 0.0f}, {10.0f, 10.0f}, texB);
+
+    Renderer::Renderer2D::EndScene();
+
+    const auto& batches = Renderer::Renderer2D::GetBatches();
+    assert(batches.size() == 2);
+
+    assert(batches[0].texture == texA);
+    assert(batches[0].vertexCount == 8);
+    assert(batches[0].indexCount == 12);
+
+    assert(batches[1].texture == texB);
+    assert(batches[1].vertexCount == 4);
+    assert(batches[1].indexCount == 6);
+
+    const auto& vb = Renderer::Renderer2D::GetVertexBuffer();
+    assert(vb.size() == 12);
+
+    Renderer::Renderer2D::Shutdown();
+
+    std::cout << "  ✓ RenderBatch output passed!" << std::endl;
+}
+
 void TestRenderer() {
     std::cout << "[Test] 2D Renderer..." << std::endl;
 
@@ -193,6 +484,11 @@ int main() {
     std::cout << "Running Sharp Engine 2D Test Suite..." << std::endl;
     TestMath();
     TestCollision();
+    TestCollisionLifecycleEvents();
+    TestBroadphaseFiltering();
+    TestTextureRGBA();
+    TestCapsuleCollision();
+    TestRenderBatchOutput();
     TestPhysics();
     TestRenderer();
     std::cout << "All Sharp Engine 2D tests completed successfully!" << std::endl;

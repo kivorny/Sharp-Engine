@@ -15,6 +15,7 @@ enum class BodyType2D {
 
 class RigidBody2D {
 public:
+    uint32_t id = 0;
     BodyType2D type = BodyType2D::Dynamic;
 
     Math::Vector2 position{0.0f, 0.0f};
@@ -35,14 +36,8 @@ public:
     PhysicsMaterial2D material;
     std::shared_ptr<Collision::Collider2D> collider;
 
-    RigidBody2D() : mass(1.0f), invMass(1.0f), inertia(1.0f), invInertia(1.0f) {}
-    explicit RigidBody2D(BodyType2D bodyType) : type(bodyType) {
-        SetMass(1.0f);
-        if (type == BodyType2D::Static || type == BodyType2D::Kinematic) {
-            invMass = 0.0f;
-            invInertia = 0.0f;
-        }
-    }
+    RigidBody2D();
+    explicit RigidBody2D(BodyType2D bodyType);
 
     void SetMass(float m);
     [[nodiscard]] float GetMass() const { return mass; }
@@ -66,7 +61,10 @@ public:
 
     void UpdateColliderTransform();
 
+    [[nodiscard]] uint32_t GetId() const { return id; }
+
 private:
+    static uint32_t s_NextId;
     float mass = 1.0f;
     float invMass = 1.0f;
     float inertia = 1.0f;

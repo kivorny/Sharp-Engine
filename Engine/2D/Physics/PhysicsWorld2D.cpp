@@ -47,47 +47,74 @@ void PhysicsWorld2D::IntegrateForces(float dt) {
 }
 
 void PhysicsWorld2D::DetectCollisions(std::vector<CollisionPair2D>& pairs) {
-    size_t count = bodies.size();
-    for (size_t i = 0; i < count; ++i) {
-        auto& bodyA = bodies[i];
-        if (!bodyA->collider) continue;
-        bodyA->UpdateColliderTransform();
+    std::unordered_map<BodyIdPair, PairState, BodyIdPairHash> currentPairs;
 
-        for (size_t j = i + 1; j < count; ++j) {
-            auto& bodyB = bodies[j];
-            if (!bodyB->collider) continue;
+    broadphase.Clear();
+    std::unordered_map<uint32_t, std::shared_ptr<RigidBody2D>> bodyMap;
 
-            // Skip static vs static
-            if (bodyA->type == BodyType2D::Static && bodyB->type == BodyType2D::Static) {
-                continue;
-            }
+    for (auto& body : bodies) {
+        if (!body->collider) continue;
+        body->UpdateColliderTransform();
+        bodyMap[body->GetId()] = body;
+        broadphase.Insert(body->GetId(), body->collider->GetBoundingBox(), body->type == BodyType2D::Static);
+    }
 
-            bodyB->UpdateColliderTransform();
+    auto candidatePairs = broadphase.ComputeOverlappingPairs();
 
-            // Broadphase AABB test
-            auto aabbA = bodyA->collider->GetBoundingBox();
-            auto aabbB = bodyB->collider->GetBoundingBox();
-            if (!aabbA.Overlaps(aabbB)) {
-                continue;
-            }
+    for (const auto& candidate : candidatePairs) {
+        auto itA = bodyMap.find(candidate.idA);
+        auto itB = bodyMap.find(candidate.idB);
+        if (itA == bodyMap.end() || itB == bodyMap.end()) continue;
 
-            // Narrowphase test
-            auto manifold = Collision::Collision2D::TestCollision(*bodyA->collider, *bodyB->collider);
-            if (manifold.hasCollision) {
-                if (bodyA->collider->isTrigger || bodyB->collider->isTrigger) {
-                    if (onCollisionEnter) {
-                        onCollisionEnter(*bodyA, *bodyB, manifold);
-                    }
-                    continue;
+        auto& bodyA = itA->second;
+        auto& bodyB = itB->second;
+
+        // Narrowphase SAT test
+        auto manifold = Collision::Collision2D::TestCollision(*bodyA->collider, *bodyB->collider);
+        if (manifold.hasCollision) {
+            bool isTrigger = bodyA->collider->isTrigger || bodyB->collider->isTrigger;
+            uint32_t idA = bodyA->GetId();
+            uint32_t idB = bodyB->GetId();
+            if (idA > idB) std::swap(idA, idB);
+            BodyIdPair pairKey{idA, idB};
+
+            currentPairs[pairKey] = PairState{bodyA, bodyB, isTrigger};
+
+            bool wasActive = activePairs.find(pairKey) != activePairs.end();
+
+            if (isTrigger) {
+                if (!wasActive) {
+                    if (onTriggerEnter) onTriggerEnter(*bodyA, *bodyB, manifold);
+                } else {
+                    if (onTriggerStay) onTriggerStay(*bodyA, *bodyB, manifold);
                 }
-
+            } else {
                 pairs.push_back({bodyA, bodyB, manifold});
-                if (onCollisionEnter) {
-                    onCollisionEnter(*bodyA, *bodyB, manifold);
+                if (!wasActive) {
+                    if (onCollisionEnter) onCollisionEnter(*bodyA, *bodyB, manifold);
+                } else {
+                    if (onCollisionStay) onCollisionStay(*bodyA, *bodyB, manifold);
                 }
             }
         }
     }
+
+    // Process Exit events for pairs that are no longer colliding
+    for (const auto& [pairKey, state] : activePairs) {
+        if (currentPairs.find(pairKey) == currentPairs.end()) {
+            auto bA = state.bodyA.lock();
+            auto bB = state.bodyB.lock();
+            if (bA && bB) {
+                if (state.isTrigger) {
+                    if (onTriggerExit) onTriggerExit(*bA, *bB);
+                } else {
+                    if (onCollisionExit) onCollisionExit(*bA, *bB);
+                }
+            }
+        }
+    }
+
+    activePairs = std::move(currentPairs);
 }
 
 void PhysicsWorld2D::SolveVelocities(std::vector<CollisionPair2D>& pairs) {
@@ -230,6 +257,9 @@ bool PhysicsWorld2D::Raycast(const Collision::Ray2D& ray, Collision::RaycastHit2
         } else if (body->collider->GetType() == Collision::ColliderType2D::Box) {
             auto box = std::static_pointer_cast<Collision::BoxCollider2D>(body->collider);
             didHit = Collision::Collision2D::RaycastBox(ray, *box, hit);
+        } else if (body->collider->GetType() == Collision::ColliderType2D::Capsule) {
+            auto capsule = std::static_pointer_cast<Collision::CapsuleCollider2D>(body->collider);
+            didHit = Collision::Collision2D::RaycastCapsule(ray, *capsule, hit);
         }
 
         if (didHit && hit.distance < closestDist) {

@@ -3,6 +3,18 @@
 
 namespace Sharp::Physics {
 
+uint32_t RigidBody2D::s_NextId = 1;
+
+RigidBody2D::RigidBody2D() : id(s_NextId++), mass(1.0f), invMass(1.0f), inertia(1.0f), invInertia(1.0f) {}
+
+RigidBody2D::RigidBody2D(BodyType2D bodyType) : id(s_NextId++), type(bodyType) {
+    SetMass(1.0f);
+    if (type == BodyType2D::Static || type == BodyType2D::Kinematic) {
+        invMass = 0.0f;
+        invInertia = 0.0f;
+    }
+}
+
 void RigidBody2D::SetMass(float m) {
     mass = std::max(0.0001f, m);
     if (type == BodyType2D::Dynamic) {
@@ -66,6 +78,14 @@ void RigidBody2D::UpdateColliderTransform() {
         auto box = std::static_pointer_cast<Collision::BoxCollider2D>(collider);
         box->center = position;
         box->rotation = rotation;
+    } else if (collider->GetType() == Collision::ColliderType2D::Capsule) {
+        auto capsule = std::static_pointer_cast<Collision::CapsuleCollider2D>(collider);
+        capsule->center = position;
+        capsule->rotation = rotation;
+    } else if (collider->GetType() == Collision::ColliderType2D::Polygon) {
+        auto poly = std::static_pointer_cast<Collision::PolygonCollider2D>(collider);
+        poly->center = position;
+        poly->rotation = rotation;
     }
 }
 
