@@ -31,6 +31,22 @@ file(GLOB_RECURSE ENGINE_3D_HEADERS
     "Engine/3D/*.hpp"
 )
 
+# Functions Library
+file(GLOB_RECURSE FUNCTIONS_SOURCES
+    "Functions/*.cpp"
+)
+file(GLOB_RECURSE FUNCTIONS_HEADERS
+    "Functions/*.hpp"
+)
+
+# Interface Library (Dear ImGui + Software Renderer + MainView)
+file(GLOB_RECURSE INTERFACE_SOURCES
+    "Interface/*.cpp"
+)
+file(GLOB_RECURSE INTERFACE_HEADERS
+    "Interface/*.hpp"
+)
+
 find_package(X11 QUIET)
 
 add_library(Engine2D STATIC ${ENGINE_2D_SOURCES} ${ENGINE_2D_HEADERS})
@@ -39,6 +55,13 @@ target_include_directories(Engine2D PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(Engine3D STATIC ${ENGINE_3D_SOURCES} ${ENGINE_3D_HEADERS})
 target_include_directories(Engine3D PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(Engine3D PUBLIC Engine2D)
+
+add_library(Functions STATIC ${FUNCTIONS_SOURCES} ${FUNCTIONS_HEADERS})
+target_include_directories(Functions PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_library(Interface STATIC ${INTERFACE_SOURCES} ${INTERFACE_HEADERS})
+target_include_directories(Interface PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(Interface PUBLIC Engine2D Functions)
 
 if(X11_FOUND)
     target_compile_definitions(Engine2D PUBLIC SHARP_HAS_X11=1)
@@ -57,6 +80,16 @@ if(X11_FOUND)
         target_link_libraries(SharpEngineSandbox2D PRIVATE X11::X11)
     else()
         target_link_libraries(SharpEngineSandbox2D PRIVATE ${X11_LIBRARIES})
+    endif()
+endif()
+
+add_executable(SharpEngineProjectHub examples/project_hub.cpp)
+target_link_libraries(SharpEngineProjectHub PRIVATE Interface Functions Engine2D)
+if(X11_FOUND)
+    if(TARGET X11::X11)
+        target_link_libraries(SharpEngineProjectHub PRIVATE X11::X11)
+    else()
+        target_link_libraries(SharpEngineProjectHub PRIVATE ${X11_LIBRARIES})
     endif()
 endif()
 
@@ -94,6 +127,17 @@ if(X11_FOUND)
     endif()
 endif()
 
+add_executable(SharpEngineTestsMain tests/test_main_hub.cpp)
+target_link_libraries(SharpEngineTestsMain PRIVATE Interface Functions Engine2D)
+if(X11_FOUND)
+    if(TARGET X11::X11)
+        target_link_libraries(SharpEngineTestsMain PRIVATE X11::X11)
+    else()
+        target_link_libraries(SharpEngineTestsMain PRIVATE ${X11_LIBRARIES})
+    endif()
+endif()
+
 add_test(NAME AllTests COMMAND SharpEngineTests)
 add_test(NAME Engine2DTests COMMAND SharpEngineTests2D)
 add_test(NAME Engine3DTests COMMAND SharpEngineTests3D)
+add_test(NAME MainHubTests COMMAND SharpEngineTestsMain)
