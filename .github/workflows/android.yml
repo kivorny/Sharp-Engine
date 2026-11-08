@@ -20,9 +20,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Android SDK & NDK
-        id: setup-android
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The legacy 'tools' package no longer exists in the SDK repository
+          packages: 'platform-tools'
 
       - name: Install NDK (version 25+)
         run: |
@@ -32,9 +34,9 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
-        env:
-          ANDROID_NDK_HOME: ${{ steps.setup-android.outputs.sdk-path }}/ndk/25.2.9519653
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/25.2.9519653"
+          ./gradlew assembleDebug --stacktrace
 
       - name: Prepare APK artifact
         run: |
