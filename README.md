@@ -2,18 +2,57 @@
 
 > *Precisão. Velocidade. Simplicidade.*
 
-Engine de jogos proprietária desenvolvida em **C++**, voltada para **Desktop e Android**. Projetada para ser a engine mais simples e organizada do mercado — eliminando a desorientação que devs enfrentam na Unreal, Unity e até na Godot.
+Engine de jogos proprietária escrita em **C++17**, voltada para **Desktop (Linux/Windows) e Android**. O objetivo é ser a engine mais simples e organizada do mercado — eliminando a desorientação que devs enfrentam na Unreal, Unity e até na Godot.
 
 ---
 
 ## 🧠 Proposta Central
 
-A maioria das engines tem tudo que você precisa — mas você passa mais tempo **procurando** do que **criando**. A curva de aprendizado não é sobre dificuldade técnica: é sobre desorientação.
-
-A Sharp Engine resolve isso com um **mini assistente integrado** que abre exatamente o que você precisa, explica cada parâmetro e pode configurar por você — sem precisar vasculhar menus ou ler documentação.
+A maioria das engines tem tudo que você precisa — mas você passa mais tempo **procurando** do que **criando**. A Sharp Engine resolve isso com organização rígida e, no futuro, um **mini assistente integrado** que abre exatamente o que você precisa, explica cada parâmetro e pode configurar por você.
 
 > *"Quero adicionar gravidade no meu personagem"*
 > → Assistente abre o componente certo, mostra os parâmetros e explica cada um
+
+---
+
+## ✅ O que já existe
+
+### Engine 2D (`Engine/2D`)
+| Módulo | Conteúdo |
+|---|---|
+| **Core** | `Time2D` (delta time, FPS alvo), `Easing` (curvas de animação) |
+| **Math** | `Vector2`, `Transform2D` |
+| **Collision** | `Collider2D`, `Collision2D` (detecção e resolução), `SpatialHashGrid2D` (broad-phase) |
+| **Physics** | `RigidBody2D`, `PhysicsWorld2D`, `PhysicsMaterial2D` |
+| **Input** | Teclado, mouse e toque (`Input`, `KeyCode`) |
+| **Animation** | `SpriteSheet2D`, `SpriteAnimation2D` |
+| **Renderer** | `Window2D` (X11 / Android / headless), `Framebuffer`, `SoftwareRenderer2D`, `Renderer2D`, `Camera2D`, `Texture2D` (via stb_image), `Color` |
+
+Tudo pode ser incluído de uma vez com `#include "Engine/2D/Engine2D.hpp"`.
+
+### Engine 3D (`Engine/3D`) — inicial
+| Módulo | Conteúdo |
+|---|---|
+| **Math** | `Vector3`, `Vector4`, `Matrix4x4`, `Quaternion`, `Transform3D` |
+| **Geometry** | `Vertex3D`, `Mesh3D` |
+| **Camera** | `Camera3D` |
+| **Renderer** | `SoftwareRenderer3D` com `DepthBuffer` |
+
+Header agregador: `Engine/3D/Engine3D.hpp`.
+
+### Editor / Interface (`Interface`)
+- **Splash Screen** (`SplashView`) com o logo da engine e transição animada.
+- **Project Hub** (`MainView`) — listar, buscar, criar (template 2D ou 3D), importar, abrir, rodar e remover projetos, com animação de entrada (header, spinner de pontos orbitando, cards em cascata) e layout adaptável para telas compactas.
+- **Dear ImGui** renderizado por um renderizador por software próprio (`ImGuiSoftwareRenderer`) no Desktop; no Android usa os backends OpenGL ES 3 + Android do ImGui.
+
+### Funções (`Functions`)
+- `MainFunctions` / `SplashFunctions` — lógica separada da UI (criar/importar/remover projetos etc.).
+- `ProjectInfo` — metadados do projeto salvos em `project.sharp` (formato `chave=valor`: nome, caminho, template, versão da engine, data de modificação, descrição).
+- Lista de projetos persistida em `Saves/projects.cfg`.
+
+### Plataformas
+- **Linux** — janela via X11 (detectada automaticamente pelo CMake); sem X11, roda em modo **headless**.
+- **Android** — `NativeActivity` 100% C++ (sem Java/Kotlin), OpenGL ES 3, orientação paisagem, ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, minSdk 21 / targetSdk 34.
 
 ---
 
@@ -21,45 +60,85 @@ A Sharp Engine resolve isso com um **mini assistente integrado** que abre exatam
 
 ```
 Sharp-Engine/
-├── AI/           — Mini assistente integrado da engine
-├── Engine/       — Núcleo da engine (core, renderização, física)
-├── Export/       — Exportação para plataformas (Android, Desktop)
-├── Functions/    — Funções utilitárias e sistemas da engine
-├── Interface/    — UI do editor (Dear ImGui)
-├── Saves/        — Sistema de saves de projetos
-└── README.md
+├── .github/workflows/   — CI: build automático do APK Android
+├── AI/                  — Mini assistente integrado (reservado)
+├── Engine/
+│   ├── 2D/              — Core, Math, Collision, Physics, Input, Animation, Renderer
+│   ├── 3D/              — Math, Geometry, Camera, Renderer (software + depth buffer)
+│   ├── Platform/        — AndroidAssetManager
+│   └── Vendor/          — stb_image, stb_image_write
+├── Export/              — Exportação para plataformas (reservado)
+├── Functions/           — Lógica do Splash e do Project Hub, ProjectData
+├── Interface/
+│   ├── Main/            — Project Hub (MainView)
+│   ├── Splash/          — Splash Screen (SplashView)
+│   ├── Renderer/        — ImGuiSoftwareRenderer
+│   └── ThirdParty/imgui — Dear ImGui + backends Android/OpenGL3
+├── Logo/                — logo.png (usado no splash e empacotado no APK)
+├── Platform/Android/    — Manifest, AndroidWindow, build.gradle, ícones
+├── Saves/               — Projetos salvos (empacotado no APK)
+├── examples/            — sandbox2d, project_hub, sharp_engine_app
+├── tests/               — Testes 2D, 3D, Hub e Splash/transições
+├── CMakeLists.txt       — Build Desktop e Android
+└── build.gradle / settings.gradle / gradlew
 ```
 
 ---
 
-## ✨ Diferenciais
+## 🛠️ Compilando
 
-### 🤖 Mini Assistente Integrado
-O maior diferencial da Sharp Engine. Um assistente de IA dentro do editor que:
-- Navega pelo editor por você — sem precisar saber onde está cada coisa
-- Explica parâmetros e configurações em tempo real
-- Pode implementar o que você descreve diretamente
-- Roda localmente (integração futura com o **LLPT**, modelo de linguagem treinado especificamente para desenvolvimento de jogos)
+### Desktop (Linux)
+Requisitos: CMake ≥ 3.16, compilador C++17. Opcional: `libx11-dev` para janela nativa.
 
-### 🧩 Simplicidade como arquitetura
-Tudo na Sharp Engine é projetado para não bagunçar — organização clara de pastas, hierarquia de cenas intuitiva e UI sem excesso de opções expostas.
-
-### 🌐 Multiplataforma com um único código
-C++ puro com um **Platform Layer** mínimo — você escreve uma vez e compila para todas as plataformas suportadas sem reescrever nem adaptar lógica.
-
-```
-Sharp Engine (C++)
-├── Core         — lógica da engine (compartilhado)
-├── Renderer     — gráficos OpenGL/Vulkan (compartilhado)
-├── Interface    — UI do editor com Dear ImGui (compartilhado)
-└── Platform Layer — única parte que muda por plataforma
-    ├── Windows  → Win32 API
-    ├── Linux    → X11/Wayland
-    └── Android  → NDK
+```bash
+cmake -S . -B build
+cmake --build build -j
 ```
 
-Adicionar uma feature → funciona em Desktop e Android automaticamente.
-Corrigir um bug → corrigido em todas as plataformas de uma vez.
+Executáveis gerados:
+
+| Alvo | Descrição |
+|---|---|
+| `SharpEngineApp` | App completo: Splash → Project Hub |
+| `SharpEngineProjectHub` | Apenas o Project Hub |
+| `SharpEngineSandbox2D` | Sandbox de testes da engine 2D |
+
+```bash
+./build/SharpEngineApp               # janela normal
+./build/SharpEngineApp --fullscreen  # ou -f
+./build/SharpEngineApp --headless    # ou -h (sem display, 120 frames)
+```
+
+Atalhos: **F11** alterna tela cheia, **Esc** fecha (quando nenhum modal está aberto).
+
+### Android
+Requisitos: JDK 17, Android SDK, NDK 25.2.9519653, CMake 3.22.1.
+
+```bash
+./gradlew assembleRelease
+# APK em Platform/Android/build/outputs/apk/release/
+```
+
+O GitHub Actions (`.github/workflows/android.yml`) compila o APK a cada push na `main` e publica o artefato **SharpEngine-Android-APK**.
+
+> ⚠️ O keystore e as senhas de assinatura estão no repositório apenas para desenvolvimento — troque antes de qualquer distribuição pública.
+
+---
+
+## 🧪 Testes
+
+```bash
+cmake -S . -B build && cmake --build build -j
+cd build && ctest --output-on-failure
+```
+
+| Teste | Cobre |
+|---|---|
+| `Engine2DTests` | Math, colisão, física, input, animação, renderização 2D |
+| `Engine3DTests` | Vetores, matrizes, quaternions, mesh, renderer 3D |
+| `MainHubTests` | Project Hub: criar, importar, remover, buscar, animação de entrada |
+| `SplashAndTransitionsTests` | Splash Screen e transição para o Hub |
+| `AllTests` | 2D + 3D combinados |
 
 ---
 
@@ -67,76 +146,52 @@ Corrigir um bug → corrigido em todas as plataformas de uma vez.
 
 | Componente | Tecnologia |
 |---|---|
-| Linguagem base | C++ |
-| Scripting | Linguagem própria (em desenvolvimento) |
+| Linguagem | C++17 |
+| Build | CMake + Gradle (Android) |
 | UI do Editor | Dear ImGui |
-| Renderização | OpenGL / Vulkan |
-| Plataformas | Desktop (Windows, Linux) + Android |
-| IA integrada | Mini assistente (integração futura com LLPT) |
-
----
-
-## 📱 Por que C++ para Android?
-
-Nenhum Kotlin, nenhum Java, nenhum XML no núcleo da engine. O C++ compila direto via **Android NDK**, e apenas o Platform Layer tem código específico por plataforma. O resultado:
-
-- Sem sincronizar Kotlin com C++
-- Sem JNI bridge
-- Sem trocar arquivos entre plataformas
-- Performance nativa em Android igual ao Desktop
-
-É exatamente o modelo que a **Unreal Engine** usa internamente.
-
----
-
-## 👥 Equipe de Desenvolvimento
-
-A Sharp Engine é desenvolvida com suporte de **195 agentes de IA especializados**:
-
-| Agente | Papel |
-|---|---|
-| **15 Jules** | Execução autônoma de tarefas |
-| **20 Claudes** | Arquitetura, lógica, documentação |
-| **20 ChatGPTs** | Geração de código, brainstorming |
-| **20 DeepSeeks** | Código pesado, algoritmos complexos |
-| **20 Lovables** | UI e frontend do editor |
-| **20 Geminis** | Pesquisa e referências técnicas |
-| **20 Groks** | Ideias e abordagens fora do padrão |
-| **20 Qwens** | Otimização e suporte multilíngue |
-| **20 Kimis** | Contexto longo, documentação extensa |
-| **20 Freebuffs** | Coringa — suporte geral |
-
-> Coordenados por um desenvolvedor solo como **CEO e diretor técnico**.
+| Renderização | Software renderer próprio (2D e 3D); OpenGL ES 3 no Android |
+| Imagens | stb_image / stb_image_write |
+| Plataformas | Linux (X11/headless), Android (NDK) — Windows planejado |
+| Scripting | Linguagem própria (planejada) |
+| IA integrada | Mini assistente (planejado, integração futura com LLPT) |
 
 ---
 
 ## 🗺️ Roadmap
 
-- [ ] Janela nativa em C++ com Dear ImGui
-- [ ] Platform Layer básico (Windows + Android NDK)
-- [ ] Pipeline de renderização inicial (OpenGL)
-- [ ] Sistema de cenas e hierarquia de objetos
+- [x] Janela nativa em C++ com Dear ImGui (Linux X11 + Android)
+- [x] Platform Layer básico (Linux + Android NDK)
+- [x] Renderização 2D por software, câmera, texturas e sprites
+- [x] Física e colisão 2D
+- [x] Base 3D (matemática, mesh, câmera, renderer com depth buffer)
+- [x] Splash Screen e Project Hub
+- [x] Sistema de saves de projetos
+- [x] Build Android automatizado (CI)
+- [ ] Suporte a Windows (Win32)
+- [ ] Renderização acelerada por GPU (OpenGL/Vulkan) no Desktop
+- [ ] Editor de cenas e hierarquia de objetos
 - [ ] Mini assistente integrado (versão básica)
-- [ ] Sistema de saves de projetos
-- [ ] Exportação para Android
+- [ ] Exportação de jogos para Android/Desktop
 - [ ] Linguagem de scripting própria
 - [ ] Integração com LLPT (assistente local treinado para a engine)
-- [ ] Versão pública da engine (planejado para o futuro)
+- [ ] Versão pública da engine
+
+---
+
+## 👥 Equipe de Desenvolvimento
+
+Desenvolvida por um desenvolvedor solo (**CEO e diretor técnico**) com apoio de **195 agentes de IA especializados** (Jules, Claude, ChatGPT, DeepSeek, Lovable, Gemini, Grok, Qwen, Kimi, Freebuff).
 
 ---
 
 ## 🔗 Projetos que usam a Sharp Engine
 
-- **Zone Hero** — jogo de ação 3D single-player para Android, primeiro título desenvolvido sobre a Sharp Engine
+- **Zone Hero** — jogo de ação 3D single-player para Android, primeiro título sobre a Sharp Engine.
 
 ---
 
 ## 📌 Status
 
-**Em desenvolvimento inicial** — estrutura de pastas criada, arquitetura definida.
+**Alpha (`0.1.0-alpha`)** — núcleo 2D funcional, base 3D, Splash e Project Hub prontos, build Android automatizado. Próximo foco: editor de cenas.
 
-A Sharp Engine substitui o projeto anterior **ZHE Engine** (Zone Hero Engine), com escopo expandido para múltiplas plataformas e suporte a qualquer tipo de jogo.
-
----
-
-*README gerado a partir das notas de desenvolvimento do projeto (novembro de 2026).*
+A Sharp Engine substitui o projeto anterior **ZHE Engine** (Zone Hero Engine), com escopo expandido para múltiplas plataformas e qualquer tipo de jogo.
