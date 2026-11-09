@@ -37,10 +37,42 @@ MainView::MainView() {
 }
 
 MainView::~MainView() {
+    ClearProjectIconCache();
     if (m_HubLogoID != 0) {
         ImGuiSoftwareRenderer::UnregisterTexture(m_HubLogoID);
         m_HubLogoID = 0;
     }
+}
+
+void MainView::ClearProjectIconCache() {
+    for (const auto& [path, id] : m_ProjectIconIDs) {
+        if (id != 0) {
+            ImGuiSoftwareRenderer::UnregisterTexture(id);
+        }
+    }
+    m_ProjectIconIDs.clear();
+    m_ProjectIconTextures.clear();
+}
+
+ImTextureID MainView::GetOrLoadProjectIconID(const std::string& projectPath) {
+    auto it = m_ProjectIconIDs.find(projectPath);
+    if (it != m_ProjectIconIDs.end()) {
+        return it->second;
+    }
+
+    std::error_code ec;
+    fs::path iconPath = fs::path(projectPath) / "icon.png";
+    if (fs::exists(iconPath, ec)) {
+        auto texture = Renderer::Texture2D::LoadFromFile(iconPath.string());
+        if (texture && texture->IsValid()) {
+            ImTextureID id = ImGuiSoftwareRenderer::RegisterTexture(texture);
+            m_ProjectIconTextures[projectPath] = texture;
+            m_ProjectIconIDs[projectPath] = id;
+            return id;
+        }
+    }
+
+    return m_HubLogoID;
 }
 
 void MainView::ResetIntroAnimation() {
@@ -78,6 +110,7 @@ bool MainView::IsFavorite(const std::string& projectPath) const {
 }
 
 void MainView::Initialize(const std::string& savesPath) {
+    ClearProjectIconCache();
     m_SavesPath = savesPath;
     m_Projects = Functions::MainFunctions::LoadProjectList(m_SavesPath);
     m_SelectedIndex = m_Projects.empty() ? -1 : 0;
@@ -170,6 +203,7 @@ bool MainView::TriggerCreateProject(const std::string& name, const std::string& 
         m_ErrorMessage = err;
         return false;
     }
+    ClearProjectIconCache();
     m_Projects = Functions::MainFunctions::LoadProjectList(m_SavesPath);
     m_SelectedIndex = 0;
     m_StatusMessage = "Projeto '" + name + "' criado com sucesso!";
@@ -184,6 +218,7 @@ bool MainView::TriggerImportProject(const std::string& path) {
         m_ErrorMessage = err;
         return false;
     }
+    ClearProjectIconCache();
     m_SelectedIndex = 0;
     m_StatusMessage = "Projeto importado com sucesso!";
     return true;
@@ -235,6 +270,7 @@ bool MainView::TriggerRemoveProject(bool deleteFromDisk) {
         return false;
     }
 
+    ClearProjectIconCache();
     if (m_SelectedIndex >= static_cast<int>(m_Projects.size())) {
         m_SelectedIndex = static_cast<int>(m_Projects.size()) - 1;
     }
@@ -269,6 +305,7 @@ bool MainView::TriggerRunProject(int index) {
 
 size_t MainView::TriggerScanProjects() {
     m_ErrorMessage.clear();
+    ClearProjectIconCache();
     size_t discovered = Functions::MainFunctions::ScanProjectsDirectory(
         m_Projects,
         Functions::MainFunctions::GetDefaultProjectsDirectory(),
@@ -804,8 +841,9 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
                 ImVec2 thumbP0(screenCursor.x + currentX - cursorPos.x, screenCursor.y + (cardHeight - thumbSize) * 0.5f);
                 ImVec2 thumbP1(thumbP0.x + thumbSize, thumbP0.y + thumbSize);
 
-                if (m_HubLogoID != 0) {
-                    dl->AddImage(m_HubLogoID, thumbP0, thumbP1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, static_cast<int>(255 * cardAlpha)));
+                ImTextureID projIconID = GetOrLoadProjectIconID(proj.path);
+                if (projIconID != 0) {
+                    dl->AddImage(projIconID, thumbP0, thumbP1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, static_cast<int>(255 * cardAlpha)));
                 } else {
                     dl->AddRectFilled(thumbP0, thumbP1, IM_COL32(18, 40, 75, 240), 6.0f * fontScale);
                     dl->AddRect(thumbP0, thumbP1, IM_COL32(56, 189, 248, 160), 6.0f * fontScale, 0, 1.0f);

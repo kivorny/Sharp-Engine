@@ -357,6 +357,62 @@ bool MainFunctions::CreateNewProject(
         pf << info.Serialize();
         pf.close();
 
+        // Create default icon.png from engine logo (Logo/logo.png)
+        fs::path iconPath = projPath / "icon.png";
+        std::vector<uint8_t> logoBytes;
+
+        // Try reading via Android AssetManager first (if on Android or assets available)
+        if (!Sharp::Platform::AndroidAssetManager::ReadAsset("Logo/logo.png", logoBytes)) {
+            Sharp::Platform::AndroidAssetManager::ReadAsset("logo/logo.png", logoBytes);
+        }
+
+        // Try reading via filesystem (Desktop / relative path)
+        if (logoBytes.empty()) {
+            const char* candidatePaths[] = { "Logo/logo.png", "logo/logo.png" };
+            for (const char* cp : candidatePaths) {
+                std::ifstream logoFile(cp, std::ios::binary | std::ios::ate);
+                if (logoFile.is_open()) {
+                    std::streamsize size = logoFile.tellg();
+                    if (size > 0) {
+                        logoFile.seekg(0, std::ios::beg);
+                        logoBytes.resize(static_cast<size_t>(size));
+                        if (logoFile.read(reinterpret_cast<char*>(logoBytes.data()), size)) {
+                            break;
+                        }
+                        logoBytes.clear();
+                    }
+                }
+            }
+        }
+
+        // Fallback: minimal valid 1x1 RGBA PNG if logo file is not found
+        if (logoBytes.empty()) {
+            static const uint8_t minimalPng[] = {
+                0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
+                0x00, 0x00, 0x00, 0x0D,                         // IHDR length
+                0x49, 0x48, 0x44, 0x52,                         // IHDR
+                0x00, 0x00, 0x00, 0x01,                         // width = 1
+                0x00, 0x00, 0x00, 0x01,                         // height = 1
+                0x08, 0x06, 0x00, 0x00, 0x00,                   // 8-bit RGBA
+                0x1F, 0x15, 0xC4, 0x89,                         // IHDR CRC
+                0x00, 0x00, 0x00, 0x0D,                         // IDAT length
+                0x49, 0x44, 0x41, 0x54,                         // IDAT
+                0x78, 0x9C, 0x63, 0x60, 0x60, 0x60, 0x60, 0x00,
+                0x00, 0x00, 0x05, 0x00, 0x01,                   // zlib stream
+                0xa7, 0x34, 0xdb, 0xbc,                         // IDAT CRC
+                0x00, 0x00, 0x00, 0x00,                         // IEND length
+                0x49, 0x45, 0x4E, 0x44,                         // IEND
+                0xAE, 0x42, 0x60, 0x82                          // IEND CRC
+            };
+            logoBytes.assign(minimalPng, minimalPng + sizeof(minimalPng));
+        }
+
+        std::ofstream iconFile(iconPath, std::ios::binary | std::ios::trunc);
+        if (iconFile.is_open() && !logoBytes.empty()) {
+            iconFile.write(reinterpret_cast<const char*>(logoBytes.data()), logoBytes.size());
+            iconFile.close();
+        }
+
         // Update Saves/projects.cfg
         std::vector<ProjectInfo> existing = LoadProjectList("Saves/projects.cfg", false);
         // Remove if existing path matches

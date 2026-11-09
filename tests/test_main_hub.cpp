@@ -70,6 +70,8 @@ void TestDefaultProjectsDirectoryAndCreation() {
     fs::path expected = fs::path(testDir) / "SharpRPG";
     assert(fs::exists(expected));
     assert(fs::exists(expected / "project.sharp"));
+    assert(fs::exists(expected / "icon.png"));
+    assert(fs::file_size(expected / "icon.png") > 0);
     assert(fs::exists(expected / "Assets"));
     assert(fs::exists(expected / "Scenes"));
     assert(fs::exists(expected / "Scripts"));
@@ -100,6 +102,8 @@ void TestProjectCreation2DAnd3D() {
     assert(fs::is_directory(pUni / "Scenes"));
     assert(fs::is_directory(pUni / "Scripts"));
     assert(fs::exists(pUni / "project.sharp"));
+    assert(fs::exists(pUni / "icon.png"));
+    assert(fs::file_size(pUni / "icon.png") > 0);
 
     std::ifstream fileUni(pUni / "project.sharp");
     assert(fileUni.is_open());
@@ -123,6 +127,8 @@ void TestProjectCreation2DAnd3D() {
     assert(fs::is_directory(pCustom / "Scenes"));
     assert(fs::is_directory(pCustom / "Scripts"));
     assert(fs::exists(pCustom / "project.sharp"));
+    assert(fs::exists(pCustom / "icon.png"));
+    assert(fs::file_size(pCustom / "icon.png") > 0);
 
     CleanTestDir(testDir);
     CleanTestDir("tests/temp_saves");
@@ -391,6 +397,53 @@ void TestMainViewUIAndFiltering() {
 
     CleanTestDir("tests/temp_saves");
     std::cout << "  ✓ MainView state & filtering tests passed!" << std::endl;
+}
+
+void TestProjectIconLoadingAndCaching() {
+    std::cout << "[Test] Project Icon Loading & Caching in Hub..." << std::endl;
+
+    const std::string testDir = "tests/temp_icon_projects";
+    CleanTestDir(testDir);
+    const std::string savePath = "tests/temp_saves/icon_projects.cfg";
+    CleanTestDir("tests/temp_saves");
+
+    std::string err;
+    bool ok = Functions::MainFunctions::CreateNewProject("IconGame", testDir, &err);
+    assert(ok);
+
+    fs::path projPath = fs::path(testDir) / "IconGame";
+    assert(fs::exists(projPath / "icon.png"));
+    assert(fs::file_size(projPath / "icon.png") > 0);
+
+    const int w = 400;
+    const int h = 300;
+    Interface::ImGuiSoftwareRenderer::Init(w, h);
+
+    Interface::MainView view;
+    view.Initialize("Saves/projects.cfg");
+
+    // Render frame to trigger project list drawing and icon caching
+    Renderer::Framebuffer fb(w, h, Renderer::Color::Black);
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    view.UpdateAndRender();
+    ImGui::Render();
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    // Test creating another project triggers cache reset and clean reloading
+    assert(view.TriggerCreateProject("IconGame2", testDir));
+    fs::path projPath2 = fs::path(testDir) / "IconGame2";
+    assert(fs::exists(projPath2 / "icon.png"));
+    assert(fs::file_size(projPath2 / "icon.png") > 0);
+
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    view.UpdateAndRender();
+    ImGui::Render();
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    Interface::ImGuiSoftwareRenderer::Shutdown();
+    CleanTestDir(testDir);
+    CleanTestDir("tests/temp_saves");
+    std::cout << "  ✓ Project Icon Loading & Caching tests passed!" << std::endl;
 }
 
 void TestImGuiSoftwareRendererHeadless() {
@@ -725,6 +778,7 @@ int main() {
     TestImGuiSoftwareRendererHeadless();
     TestMobileTouchScalingAndResponsiveLayout();
     TestMobileUltraCompactSidebarAndModalConstraints();
+    TestProjectIconLoadingAndCaching();
     std::cout << "All Sharp Engine Main tests completed successfully!" << std::endl;
     return 0;
 }
