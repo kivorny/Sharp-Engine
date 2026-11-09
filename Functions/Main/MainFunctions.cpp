@@ -17,6 +17,42 @@ uint64_t MainFunctions::GetCurrentTimestamp() {
     );
 }
 
+std::string MainFunctions::GetDefaultProjectsDirectory() {
+#if defined(__ANDROID__)
+    // Standard external primary storage Documents on Android devices
+    const char* emulatedDocs = "/storage/emulated/0/Documents/Sharp Projects";
+    const char* sdcardDocs = "/sdcard/Documents/Sharp Projects";
+
+    std::error_code ec;
+    if (fs::exists("/storage/emulated/0/Documents", ec)) {
+        return emulatedDocs;
+    }
+    if (fs::exists("/sdcard/Documents", ec)) {
+        return sdcardDocs;
+    }
+    return emulatedDocs;
+#else
+    const char* homeDir = std::getenv("HOME");
+#if defined(_WIN32)
+    if (!homeDir) {
+        homeDir = std::getenv("USERPROFILE");
+    }
+#endif
+    if (homeDir && *homeDir != '\0') {
+        fs::path p(homeDir);
+        return (p / "Documents" / "Sharp Projects").string();
+    }
+
+    // Fallback using current path
+    std::error_code ec;
+    fs::path cur = fs::current_path(ec);
+    if (!ec) {
+        return (cur / "Documents" / "Sharp Projects").string();
+    }
+    return "Documents/Sharp Projects";
+#endif
+}
+
 bool MainFunctions::ValidateProjectName(const std::string& name, std::string* outError) {
     if (name.empty()) {
         if (outError) *outError = "Project name cannot be empty.";
