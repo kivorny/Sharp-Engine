@@ -199,12 +199,12 @@ void SplashView::UpdateAndRender(float deltaTime) {
                     "E N G I N E", engineSize * 0.32f);
 
     // ---------------------------------------------------------------- Progress
-    const float barW = std::clamp(minDim * 0.36f, 140.0f, 260.0f);
-    const float barH = 3.0f;
-    const float barY = engineY + engineSize + std::max(18.0f, minDim * 0.035f);
+    const float barW = std::clamp(minDim * 0.44f, 180.0f, 320.0f);
+    const float barH = 4.0f;
+    const float barY = engineY + engineSize + std::max(22.0f, minDim * 0.040f);
     const ImVec2 bMin(center.x - barW * 0.5f, barY);
     const ImVec2 bMax(center.x + barW * 0.5f, barY + barH);
-    dl->AddRectFilled(bMin, bMax, Col(kMuted, 0.18f * alpha), barH);
+    dl->AddRectFilled(bMin, bMax, Col(kMuted, 0.22f * alpha), barH);
 
     const float fillW = barW * EaseOutCubic(progress);
     if (fillW > 1.0f) {
@@ -214,23 +214,32 @@ void SplashView::UpdateAndRender(float deltaTime) {
                                     Col(kAccent, alpha), Col(kAccent2, alpha));
         // Glow at the leading edge
         const ImVec2 tip(fMax.x, barY + barH * 0.5f);
-        dl->AddCircleFilled(tip, 8.0f, Col(kAccent, 0.15f * alpha), 16);
-        dl->AddCircleFilled(tip, 3.0f, Col(kText, 0.9f * alpha), 12);
+        dl->AddCircleFilled(tip, 8.0f, Col(kAccent, 0.20f * alpha), 16);
+        dl->AddCircleFilled(tip, 3.0f, Col(kText, 0.95f * alpha), 12);
     }
 
-    // Status + percentage under the bar
+    // Status + percentage under the bar (with generous spacing and overlap prevention)
     {
-        const float smallSize = baseFont * 0.95f;
-        const char* status = progress < 0.35f ? "Initializing core"
-                           : progress < 0.75f ? "Loading modules"
+        const float smallSize = baseFont * 0.90f;
+        const char* status = progress < 0.35f ? "Initializing core..."
+                           : progress < 0.75f ? "Loading modules..."
                                               : "Ready";
-        const float sy = bMax.y + 10.0f;
-        dl->AddText(font, smallSize, ImVec2(bMin.x, sy), Col(kMuted, 0.9f * textAlpha), status);
+        const float sy = bMax.y + 12.0f;
 
         char pct[8];
         std::snprintf(pct, sizeof(pct), "%d%%", static_cast<int>(progress * 100.0f + 0.5f));
         const float pw = font->CalcTextSizeA(smallSize, FLT_MAX, 0.0f, pct).x;
-        dl->AddText(font, smallSize, ImVec2(bMax.x - pw, sy), Col(kText, 0.85f * textAlpha), pct);
+        const float sw = font->CalcTextSizeA(smallSize, FLT_MAX, 0.0f, status).x;
+
+        // If bar is too narrow to display both side-by-side with padding, stack or adjust
+        if (barW < (sw + pw + 20.0f)) {
+            // Stack centered
+            dl->AddText(font, smallSize, ImVec2(center.x - sw * 0.5f, sy), Col(kMuted, 0.9f * textAlpha), status);
+            dl->AddText(font, smallSize, ImVec2(center.x - pw * 0.5f, sy + smallSize + 4.0f), Col(kAccent, 0.9f * textAlpha), pct);
+        } else {
+            dl->AddText(font, smallSize, ImVec2(bMin.x, sy), Col(kMuted, 0.9f * textAlpha), status);
+            dl->AddText(font, smallSize, ImVec2(bMax.x - pw, sy), Col(kAccent, 0.95f * textAlpha), pct);
+        }
     }
 
     // ---------------------------------------------------------------- Footer
