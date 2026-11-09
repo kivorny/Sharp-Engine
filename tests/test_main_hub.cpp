@@ -354,6 +354,144 @@ void TestImGuiSoftwareRendererHeadless() {
     std::cout << "  ✓ ImGuiSoftwareRenderer headless rendering passed!" << std::endl;
 }
 
+void TestWindow2DFullscreenConfiguration() {
+    std::cout << "[Test] Window2D Fullscreen Configuration & Toggling..." << std::endl;
+
+    // Headless Window with fullscreen config
+    Renderer::WindowConfig config;
+    config.title = "FullscreenTest";
+    config.width = 1280;
+    config.height = 720;
+    config.fullscreen = true;
+    config.headless = true;
+
+    auto win = Renderer::Window2D::Create(config);
+    assert(win != nullptr);
+    assert(win->IsOpen());
+    assert(win->IsFullscreen());
+    assert(win->IsHeadless());
+
+    // Toggle fullscreen off
+    win->SetFullscreen(false);
+    assert(!win->IsFullscreen());
+
+    // Toggle fullscreen on
+    win->SetFullscreen(true);
+    assert(win->IsFullscreen());
+
+    win->Close();
+    std::cout << "  ✓ Window2D Fullscreen tests passed!" << std::endl;
+}
+
+void TestMainViewQuickActionsAndMultiBreakpoints() {
+    std::cout << "[Test] MainView Multi-Breakpoint Adaptability and Quick Actions..." << std::endl;
+
+    const std::string savePath = "tests/temp_saves/adaptive_projects.cfg";
+    CleanTestDir("tests/temp_saves");
+
+    // Populate seed project
+    std::vector<Functions::ProjectInfo> seed;
+    Functions::ProjectInfo p1;
+    p1.name = "Zone Hero Mobile";
+    p1.path = "/projects/zone_hero_mobile";
+    p1.templateType = "3D";
+    p1.engineVersion = "0.1.0-alpha";
+    p1.lastModified = 1700000000;
+    seed.push_back(p1);
+
+    Functions::ProjectInfo p2;
+    p2.name = "Retro Platformer";
+    p2.path = "/projects/retro_platformer";
+    p2.templateType = "2D";
+    p2.engineVersion = "0.1.0-alpha";
+    p2.lastModified = 1700005000;
+    seed.push_back(p2);
+
+    Functions::MainFunctions::SaveProjectList(seed, savePath);
+
+    Interface::MainView view;
+    view.Initialize(savePath);
+    view.SkipIntroAnimation();
+
+    // Verify Quick Actions TriggerOpenProject and TriggerRunProject
+    assert(view.TriggerOpenProject(0));
+    assert(view.GetSelectedIndex() == 0);
+    assert(view.GetStatusMessage().find("Zone Hero Mobile") != std::string::npos);
+
+    assert(view.TriggerRunProject(1));
+    assert(view.GetSelectedIndex() == 1);
+    assert(view.GetStatusMessage().find("Retro Platformer") != std::string::npos);
+
+    // Negative index bounds checking
+    assert(!view.TriggerOpenProject(99));
+    assert(!view.GetErrorMessage().empty());
+
+    // Test multiple display resolutions:
+    // 1. Ultra-compact mobile portrait (360x780)
+    // 2. Compact mobile landscape (800x480)
+    // 3. Tablet (768x1024)
+    // 4. Desktop Full HD (1920x1080)
+    struct Resolution {
+        int w;
+        int h;
+        const char* name;
+    };
+
+    Resolution resolutions[] = {
+        {360, 780, "Mobile Portrait (Ultra-Compact 360x780)"},
+        {412, 915, "Modern Android Portrait (412x915)"},
+        {800, 480, "Mobile Landscape (Compact 800x480)"},
+        {768, 1024, "Tablet Portrait (768x1024)"},
+        {1920, 1080, "Desktop Full HD (1920x1080)"}
+    };
+
+    for (const auto& res : resolutions) {
+        Interface::ImGuiSoftwareRenderer::Init(res.w, res.h);
+        Renderer::Framebuffer fb(res.w, res.h, Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, res.w, res.h);
+        view.UpdateAndRender();
+        ImGui::Render();
+
+        fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+        // Verify non-empty rendering across all resolutions
+        bool hasPixels = false;
+        for (size_t i = 0; i < fb.GetPixelCount(); ++i) {
+            if (fb.GetPixels32()[i] != Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f).ToRGBA8()) {
+                hasPixels = true;
+                break;
+            }
+        }
+        assert(hasPixels);
+
+        // Test modals rendering in this resolution
+        view.OpenCreateModal(true);
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, res.w, res.h);
+        view.UpdateAndRender();
+        ImGui::Render();
+        view.OpenCreateModal(false);
+
+        view.OpenImportModal(true);
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, res.w, res.h);
+        view.UpdateAndRender();
+        ImGui::Render();
+        view.OpenImportModal(false);
+
+        view.OpenDeleteModal(true);
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, res.w, res.h);
+        view.UpdateAndRender();
+        ImGui::Render();
+        view.OpenDeleteModal(false);
+
+        Interface::ImGuiSoftwareRenderer::Shutdown();
+    }
+
+    CleanTestDir("tests/temp_saves");
+    std::cout << "  ✓ MainView multi-breakpoint adaptability and quick actions tests passed!" << std::endl;
+}
+
 void TestMobileTouchScalingAndResponsiveLayout() {
     std::cout << "[Test] Mobile Touch Scaling and Responsive Layout..." << std::endl;
 
@@ -416,6 +554,8 @@ int main() {
     TestProjectImport();
     TestProjectRemoval();
     TestMainViewUIAndFiltering();
+    TestWindow2DFullscreenConfiguration();
+    TestMainViewQuickActionsAndMultiBreakpoints();
     TestImGuiSoftwareRendererHeadless();
     TestMobileTouchScalingAndResponsiveLayout();
     std::cout << "All Sharp Engine Main tests completed successfully!" << std::endl;

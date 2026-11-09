@@ -10,6 +10,8 @@
 #include "Interface/ThirdParty/imgui/backends/imgui_impl_opengl3.h"
 
 #include <android/log.h>
+#include <android/window.h>
+#include <android/native_activity.h>
 #include <algorithm>
 #include <cstring>
 
@@ -116,6 +118,13 @@ bool AndroidWindow::Init() {
 
     if (m_AppState->activity && m_AppState->activity->assetManager) {
         Sharp::Platform::AndroidAssetManager::SetAssetManager(m_AppState->activity->assetManager);
+    }
+
+    // Configure Fullscreen and Keep Screen On flags for Android NativeActivity
+    if (m_AppState->activity) {
+        uint32_t addFlags = AWINDOW_FLAG_FULLSCREEN | AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_LAYOUT_NO_LIMITS;
+        ANativeActivity_setWindowFlags(m_AppState->activity, addFlags, 0);
+        LOGI("Configured Android window flags: AWINDOW_FLAG_FULLSCREEN | AWINDOW_FLAG_KEEP_SCREEN_ON");
     }
 
     return true;
@@ -282,6 +291,10 @@ void AndroidWindow::OnTermWindow() {
 
 void AndroidWindow::OnGainFocus() {
     m_HasFocus = true;
+    if (m_AppState && m_AppState->activity) {
+        uint32_t addFlags = AWINDOW_FLAG_FULLSCREEN | AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_LAYOUT_NO_LIMITS;
+        ANativeActivity_setWindowFlags(m_AppState->activity, addFlags, 0);
+    }
 }
 
 void AndroidWindow::OnLostFocus() {

@@ -17,10 +17,13 @@ int main(int argc, char** argv) {
     std::cout << "Starting Sharp Engine Interactive Application..." << std::endl;
 
     bool forceHeadless = false;
+    bool startFullscreen = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--headless" || arg == "-h") {
             forceHeadless = true;
+        } else if (arg == "--fullscreen" || arg == "-f") {
+            startFullscreen = true;
         }
     }
 
@@ -31,6 +34,7 @@ int main(int argc, char** argv) {
     winConfig.title = "Sharp Engine";
     winConfig.width = screenWidth;
     winConfig.height = screenHeight;
+    winConfig.fullscreen = startFullscreen;
     winConfig.headless = forceHeadless;
 
     auto window = Renderer::Window2D::Create(winConfig);
@@ -82,6 +86,11 @@ int main(int argc, char** argv) {
         Input::Input::NewFrame();
         if (!window->PollEvents()) {
             break;
+        }
+
+        // Toggle Fullscreen on F11 key
+        if (Input::Input::IsKeyPressed(Input::KeyCode::F11)) {
+            window->SetFullscreen(!window->IsFullscreen());
         }
 
         // Close on Escape when no modal is open in MainView

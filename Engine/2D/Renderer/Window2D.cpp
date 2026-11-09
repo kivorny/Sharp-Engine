@@ -5,9 +5,10 @@
 
 #if defined(SHARP_HAS_X11) && SHARP_HAS_X11
     #if defined(__has_include)
-        #if __has_include(<X11/Xlib.h>) && __has_include(<X11/Xutil.h>)
+        #if __has_include(<X11/Xlib.h>) && __has_include(<X11/Xutil.h>) && __has_include(<X11/Xatom.h>)
             #include <X11/Xlib.h>
             #include <X11/Xutil.h>
+            #include <X11/Xatom.h>
             #include <X11/keysym.h>
             #define HAS_X11 1
         #else
@@ -16,6 +17,7 @@
     #else
         #include <X11/Xlib.h>
         #include <X11/Xutil.h>
+        #include <X11/Xatom.h>
         #include <X11/keysym.h>
         #define HAS_X11 1
     #endif
@@ -41,23 +43,23 @@ std::unique_ptr<Window2D> Window2D::Create(const WindowConfig& config) {
     return window;
 }
 
-std::unique_ptr<Window2D> Window2D::Create(const std::string& title, int32_t width, int32_t height, bool headless) {
+std::unique_ptr<Window2D> Window2D::Create(const std::string& title, int32_t width, int32_t height, bool headless, bool fullscreen) {
     WindowConfig config;
     config.title = title;
     config.width = width;
     config.height = height;
     config.headless = headless;
+    config.fullscreen = fullscreen;
     return Create(config);
 }
 
 bool Window2D::Init() {
-    m_ScreenBuffer.assign(static_cast<size_t>(m_Config.width * m_Config.height), 0xFF000000);
-    m_IsOpen = true;
-
     // Headless or CI environment detection (no DISPLAY variable)
     const char* displayEnv = std::getenv("DISPLAY");
     if (m_Config.headless || !displayEnv || displayEnv[0] == '\0') {
         m_Config.headless = true;
+        m_ScreenBuffer.assign(static_cast<size_t>(m_Config.width * m_Config.height), 0xFF000000);
+        m_IsOpen = true;
         return true;
     }
 
@@ -66,18 +68,38 @@ bool Window2D::Init() {
     if (!display) {
         // Fall back to headless gracefully if display cannot be opened
         m_Config.headless = true;
+        m_ScreenBuffer.assign(static_cast<size_t>(m_Config.width * m_Config.height), 0xFF000000);
+        m_IsOpen = true;
         return true;
     }
 
     int screen = DefaultScreen(display);
     Window root = RootWindow(display, screen);
 
+    int posX = 100;
+    int posY = 100;
+    unsigned int winW = static_cast<unsigned int>(m_Config.width);
+    unsigned int winH = static_cast<unsigned int>(m_Config.height);
+
+    if (m_Config.fullscreen) {
+        int screenW = DisplayWidth(display, screen);
+        int screenH = DisplayHeight(display, screen);
+        if (screenW > 0 && screenH > 0) {
+            winW = static_cast<unsigned int>(screenW);
+            winH = static_cast<unsigned int>(screenH);
+            m_Config.width = static_cast<int32_t>(winW);
+            m_Config.height = static_cast<int32_t>(winH);
+            posX = 0;
+            posY = 0;
+        }
+    }
+
     Window window = XCreateSimpleWindow(
         display, root,
-        100, 100,
-        static_cast<unsigned int>(m_Config.width),
-        static_cast<unsigned int>(m_Config.height),
-        1,
+        posX, posY,
+        winW,
+        winH,
+        0,
         BlackPixel(display, screen),
         WhitePixel(display, screen)
     );
@@ -90,6 +112,18 @@ bool Window2D::Init() {
         PointerMotionMask |
         StructureNotifyMask
     );
+
+    if (m_Config.fullscreen) {
+        Atom wmState = XInternAtom(display, "_NET_WM_STATE", False);
+        Atom fullscreenAtom = XInternAtom(display, "_NET_WM_STATE_FULLSCREEN", False);
+        if (wmState != None && fullscreenAtom != None) {
+            XChangeProperty(
+                display, window, wmState, XA_ATOM, 32,
+                PropModeReplace, reinterpret_cast<unsigned char*>(&fullscreenAtom), 1
+            );
+        }
+    }
+
     XMapWindow(display, window);
 
     GC gc = XCreateGC(display, window, 0, nullptr);
@@ -99,7 +133,55 @@ bool Window2D::Init() {
     m_NativeGC = gc;
 #endif
 
+    m_ScreenBuffer.assign(static_cast<size_t>(m_Config.width * m_Config.height), 0xFF000000);
+    m_IsOpen = true;
     return true;
+}
+
+void Window2D::SetFullscreen(bool fullscreen) {
+    if (m_Config.fullscreen == fullscreen) return;
+    m_Config.fullscreen = fullscreen;
+
+#if HAS_X11
+    if (m_NativeDisplay && !m_Config.headless) {
+        Display* display = reinterpret_cast<Display*>(m_NativeDisplay);
+        Window window = static_cast<Window>(m_NativeWindow);
+        int screen = DefaultScreen(display);
+        Window root = RootWindow(display, screen);
+
+        Atom wmState = XInternAtom(display, "_NET_WM_STATE", False);
+        Atom fullscreenAtom = XInternAtom(display, "_NET_WM_STATE_FULLSCREEN", False);
+
+        if (wmState != None && fullscreenAtom != None) {
+            XEvent xev{};
+            xev.type = ClientMessage;
+            xev.xclient.window = window;
+            xev.xclient.message_type = wmState;
+            xev.xclient.format = 32;
+            xev.xclient.data.l[0] = fullscreen ? 1 : 0; // 1 = _NET_WM_STATE_ADD, 0 = _NET_WM_STATE_REMOVE
+            xev.xclient.data.l[1] = static_cast<long>(fullscreenAtom);
+            xev.xclient.data.l[2] = 0;
+            xev.xclient.data.l[3] = 1;
+
+            XSendEvent(
+                display, root, False,
+                SubstructureRedirectMask | SubstructureNotifyMask,
+                &xev
+            );
+            XFlush(display);
+        }
+
+        if (fullscreen) {
+            int screenW = DisplayWidth(display, screen);
+            int screenH = DisplayHeight(display, screen);
+            if (screenW > 0 && screenH > 0) {
+                m_Config.width = static_cast<int32_t>(screenW);
+                m_Config.height = static_cast<int32_t>(screenH);
+                m_ScreenBuffer.assign(static_cast<size_t>(m_Config.width * m_Config.height), 0xFF000000);
+            }
+        }
+    }
+#endif
 }
 
 void Window2D::Close() {
