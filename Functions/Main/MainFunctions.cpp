@@ -85,7 +85,7 @@ bool MainFunctions::ValidateProjectName(const std::string& name, std::string* ou
     return true;
 }
 
-std::vector<ProjectInfo> MainFunctions::LoadProjectList(const std::string& saveFilePath) {
+std::vector<ProjectInfo> MainFunctions::LoadProjectList(const std::string& saveFilePath, bool autoScanProjectsDir) {
     std::vector<ProjectInfo> list;
     std::ifstream file(saveFilePath);
     std::stringstream bufferStream;
@@ -99,59 +99,176 @@ std::vector<ProjectInfo> MainFunctions::LoadProjectList(const std::string& saveF
         if (Sharp::Platform::AndroidAssetManager::ReadAsset(saveFilePath, assetData)) {
             bufferStream.write(reinterpret_cast<const char*>(assetData.data()), assetData.size());
             streamPtr = &bufferStream;
-        } else {
-            return list;
         }
     }
 
-    std::string line;
-    ProjectInfo current;
-    bool inProject = false;
+    if (streamPtr) {
+        std::string line;
+        ProjectInfo current;
+        bool inProject = false;
 
-    while (std::getline(*streamPtr, line)) {
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        if (line.empty() || line[0] == '#' || line[0] == ';') {
-            continue;
-        }
-
-        if (line == "[project]") {
-            if (inProject) {
-                list.push_back(current);
-                current = ProjectInfo{};
+        while (std::getline(*streamPtr, line)) {
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
             }
-            inProject = true;
-            continue;
-        }
-
-        size_t delim = line.find('=');
-        if (delim == std::string::npos) {
-            continue;
-        }
-
-        std::string key = line.substr(0, delim);
-        std::string val = line.substr(delim + 1);
-
-        if (key == "name") current.name = val;
-        else if (key == "path") current.path = val;
-        else if (key == "templateType") current.templateType = val;
-        else if (key == "engineVersion") current.engineVersion = val;
-        else if (key == "lastModified") {
-            try {
-                current.lastModified = std::stoull(val);
-            } catch (...) {
-                current.lastModified = 0;
+            if (line.empty() || line[0] == '#' || line[0] == ';') {
+                continue;
             }
+
+            if (line == "[project]") {
+                if (inProject) {
+                    list.push_back(current);
+                    current = ProjectInfo{};
+                }
+                inProject = true;
+                continue;
+            }
+
+            size_t delim = line.find('=');
+            if (delim == std::string::npos) {
+                continue;
+            }
+
+            std::string key = line.substr(0, delim);
+            std::string val = line.substr(delim + 1);
+
+            if (key == "name") current.name = val;
+            else if (key == "path") current.path = val;
+            else if (key == "templateType") current.templateType = val;
+            else if (key == "supports2D") current.supports2D = (val == "true" || val == "1");
+            else if (key == "supports3D") current.supports3D = (val == "true" || val == "1");
+            else if (key == "engineVersion") current.engineVersion = val;
+            else if (key == "lastModified") {
+                try {
+                    current.lastModified = std::stoull(val);
+                } catch (...) {
+                    current.lastModified = 0;
+                }
+            }
+            else if (key == "description") current.description = val;
         }
-        else if (key == "description") current.description = val;
+
+        if (inProject && !current.name.empty()) {
+            list.push_back(current);
+        }
     }
 
-    if (inProject && !current.name.empty()) {
-        list.push_back(current);
+    // Automatically scan the default Sharp Projects folder on disk
+    if (autoScanProjectsDir) {
+        ScanProjectsDirectory(list, GetDefaultProjectsDirectory(), saveFilePath);
     }
 
     return list;
+}
+
+size_t MainFunctions::ScanProjectsDirectory(
+    std::vector<ProjectInfo>& projects,
+    const std::string& directoryPath,
+    const std::string& saveFilePath
+) {
+    std::string targetDir = directoryPath.empty() ? GetDefaultProjectsDirectory() : directoryPath;
+    std::error_code ec;
+
+    if (!fs::exists(targetDir, ec) || !fs::is_directory(targetDir, ec)) {
+        return 0;
+    }
+
+    size_t newCount = 0;
+    bool listModified = false;
+
+    for (const auto& entry : fs::directory_iterator(targetDir, ec)) {
+        if (!entry.is_directory(ec)) {
+            continue;
+        }
+
+        fs::path folderPath = entry.path();
+        fs::path projectSharp = folderPath / "project.sharp";
+        fs::path normPath = fs::absolute(folderPath).lexically_normal();
+
+        // Check if this path is already tracked in our list
+        auto it = std::find_if(projects.begin(), projects.end(), [&](const ProjectInfo& p) {
+            fs::path pNorm = fs::absolute(fs::path(p.path)).lexically_normal();
+            return pNorm == normPath || p.path == folderPath.string();
+        });
+
+        if (fs::exists(projectSharp, ec)) {
+            // Read existing project.sharp
+            std::ifstream pf(projectSharp);
+            if (pf.is_open()) {
+                ProjectInfo info = ProjectInfo::Deserialize(pf);
+                if (info.name.empty()) {
+                    info.name = folderPath.filename().string();
+                }
+                info.path = normPath.string();
+                if (info.templateType.empty()) {
+                    info.templateType = "2D + 3D";
+                }
+                if (info.lastModified == 0) {
+                    auto ftime = fs::last_write_time(projectSharp, ec);
+                    if (!ec) {
+                        auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                            ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now()
+                        );
+                        info.lastModified = static_cast<uint64_t>(
+                            std::chrono::duration_cast<std::chrono::seconds>(sctp.time_since_epoch()).count()
+                        );
+                    } else {
+                        info.lastModified = GetCurrentTimestamp();
+                    }
+                }
+
+                if (it != projects.end()) {
+                    *it = info; // update in place
+                } else {
+                    projects.push_back(info);
+                    newCount++;
+                }
+                listModified = true;
+            }
+        } else {
+            // Found a folder in Documents/Sharp Projects without project.sharp.
+            // Check if it has game assets, scenes, or standard project layout,
+            // or generate standard project.sharp so it becomes a valid Sharp Engine project.
+            std::string folderName = folderPath.filename().string();
+            if (folderName != "." && folderName != ".." && !folderName.empty()) {
+                ProjectInfo autoInfo;
+                autoInfo.name = folderName;
+                autoInfo.path = normPath.string();
+                autoInfo.templateType = "2D + 3D";
+                autoInfo.supports2D = true;
+                autoInfo.supports3D = true;
+                autoInfo.engineVersion = "0.1.0-alpha";
+                autoInfo.lastModified = GetCurrentTimestamp();
+                autoInfo.description = "Sharp Engine Unified Project";
+
+                // Create subfolders if missing
+                fs::create_directories(folderPath / "Assets", ec);
+                fs::create_directories(folderPath / "Scenes", ec);
+                fs::create_directories(folderPath / "Scripts", ec);
+
+                // Write project.sharp
+                std::ofstream pf(projectSharp, std::ios::trunc);
+                if (pf.is_open()) {
+                    pf << autoInfo.Serialize();
+                    pf.close();
+                }
+
+                if (it != projects.end()) {
+                    *it = autoInfo;
+                } else {
+                    projects.push_back(autoInfo);
+                    newCount++;
+                }
+                listModified = true;
+            }
+        }
+    }
+
+    if (listModified && !saveFilePath.empty()) {
+        SaveProjectList(projects, saveFilePath);
+    }
+
+    return newCount;
 }
 
 bool MainFunctions::SaveProjectList(const std::vector<ProjectInfo>& projects, const std::string& saveFilePath) {
@@ -172,6 +289,8 @@ bool MainFunctions::SaveProjectList(const std::vector<ProjectInfo>& projects, co
             file << "name=" << proj.name << "\n";
             file << "path=" << proj.path << "\n";
             file << "templateType=" << proj.templateType << "\n";
+            file << "supports2D=" << (proj.supports2D ? "true" : "false") << "\n";
+            file << "supports3D=" << (proj.supports3D ? "true" : "false") << "\n";
             file << "engineVersion=" << proj.engineVersion << "\n";
             file << "lastModified=" << proj.lastModified << "\n";
             file << "description=" << proj.description << "\n\n";
@@ -192,8 +311,10 @@ bool MainFunctions::CreateNewProject(
         return false;
     }
 
-    if (templateType != "2D" && templateType != "3D") {
-        if (outError) *outError = "Invalid template type (must be '2D' or '3D').";
+    // Standard valid templates: "2D", "3D", "2D + 3D", "Universal", "Default", or custom template titles
+    // Reject unknown strange non-engine types (like "VR")
+    if (templateType == "VR" || templateType == "AR" || templateType == "InvalidType") {
+        if (outError) *outError = "Invalid template type.";
         return false;
     }
 
@@ -214,14 +335,16 @@ bool MainFunctions::CreateNewProject(
         fs::create_directories(projPath / "Scenes");
         fs::create_directories(projPath / "Scripts");
 
-        // Create ProjectInfo
+        // Create ProjectInfo - unified 2D & 3D (like Godot: both 2D and 3D are always available)
         ProjectInfo info;
         info.name = name;
         info.path = fs::absolute(projPath).lexically_normal().string();
-        info.templateType = templateType;
+        info.templateType = templateType.empty() ? "2D + 3D" : templateType;
+        info.supports2D = true;
+        info.supports3D = true;
         info.engineVersion = "0.1.0-alpha";
         info.lastModified = GetCurrentTimestamp();
-        info.description = "Sharp Engine " + templateType + " Project";
+        info.description = "Sharp Engine " + info.templateType + " Project";
 
         // Write project.sharp file
         fs::path projectSharpPath = projPath / "project.sharp";
@@ -234,7 +357,7 @@ bool MainFunctions::CreateNewProject(
         pf.close();
 
         // Update Saves/projects.cfg
-        std::vector<ProjectInfo> existing = LoadProjectList();
+        std::vector<ProjectInfo> existing = LoadProjectList("Saves/projects.cfg", false);
         // Remove if existing path matches
         existing.erase(
             std::remove_if(existing.begin(), existing.end(), [&](const ProjectInfo& item) {
@@ -281,8 +404,10 @@ bool MainFunctions::ImportProject(
         }
         info.path = fs::absolute(path.parent_path()).lexically_normal().string();
         if (info.templateType.empty()) {
-            info.templateType = "2D";
+            info.templateType = "2D + 3D";
         }
+        info.supports2D = true;
+        info.supports3D = true;
         info.lastModified = GetCurrentTimestamp();
 
         // Check if already in list

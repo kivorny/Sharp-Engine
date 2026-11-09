@@ -88,7 +88,31 @@ void TestProjectCreation2DAnd3D() {
 
     std::string err;
 
-    // 1. Create 2D Project
+    // 1. Create Unified 2D+3D Project (Default like Godot)
+    bool okUni = Functions::MainFunctions::CreateNewProject("TestGameUniversal", testDir, "2D + 3D", &err);
+    assert(okUni);
+    assert(err.empty());
+
+    fs::path pUni = fs::path(testDir) / "TestGameUniversal";
+    assert(fs::exists(pUni));
+    assert(fs::is_directory(pUni));
+    assert(fs::is_directory(pUni / "Assets"));
+    assert(fs::is_directory(pUni / "Scenes"));
+    assert(fs::is_directory(pUni / "Scripts"));
+    assert(fs::exists(pUni / "project.sharp"));
+
+    std::ifstream fileUni(pUni / "project.sharp");
+    assert(fileUni.is_open());
+    Functions::ProjectInfo infoUni = Functions::ProjectInfo::Deserialize(fileUni);
+    fileUni.close();
+    assert(infoUni.name == "TestGameUniversal");
+    assert(infoUni.templateType == "2D + 3D");
+    assert(infoUni.supports2D);
+    assert(infoUni.supports3D);
+    assert(infoUni.engineVersion == "0.1.0-alpha");
+    assert(infoUni.lastModified > 0);
+
+    // 2. Create 2D Focus Project (Both 2D and 3D supported)
     bool ok2D = Functions::MainFunctions::CreateNewProject("TestGame2D", testDir, "2D", &err);
     assert(ok2D);
     assert(err.empty());
@@ -108,15 +132,18 @@ void TestProjectCreation2DAnd3D() {
     file2D.close();
     assert(info2D.name == "TestGame2D");
     assert(info2D.templateType == "2D");
+    assert(info2D.supports2D);
+    assert(info2D.supports3D);
     assert(info2D.engineVersion == "0.1.0-alpha");
     assert(info2D.lastModified > 0);
 
-    // 2. Create 3D Project
+    // 3. Create 3D Focus Project
     bool ok3D = Functions::MainFunctions::CreateNewProject("TestGame3D", testDir, "3D", &err);
     assert(ok3D);
 
     fs::path p3D = fs::path(testDir) / "TestGame3D";
     assert(fs::exists(p3D));
+    assert(fs::is_directory(p3D));
     assert(fs::is_directory(p3D / "Assets"));
     assert(fs::is_directory(p3D / "Scenes"));
     assert(fs::is_directory(p3D / "Scripts"));
@@ -128,6 +155,8 @@ void TestProjectCreation2DAnd3D() {
     file3D.close();
     assert(info3D.name == "TestGame3D");
     assert(info3D.templateType == "3D");
+    assert(info3D.supports2D);
+    assert(info3D.supports3D);
 
     // Invalid template rejection
     bool okBad = Functions::MainFunctions::CreateNewProject("BadTemplateProj", testDir, "VR", &err);
@@ -137,6 +166,36 @@ void TestProjectCreation2DAnd3D() {
     CleanTestDir(testDir);
     CleanTestDir("tests/temp_saves");
     std::cout << "  ✓ Project Creation tests passed!" << std::endl;
+}
+
+void TestProjectDirectoryAutoScan() {
+    std::cout << "[Test] Project Directory Auto-Scanning (Sharp Projects folder)..." << std::endl;
+
+    const std::string testDir = "tests/temp_auto_scan";
+    const std::string savePath = "tests/temp_saves/auto_scan_projects.cfg";
+    CleanTestDir(testDir);
+    CleanTestDir("tests/temp_saves");
+    fs::create_directories(testDir);
+
+    // Place 2 external folders inside the projects directory
+    fs::create_directories(fs::path(testDir) / "GameFromExplorer1" / "Assets");
+    fs::create_directories(fs::path(testDir) / "GameFromExplorer2");
+
+    std::vector<Functions::ProjectInfo> projects;
+    size_t scanned = Functions::MainFunctions::ScanProjectsDirectory(projects, testDir, savePath);
+    assert(scanned == 2);
+    assert(projects.size() == 2);
+    assert(fs::exists(fs::path(testDir) / "GameFromExplorer1" / "project.sharp"));
+    assert(fs::exists(fs::path(testDir) / "GameFromExplorer2" / "project.sharp"));
+
+    // Scanning again should discover 0 new projects, but maintain the existing ones
+    size_t rescanned = Functions::MainFunctions::ScanProjectsDirectory(projects, testDir, savePath);
+    assert(rescanned == 0);
+    assert(projects.size() == 2);
+
+    CleanTestDir(testDir);
+    CleanTestDir("tests/temp_saves");
+    std::cout << "  ✓ Project Directory Auto-Scanning tests passed!" << std::endl;
 }
 
 void TestProjectPersistence() {
@@ -628,6 +687,7 @@ int main() {
     TestProjectNameValidation();
     TestDefaultProjectsDirectoryAndCreation();
     TestProjectCreation2DAnd3D();
+    TestProjectDirectoryAutoScan();
     TestProjectPersistence();
     TestProjectImport();
     TestProjectRemoval();

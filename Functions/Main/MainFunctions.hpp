@@ -9,17 +9,30 @@ namespace Sharp::Functions {
 class MainFunctions {
 public:
     // Loads saved project list from file (default: "Saves/projects.cfg")
-    static std::vector<ProjectInfo> LoadProjectList(const std::string& saveFilePath = "Saves/projects.cfg");
+    // If autoScanProjectsDir is true, automatically scans GetDefaultProjectsDirectory()
+    // and merges any detected projects into the list.
+    static std::vector<ProjectInfo> LoadProjectList(const std::string& saveFilePath = "Saves/projects.cfg", bool autoScanProjectsDir = true);
 
     // Saves the project list to file
     static bool SaveProjectList(const std::vector<ProjectInfo>& projects, const std::string& saveFilePath = "Saves/projects.cfg");
 
+    // Scans a folder (defaults to GetDefaultProjectsDirectory()) for project folders containing project.sharp,
+    // imports any discovered projects into the existing list, and updates Saves/projects.cfg.
+    // Returns the number of newly discovered projects.
+    static size_t ScanProjectsDirectory(
+        std::vector<ProjectInfo>& projects,
+        const std::string& directoryPath = "",
+        const std::string& saveFilePath = "Saves/projects.cfg"
+    );
+
     // Creates a new project in targetDir with subfolders Assets/, Scenes/, Scripts/ and a project.sharp file.
+    // Sharp Engine projects are unified (like Godot: both 2D and 3D scenes/assets simultaneously).
+    // templateType can be "2D + 3D" (default), "2D", "3D", "Universal", etc.
     // Also adds the newly created project to Saves/projects.cfg.
     static bool CreateNewProject(
         const std::string& name,
         const std::string& targetDir,
-        const std::string& templateType,
+        const std::string& templateType = "2D + 3D",
         std::string* outError = nullptr
     );
 
