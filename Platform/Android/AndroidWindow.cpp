@@ -12,6 +12,7 @@
 #include <android/log.h>
 #include <android/window.h>
 #include <android/native_activity.h>
+#include <jni.h>
 #include <algorithm>
 #include <cstring>
 
@@ -56,6 +57,91 @@ float CalculateMobileScale(int width, int height) {
     // Standard mobile portrait logical width is ~380dp
     float scale = static_cast<float>(minDim) / 380.0f;
     return std::clamp(scale, 1.4f, 4.0f);
+}
+
+void SetImmersiveFullscreen(ANativeActivity* activity) {
+    if (!activity || !activity->vm || !activity->clazz) return;
+
+    JNIEnv* env = nullptr;
+    jint getEnvRes = activity->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    bool shouldDetach = false;
+    if (getEnvRes == JNI_EDETACHED) {
+        if (activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+            LOGE("Failed to attach current thread to JVM for immersive mode");
+            return;
+        }
+        shouldDetach = true;
+    } else if (getEnvRes != JNI_OK || !env) {
+        LOGE("Failed to get JNIEnv for immersive mode: %d", getEnvRes);
+        return;
+    }
+
+    jclass activityClass = env->GetObjectClass(activity->clazz);
+    if (!activityClass) {
+        LOGE("Failed to find activity class");
+        if (shouldDetach) activity->vm->DetachCurrentThread();
+        return;
+    }
+
+    // activity.getWindow()
+    jmethodID getWindowMethod = env->GetMethodID(activityClass, "getWindow", "()Landroid/view/Window;");
+    if (!getWindowMethod) {
+        LOGE("Failed to find getWindow method");
+        if (shouldDetach) activity->vm->DetachCurrentThread();
+        return;
+    }
+
+    jobject windowObj = env->CallObjectMethod(activity->clazz, getWindowMethod);
+    if (!windowObj) {
+        LOGE("activity.getWindow() returned null");
+        if (shouldDetach) activity->vm->DetachCurrentThread();
+        return;
+    }
+
+    jclass windowClass = env->GetObjectClass(windowObj);
+
+    // window.getDecorView()
+    jmethodID getDecorViewMethod = env->GetMethodID(windowClass, "getDecorView", "()Landroid/view/View;");
+    if (!getDecorViewMethod) {
+        LOGE("Failed to find getDecorView method");
+        env->DeleteLocalRef(windowObj);
+        if (shouldDetach) activity->vm->DetachCurrentThread();
+        return;
+    }
+
+    jobject decorViewObj = env->CallObjectMethod(windowObj, getDecorViewMethod);
+    if (decorViewObj) {
+        jclass viewClass = env->GetObjectClass(decorViewObj);
+        jmethodID setSystemUiVisibilityMethod = env->GetMethodID(viewClass, "setSystemUiVisibility", "(I)V");
+        if (setSystemUiVisibilityMethod) {
+            // View.SYSTEM_UI_FLAG_LAYOUT_STABLE = 0x00000100
+            // View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION = 0x00000200
+            // View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN = 0x00000400
+            // View.SYSTEM_UI_FLAG_HIDE_NAVIGATION = 0x00000002
+            // View.SYSTEM_UI_FLAG_FULLSCREEN = 0x00000004
+            // View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY = 0x00001000
+            const jint flags = 0x00000100 | 0x00000200 | 0x00000400 | 0x00000002 | 0x00000004 | 0x00001000;
+            env->CallVoidMethod(decorViewObj, setSystemUiVisibilityMethod, flags);
+            LOGI("Applied sticky immersive fullscreen flags to DecorView");
+        }
+        env->DeleteLocalRef(viewClass);
+        env->DeleteLocalRef(decorViewObj);
+    }
+
+    // Set WindowManager.LayoutParams.FLAG_FULLSCREEN and clear translucent flags if needed
+    // Window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN = 0x00000400 | FLAG_KEEP_SCREEN_ON = 0x00000080)
+    jmethodID addFlagsMethod = env->GetMethodID(windowClass, "addFlags", "(I)V");
+    if (addFlagsMethod) {
+        env->CallVoidMethod(windowObj, addFlagsMethod, 0x00000400 | 0x00000080);
+    }
+
+    env->DeleteLocalRef(windowClass);
+    env->DeleteLocalRef(windowObj);
+    env->DeleteLocalRef(activityClass);
+
+    if (shouldDetach) {
+        activity->vm->DetachCurrentThread();
+    }
 }
 
 } // anonymous namespace
@@ -145,7 +231,8 @@ bool AndroidWindow::Init() {
     if (m_AppState->activity) {
         uint32_t addFlags = AWINDOW_FLAG_FULLSCREEN | AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_LAYOUT_NO_LIMITS;
         ANativeActivity_setWindowFlags(m_AppState->activity, addFlags, 0);
-        LOGI("Configured Android window flags: AWINDOW_FLAG_FULLSCREEN | AWINDOW_FLAG_KEEP_SCREEN_ON");
+        SetImmersiveFullscreen(m_AppState->activity);
+        LOGI("Configured Android window flags and sticky immersive fullscreen");
     }
 
     return true;
@@ -313,6 +400,7 @@ void AndroidWindow::OnGainFocus() {
     if (m_AppState && m_AppState->activity) {
         uint32_t addFlags = AWINDOW_FLAG_FULLSCREEN | AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_LAYOUT_NO_LIMITS;
         ANativeActivity_setWindowFlags(m_AppState->activity, addFlags, 0);
+        SetImmersiveFullscreen(m_AppState->activity);
     }
 }
 

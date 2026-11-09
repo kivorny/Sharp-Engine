@@ -77,12 +77,13 @@ public:
 
 private:
     void RenderHeader(bool isUltraCompact, bool isCompact);
-    void RenderHeroBanner(float windowWidth, bool isUltraCompact, bool isCompact);
-    void RenderToolbar(float windowWidth, bool isUltraCompact, bool isCompact);
+    void RenderTopNavBar(float windowWidth, bool isUltraCompact, bool isCompact);
+    void RenderActionAndFilterBar(float windowWidth, bool isUltraCompact, bool isCompact);
     void RenderProjectList(bool isUltraCompact, bool isCompact);
+    void RenderRightActionSidebar(float sidebarWidth, float fontScale);
     void RenderOrbitingDotsSpinner(const ImVec2& center, float radius, float alpha, float scale);
     void RenderEmptyState(bool isUltraCompact);
-    void RenderFooterActions(bool isUltraCompact, bool isCompact);
+    void RenderBottomStatusBar(bool isUltraCompact, bool isCompact);
     void RenderCreateProjectModal();
     void RenderImportProjectModal();
     void RenderDeleteConfirmModal();

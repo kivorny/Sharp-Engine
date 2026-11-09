@@ -127,17 +127,18 @@ void SplashView::UpdateAndRender(float deltaTime) {
     }
 
     // ---------------------------------------------------------------- Logo block
-    const float dynamicBase = std::clamp(minDim * (portrait ? 0.46f : 0.34f), 150.0f, m_BaseLogoSize);
+    // Provide generous breathing room on mobile by keeping dynamicBase balanced
+    const float dynamicBase = std::clamp(minDim * (portrait ? 0.32f : 0.24f), 100.0f, m_BaseLogoSize);
     const float logoSize = dynamicBase * scale;
-    const ImVec2 logoCenter(center.x, center.y - size.y * (portrait ? 0.08f : 0.07f));
+    const ImVec2 logoCenter(center.x, center.y - size.y * (portrait ? 0.09f : 0.08f));
 
     // Soft layered aura (many thin layers -> smooth falloff)
     if (glow > 0.01f) {
         const float baseR = dynamicBase * 0.50f;
-        const int layers = 14;
+        const int layers = 12;
         for (int i = layers; i >= 1; --i) {
             const float t = static_cast<float>(i) / layers;
-            const float r = baseR * (0.85f + t * 0.75f);
+            const float r = baseR * (0.85f + t * 0.70f);
             const float a = glow * alpha * 0.035f * (1.0f - t * 0.7f);
             const int* c = (i % 2 == 0) ? kAccent : kAccent2;
             dl->AddCircleFilled(logoCenter, r, Col(c, a), 64);
@@ -146,7 +147,7 @@ void SplashView::UpdateAndRender(float deltaTime) {
 
     // Orbit ring + rotating accent arcs
     {
-        const float ringR = dynamicBase * 0.62f * (0.9f + 0.1f * scale);
+        const float ringR = dynamicBase * 0.58f * (0.9f + 0.1f * scale);
         dl->AddCircle(logoCenter, ringR, Col(kAccent, 0.10f * alpha), 96, 1.0f);
 
         const float rot = elapsed * 1.6f;
@@ -158,13 +159,13 @@ void SplashView::UpdateAndRender(float deltaTime) {
             // Bright head dot
             const ImVec2 head(logoCenter.x + std::cos(start + sweep) * ringR,
                               logoCenter.y + std::sin(start + sweep) * ringR);
-            dl->AddCircleFilled(head, 3.2f, Col(kText, alpha), 12);
-            dl->AddCircleFilled(head, 7.0f, Col(kAccent, 0.18f * alpha), 16);
+            dl->AddCircleFilled(head, 2.8f, Col(kText, alpha), 12);
+            dl->AddCircleFilled(head, 6.0f, Col(kAccent, 0.18f * alpha), 16);
         }
 
         // Outer counter-rotating dashed ring
-        const float outerR = ringR + 14.0f;
-        const int dashes = 48;
+        const float outerR = ringR + 10.0f;
+        const int dashes = 40;
         for (int i = 0; i < dashes; ++i) {
             if (i % 3 != 0) continue;
             const float a0 = -elapsed * 0.5f + (2.0f * kPi * i) / dashes;
@@ -184,23 +185,23 @@ void SplashView::UpdateAndRender(float deltaTime) {
     // ---------------------------------------------------------------- Typography
     const float textReveal = EaseOutCubic((elapsed - 0.25f) / 0.8f);
     const float textAlpha = alpha * textReveal;
-    const float slide = (1.0f - textReveal) * 12.0f;
+    const float slide = (1.0f - textReveal) * 10.0f;
 
-    const float titleSize = std::clamp(minDim * 0.075f, baseFont * 1.6f, baseFont * 3.0f);
-    const float tracking = titleSize * 0.28f;
-    const float ringBottom = logoCenter.y + dynamicBase * 0.62f + 14.0f;
-    const float titleY = ringBottom + std::max(28.0f, minDim * 0.05f) + slide;
+    const float titleSize = std::clamp(minDim * 0.055f, baseFont * 1.3f, baseFont * 2.2f);
+    const float tracking = titleSize * 0.25f;
+    const float ringBottom = logoCenter.y + dynamicBase * 0.58f + 10.0f;
+    const float titleY = ringBottom + std::max(18.0f, minDim * 0.038f) + slide;
 
     DrawTrackedText(dl, font, titleSize, center.x, titleY, Col(kText, textAlpha), "SHARP", tracking);
-    const float engineSize = titleSize * 0.42f;
-    const float engineY = titleY + titleSize + 6.0f;
+    const float engineSize = titleSize * 0.40f;
+    const float engineY = titleY + titleSize + 4.0f;
     DrawTrackedText(dl, font, engineSize, center.x, engineY, Col(kAccent, textAlpha),
-                    "E N G I N E", engineSize * 0.35f);
+                    "E N G I N E", engineSize * 0.32f);
 
     // ---------------------------------------------------------------- Progress
-    const float barW = std::clamp(minDim * 0.42f, 160.0f, 300.0f);
+    const float barW = std::clamp(minDim * 0.36f, 140.0f, 260.0f);
     const float barH = 3.0f;
-    const float barY = engineY + engineSize + std::max(26.0f, minDim * 0.045f);
+    const float barY = engineY + engineSize + std::max(18.0f, minDim * 0.035f);
     const ImVec2 bMin(center.x - barW * 0.5f, barY);
     const ImVec2 bMax(center.x + barW * 0.5f, barY + barH);
     dl->AddRectFilled(bMin, bMax, Col(kMuted, 0.18f * alpha), barH);
