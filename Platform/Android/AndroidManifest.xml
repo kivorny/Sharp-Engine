@@ -17,9 +17,9 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
         android:hardwareAccelerated="true"
-        android:hasCode="false">
+        android:hasCode="true">
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".SharpActivity"
             android:label="Sharp Engine"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:configChanges="orientation|keyboardHidden|screenSize"
