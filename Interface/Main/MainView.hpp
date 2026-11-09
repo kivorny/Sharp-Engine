@@ -91,6 +91,7 @@ public:
     bool TriggerRemoveProject(bool deleteFromDisk = false);
     bool TriggerOpenProject(int index = -1);
     bool TriggerRunProject(int index = -1);
+    size_t TriggerScanProjects();
 
     // Filter projects matching search filter
     [[nodiscard]] std::vector<size_t> GetFilteredProjectIndices() const;
@@ -131,7 +132,7 @@ private:
     // Create Modal fields
     char m_NewProjectName[256] = "MyGame";
     char m_NewProjectDir[512] = "";
-    int m_NewProjectTemplate = 0; // 0 = 2D, 1 = 3D
+    int m_NewProjectTemplate = 0; // 0 = Unified 2D + 3D, 1 = 2D Focus, 2 = 3D Focus
 
     // Import Modal fields
     char m_ImportPath[512] = "";

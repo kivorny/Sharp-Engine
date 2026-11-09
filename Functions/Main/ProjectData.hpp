@@ -10,7 +10,9 @@ namespace Sharp::Functions {
 struct ProjectInfo {
     std::string name;
     std::string path;
-    std::string templateType = "2D"; // "2D" or "3D"
+    std::string templateType = "2D + 3D"; // Default: Unified 2D + 3D engine project (like Godot)
+    bool supports2D = true;              // All Sharp Engine projects support 2D
+    bool supports3D = true;              // All Sharp Engine projects support 3D
     std::string engineVersion = "0.1.0-alpha";
     uint64_t lastModified = 0;
     std::string description;
@@ -21,6 +23,8 @@ struct ProjectInfo {
         ss << "name=" << name << "\n";
         ss << "path=" << path << "\n";
         ss << "templateType=" << templateType << "\n";
+        ss << "supports2D=" << (supports2D ? "true" : "false") << "\n";
+        ss << "supports3D=" << (supports3D ? "true" : "false") << "\n";
         ss << "engineVersion=" << engineVersion << "\n";
         ss << "lastModified=" << lastModified << "\n";
         ss << "description=" << description << "\n";
@@ -49,6 +53,8 @@ struct ProjectInfo {
             if (key == "name") info.name = val;
             else if (key == "path") info.path = val;
             else if (key == "templateType") info.templateType = val;
+            else if (key == "supports2D") info.supports2D = (val == "true" || val == "1");
+            else if (key == "supports3D") info.supports3D = (val == "true" || val == "1");
             else if (key == "engineVersion") info.engineVersion = val;
             else if (key == "lastModified") {
                 try {
@@ -58,6 +64,12 @@ struct ProjectInfo {
                 }
             }
             else if (key == "description") info.description = val;
+        }
+
+        // Like Godot and modern game engines, projects support both 2D and 3D
+        // If legacy project template was "2D" or "3D", retain it as starter focus while enabling both
+        if (info.templateType.empty()) {
+            info.templateType = "2D + 3D";
         }
         return info;
     }
