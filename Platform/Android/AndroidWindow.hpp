@@ -4,7 +4,8 @@
 #include <android_native_app_glue.h>
 #include <memory>
 #include <cstdint>
-#include "Engine/2D/Renderer/Framebuffer.hpp"
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
 
 namespace Sharp::Platform::Android {
 
@@ -38,17 +39,21 @@ public:
     [[nodiscard]] int32_t GetHeight() const noexcept { return m_Height; }
 
 private:
-    void RenderFrame();
-    void BlitToWindow(const Renderer::Framebuffer& framebuffer);
+    bool InitEGL();
+    void DestroyEGL();
 
     struct android_app* m_AppState = nullptr;
     ANativeWindow* m_Window = nullptr;
     bool m_HasFocus = false;
-    bool m_IsAnimating = false;
     int32_t m_Width = 0;
     int32_t m_Height = 0;
 
-    std::shared_ptr<Renderer::Framebuffer> m_Framebuffer;
+    // EGL objects
+    EGLDisplay m_EglDisplay = EGL_NO_DISPLAY;
+    EGLSurface m_EglSurface = EGL_NO_SURFACE;
+    EGLContext m_EglContext = EGL_NO_CONTEXT;
+    EGLConfig  m_EglConfig = nullptr;
+    bool m_ImGuiInitialized = false;
 };
 
 } // namespace Sharp::Platform::Android

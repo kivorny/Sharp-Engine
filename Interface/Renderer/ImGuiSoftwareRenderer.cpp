@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
+#if defined(ANDROID) || defined(__ANDROID__)
+#include <GLES3/gl3.h>
+#endif
+
 namespace Sharp::Interface {
 
 namespace {
@@ -14,6 +18,9 @@ namespace {
     // Custom textures registry
     std::unordered_map<ImTextureID, const Renderer::Texture2D*> s_CustomTextures;
     std::unordered_map<ImTextureID, std::shared_ptr<Renderer::Texture2D>> s_ManagedTextures;
+#if defined(ANDROID) || defined(__ANDROID__)
+    std::unordered_map<ImTextureID, GLuint> s_GlTextures;
+#endif
     uintptr_t s_NextTextureId = 100;
 
     bool s_TouchMode = false;
@@ -170,8 +177,50 @@ void ImGuiSoftwareRenderer::ProcessInput() {
     }
 }
 
+#if defined(ANDROID) || defined(__ANDROID__)
+static GLuint UploadTextureToGL(const Renderer::Texture2D* texture) {
+    if (!texture || !texture->IsValid()) return 0;
+
+    GLuint texId = 0;
+    glGenTextures(1, &texId);
+    if (texId == 0) return 0;
+
+    glBindTexture(GL_TEXTURE_2D, texId);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(
+        GL_TEXTURE_2D,
+        0,
+        GL_RGBA,
+        texture->GetWidth(),
+        texture->GetHeight(),
+        0,
+        GL_RGBA,
+        GL_UNSIGNED_BYTE,
+        texture->GetData()
+    );
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    return texId;
+}
+#endif
+
 ImTextureID ImGuiSoftwareRenderer::RegisterTexture(const std::shared_ptr<Renderer::Texture2D>& texture) {
     if (!texture || !texture->IsValid()) return 0;
+#if defined(ANDROID) || defined(__ANDROID__)
+    GLuint glTex = UploadTextureToGL(texture.get());
+    if (glTex != 0) {
+        ImTextureID id = static_cast<ImTextureID>(glTex);
+        s_ManagedTextures[id] = texture;
+        s_CustomTextures[id] = texture.get();
+        s_GlTextures[id] = glTex;
+        return id;
+    }
+#endif
     ImTextureID id = static_cast<ImTextureID>(s_NextTextureId++);
     s_ManagedTextures[id] = texture;
     s_CustomTextures[id] = texture.get();
@@ -180,12 +229,31 @@ ImTextureID ImGuiSoftwareRenderer::RegisterTexture(const std::shared_ptr<Rendere
 
 ImTextureID ImGuiSoftwareRenderer::RegisterTexture(const Renderer::Texture2D* texture) {
     if (!texture || !texture->IsValid()) return 0;
+#if defined(ANDROID) || defined(__ANDROID__)
+    GLuint glTex = UploadTextureToGL(texture);
+    if (glTex != 0) {
+        ImTextureID id = static_cast<ImTextureID>(glTex);
+        s_CustomTextures[id] = texture;
+        s_GlTextures[id] = glTex;
+        return id;
+    }
+#endif
     ImTextureID id = static_cast<ImTextureID>(s_NextTextureId++);
     s_CustomTextures[id] = texture;
     return id;
 }
 
 void ImGuiSoftwareRenderer::UnregisterTexture(ImTextureID textureId) {
+#if defined(ANDROID) || defined(__ANDROID__)
+    auto glIt = s_GlTextures.find(textureId);
+    if (glIt != s_GlTextures.end()) {
+        GLuint glTex = glIt->second;
+        if (glTex != 0) {
+            glDeleteTextures(1, &glTex);
+        }
+        s_GlTextures.erase(glIt);
+    }
+#endif
     s_CustomTextures.erase(textureId);
     s_ManagedTextures.erase(textureId);
 }
@@ -230,6 +298,14 @@ void ImGuiSoftwareRenderer::Shutdown() {
     if (s_Initialized) {
         ImGui::DestroyContext();
         s_FontPixelsRGBA.clear();
+#if defined(ANDROID) || defined(__ANDROID__)
+        for (auto& pair : s_GlTextures) {
+            if (pair.second != 0) {
+                glDeleteTextures(1, &pair.second);
+            }
+        }
+        s_GlTextures.clear();
+#endif
         s_CustomTextures.clear();
         s_ManagedTextures.clear();
         s_FontWidth = 0;

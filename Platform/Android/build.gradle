@@ -19,7 +19,7 @@ android {
 
         externalNativeBuild {
             cmake {
-                cppFlags "-std=c++17 -Wall -Wextra"
+                cppFlags "-std=c++17 -Wall -Wextra -O2"
                 arguments "-DANDROID_STL=c++_static"
             }
         }
@@ -42,6 +42,7 @@ android {
 
     buildTypes {
         release {
+            signingConfig signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

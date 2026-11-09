@@ -33,20 +33,21 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
+      - name: Build Debug and Release APKs
         run: |
           export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/25.2.9519653"
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug assembleRelease --stacktrace
 
-      - name: Prepare APK artifact
+      - name: Prepare APK artifacts
         run: |
           mkdir -p build/artifacts
           find Platform/Android/build/outputs/apk/debug/ -name "*.apk" -exec cp {} build/artifacts/SharpEngine-debug.apk \;
-          ls -la build/artifacts/SharpEngine-debug.apk
+          find Platform/Android/build/outputs/apk/release/ -name "*.apk" -exec cp {} build/artifacts/SharpEngine-release.apk \;
+          ls -la build/artifacts/
 
       - name: Upload SharpEngine-Android-APK
         uses: actions/upload-artifact@v4
         with:
           name: SharpEngine-Android-APK
-          path: build/artifacts/SharpEngine-debug.apk
+          path: build/artifacts/*.apk
           if-no-files-found: error
