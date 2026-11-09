@@ -44,20 +44,87 @@ void ApplyMobileStyle(float factor) {
     // Comfortable finger touch paddings and sizes
     io.FontGlobalScale = factor;
     style.ScaleAllSizes(factor);
-    style.TouchExtraPadding = ImVec2(4.0f * factor, 4.0f * factor);
-    style.ScrollbarSize = std::max(style.ScrollbarSize, 20.0f * factor);
-    style.GrabMinSize = std::max(style.GrabMinSize, 22.0f * factor);
-    style.FramePadding = ImVec2(std::max(style.FramePadding.x, 10.0f * factor), std::max(style.FramePadding.y, 8.0f * factor));
-    style.ItemSpacing = ImVec2(std::max(style.ItemSpacing.x, 8.0f * factor), std::max(style.ItemSpacing.y, 10.0f * factor));
-    style.WindowPadding = ImVec2(16.0f * factor, 16.0f * factor);
+    style.TouchExtraPadding = ImVec2(2.0f, 2.0f);
+    style.ScrollbarSize = 12.0f * factor;
+    style.GrabMinSize = 14.0f * factor;
+    style.FramePadding = ImVec2(8.0f * factor, 6.0f * factor);
+    style.ItemSpacing = ImVec2(6.0f * factor, 6.0f * factor);
+    style.WindowPadding = ImVec2(10.0f * factor, 10.0f * factor);
 }
 
 float CalculateMobileScale(int width, int height) {
     int minDim = std::min(width, height);
-    if (minDim <= 0) return 2.0f;
-    // Standard mobile portrait logical width is ~380dp
-    float scale = static_cast<float>(minDim) / 380.0f;
-    return std::clamp(scale, 1.4f, 4.0f);
+    if (minDim <= 0) return 1.25f;
+    // Balanced touch scale: readable without inflating the UI on 1080p/1440p phones.
+    float scale = static_cast<float>(minDim) / 720.0f;
+    return std::clamp(scale, 1.15f, 1.55f);
+}
+
+// ---------------------------------------------------------------------------
+// Soft keyboard (JNI). ANativeActivity_showSoftInput is ignored by many devices
+// for NativeActivity, so we call InputMethodManager.toggleSoftInput directly.
+// ---------------------------------------------------------------------------
+void SetSoftKeyboardVisible(ANativeActivity* activity, bool visible) {
+    if (!activity || !activity->vm) return;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (activity->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+        attached = true;
+    }
+    jobject act = activity->clazz;
+    jclass ctxCls = env->FindClass("android/content/Context");
+    jfieldID fid = env->GetStaticFieldID(ctxCls, "INPUT_METHOD_SERVICE", "Ljava/lang/String;");
+    jobject svcName = env->GetStaticObjectField(ctxCls, fid);
+    jclass actCls = env->GetObjectClass(act);
+    jmethodID getSys = env->GetMethodID(actCls, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+    jobject imm = env->CallObjectMethod(act, getSys, svcName);
+    if (imm) {
+        jclass immCls = env->GetObjectClass(imm);
+        if (visible) {
+            jmethodID toggle = env->GetMethodID(immCls, "toggleSoftInput", "(II)V");
+            env->CallVoidMethod(imm, toggle, 2 /*SHOW_FORCED*/, 0);
+        } else {
+            jmethodID getWin = env->GetMethodID(actCls, "getWindow", "()Landroid/view/Window;");
+            jobject win = env->CallObjectMethod(act, getWin);
+            jclass winCls = env->GetObjectClass(win);
+            jmethodID getDecor = env->GetMethodID(winCls, "getDecorView", "()Landroid/view/View;");
+            jobject decor = env->CallObjectMethod(win, getDecor);
+            jclass viewCls = env->GetObjectClass(decor);
+            jmethodID getTok = env->GetMethodID(viewCls, "getWindowToken", "()Landroid/os/IBinder;");
+            jobject tok = env->CallObjectMethod(decor, getTok);
+            jmethodID hide = env->GetMethodID(immCls, "hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z");
+            env->CallBooleanMethod(imm, hide, tok, 0);
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (attached) activity->vm->DetachCurrentThread();
+}
+
+// Converts a key event to its unicode char via KeyEvent.getUnicodeChar (soft keyboard letters).
+int GetUnicodeChar(ANativeActivity* activity, int32_t action, int32_t keyCode, int32_t metaState) {
+    if (!activity || !activity->vm) return 0;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (activity->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return 0;
+        attached = true;
+    }
+    int result = 0;
+    jclass keCls = env->FindClass("android/view/KeyEvent");
+    if (keCls) {
+        jmethodID ctor = env->GetMethodID(keCls, "<init>", "(II)V");
+        jmethodID getUc = env->GetMethodID(keCls, "getUnicodeChar", "(I)I");
+        jobject ke = env->NewObject(keCls, ctor, action, keyCode);
+        if (ke) {
+            result = env->CallIntMethod(ke, getUc, metaState);
+            env->DeleteLocalRef(ke);
+        }
+        env->DeleteLocalRef(keCls);
+    }
+    if (env->ExceptionCheck()) { env->ExceptionClear(); result = 0; }
+    if (attached) activity->vm->DetachCurrentThread();
+    return result;
 }
 
 void SetImmersiveFullscreen(ANativeActivity* activity) {
@@ -340,7 +407,7 @@ void AndroidWindow::OnGainFocus() {
 void AndroidWindow::OnLostFocus() {
     m_HasFocus = false;
     if (m_AppState && m_AppState->activity) {
-        ANativeActivity_hideSoftInput(m_AppState->activity, 0);
+        SetSoftKeyboardVisible(m_AppState->activity, false);
     }
 }
 
@@ -386,6 +453,17 @@ int32_t AndroidWindow::HandleInput(AInputEvent* event) {
 
             default:
                 break;
+        }
+    }
+
+    if (eventType == AINPUT_EVENT_TYPE_KEY && m_ImGuiInitialized && m_AppState && m_AppState->activity) {
+        int32_t keyAction = AKeyEvent_getAction(event);
+        int32_t keyCode = AKeyEvent_getKeyCode(event);
+        if (keyAction == AKEY_EVENT_ACTION_DOWN && keyCode != AKEYCODE_DEL && keyCode != AKEYCODE_ENTER) {
+            int uc = GetUnicodeChar(m_AppState->activity, keyAction, keyCode, AKeyEvent_getMetaState(event));
+            if (uc > 0) {
+                ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(uc));
+            }
         }
     }
 
@@ -503,12 +581,12 @@ void AndroidWindow::Run() {
 
             if (io.WantTextInput && !s_SoftInputVisible) {
                 if (m_AppState && m_AppState->activity) {
-                    ANativeActivity_showSoftInput(m_AppState->activity, ANATIVEACTIVITY_SHOW_SOFT_INPUT_IMPLICIT);
+                    SetSoftKeyboardVisible(m_AppState->activity, true);
                     s_SoftInputVisible = true;
                 }
             } else if (!io.WantTextInput && s_SoftInputVisible) {
                 if (m_AppState && m_AppState->activity) {
-                    ANativeActivity_hideSoftInput(m_AppState->activity, 0);
+                    SetSoftKeyboardVisible(m_AppState->activity, false);
                     s_SoftInputVisible = false;
                 }
             }
