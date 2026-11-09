@@ -1,8 +1,55 @@
 #include "Interface/Splash/SplashView.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
 #include <iostream>
 
 namespace Sharp::Interface {
+
+namespace {
+
+constexpr float kPi = 3.14159265358979f;
+
+// Palette (deep navy -> electric cyan accent)
+constexpr int kBgTop[3]    = { 8, 12, 22 };
+constexpr int kBgBottom[3] = { 2, 4, 9 };
+constexpr int kAccent[3]   = { 56, 189, 248 };   // cyan
+constexpr int kAccent2[3]  = { 129, 140, 248 };  // soft indigo
+constexpr int kText[3]     = { 240, 246, 252 };
+constexpr int kMuted[3]    = { 120, 135, 158 };
+
+inline ImU32 Col(const int c[3], float a) {
+    return IM_COL32(c[0], c[1], c[2], static_cast<int>(std::clamp(a, 0.0f, 1.0f) * 255.0f));
+}
+
+inline float EaseOutCubic(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    const float f = 1.0f - t;
+    return 1.0f - f * f * f;
+}
+
+// Draws text with extra tracking (letter spacing), horizontally centered on centerX.
+void DrawTrackedText(ImDrawList* dl, ImFont* font, float size, float centerX, float y,
+                     ImU32 col, const char* text, float tracking) {
+    float total = 0.0f;
+    int count = 0;
+    for (const char* p = text; *p; ++p, ++count) {
+        char buf[2] = { *p, 0 };
+        total += font->CalcTextSizeA(size, FLT_MAX, 0.0f, buf).x;
+    }
+    if (count > 1) total += tracking * static_cast<float>(count - 1);
+
+    float x = centerX - total * 0.5f;
+    for (const char* p = text; *p; ++p) {
+        char buf[2] = { *p, 0 };
+        dl->AddText(font, size, ImVec2(x, y), col, buf);
+        x += font->CalcTextSizeA(size, FLT_MAX, 0.0f, buf).x + tracking;
+    }
+}
+
+} // namespace
 
 SplashView::SplashView() = default;
 
@@ -32,99 +79,184 @@ void SplashView::UpdateAndRender(float deltaTime) {
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(io.DisplaySize);
 
-    // Clean dark engine theme background (#0d1117 / #161b22)
-    // 0x0d = 13, 0x11 = 17, 0x17 = 23 -> (13/255, 17/255, 23/255)
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 1));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
 
-    ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoDecoration |
-                                   ImGuiWindowFlags_NoMove |
-                                   ImGuiWindowFlags_NoResize |
-                                   ImGuiWindowFlags_NoSavedSettings |
-                                   ImGuiWindowFlags_NoBringToFrontOnFocus;
+    const ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoDecoration |
+                                         ImGuiWindowFlags_NoMove |
+                                         ImGuiWindowFlags_NoResize |
+                                         ImGuiWindowFlags_NoSavedSettings |
+                                         ImGuiWindowFlags_NoBringToFrontOnFocus;
 
     ImGui::Begin("##SharpSplashView", nullptr, windowFlags);
 
-    float alpha = m_Functions.GetAlpha();
-    float scale = m_Functions.GetScale();
-    float glow = m_Functions.GetGlow();
+    const float alpha   = m_Functions.GetAlpha();
+    const float scale   = m_Functions.GetScale();
+    const float glow    = m_Functions.GetGlow();
+    const float elapsed = m_Functions.GetTotalElapsedTime();
+    const float total   = std::max(m_Functions.GetTotalDuration(), 0.001f);
+    const float progress = std::clamp(elapsed / total, 0.0f, 1.0f);
 
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-    ImVec2 screenCenter(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* font = ImGui::GetFont();
+    const float baseFont = ImGui::GetFontSize();
+    const ImVec2 size = io.DisplaySize;
+    const ImVec2 center(size.x * 0.5f, size.y * 0.5f);
+    const float minDim = std::min(size.x, size.y);
+    const bool portrait = size.y > size.x;
 
-    // Responsive scaling: adapt nicely to mobile portrait, landscape, and desktop
-    float minDim = std::min(io.DisplaySize.x, io.DisplaySize.y);
-    float dynamicBase = std::clamp(minDim * 0.42f, 180.0f, m_BaseLogoSize);
-    float logoW = dynamicBase * scale;
-    float logoH = dynamicBase * scale;
-    ImVec2 logoCenter(screenCenter.x, screenCenter.y - (io.DisplaySize.y * 0.06f));
+    // ---------------------------------------------------------------- Background
+    // Vertical gradient
+    dl->AddRectFilledMultiColor(ImVec2(0, 0), size,
+                                Col(kBgTop, 1.0f), Col(kBgTop, 1.0f),
+                                Col(kBgBottom, 1.0f), Col(kBgBottom, 1.0f));
 
-    // Modern backdrop glowing aura effect behind the logo
-    if (glow > 0.01f) {
-        float glowRadius = (logoW * 0.52f);
-        // Concentric soft radial circles for luminous cyan-blue energy aura
-        for (int ring = 3; ring >= 1; --ring) {
-            float r = glowRadius * (1.0f + static_cast<float>(ring) * 0.18f);
-            float ringAlpha = glow * (0.12f / static_cast<float>(ring));
-            ImU32 auraCol = IM_COL32(56, 189, 248, static_cast<int>(ringAlpha * 255.0f));
-            drawList->AddCircleFilled(logoCenter, r, auraCol, 24);
+    // Subtle dot grid that fades towards the edges
+    {
+        const float spacing = std::clamp(minDim * 0.055f, 22.0f, 48.0f);
+        const float maxDist = std::sqrt(center.x * center.x + center.y * center.y);
+        for (float y = std::fmod(center.y, spacing); y < size.y; y += spacing) {
+            for (float x = std::fmod(center.x, spacing); x < size.x; x += spacing) {
+                const float dx = x - center.x, dy = y - center.y;
+                const float d = std::sqrt(dx * dx + dy * dy) / maxDist;
+                const float a = (1.0f - d) * 0.10f * alpha;
+                if (a > 0.005f) dl->AddCircleFilled(ImVec2(x, y), 1.1f, Col(kMuted, a), 6);
+            }
         }
     }
 
-    ImVec2 pMin(logoCenter.x - logoW * 0.5f, logoCenter.y - logoH * 0.5f);
-    ImVec2 pMax(logoCenter.x + logoW * 0.5f, logoCenter.y + logoH * 0.5f);
+    // ---------------------------------------------------------------- Logo block
+    const float dynamicBase = std::clamp(minDim * (portrait ? 0.46f : 0.34f), 150.0f, m_BaseLogoSize);
+    const float logoSize = dynamicBase * scale;
+    const ImVec2 logoCenter(center.x, center.y - size.y * (portrait ? 0.08f : 0.07f));
 
-    ImU32 tintCol = IM_COL32(255, 255, 255, static_cast<int>(alpha * 255.0f));
-
-    if (m_LogoTextureID != 0) {
-        // Draw centered scaled logo quad with alpha modulation
-        drawList->AddImage(m_LogoTextureID, pMin, pMax, ImVec2(0, 0), ImVec2(1, 1), tintCol);
+    // Soft layered aura (many thin layers -> smooth falloff)
+    if (glow > 0.01f) {
+        const float baseR = dynamicBase * 0.50f;
+        const int layers = 14;
+        for (int i = layers; i >= 1; --i) {
+            const float t = static_cast<float>(i) / layers;
+            const float r = baseR * (0.85f + t * 0.75f);
+            const float a = glow * alpha * 0.035f * (1.0f - t * 0.7f);
+            const int* c = (i % 2 == 0) ? kAccent : kAccent2;
+            dl->AddCircleFilled(logoCenter, r, Col(c, a), 64);
+        }
     }
 
-    // Engine Title text below logo with 1.6x font scale for prominent readability
-    std::string titleText = "SHARP ENGINE";
-    float titleFontScale = 1.6f;
-    ImVec2 baseTitleSize = ImGui::CalcTextSize(titleText.c_str());
-    ImVec2 scaledTitleSize(baseTitleSize.x * titleFontScale, baseTitleSize.y * titleFontScale);
-    ImVec2 titlePos(screenCenter.x - scaledTitleSize.x * 0.5f, pMax.y + 22.0f);
+    // Orbit ring + rotating accent arcs
+    {
+        const float ringR = dynamicBase * 0.62f * (0.9f + 0.1f * scale);
+        dl->AddCircle(logoCenter, ringR, Col(kAccent, 0.10f * alpha), 96, 1.0f);
 
-    ImU32 textCol = IM_COL32(240, 246, 252, static_cast<int>(alpha * 255.0f));
-    ImGui::SetWindowFontScale(titleFontScale);
-    drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize() * titleFontScale, titlePos, textCol, titleText.c_str());
+        const float rot = elapsed * 1.6f;
+        const float sweep = kPi * 0.45f;
+        for (int k = 0; k < 2; ++k) {
+            const float start = rot + k * kPi;
+            dl->PathArcTo(logoCenter, ringR, start, start + sweep, 32);
+            dl->PathStroke(Col(k == 0 ? kAccent : kAccent2, 0.85f * alpha), ImDrawFlags_None, 2.0f);
+            // Bright head dot
+            const ImVec2 head(logoCenter.x + std::cos(start + sweep) * ringR,
+                              logoCenter.y + std::sin(start + sweep) * ringR);
+            dl->AddCircleFilled(head, 3.2f, Col(kText, alpha), 12);
+            dl->AddCircleFilled(head, 7.0f, Col(kAccent, 0.18f * alpha), 16);
+        }
 
-    // Elegant animated glowing accent bar below title
-    float barWidth = std::min(scaledTitleSize.x * 1.25f, 220.0f);
-    float barY = titlePos.y + scaledTitleSize.y + 10.0f;
-    float barProgress = std::clamp(m_Functions.GetTotalElapsedTime() / m_Functions.GetTotalDuration(), 0.0f, 1.0f);
-    float activeBarWidth = barWidth * barProgress;
+        // Outer counter-rotating dashed ring
+        const float outerR = ringR + 14.0f;
+        const int dashes = 48;
+        for (int i = 0; i < dashes; ++i) {
+            if (i % 3 != 0) continue;
+            const float a0 = -elapsed * 0.5f + (2.0f * kPi * i) / dashes;
+            dl->PathArcTo(logoCenter, outerR, a0, a0 + 0.06f, 4);
+            dl->PathStroke(Col(kMuted, 0.25f * alpha), ImDrawFlags_None, 1.0f);
+        }
+    }
 
-    // Background track line
-    ImU32 barTrackCol = IM_COL32(40, 50, 65, static_cast<int>(alpha * 180.0f));
-    drawList->AddLine(
-        ImVec2(screenCenter.x - barWidth * 0.5f, barY),
-        ImVec2(screenCenter.x + barWidth * 0.5f, barY),
-        barTrackCol, 2.5f
-    );
-    // Active glowing bar line
-    ImU32 barGlowCol = IM_COL32(56, 189, 248, static_cast<int>(alpha * 255.0f));
-    drawList->AddLine(
-        ImVec2(screenCenter.x - barWidth * 0.5f, barY),
-        ImVec2(screenCenter.x - barWidth * 0.5f + activeBarWidth, barY),
-        barGlowCol, 2.5f
-    );
+    // Logo image
+    const ImVec2 pMin(logoCenter.x - logoSize * 0.5f, logoCenter.y - logoSize * 0.5f);
+    const ImVec2 pMax(logoCenter.x + logoSize * 0.5f, logoCenter.y + logoSize * 0.5f);
+    if (m_LogoTextureID != 0) {
+        dl->AddImage(m_LogoTextureID, pMin, pMax, ImVec2(0, 0), ImVec2(1, 1),
+                     IM_COL32(255, 255, 255, static_cast<int>(alpha * 255.0f)));
+    }
 
-    // Subtitle text below accent bar
-    std::string subText = "Precision. Speed. Simplicity.";
-    float subFontScale = 1.15f;
-    ImVec2 baseSubSize = ImGui::CalcTextSize(subText.c_str());
-    ImVec2 scaledSubSize(baseSubSize.x * subFontScale, baseSubSize.y * subFontScale);
-    ImVec2 subPos(screenCenter.x - scaledSubSize.x * 0.5f, barY + 14.0f);
-    ImU32 subCol = IM_COL32(148, 163, 184, static_cast<int>(alpha * 230.0f));
-    drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize() * subFontScale, subPos, subCol, subText.c_str());
+    // ---------------------------------------------------------------- Typography
+    const float textReveal = EaseOutCubic((elapsed - 0.25f) / 0.8f);
+    const float textAlpha = alpha * textReveal;
+    const float slide = (1.0f - textReveal) * 12.0f;
 
-    // Reset font scale
-    ImGui::SetWindowFontScale(1.0f);
+    const float titleSize = std::clamp(minDim * 0.075f, baseFont * 1.6f, baseFont * 3.0f);
+    const float tracking = titleSize * 0.28f;
+    const float ringBottom = logoCenter.y + dynamicBase * 0.62f + 14.0f;
+    const float titleY = ringBottom + std::max(28.0f, minDim * 0.05f) + slide;
+
+    DrawTrackedText(dl, font, titleSize, center.x, titleY, Col(kText, textAlpha), "SHARP", tracking);
+    const float engineSize = titleSize * 0.42f;
+    const float engineY = titleY + titleSize + 6.0f;
+    DrawTrackedText(dl, font, engineSize, center.x, engineY, Col(kAccent, textAlpha),
+                    "E N G I N E", engineSize * 0.35f);
+
+    // ---------------------------------------------------------------- Progress
+    const float barW = std::clamp(minDim * 0.42f, 160.0f, 300.0f);
+    const float barH = 3.0f;
+    const float barY = engineY + engineSize + std::max(26.0f, minDim * 0.045f);
+    const ImVec2 bMin(center.x - barW * 0.5f, barY);
+    const ImVec2 bMax(center.x + barW * 0.5f, barY + barH);
+    dl->AddRectFilled(bMin, bMax, Col(kMuted, 0.18f * alpha), barH);
+
+    const float fillW = barW * EaseOutCubic(progress);
+    if (fillW > 1.0f) {
+        const ImVec2 fMax(bMin.x + fillW, bMax.y);
+        dl->AddRectFilledMultiColor(bMin, fMax,
+                                    Col(kAccent2, alpha), Col(kAccent, alpha),
+                                    Col(kAccent, alpha), Col(kAccent2, alpha));
+        // Glow at the leading edge
+        const ImVec2 tip(fMax.x, barY + barH * 0.5f);
+        dl->AddCircleFilled(tip, 8.0f, Col(kAccent, 0.15f * alpha), 16);
+        dl->AddCircleFilled(tip, 3.0f, Col(kText, 0.9f * alpha), 12);
+    }
+
+    // Status + percentage under the bar
+    {
+        const float smallSize = baseFont * 0.95f;
+        const char* status = progress < 0.35f ? "Initializing core"
+                           : progress < 0.75f ? "Loading modules"
+                                              : "Ready";
+        const float sy = bMax.y + 10.0f;
+        dl->AddText(font, smallSize, ImVec2(bMin.x, sy), Col(kMuted, 0.9f * textAlpha), status);
+
+        char pct[8];
+        std::snprintf(pct, sizeof(pct), "%d%%", static_cast<int>(progress * 100.0f + 0.5f));
+        const float pw = font->CalcTextSizeA(smallSize, FLT_MAX, 0.0f, pct).x;
+        dl->AddText(font, smallSize, ImVec2(bMax.x - pw, sy), Col(kText, 0.85f * textAlpha), pct);
+    }
+
+    // ---------------------------------------------------------------- Footer
+    {
+        const char* tagline = "Precision  \xC2\xB7  Speed  \xC2\xB7  Simplicity";
+        const float fs = baseFont * 0.9f;
+        const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, tagline);
+        const float margin = std::max(24.0f, size.y * 0.04f);
+        dl->AddText(font, fs, ImVec2(center.x - ts.x * 0.5f, size.y - margin - ts.y),
+                    Col(kMuted, 0.7f * textAlpha), tagline);
+    }
+
+    // Corner brackets frame
+    {
+        const float m = std::max(16.0f, minDim * 0.04f);
+        const float len = std::max(18.0f, minDim * 0.05f);
+        const ImU32 c = Col(kMuted, 0.35f * alpha);
+        const float th = 1.2f;
+        dl->AddLine(ImVec2(m, m), ImVec2(m + len, m), c, th);
+        dl->AddLine(ImVec2(m, m), ImVec2(m, m + len), c, th);
+        dl->AddLine(ImVec2(size.x - m, m), ImVec2(size.x - m - len, m), c, th);
+        dl->AddLine(ImVec2(size.x - m, m), ImVec2(size.x - m, m + len), c, th);
+        dl->AddLine(ImVec2(m, size.y - m), ImVec2(m + len, size.y - m), c, th);
+        dl->AddLine(ImVec2(m, size.y - m), ImVec2(m, size.y - m - len), c, th);
+        dl->AddLine(ImVec2(size.x - m, size.y - m), ImVec2(size.x - m - len, size.y - m), c, th);
+        dl->AddLine(ImVec2(size.x - m, size.y - m), ImVec2(size.x - m, size.y - m - len), c, th);
+    }
 
     ImGui::End();
     ImGui::PopStyleVar(2);
