@@ -15,10 +15,13 @@
         android:label="Sharp Engine"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+        android:hardwareAccelerated="true"
         android:hasCode="false">
         <activity
             android:name="android.app.NativeActivity"
             android:label="Sharp Engine"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:screenOrientation="sensorLandscape"
             android:exported="true">

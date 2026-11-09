@@ -66,6 +66,8 @@ public:
     bool TriggerCreateProject(const std::string& name, const std::string& dir, const std::string& templateType);
     bool TriggerImportProject(const std::string& path);
     bool TriggerRemoveProject(bool deleteFromDisk = false);
+    bool TriggerOpenProject(int index = -1);
+    bool TriggerRunProject(int index = -1);
 
     // Filter projects matching search filter
     [[nodiscard]] std::vector<size_t> GetFilteredProjectIndices() const;

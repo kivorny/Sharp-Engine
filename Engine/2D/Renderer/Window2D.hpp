@@ -13,7 +13,8 @@ struct WindowConfig {
     std::string title = "Sharp Engine 2D";
     int32_t width = 800;
     int32_t height = 600;
-    bool headless = false; // When true, runs in off-screen/memory buffer mode
+    bool fullscreen = false; // When true, creates or switches window to full screen mode
+    bool headless = false;   // When true, runs in off-screen/memory buffer mode
 };
 
 class Window2D {
@@ -23,7 +24,7 @@ public:
     ~Window2D();
 
     static std::unique_ptr<Window2D> Create(const WindowConfig& config);
-    static std::unique_ptr<Window2D> Create(const std::string& title, int32_t width, int32_t height, bool headless = false);
+    static std::unique_ptr<Window2D> Create(const std::string& title, int32_t width, int32_t height, bool headless = false, bool fullscreen = false);
 
     bool Init();
     void Close();
@@ -32,6 +33,8 @@ public:
     [[nodiscard]] int32_t GetWidth() const noexcept { return m_Config.width; }
     [[nodiscard]] int32_t GetHeight() const noexcept { return m_Config.height; }
     [[nodiscard]] bool IsHeadless() const noexcept { return m_Config.headless; }
+    [[nodiscard]] bool IsFullscreen() const noexcept { return m_Config.fullscreen; }
+    void SetFullscreen(bool fullscreen);
 
     // Poll window and input events (returns false if window should close)
     bool PollEvents();

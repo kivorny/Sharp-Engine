@@ -168,6 +168,30 @@ bool MainView::TriggerRemoveProject(bool deleteFromDisk) {
     return true;
 }
 
+bool MainView::TriggerOpenProject(int index) {
+    int target = (index >= 0) ? index : m_SelectedIndex;
+    if (target < 0 || target >= static_cast<int>(m_Projects.size())) {
+        m_ErrorMessage = "Nenhum projeto selecionado para abrir.";
+        return false;
+    }
+    m_SelectedIndex = target;
+    m_ErrorMessage.clear();
+    m_StatusMessage = "Abrindo projeto: " + m_Projects[target].name;
+    return true;
+}
+
+bool MainView::TriggerRunProject(int index) {
+    int target = (index >= 0) ? index : m_SelectedIndex;
+    if (target < 0 || target >= static_cast<int>(m_Projects.size())) {
+        m_ErrorMessage = "Nenhum projeto selecionado para executar.";
+        return false;
+    }
+    m_SelectedIndex = target;
+    m_ErrorMessage.clear();
+    m_StatusMessage = "Executando o projeto: " + m_Projects[target].name;
+    return true;
+}
+
 void MainView::Update(float deltaTime) {
     if (deltaTime < 0.0f) deltaTime = 0.0f;
     m_IntroTimer += deltaTime;
@@ -334,58 +358,123 @@ void MainView::RenderHeader() {
     ImGui::SetCursorPos(ImVec2(currentCursor.x, currentCursor.y + offsetY));
 
     float windowWidth = ImGui::GetWindowWidth();
-    bool isNarrowScreen = (windowWidth < 680.0f);
+    bool isUltraCompact = (windowWidth < 480.0f);
+    bool isCompact = (windowWidth < 720.0f);
 
-    // Optional mini mascot logo
+    // Optional mascot logo
     if (m_HubLogoID != 0) {
-        ImGui::Image(m_HubLogoID, ImVec2(28, 28), ImVec2(0, 0), ImVec2(1, 1), ImVec4(1.0f, 1.0f, 1.0f, alpha));
+        float logoSize = isUltraCompact ? 24.0f : 30.0f;
+        ImGui::Image(m_HubLogoID, ImVec2(logoSize, logoSize), ImVec2(0, 0), ImVec2(1, 1), ImVec4(1.0f, 1.0f, 1.0f, alpha));
         ImGui::SameLine();
     }
 
     // Title / Logo
     ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, alpha), "⚡ Sharp Engine");
-    if (!isNarrowScreen) {
+    if (!isUltraCompact) {
         ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, alpha), "|  Gerenciador de Projetos");
+        ImGui::TextColored(ImVec4(0.6f, 0.65f, 0.72f, alpha), isCompact ? "| Hub" : "| Gerenciador de Projetos");
+    }
+
+    // Badge showing project count
+    if (!isUltraCompact) {
+        ImGui::SameLine(windowWidth - 140.0f);
+        ImGui::TextColored(ImVec4(0.45f, 0.75f, 0.95f, alpha), "[%zu projetos]", m_Projects.size());
     }
 
     ImGui::Spacing();
 
-    // Buttons: + Novo Projeto, Importar, Search bar with responsive layout
+    // Buttons & Search Bar responsive layout
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
 
-    float btnH = 44.0f; // Touch-friendly height
-    float btnW = isNarrowScreen ? ((windowWidth - 48.0f) * 0.5f) : 150.0f;
-
-    if (ImGui::Button("+ Novo Projeto", ImVec2(btnW, btnH))) {
-        m_ShowCreateModal = true;
-        m_ErrorMessage.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Importar Projeto", ImVec2(btnW, btnH))) {
-        m_ShowImportModal = true;
-        m_ErrorMessage.clear();
-    }
-
+    float btnH = isUltraCompact ? 46.0f : 44.0f; // Finger friendly minimum touch height >= 44px
     char searchBuf[128];
     std::strncpy(searchBuf, m_SearchFilter.c_str(), sizeof(searchBuf) - 1);
     searchBuf[sizeof(searchBuf) - 1] = '\0';
 
-    if (isNarrowScreen) {
-        // Stack search bar on mobile portrait
+    if (isUltraCompact) {
+        // Ultra-compact phone portrait (<480px): 2 buttons full row, followed by full-width search bar
+        float btnW = (windowWidth - 40.0f) * 0.5f;
+        if (ImGui::Button("+ Novo", ImVec2(btnW, btnH))) {
+            m_ShowCreateModal = true;
+            m_ErrorMessage.clear();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Importar", ImVec2(btnW, btnH))) {
+            m_ShowImportModal = true;
+            m_ErrorMessage.clear();
+        }
+
         ImGui::Spacing();
-        ImGui::SetNextItemWidth(windowWidth - 32.0f);
+        bool hasSearch = !m_SearchFilter.empty();
+        float clearBtnW = hasSearch ? 36.0f : 0.0f;
+        float inputW = windowWidth - 32.0f - (hasSearch ? (clearBtnW + 8.0f) : 0.0f);
+
+        ImGui::SetNextItemWidth(inputW);
         if (ImGui::InputTextWithHint("##Search", "Filtrar projetos...", searchBuf, sizeof(searchBuf))) {
             m_SearchFilter = searchBuf;
         }
+        if (hasSearch) {
+            ImGui::SameLine();
+            if (ImGui::Button("✕##ClearSearch", ImVec2(clearBtnW, 0))) {
+                m_SearchFilter.clear();
+            }
+        }
+    } else if (isCompact) {
+        // Compact phone landscape / tablet (480-720px)
+        float btnW = 125.0f;
+        if (ImGui::Button("+ Novo Projeto", ImVec2(btnW, btnH))) {
+            m_ShowCreateModal = true;
+            m_ErrorMessage.clear();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Importar", ImVec2(btnW, btnH))) {
+            m_ShowImportModal = true;
+            m_ErrorMessage.clear();
+        }
+
+        ImGui::SameLine();
+        bool hasSearch = !m_SearchFilter.empty();
+        float clearBtnW = hasSearch ? 32.0f : 0.0f;
+        float inputW = windowWidth - (btnW * 2.0f + 56.0f + (hasSearch ? (clearBtnW + 8.0f) : 0.0f));
+        if (inputW > 80.0f) {
+            ImGui::SetNextItemWidth(inputW);
+            if (ImGui::InputTextWithHint("##Search", "Filtrar...", searchBuf, sizeof(searchBuf))) {
+                m_SearchFilter = searchBuf;
+            }
+            if (hasSearch) {
+                ImGui::SameLine();
+                if (ImGui::Button("✕##ClearSearch", ImVec2(clearBtnW, 0))) {
+                    m_SearchFilter.clear();
+                }
+            }
+        }
     } else {
-        // Search bar aligned to right on wide screen
-        float searchW = std::min(300.0f, windowWidth - (btnW * 2.0f + 60.0f));
+        // Desktop / Wide viewport (>=720px)
+        float btnW = 150.0f;
+        if (ImGui::Button("+ Novo Projeto", ImVec2(btnW, btnH))) {
+            m_ShowCreateModal = true;
+            m_ErrorMessage.clear();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Importar Projeto", ImVec2(btnW, btnH))) {
+            m_ShowImportModal = true;
+            m_ErrorMessage.clear();
+        }
+
+        bool hasSearch = !m_SearchFilter.empty();
+        float searchW = std::min(280.0f, windowWidth - (btnW * 2.0f + 90.0f));
         if (searchW > 120.0f) {
-            ImGui::SameLine(windowWidth - searchW - 20.0f);
+            float clearBtnW = hasSearch ? 32.0f : 0.0f;
+            ImGui::SameLine(windowWidth - searchW - (hasSearch ? (clearBtnW + 28.0f) : 20.0f));
             ImGui::SetNextItemWidth(searchW);
             if (ImGui::InputTextWithHint("##Search", "Filtrar projetos...", searchBuf, sizeof(searchBuf))) {
                 m_SearchFilter = searchBuf;
+            }
+            if (hasSearch) {
+                ImGui::SameLine();
+                if (ImGui::Button("✕##ClearSearch", ImVec2(clearBtnW, 0))) {
+                    m_SearchFilter.clear();
+                }
             }
         }
     }
@@ -396,9 +485,14 @@ void MainView::RenderHeader() {
 void MainView::RenderProjectList() {
     auto filteredIndices = GetFilteredProjectIndices();
 
-    // Calculate height for project list leaving space for footer (~60px)
-    float availableHeight = ImGui::GetContentRegionAvail().y - 65.0f;
-    if (availableHeight < 100.0f) availableHeight = 100.0f;
+    float windowWidth = ImGui::GetWindowWidth();
+    bool isUltraCompact = (windowWidth < 480.0f);
+    bool isCompact = (windowWidth < 720.0f);
+
+    // Reserve space for footer actions and status notification
+    float footerHeightReserved = isUltraCompact ? 115.0f : (isCompact ? 95.0f : 75.0f);
+    float availableHeight = ImGui::GetContentRegionAvail().y - footerHeightReserved;
+    if (availableHeight < 120.0f) availableHeight = 120.0f;
 
     ImGui::BeginChild("ProjectListScroll", ImVec2(0, availableHeight), true);
 
@@ -415,11 +509,22 @@ void MainView::RenderProjectList() {
     } else {
         if (filteredIndices.empty()) {
             ImGui::Spacing();
+            ImGui::Spacing();
             if (m_Projects.empty()) {
-                ImGui::TextDisabled("Nenhum projeto registrado no momento.");
-                ImGui::TextDisabled("Clique em '+ Novo Projeto' para criar seu primeiro projeto ou 'Importar Projeto'.");
+                ImGui::TextColored(ImVec4(0.8f, 0.85f, 0.9f, 1.0f), "Nenhum projeto registrado no momento.");
+                ImGui::Spacing();
+                ImGui::TextDisabled("Crie um novo projeto com o template 2D ou 3D para comecar.");
+                ImGui::Spacing();
+                if (ImGui::Button("⚡ Criar Primeiro Projeto", ImVec2(isUltraCompact ? -1 : 220.0f, 44.0f))) {
+                    m_ShowCreateModal = true;
+                    m_ErrorMessage.clear();
+                }
             } else {
-                ImGui::TextDisabled("Nenhum projeto encontrado para o filtro '%s'.", m_SearchFilter.c_str());
+                ImGui::TextColored(ImVec4(0.8f, 0.85f, 0.9f, 1.0f), "Nenhum projeto encontrado para o filtro '%s'.", m_SearchFilter.c_str());
+                ImGui::Spacing();
+                if (ImGui::Button("Limpar Filtro", ImVec2(140.0f, 38.0f))) {
+                    m_SearchFilter.clear();
+                }
             }
         } else {
             for (size_t visualIndex = 0; visualIndex < filteredIndices.size(); ++visualIndex) {
@@ -427,10 +532,7 @@ void MainView::RenderProjectList() {
                 const auto& proj = m_Projects[idx];
                 bool isSelected = (m_SelectedIndex == static_cast<int>(idx));
 
-                // Sequential / Staggered Card Animation:
-                // delay = index * 0.08f
-                // cardAlpha = EaseOutQuad(progress)
-                // cardScale = EaseOutBack(progress) from 0.7 to 1.0
+                // Sequential / Staggered Card Animation
                 float delay = static_cast<float>(visualIndex) * 0.08f;
                 float cardProgress = 1.0f;
                 float cardAlpha = 1.0f;
@@ -452,46 +554,79 @@ void MainView::RenderProjectList() {
                 ImGui::PushStyleVar(ImGuiStyleVar_Alpha, cardAlpha);
 
                 // Badge color based on template
-                ImVec4 badgeColor = (proj.templateType == "3D") ? ImVec4(0.9f, 0.4f, 0.2f, cardAlpha) : ImVec4(0.2f, 0.7f, 0.9f, cardAlpha);
+                bool is3D = (proj.templateType == "3D");
+                ImVec4 badgeColor = is3D ? ImVec4(1.0f, 0.55f, 0.25f, cardAlpha) : ImVec4(0.2f, 0.75f, 1.0f, cardAlpha);
 
-                // Card selectable block with mobile touch-friendly height (64px)
+                // Card height: mobile cards have room for quick actions or two clear text lines
+                const float cardHeight = isUltraCompact ? 80.0f : 68.0f;
                 std::string selectableLabel = "##Card_" + std::to_string(idx);
                 ImVec2 cursorPos = ImGui::GetCursorPos();
 
-                // Horizontal shift based on card scale for pop effect
+                // Pop effect horizontal shift
                 float indentX = (1.0f - std::min(cardScale, 1.0f)) * 20.0f;
                 ImGui::SetCursorPos(ImVec2(cursorPos.x + indentX, cursorPos.y));
 
-                const float cardHeight = 64.0f;
+                // Highlight selected item with theme styling
+                if (isSelected) {
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    ImVec2 p0 = ImGui::GetCursorScreenPos();
+                    ImVec2 p1(p0.x + ImGui::GetContentRegionAvail().x, p0.y + cardHeight);
+                    dl->AddRectFilled(p0, p1, IM_COL32(30, 85, 140, 70), 6.0f);
+                    dl->AddRect(p0, p1, IM_COL32(60, 160, 240, 180), 6.0f, 0, 1.5f);
+                }
+
                 if (ImGui::Selectable(selectableLabel.c_str(), isSelected, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0, cardHeight))) {
                     m_SelectedIndex = static_cast<int>(idx);
                     if (ImGui::IsMouseDoubleClicked(0)) {
-                        m_StatusMessage = "Abrindo projeto: " + proj.name;
+                        TriggerOpenProject(static_cast<int>(idx));
                     }
                 }
 
-                // Draw card contents inside selectable rect
+                // Inner content positioning
+                float contentLeft = cursorPos.x + indentX + 12.0f;
                 float winW = ImGui::GetWindowWidth();
-                bool compactCard = (winW < 540.0f);
 
-                ImGui::SetCursorPos(ImVec2(cursorPos.x + indentX + 10, cursorPos.y + 8));
+                // Top row: Template badge + Project name + Engine version
+                ImGui::SetCursorPos(ImVec2(contentLeft, cursorPos.y + 8.0f));
                 ImGui::TextColored(badgeColor, "[%s]", proj.templateType.c_str());
                 ImGui::SameLine();
                 ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, cardAlpha), "%s", proj.name.c_str());
-                if (!compactCard) {
+                if (!isUltraCompact) {
                     ImGui::SameLine();
-                    ImGui::TextDisabled("(v%s)", proj.engineVersion.c_str());
+                    ImGui::TextDisabled("v%s", proj.engineVersion.c_str());
                 }
 
-                ImGui::SetCursorPos(ImVec2(cursorPos.x + indentX + 10, cursorPos.y + 36));
-                ImGui::TextDisabled("%s", proj.path.c_str());
+                // Middle/Bottom row: Project path and timestamp
+                ImGui::SetCursorPos(ImVec2(contentLeft, cursorPos.y + 34.0f));
+                if (isUltraCompact) {
+                    // Ellipsize or truncate path for small mobile displays
+                    std::string displayPath = proj.path;
+                    if (displayPath.length() > 32) {
+                        displayPath = "..." + displayPath.substr(displayPath.length() - 29);
+                    }
+                    ImGui::TextDisabled("%s", displayPath.c_str());
 
-                if (!compactCard && winW > 480.0f) {
-                    ImGui::SameLine(winW - 240.0f);
-                    ImGui::TextDisabled("%s", FormatTimestamp(proj.lastModified).c_str());
+                    // Quick action buttons for mobile
+                    ImGui::SetCursorPos(ImVec2(contentLeft, cursorPos.y + 54.0f));
+                    ImGui::TextDisabled("Modificado: %s", FormatTimestamp(proj.lastModified).c_str());
+
+                    // Direct touch open button on the right
+                    float openBtnW = 60.0f;
+                    ImGui::SameLine(winW - openBtnW - 24.0f);
+                    if (ImGui::SmallButton("Abrir##CardBtn")) {
+                        TriggerOpenProject(static_cast<int>(idx));
+                    }
+                } else {
+                    ImGui::TextDisabled("%s", proj.path.c_str());
+
+                    if (winW > 540.0f) {
+                        std::string dateStr = FormatTimestamp(proj.lastModified);
+                        ImGui::SameLine(winW - 210.0f);
+                        ImGui::TextDisabled("%s", dateStr.c_str());
+                    }
                 }
 
-                ImGui::SetCursorPos(ImVec2(cursorPos.x, cursorPos.y + cardHeight + 4));
+                ImGui::SetCursorPos(ImVec2(cursorPos.x, cursorPos.y + cardHeight + 4.0f));
                 ImGui::Separator();
 
                 ImGui::PopStyleVar();
@@ -506,32 +641,66 @@ void MainView::RenderProjectList() {
 void MainView::RenderFooterActions() {
     bool hasSelection = (m_SelectedIndex >= 0 && m_SelectedIndex < static_cast<int>(m_Projects.size()));
     float winW = ImGui::GetWindowWidth();
-    bool isNarrow = (winW < 640.0f);
-    float btnH = 44.0f; // Touch-friendly height
+    bool isUltraCompact = (winW < 480.0f);
+    bool isCompact = (winW < 720.0f);
+    float btnH = isUltraCompact ? 46.0f : 44.0f;
 
     if (!hasSelection) {
         ImGui::BeginDisabled();
     }
 
-    float btnW1 = isNarrow ? (winW * 0.31f) : 130.0f;
-    float btnW2 = isNarrow ? (winW * 0.28f) : 110.0f;
-    float btnW3 = isNarrow ? (winW * 0.33f) : 150.0f;
+    if (isUltraCompact) {
+        // Mobile portrait: Top action bar (Editar/Abrir + Executar) and second line (Remover)
+        float halfW = (winW - 40.0f) * 0.5f;
+        if (ImGui::Button("Abrir Projeto", ImVec2(halfW, btnH))) {
+            TriggerOpenProject();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Executar", ImVec2(halfW, btnH))) {
+            TriggerRunProject();
+        }
 
-    if (ImGui::Button("Editar / Abrir", ImVec2(btnW1, btnH))) {
-        if (hasSelection) {
-            m_StatusMessage = "Iniciando editor para o projeto '" + m_Projects[m_SelectedIndex].name + "'...";
+        ImGui::Spacing();
+        if (ImGui::Button("Remover da Lista", ImVec2(winW - 32.0f, 36.0f))) {
+            m_ShowDeleteModal = true;
+            m_DeleteFromDisk = false;
         }
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Executar", ImVec2(btnW2, btnH))) {
-        if (hasSelection) {
-            m_StatusMessage = "Executando o projeto '" + m_Projects[m_SelectedIndex].name + "'...";
+    } else if (isCompact) {
+        // Compact phone landscape / tablet (480-720px)
+        float btnW1 = (winW - 48.0f) * 0.36f;
+        float btnW2 = (winW - 48.0f) * 0.28f;
+        float btnW3 = (winW - 48.0f) * 0.36f;
+
+        if (ImGui::Button("Editar / Abrir", ImVec2(btnW1, btnH))) {
+            TriggerOpenProject();
         }
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Remover da Lista", ImVec2(btnW3, btnH))) {
-        m_ShowDeleteModal = true;
-        m_DeleteFromDisk = false;
+        ImGui::SameLine();
+        if (ImGui::Button("Executar", ImVec2(btnW2, btnH))) {
+            TriggerRunProject();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Remover", ImVec2(btnW3, btnH))) {
+            m_ShowDeleteModal = true;
+            m_DeleteFromDisk = false;
+        }
+    } else {
+        // Desktop (>720px)
+        float btnW1 = 140.0f;
+        float btnW2 = 110.0f;
+        float btnW3 = 150.0f;
+
+        if (ImGui::Button("Editar / Abrir", ImVec2(btnW1, btnH))) {
+            TriggerOpenProject();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Executar", ImVec2(btnW2, btnH))) {
+            TriggerRunProject();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Remover da Lista", ImVec2(btnW3, btnH))) {
+            m_ShowDeleteModal = true;
+            m_DeleteFromDisk = false;
+        }
     }
 
     if (!hasSelection) {
@@ -539,16 +708,16 @@ void MainView::RenderFooterActions() {
     }
 
     // Status / feedback line
-    if (isNarrow) {
+    if (isUltraCompact || isCompact) {
         ImGui::Spacing();
     } else {
         ImGui::SameLine();
     }
 
     if (!m_ErrorMessage.empty()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "Erro: %s", m_ErrorMessage.c_str());
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "● Erro: %s", m_ErrorMessage.c_str());
     } else if (!m_StatusMessage.empty()) {
-        ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "%s", m_StatusMessage.c_str());
+        ImGui::TextColored(ImVec4(0.35f, 0.9f, 0.45f, 1.0f), "● %s", m_StatusMessage.c_str());
     }
 }
 
@@ -557,16 +726,22 @@ void MainView::RenderCreateProjectModal() {
         ImGui::OpenPopup("Criar Novo Projeto");
     }
 
-    ImVec2 viewportSize = ImGui::GetMainViewport()->Size;
-    float modalW = std::min(540.0f, viewportSize.x * 0.92f);
-    float modalH = std::min(420.0f, viewportSize.y * 0.88f);
+    ImVec2 viewportSize = ImGui::GetIO().DisplaySize;
+    if (ImGui::GetMainViewport()) {
+        viewportSize = ImGui::GetMainViewport()->Size;
+    }
+    float modalW = std::min(540.0f, std::max(280.0f, viewportSize.x * 0.94f));
+    float modalH = std::min(450.0f, std::max(300.0f, viewportSize.y * 0.92f));
 
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    ImVec2 center = ImVec2(viewportSize.x * 0.5f, viewportSize.y * 0.5f);
+    if (ImGui::GetMainViewport()) {
+        center = ImGui::GetMainViewport()->GetCenter();
+    }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(modalW, modalH));
 
-    if (ImGui::BeginPopupModal("Criar Novo Projeto", &m_ShowCreateModal)) {
-        ImGui::Text("Configurações do Novo Projeto:");
+    if (ImGui::BeginPopupModal("Criar Novo Projeto", &m_ShowCreateModal, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "Novo Projeto Sharp Engine");
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
@@ -586,23 +761,25 @@ void MainView::RenderCreateProjectModal() {
         ImGui::Spacing();
 
         // Template Selection
-        ImGui::Text("Modelo do Projeto (Template):");
+        ImGui::Text("Template da Engine:");
         ImGui::RadioButton("2D (Sharp 2D Engine)", &m_NewProjectTemplate, 0);
-        if (modalW > 400.0f) {
+        if (modalW > 420.0f) {
             ImGui::SameLine();
+        } else {
+            ImGui::Spacing();
         }
         ImGui::RadioButton("3D (Sharp 3D Engine)", &m_NewProjectTemplate, 1);
 
         ImGui::Spacing();
         if (!m_ErrorMessage.empty()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "%s", m_ErrorMessage.c_str());
+            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "%s", m_ErrorMessage.c_str());
         }
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
-        float btnH = 44.0f;
-        float btnW = (modalW - 48.0f) * 0.5f;
+        float btnH = 46.0f;
+        float btnW = (ImGui::GetContentRegionAvail().x - 12.0f) * 0.5f;
 
         if (ImGui::Button("Criar & Abrir", ImVec2(btnW, btnH))) {
             std::string tType = (m_NewProjectTemplate == 1) ? "3D" : "2D";
@@ -627,16 +804,24 @@ void MainView::RenderImportProjectModal() {
         ImGui::OpenPopup("Importar Projeto");
     }
 
-    ImVec2 viewportSize = ImGui::GetMainViewport()->Size;
-    float modalW = std::min(520.0f, viewportSize.x * 0.92f);
-    float modalH = std::min(300.0f, viewportSize.y * 0.85f);
+    ImVec2 viewportSize = ImGui::GetIO().DisplaySize;
+    if (ImGui::GetMainViewport()) {
+        viewportSize = ImGui::GetMainViewport()->Size;
+    }
+    float modalW = std::min(520.0f, std::max(280.0f, viewportSize.x * 0.94f));
+    float modalH = std::min(320.0f, std::max(240.0f, viewportSize.y * 0.88f));
 
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    ImVec2 center = ImVec2(viewportSize.x * 0.5f, viewportSize.y * 0.5f);
+    if (ImGui::GetMainViewport()) {
+        center = ImGui::GetMainViewport()->GetCenter();
+    }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(modalW, modalH));
 
-    if (ImGui::BeginPopupModal("Importar Projeto", &m_ShowImportModal)) {
-        ImGui::TextWrapped("Selecione o arquivo 'project.sharp' ou a pasta do projeto:");
+    if (ImGui::BeginPopupModal("Importar Projeto", &m_ShowImportModal, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "Importar Projeto Existente");
+        ImGui::Spacing();
+        ImGui::TextWrapped("Informe o caminho da pasta ou do arquivo 'project.sharp':");
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
@@ -647,14 +832,14 @@ void MainView::RenderImportProjectModal() {
 
         ImGui::Spacing();
         if (!m_ErrorMessage.empty()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "%s", m_ErrorMessage.c_str());
+            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "%s", m_ErrorMessage.c_str());
         }
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
-        float btnH = 44.0f;
-        float btnW = (modalW - 48.0f) * 0.5f;
+        float btnH = 46.0f;
+        float btnW = (ImGui::GetContentRegionAvail().x - 12.0f) * 0.5f;
 
         if (ImGui::Button("Importar", ImVec2(btnW, btnH))) {
             if (TriggerImportProject(m_ImportPath)) {
@@ -678,17 +863,29 @@ void MainView::RenderDeleteConfirmModal() {
         ImGui::OpenPopup("Confirmar Remoção");
     }
 
-    ImVec2 viewportSize = ImGui::GetMainViewport()->Size;
-    float modalW = std::min(480.0f, viewportSize.x * 0.92f);
-    float modalH = std::min(280.0f, viewportSize.y * 0.85f);
+    ImVec2 viewportSize = ImGui::GetIO().DisplaySize;
+    if (ImGui::GetMainViewport()) {
+        viewportSize = ImGui::GetMainViewport()->Size;
+    }
+    float modalW = std::min(480.0f, std::max(280.0f, viewportSize.x * 0.94f));
+    float modalH = std::min(300.0f, std::max(220.0f, viewportSize.y * 0.88f));
 
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    ImVec2 center = ImVec2(viewportSize.x * 0.5f, viewportSize.y * 0.5f);
+    if (ImGui::GetMainViewport()) {
+        center = ImGui::GetMainViewport()->GetCenter();
+    }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(modalW, modalH));
 
-    if (ImGui::BeginPopupModal("Confirmar Remoção", &m_ShowDeleteModal)) {
+    if (ImGui::BeginPopupModal("Confirmar Remoção", &m_ShowDeleteModal, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Remover Projeto");
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
         if (m_SelectedIndex >= 0 && m_SelectedIndex < static_cast<int>(m_Projects.size())) {
-            ImGui::TextWrapped("Tem certeza que deseja remover '%s'?", m_Projects[m_SelectedIndex].name.c_str());
+            ImGui::TextWrapped("Deseja remover o projeto '%s'?", m_Projects[m_SelectedIndex].name.c_str());
+            ImGui::Spacing();
             ImGui::TextDisabled("Caminho: %s", m_Projects[m_SelectedIndex].path.c_str());
         } else {
             ImGui::Text("Nenhum projeto selecionado.");
@@ -701,8 +898,8 @@ void MainView::RenderDeleteConfirmModal() {
         ImGui::Separator();
         ImGui::Spacing();
 
-        float btnH = 44.0f;
-        float btnW = (modalW - 48.0f) * 0.5f;
+        float btnH = 46.0f;
+        float btnW = (ImGui::GetContentRegionAvail().x - 12.0f) * 0.5f;
 
         if (ImGui::Button("Confirmar", ImVec2(btnW, btnH))) {
             TriggerRemoveProject(m_DeleteFromDisk);
