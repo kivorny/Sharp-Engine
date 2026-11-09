@@ -18,6 +18,19 @@ enum class HubIntroState {
     Completed
 };
 
+enum class HubTab {
+    Projects,
+    Templates,
+    Documentation,
+    Settings
+};
+
+enum class ProjectSortMode {
+    LastModified,
+    Name,
+    Template
+};
+
 class MainView {
 public:
     MainView();
@@ -47,12 +60,22 @@ public:
     [[nodiscard]] bool IsIntroCompleted() const noexcept { return m_IntroState == HubIntroState::Completed; }
     void SkipIntroAnimation() noexcept;
 
+    // Hub Tab Selection
+    [[nodiscard]] HubTab GetActiveTab() const noexcept { return m_ActiveTab; }
+    void SetActiveTab(HubTab tab) noexcept { m_ActiveTab = tab; }
+
     // Accessors for state / testing
     [[nodiscard]] const std::vector<Functions::ProjectInfo>& GetProjects() const noexcept { return m_Projects; }
     [[nodiscard]] int GetSelectedIndex() const noexcept { return m_SelectedIndex; }
     void SetSelectedIndex(int index) { m_SelectedIndex = index; }
     [[nodiscard]] const std::string& GetSearchFilter() const noexcept { return m_SearchFilter; }
     void SetSearchFilter(const std::string& filter) { m_SearchFilter = filter; }
+    [[nodiscard]] ProjectSortMode GetSortMode() const noexcept { return m_SortMode; }
+    void SetSortMode(ProjectSortMode mode) noexcept { m_SortMode = mode; }
+    [[nodiscard]] int GetCategoryFilter() const noexcept { return m_CategoryFilter; }
+    void SetCategoryFilter(int filter) noexcept { m_CategoryFilter = filter; }
+    void ToggleFavorite(const std::string& projectPath);
+    [[nodiscard]] bool IsFavorite(const std::string& projectPath) const;
 
     // Modal state accessors
     [[nodiscard]] bool IsCreateModalOpen() const noexcept { return m_ShowCreateModal; }
@@ -80,6 +103,9 @@ private:
     void RenderTopNavBar(float windowWidth, bool isUltraCompact, bool isCompact);
     void RenderActionAndFilterBar(float windowWidth, bool isUltraCompact, bool isCompact);
     void RenderProjectList(bool isUltraCompact, bool isCompact);
+    void RenderTemplatesHub(bool isUltraCompact, bool isCompact);
+    void RenderDocumentationHub(bool isUltraCompact, bool isCompact);
+    void RenderSettingsHub(bool isUltraCompact, bool isCompact);
     void RenderRightActionSidebar(float sidebarWidth, float fontScale);
     void RenderOrbitingDotsSpinner(const ImVec2& center, float radius, float alpha, float scale);
     void RenderEmptyState(bool isUltraCompact);
@@ -92,6 +118,10 @@ private:
     std::vector<Functions::ProjectInfo> m_Projects;
     int m_SelectedIndex = -1;
     std::string m_SearchFilter;
+    HubTab m_ActiveTab = HubTab::Projects;
+    ProjectSortMode m_SortMode = ProjectSortMode::LastModified;
+    int m_CategoryFilter = 0; // 0 = All, 1 = 2D, 2 = 3D, 3 = Favorites
+    std::vector<std::string> m_FavoritePaths;
 
     // Modals visibility
     bool m_ShowCreateModal = false;

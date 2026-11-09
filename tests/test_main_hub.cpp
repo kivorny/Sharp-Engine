@@ -52,6 +52,32 @@ void TestProjectNameValidation() {
     std::cout << "  ✓ Project Name Validation tests passed!" << std::endl;
 }
 
+void TestDefaultProjectsDirectoryAndCreation() {
+    std::cout << "[Test] Default Projects Directory & Custom Folder Creation..." << std::endl;
+
+    std::string defaultDir = Functions::MainFunctions::GetDefaultProjectsDirectory();
+    assert(!defaultDir.empty());
+    assert(defaultDir.find("Documents/Sharp Projects") != std::string::npos ||
+           defaultDir.find("Documents") != std::string::npos);
+
+    // Test creating project in default documents directory
+    const std::string testDir = "tests/temp_documents/Sharp Projects";
+    CleanTestDir("tests/temp_documents");
+    std::string err;
+
+    bool ok = Functions::MainFunctions::CreateNewProject("SharpRPG", testDir, "2D", &err);
+    assert(ok);
+    fs::path expected = fs::path(testDir) / "SharpRPG";
+    assert(fs::exists(expected));
+    assert(fs::exists(expected / "project.sharp"));
+    assert(fs::exists(expected / "Assets"));
+    assert(fs::exists(expected / "Scenes"));
+    assert(fs::exists(expected / "Scripts"));
+
+    CleanTestDir("tests/temp_documents");
+    std::cout << "  ✓ Default Projects Directory tests passed!" << std::endl;
+}
+
 void TestProjectCreation2DAnd3D() {
     std::cout << "[Test] Project Creation 2D & 3D (Folders & Metadata)..." << std::endl;
 
@@ -253,6 +279,7 @@ void TestMainViewUIAndFiltering() {
     p1.path = "/games/zone_hero";
     p1.templateType = "3D";
     p1.engineVersion = "0.1.0-alpha";
+    p1.lastModified = 1000;
     seed.push_back(p1);
 
     Functions::ProjectInfo p2;
@@ -260,6 +287,7 @@ void TestMainViewUIAndFiltering() {
     p2.path = "/games/pixel_knight";
     p2.templateType = "2D";
     p2.engineVersion = "0.1.0-alpha";
+    p2.lastModified = 2000;
     seed.push_back(p2);
 
     Functions::ProjectInfo p3;
@@ -267,6 +295,7 @@ void TestMainViewUIAndFiltering() {
     p3.path = "/games/space_invaders";
     p3.templateType = "2D";
     p3.engineVersion = "0.1.0-alpha";
+    p3.lastModified = 3000;
     seed.push_back(p3);
 
     Functions::MainFunctions::SaveProjectList(seed, savePath);
@@ -276,6 +305,16 @@ void TestMainViewUIAndFiltering() {
 
     assert(view.GetProjects().size() == 3);
     assert(view.GetSelectedIndex() == 0);
+
+    // Test Hub Tabs
+    assert(view.GetActiveTab() == Interface::HubTab::Projects);
+    view.SetActiveTab(Interface::HubTab::Templates);
+    assert(view.GetActiveTab() == Interface::HubTab::Templates);
+    view.SetActiveTab(Interface::HubTab::Documentation);
+    assert(view.GetActiveTab() == Interface::HubTab::Documentation);
+    view.SetActiveTab(Interface::HubTab::Settings);
+    assert(view.GetActiveTab() == Interface::HubTab::Settings);
+    view.SetActiveTab(Interface::HubTab::Projects);
 
     // Test Search Filtering
     view.SetSearchFilter("");
@@ -295,6 +334,38 @@ void TestMainViewUIAndFiltering() {
     view.SetSearchFilter("NON_EXISTENT");
     filtered = view.GetFilteredProjectIndices();
     assert(filtered.empty());
+
+    // Test Category Filtering (0=All, 1=2D, 2=3D, 3=Favorites)
+    view.SetSearchFilter("");
+    view.SetCategoryFilter(1); // 2D only
+    auto cat2D = view.GetFilteredProjectIndices();
+    assert(cat2D.size() == 2);
+
+    view.SetCategoryFilter(2); // 3D only
+    auto cat3D = view.GetFilteredProjectIndices();
+    assert(cat3D.size() == 1);
+    assert(view.GetProjects()[cat3D[0]].name == "Zone Hero");
+
+    // Test Favorites
+    assert(!view.IsFavorite("/games/zone_hero"));
+    view.ToggleFavorite("/games/zone_hero");
+    assert(view.IsFavorite("/games/zone_hero"));
+    view.SetCategoryFilter(3); // Favorites
+    auto catFav = view.GetFilteredProjectIndices();
+    assert(catFav.size() == 1);
+    assert(view.GetProjects()[catFav[0]].name == "Zone Hero");
+    view.SetCategoryFilter(0); // Reset
+
+    // Test Sorting
+    view.SetSortMode(Interface::ProjectSortMode::Name);
+    auto sortedByName = view.GetFilteredProjectIndices();
+    assert(view.GetProjects()[sortedByName[0]].name == "Zone Hero"); // Zone Hero is favorite, stays on top
+
+    view.ToggleFavorite("/games/zone_hero"); // Unfavorite
+    sortedByName = view.GetFilteredProjectIndices();
+    assert(view.GetProjects()[sortedByName[0]].name == "Pixel Knight");
+    assert(view.GetProjects()[sortedByName[1]].name == "Space Invaders");
+    assert(view.GetProjects()[sortedByName[2]].name == "Zone Hero");
 
     // Test Modal Flag toggles
     assert(!view.IsCreateModalOpen());
@@ -555,6 +626,7 @@ void TestMobileTouchScalingAndResponsiveLayout() {
 int main() {
     std::cout << "Running Sharp Engine Main (Project Hub) Test Suite..." << std::endl;
     TestProjectNameValidation();
+    TestDefaultProjectsDirectoryAndCreation();
     TestProjectCreation2DAnd3D();
     TestProjectPersistence();
     TestProjectImport();

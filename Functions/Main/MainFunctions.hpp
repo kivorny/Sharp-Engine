@@ -44,6 +44,11 @@ public:
 
     // Utility to get current timestamp in seconds
     static uint64_t GetCurrentTimestamp();
+
+    // Returns the standard default projects directory: Documents/Sharp Projects
+    // On Android: /storage/emulated/0/Documents/Sharp Projects (or fallback to /sdcard/Documents/Sharp Projects)
+    // On Desktop: $HOME/Documents/Sharp Projects (or fallback to current working directory/Documents/Sharp Projects)
+    static std::string GetDefaultProjectsDirectory();
 };
 
 } // namespace Sharp::Functions
