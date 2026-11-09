@@ -429,37 +429,43 @@ void TestMainViewQuickActionsAndMultiBreakpoints() {
     // Test multiple display resolutions:
     // 1. Ultra-compact mobile portrait (360x780)
     // 2. Compact mobile landscape (800x480)
-    // 3. Tablet (768x1024)
-    // 4. Desktop Full HD (1920x1080)
+    // 3. Modern Android flagship (1080x2400)
+    // 4. Tablet (768x1024)
+    // 5. Desktop Full HD (1920x1080)
     struct Resolution {
         int w;
         int h;
+        float fontScale;
         const char* name;
     };
 
     Resolution resolutions[] = {
-        {360, 780, "Mobile Portrait (Ultra-Compact 360x780)"},
-        {412, 915, "Modern Android Portrait (412x915)"},
-        {800, 480, "Mobile Landscape (Compact 800x480)"},
-        {768, 1024, "Tablet Portrait (768x1024)"},
-        {1920, 1080, "Desktop Full HD (1920x1080)"}
+        {360, 780, 1.0f, "Mobile Portrait (Ultra-Compact 360x780)"},
+        {412, 915, 1.1f, "Modern Android Portrait (412x915)"},
+        {800, 480, 1.0f, "Mobile Landscape (Compact 800x480)"},
+        {1080, 2400, 2.5f, "Flagship Mobile Portrait (1080x2400)"},
+        {768, 1024, 1.2f, "Tablet Portrait (768x1024)"},
+        {1920, 1080, 1.0f, "Desktop Full HD (1920x1080)"}
     };
 
     for (const auto& res : resolutions) {
         Interface::ImGuiSoftwareRenderer::Init(res.w, res.h);
-        Renderer::Framebuffer fb(res.w, res.h, Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+        if (res.fontScale > 1.0f) {
+            Interface::ImGuiSoftwareRenderer::SetScaleFactor(res.fontScale);
+        }
+        Renderer::Framebuffer fb(res.w, res.h, Renderer::Color(0.043f, 0.059f, 0.098f, 1.0f));
 
         Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, res.w, res.h);
         view.UpdateAndRender();
         ImGui::Render();
 
-        fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+        fb.Clear(Renderer::Color(0.043f, 0.059f, 0.098f, 1.0f));
         Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
 
         // Verify non-empty rendering across all resolutions
         bool hasPixels = false;
         for (size_t i = 0; i < fb.GetPixelCount(); ++i) {
-            if (fb.GetPixels32()[i] != Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f).ToRGBA8()) {
+            if (fb.GetPixels32()[i] != Renderer::Color(0.043f, 0.059f, 0.098f, 1.0f).ToRGBA8()) {
                 hasPixels = true;
                 break;
             }

@@ -76,13 +76,13 @@ public:
     [[nodiscard]] const std::string& GetStatusMessage() const noexcept { return m_StatusMessage; }
 
 private:
-    void RenderHeader();
+    void RenderHeader(bool isUltraCompact, bool isCompact);
     void RenderHeroBanner(float windowWidth, bool isUltraCompact, bool isCompact);
     void RenderToolbar(float windowWidth, bool isUltraCompact, bool isCompact);
-    void RenderProjectList();
+    void RenderProjectList(bool isUltraCompact, bool isCompact);
     void RenderOrbitingDotsSpinner(const ImVec2& center, float radius, float alpha, float scale);
     void RenderEmptyState(bool isUltraCompact);
-    void RenderFooterActions();
+    void RenderFooterActions(bool isUltraCompact, bool isCompact);
     void RenderCreateProjectModal();
     void RenderImportProjectModal();
     void RenderDeleteConfirmModal();

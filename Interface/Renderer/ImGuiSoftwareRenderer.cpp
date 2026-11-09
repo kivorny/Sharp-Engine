@@ -31,14 +31,27 @@ namespace {
         ImGuiIO& io = ImGui::GetIO();
         ImGuiStyle& style = ImGui::GetStyle();
 
+        // Reset style to baseline to avoid cumulative scaling
+        style = ImGuiStyle();
+        ImGui::StyleColorsDark(&style);
+        style.WindowRounding = 8.0f;
+        style.FrameRounding = 6.0f;
+        style.PopupRounding = 8.0f;
+        style.ScrollbarRounding = 6.0f;
+        style.GrabRounding = 6.0f;
+        style.WindowBorderSize = 1.0f;
+        style.FrameBorderSize = 0.0f;
+        style.PopupBorderSize = 1.0f;
+
         // Comfortable finger touch paddings and sizes
         io.FontGlobalScale = factor;
         style.ScaleAllSizes(factor);
         style.TouchExtraPadding = ImVec2(4.0f * factor, 4.0f * factor);
-        style.ScrollbarSize = std::max(style.ScrollbarSize, 18.0f * factor);
-        style.GrabMinSize = std::max(style.GrabMinSize, 20.0f * factor);
-        style.FramePadding = ImVec2(style.FramePadding.x, std::max(style.FramePadding.y, 7.0f * factor));
-        style.ItemSpacing = ImVec2(style.ItemSpacing.x, std::max(style.ItemSpacing.y, 8.0f * factor));
+        style.ScrollbarSize = std::max(style.ScrollbarSize, 20.0f * factor);
+        style.GrabMinSize = std::max(style.GrabMinSize, 22.0f * factor);
+        style.FramePadding = ImVec2(std::max(style.FramePadding.x, 10.0f * factor), std::max(style.FramePadding.y, 8.0f * factor));
+        style.ItemSpacing = ImVec2(std::max(style.ItemSpacing.x, 8.0f * factor), std::max(style.ItemSpacing.y, 10.0f * factor));
+        style.WindowPadding = ImVec2(16.0f * factor, 16.0f * factor);
     }
 
     // Fast pixel alpha blending helper
