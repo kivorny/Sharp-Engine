@@ -431,17 +431,17 @@ void MainView::UpdateAndRender(float deltaTime) {
     float spacingX = ImGui::GetStyle().ItemSpacing.x;
 
     // Sidebar width: compact adapts, ultra compact collapses or stacks
-    float sidebarW = isUltraCompact ? totalAvailW : std::clamp(175.0f * scale, 150.0f * scale, 210.0f * scale);
+    float sidebarW = isUltraCompact ? totalAvailW : 150.0f * scale;
     float listW = isUltraCompact ? totalAvailW : (totalAvailW - sidebarW - spacingX);
 
     if (isUltraCompact) {
         // Ultra-compact mode: Project list on top, quick actions below in balanced 2-column grid
-        float btnH = std::max(32.0f * scale, ImGui::GetFrameHeight() * 1.2f);
+        float btnH = std::max(30.0f * scale, ImGui::GetFrameHeight() * 1.15f);
         float spacingY = ImGui::GetStyle().ItemSpacing.y;
         float padY = 6.0f * scale;
-        // In 2-column layout, sidebar has 4 rows of buttons:
-        float sidebarNeededH = 4.0f * btnH + 3.0f * spacingY + (padY * 2.0f) + 4.0f * scale;
-        sidebarNeededH = std::clamp(sidebarNeededH, 120.0f * scale, availableHeight * 0.45f);
+        // In 2-column layout, sidebar has 2 rows of buttons (4 essential actions):
+        float sidebarNeededH = 2.0f * btnH + 1.0f * spacingY + (padY * 2.0f) + 4.0f * scale;
+        sidebarNeededH = std::min(sidebarNeededH, availableHeight * 0.40f);
         float listH = availableHeight - sidebarNeededH - spacingX;
         if (listH < 80.0f * scale) listH = 80.0f * scale;
 
@@ -640,158 +640,67 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
 }
 
 void MainView::RenderRightActionSidebar(float sidebarWidth, float availableHeight, float fontScale, bool isUltraCompact) {
+    // Only the essential actions: Criar, Editar, Recarregar, Remover.
+    // NoScrollbar guarantees no scrollbar is ever drawn over the buttons.
     bool hasSelection = (m_SelectedIndex >= 0 && m_SelectedIndex < static_cast<int>(m_Projects.size()));
-    float btnH = std::max(32.0f * fontScale, ImGui::GetFrameHeight() * 1.2f);
+    float btnH = std::max(30.0f * fontScale, ImGui::GetFrameHeight() * 1.15f);
     float pad = 6.0f * fontScale;
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.08f, 0.13f, 0.70f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * fontScale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
 
-    ImGui::BeginChild("RightActionSidebar", ImVec2(sidebarWidth, availableHeight), true);
+    ImGui::BeginChild("RightActionSidebar", ImVec2(sidebarWidth, availableHeight), true,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-    if (isUltraCompact || sidebarWidth > 280.0f * fontScale) {
-        // Ultra-compact / wide stacked mode: 2-column balanced grid
-        float spacingX = ImGui::GetStyle().ItemSpacing.x;
-        float colW = (ImGui::GetContentRegionAvail().x - spacingX) * 0.5f;
-        ImVec2 colBtnSize(colW, btnH);
+    const bool grid = isUltraCompact || sidebarWidth > 280.0f * fontScale;
+    const float spacingX = ImGui::GetStyle().ItemSpacing.x;
+    const float fullW = ImGui::GetContentRegionAvail().x;
+    const ImVec2 btnSize(grid ? (fullW - spacingX) * 0.5f : fullW, btnH);
 
-        // Row 1: [ + Novo Projeto ] (highlighted) | [ ▶ Editar ]
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.45f, 0.88f, 0.95f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.55f, 0.98f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.09f, 0.38f, 0.75f, 1.0f));
-        if (ImGui::Button("+ Novo Projeto", colBtnSize)) {
-            m_ShowCreateModal = true;
-            m_ErrorMessage.clear();
-        }
-        ImGui::PopStyleColor(3);
-
-        ImGui::SameLine();
-        if (!hasSelection) ImGui::BeginDisabled();
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.38f, 0.28f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.48f, 0.35f, 1.0f));
-        if (ImGui::Button("▶ Editar", colBtnSize)) {
-            TriggerOpenProject();
-        }
-        ImGui::PopStyleColor(2);
-        if (!hasSelection) ImGui::EndDisabled();
-
-        // Row 2: [ 📂 Importar ] | [ ▷ Executar ]
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.17f, 0.25f, 0.85f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.26f, 0.38f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.35f, 0.60f, 1.0f));
-
-        if (ImGui::Button("📂 Importar", colBtnSize)) {
-            m_ShowImportModal = true;
-            m_ErrorMessage.clear();
-        }
-
-        ImGui::SameLine();
-        if (!hasSelection) ImGui::BeginDisabled();
-        if (ImGui::Button("▷ Executar", colBtnSize)) {
-            TriggerRunProject();
-        }
-        if (!hasSelection) ImGui::EndDisabled();
-
-        // Row 3: [ 🔄 Escanear Pasta ] | [ ✏ Renomear ]
-        if (ImGui::Button("🔄 Escanear Pasta", colBtnSize)) {
-            TriggerScanProjects();
-        }
-
-        ImGui::SameLine();
-        if (!hasSelection) ImGui::BeginDisabled();
-        if (ImGui::Button("✏ Renomear", colBtnSize)) {
-            OpenRenameModal(true);
-        }
-        if (!hasSelection) ImGui::EndDisabled();
-
-        // Row 4: Empty helper on left | [ 🗑 Remover ] on right
-        ImGui::Dummy(colBtnSize);
-
-        ImGui::SameLine();
-        if (!hasSelection) ImGui::BeginDisabled();
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.15f, 0.18f, 0.80f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.20f, 0.22f, 1.0f));
-        if (ImGui::Button("🗑 Remover", colBtnSize)) {
-            m_ShowDeleteModal = true;
-            m_DeleteFromDisk = false;
-        }
-        ImGui::PopStyleColor(2);
-        if (!hasSelection) ImGui::EndDisabled();
-
-        ImGui::PopStyleColor(3);
-    } else {
-        // Standard vertical sidebar
-        ImVec2 btnSize(sidebarWidth - (pad * 2.0f), btnH);
-
-        // Primary highlighted button: [ + Novo Projeto ]
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.45f, 0.88f, 0.95f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.55f, 0.98f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.09f, 0.38f, 0.75f, 1.0f));
-        if (ImGui::Button("+ Novo Projeto", btnSize)) {
-            m_ShowCreateModal = true;
-            m_ErrorMessage.clear();
-        }
-        ImGui::PopStyleColor(3);
-
-        ImGui::Spacing();
-
-        // Standard engine action buttons
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.17f, 0.25f, 0.85f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.26f, 0.38f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.35f, 0.60f, 1.0f));
-
-        if (ImGui::Button("📂 Importar", btnSize)) {
-            m_ShowImportModal = true;
-            m_ErrorMessage.clear();
-        }
-        ImGui::Spacing();
-
-        if (ImGui::Button("🔄 Escanear Pasta", btnSize)) {
-            TriggerScanProjects();
-        }
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        // Contextual project buttons (require selected project)
-        if (!hasSelection) ImGui::BeginDisabled();
-
-        // [ ▶ Editar ]
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.38f, 0.28f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.48f, 0.35f, 1.0f));
-        if (ImGui::Button("▶ Editar", btnSize)) {
-            TriggerOpenProject();
-        }
-        ImGui::PopStyleColor(2);
-        ImGui::Spacing();
-
-        // [ ▷ Executar ]
-        if (ImGui::Button("▷ Executar", btnSize)) {
-            TriggerRunProject();
-        }
-        ImGui::Spacing();
-
-        // [ ✏ Renomear ]
-        if (ImGui::Button("✏ Renomear", btnSize)) {
-            OpenRenameModal(true);
-        }
-        ImGui::Spacing();
-
-        // [ 🗑 Remover ]
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.15f, 0.18f, 0.80f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.20f, 0.22f, 1.0f));
-        if (ImGui::Button("🗑 Remover", btnSize)) {
-            m_ShowDeleteModal = true;
-            m_DeleteFromDisk = false;
-        }
-        ImGui::PopStyleColor(2);
-
-        if (!hasSelection) ImGui::EndDisabled();
-
-        ImGui::PopStyleColor(3);
+    // [ + Criar Projeto ]
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.45f, 0.88f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.55f, 0.98f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.09f, 0.38f, 0.75f, 1.0f));
+    if (ImGui::Button("+ Criar Projeto", btnSize)) {
+        m_ShowCreateModal = true;
+        m_ErrorMessage.clear();
     }
+    ImGui::PopStyleColor(3);
+
+    // [ Editar ]
+    if (grid) ImGui::SameLine();
+    if (!hasSelection) ImGui::BeginDisabled();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.38f, 0.28f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.48f, 0.35f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.30f, 0.22f, 1.0f));
+    if (ImGui::Button("Editar", btnSize)) {
+        TriggerOpenProject();
+    }
+    ImGui::PopStyleColor(3);
+    if (!hasSelection) ImGui::EndDisabled();
+
+    // [ Recarregar ] (rescans the projects folder)
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.17f, 0.25f, 0.85f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.26f, 0.38f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.35f, 0.60f, 1.0f));
+    if (ImGui::Button("Recarregar", btnSize)) {
+        TriggerScanProjects();
+    }
+    ImGui::PopStyleColor(3);
+
+    // [ Remover ]
+    if (grid) ImGui::SameLine();
+    if (!hasSelection) ImGui::BeginDisabled();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.15f, 0.18f, 0.80f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.20f, 0.22f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.35f, 0.12f, 0.15f, 1.0f));
+    if (ImGui::Button("Remover", btnSize)) {
+        m_ShowDeleteModal = true;
+        m_DeleteFromDisk = false;
+    }
+    ImGui::PopStyleColor(3);
+    if (!hasSelection) ImGui::EndDisabled();
 
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
@@ -845,7 +754,7 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
                 ImGui::PushID(static_cast<int>(idx));
                 ImGui::PushStyleVar(ImGuiStyleVar_Alpha, cardAlpha);
 
-                float cardHeight = std::max(56.0f * fontScale, lineHeight * 2.7f);
+                float cardHeight = std::max(46.0f * fontScale, lineHeight * 2.2f);
 
                 std::string selectableLabel = "##Card_" + std::to_string(idx);
                 ImVec2 cursorPos = ImGui::GetCursorPos();
@@ -891,7 +800,7 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
                 currentX += 22.0f * fontScale;
 
                 // 2. Project thumbnail / icon (fallback to Sharp emblem)
-                float thumbSize = std::max(34.0f * fontScale, lineHeight * 1.8f);
+                float thumbSize = std::max(28.0f * fontScale, lineHeight * 1.4f);
                 ImVec2 thumbP0(screenCursor.x + currentX - cursorPos.x, screenCursor.y + (cardHeight - thumbSize) * 0.5f);
                 ImVec2 thumbP1(thumbP0.x + thumbSize, thumbP0.y + thumbSize);
 
