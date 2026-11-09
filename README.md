@@ -1,4 +1,8 @@
-# ⚡ Sharp Engine
+<p align="center">
+  <img src="Logo/logo.png" alt="Sharp Engine" width="180">
+</p>
+
+<h1 align="center">Sharp Engine</h1>
 
 > *Precisão. Velocidade. Simplicidade.*
 
