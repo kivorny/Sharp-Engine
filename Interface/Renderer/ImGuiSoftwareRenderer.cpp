@@ -107,7 +107,7 @@ void ImGuiSoftwareRenderer::Init(int width, int height) {
     if (s_TouchMode || s_ScaleFactor > 1.0f) {
         ApplyMobileStyle(s_ScaleFactor);
     }
-
+io.Fonts->AddFontFromFileTTF("Inter-Regular.ttf", 16.0f);
     // Build Font Atlas as RGBA32
     unsigned char* pixels = nullptr;
     int texW = 0, texH = 0;
