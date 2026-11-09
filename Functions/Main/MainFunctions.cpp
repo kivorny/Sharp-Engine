@@ -304,17 +304,18 @@ bool MainFunctions::SaveProjectList(const std::vector<ProjectInfo>& projects, co
 bool MainFunctions::CreateNewProject(
     const std::string& name,
     const std::string& targetDir,
+    std::string* outError
+) {
+    return CreateNewProject(name, targetDir, "2D + 3D", outError);
+}
+
+bool MainFunctions::CreateNewProject(
+    const std::string& name,
+    const std::string& targetDir,
     const std::string& templateType,
     std::string* outError
 ) {
     if (!ValidateProjectName(name, outError)) {
-        return false;
-    }
-
-    // Standard valid templates: "2D", "3D", "2D + 3D", "Universal", "Default", or custom template titles
-    // Reject unknown strange non-engine types (like "VR")
-    if (templateType == "VR" || templateType == "AR" || templateType == "InvalidType") {
-        if (outError) *outError = "Invalid template type.";
         return false;
     }
 
@@ -335,7 +336,7 @@ bool MainFunctions::CreateNewProject(
         fs::create_directories(projPath / "Scenes");
         fs::create_directories(projPath / "Scripts");
 
-        // Create ProjectInfo - unified 2D & 3D (like Godot: both 2D and 3D are always available)
+        // Create ProjectInfo - unified 2D & 3D (like Godot: both 2D and 3D are always natively available)
         ProjectInfo info;
         info.name = name;
         info.path = fs::absolute(projPath).lexically_normal().string();
@@ -344,7 +345,7 @@ bool MainFunctions::CreateNewProject(
         info.supports3D = true;
         info.engineVersion = "0.1.0-alpha";
         info.lastModified = GetCurrentTimestamp();
-        info.description = "Sharp Engine " + info.templateType + " Project";
+        info.description = "Sharp Engine Project";
 
         // Write project.sharp file
         fs::path projectSharpPath = projPath / "project.sharp";

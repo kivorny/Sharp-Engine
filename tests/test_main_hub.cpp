@@ -79,7 +79,7 @@ void TestDefaultProjectsDirectoryAndCreation() {
 }
 
 void TestProjectCreation2DAnd3D() {
-    std::cout << "[Test] Project Creation 2D & 3D (Folders & Metadata)..." << std::endl;
+    std::cout << "[Test] Unified Project Creation (Folders & Metadata)..." << std::endl;
 
     const std::string testDir = "tests/temp_projects";
     CleanTestDir(testDir);
@@ -88,8 +88,8 @@ void TestProjectCreation2DAnd3D() {
 
     std::string err;
 
-    // 1. Create Unified 2D+3D Project (Default like Godot)
-    bool okUni = Functions::MainFunctions::CreateNewProject("TestGameUniversal", testDir, "2D + 3D", &err);
+    // 1. Create Unified Project (only Name and Directory required, Godot-style)
+    bool okUni = Functions::MainFunctions::CreateNewProject("TestGameUniversal", testDir, &err);
     assert(okUni);
     assert(err.empty());
 
@@ -106,66 +106,27 @@ void TestProjectCreation2DAnd3D() {
     Functions::ProjectInfo infoUni = Functions::ProjectInfo::Deserialize(fileUni);
     fileUni.close();
     assert(infoUni.name == "TestGameUniversal");
-    assert(infoUni.templateType == "2D + 3D");
     assert(infoUni.supports2D);
     assert(infoUni.supports3D);
     assert(infoUni.engineVersion == "0.1.0-alpha");
     assert(infoUni.lastModified > 0);
 
-    // 2. Create 2D Focus Project (Both 2D and 3D supported)
-    bool ok2D = Functions::MainFunctions::CreateNewProject("TestGame2D", testDir, "2D", &err);
-    assert(ok2D);
+    // 2. Create another project with custom name
+    bool okCustom = Functions::MainFunctions::CreateNewProject("ZoneAdventure", testDir, &err);
+    assert(okCustom);
     assert(err.empty());
 
-    fs::path p2D = fs::path(testDir) / "TestGame2D";
-    assert(fs::exists(p2D));
-    assert(fs::is_directory(p2D));
-    assert(fs::is_directory(p2D / "Assets"));
-    assert(fs::is_directory(p2D / "Scenes"));
-    assert(fs::is_directory(p2D / "Scripts"));
-    assert(fs::exists(p2D / "project.sharp"));
-
-    // Verify metadata inside project.sharp
-    std::ifstream file2D(p2D / "project.sharp");
-    assert(file2D.is_open());
-    Functions::ProjectInfo info2D = Functions::ProjectInfo::Deserialize(file2D);
-    file2D.close();
-    assert(info2D.name == "TestGame2D");
-    assert(info2D.templateType == "2D");
-    assert(info2D.supports2D);
-    assert(info2D.supports3D);
-    assert(info2D.engineVersion == "0.1.0-alpha");
-    assert(info2D.lastModified > 0);
-
-    // 3. Create 3D Focus Project
-    bool ok3D = Functions::MainFunctions::CreateNewProject("TestGame3D", testDir, "3D", &err);
-    assert(ok3D);
-
-    fs::path p3D = fs::path(testDir) / "TestGame3D";
-    assert(fs::exists(p3D));
-    assert(fs::is_directory(p3D));
-    assert(fs::is_directory(p3D / "Assets"));
-    assert(fs::is_directory(p3D / "Scenes"));
-    assert(fs::is_directory(p3D / "Scripts"));
-    assert(fs::exists(p3D / "project.sharp"));
-
-    std::ifstream file3D(p3D / "project.sharp");
-    assert(file3D.is_open());
-    Functions::ProjectInfo info3D = Functions::ProjectInfo::Deserialize(file3D);
-    file3D.close();
-    assert(info3D.name == "TestGame3D");
-    assert(info3D.templateType == "3D");
-    assert(info3D.supports2D);
-    assert(info3D.supports3D);
-
-    // Invalid template rejection
-    bool okBad = Functions::MainFunctions::CreateNewProject("BadTemplateProj", testDir, "VR", &err);
-    assert(!okBad);
-    assert(!err.empty());
+    fs::path pCustom = fs::path(testDir) / "ZoneAdventure";
+    assert(fs::exists(pCustom));
+    assert(fs::is_directory(pCustom));
+    assert(fs::is_directory(pCustom / "Assets"));
+    assert(fs::is_directory(pCustom / "Scenes"));
+    assert(fs::is_directory(pCustom / "Scripts"));
+    assert(fs::exists(pCustom / "project.sharp"));
 
     CleanTestDir(testDir);
     CleanTestDir("tests/temp_saves");
-    std::cout << "  ✓ Project Creation tests passed!" << std::endl;
+    std::cout << "  ✓ Unified Project Creation tests passed!" << std::endl;
 }
 
 void TestProjectDirectoryAutoScan() {
@@ -365,16 +326,6 @@ void TestMainViewUIAndFiltering() {
     assert(view.GetProjects().size() == 3);
     assert(view.GetSelectedIndex() == 0);
 
-    // Test Hub Tabs
-    assert(view.GetActiveTab() == Interface::HubTab::Projects);
-    view.SetActiveTab(Interface::HubTab::Templates);
-    assert(view.GetActiveTab() == Interface::HubTab::Templates);
-    view.SetActiveTab(Interface::HubTab::Documentation);
-    assert(view.GetActiveTab() == Interface::HubTab::Documentation);
-    view.SetActiveTab(Interface::HubTab::Settings);
-    assert(view.GetActiveTab() == Interface::HubTab::Settings);
-    view.SetActiveTab(Interface::HubTab::Projects);
-
     // Test Search Filtering
     view.SetSearchFilter("");
     auto all = view.GetFilteredProjectIndices();
@@ -394,26 +345,11 @@ void TestMainViewUIAndFiltering() {
     filtered = view.GetFilteredProjectIndices();
     assert(filtered.empty());
 
-    // Test Category Filtering (0=All, 1=2D, 2=3D, 3=Favorites)
-    view.SetSearchFilter("");
-    view.SetCategoryFilter(1); // 2D only
-    auto cat2D = view.GetFilteredProjectIndices();
-    assert(cat2D.size() == 2);
-
-    view.SetCategoryFilter(2); // 3D only
-    auto cat3D = view.GetFilteredProjectIndices();
-    assert(cat3D.size() == 1);
-    assert(view.GetProjects()[cat3D[0]].name == "Zone Hero");
-
     // Test Favorites
+    view.SetSearchFilter("");
     assert(!view.IsFavorite("/games/zone_hero"));
     view.ToggleFavorite("/games/zone_hero");
     assert(view.IsFavorite("/games/zone_hero"));
-    view.SetCategoryFilter(3); // Favorites
-    auto catFav = view.GetFilteredProjectIndices();
-    assert(catFav.size() == 1);
-    assert(view.GetProjects()[catFav[0]].name == "Zone Hero");
-    view.SetCategoryFilter(0); // Reset
 
     // Test Sorting
     view.SetSortMode(Interface::ProjectSortMode::Name);
@@ -426,6 +362,11 @@ void TestMainViewUIAndFiltering() {
     assert(view.GetProjects()[sortedByName[1]].name == "Space Invaders");
     assert(view.GetProjects()[sortedByName[2]].name == "Zone Hero");
 
+    // Test Rename Project
+    view.SetSelectedIndex(0);
+    assert(view.TriggerRenameProject("Pixel Warrior"));
+    assert(view.GetProjects()[0].name == "Pixel Warrior");
+
     // Test Modal Flag toggles
     assert(!view.IsCreateModalOpen());
     view.OpenCreateModal(true);
@@ -437,6 +378,11 @@ void TestMainViewUIAndFiltering() {
     view.OpenImportModal(true);
     assert(view.IsImportModalOpen());
     view.OpenImportModal(false);
+
+    assert(!view.IsRenameModalOpen());
+    view.OpenRenameModal(true);
+    assert(view.IsRenameModalOpen());
+    view.OpenRenameModal(false);
 
     assert(!view.IsDeleteModalOpen());
     view.OpenDeleteModal(true);

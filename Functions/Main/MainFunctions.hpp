@@ -25,14 +25,21 @@ public:
         const std::string& saveFilePath = "Saves/projects.cfg"
     );
 
-    // Creates a new project in targetDir with subfolders Assets/, Scenes/, Scripts/ and a project.sharp file.
-    // Sharp Engine projects are unified (like Godot: both 2D and 3D scenes/assets simultaneously).
-    // templateType can be "2D + 3D" (default), "2D", "3D", "Universal", etc.
+    // Creates a new unified project in targetDir with subfolders Assets/, Scenes/, Scripts/ and a project.sharp file.
+    // Sharp Engine is a unified engine like Godot: every project natively supports both 2D and 3D simultaneously.
+    // No template choice is required.
     // Also adds the newly created project to Saves/projects.cfg.
     static bool CreateNewProject(
         const std::string& name,
         const std::string& targetDir,
-        const std::string& templateType = "2D + 3D",
+        std::string* outError = nullptr
+    );
+
+    // Overload for backwards compatibility allowing optional templateType string
+    static bool CreateNewProject(
+        const std::string& name,
+        const std::string& targetDir,
+        const std::string& templateType,
         std::string* outError = nullptr
     );
 

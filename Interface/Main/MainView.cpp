@@ -2,6 +2,7 @@
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include "Engine/2D/Core/Easing.hpp"
 #include <filesystem>
+#include <fstream>
 #include <algorithm>
 #include <ctime>
 #include <iomanip>
@@ -97,6 +98,14 @@ void MainView::Initialize(const std::string& savesPath) {
     m_NewProjectDir[sizeof(m_NewProjectDir) - 1] = '\0';
 }
 
+void MainView::OpenRenameModal(bool open) {
+    m_ShowRenameModal = open;
+    if (open && m_SelectedIndex >= 0 && m_SelectedIndex < static_cast<int>(m_Projects.size())) {
+        std::strncpy(m_RenameProjectName, m_Projects[m_SelectedIndex].name.c_str(), sizeof(m_RenameProjectName) - 1);
+        m_RenameProjectName[sizeof(m_RenameProjectName) - 1] = '\0';
+    }
+}
+
 std::vector<size_t> MainView::GetFilteredProjectIndices() const {
     std::vector<size_t> indices;
     std::string lowerFilter = m_SearchFilter;
@@ -106,11 +115,6 @@ std::vector<size_t> MainView::GetFilteredProjectIndices() const {
 
     for (size_t i = 0; i < m_Projects.size(); ++i) {
         const auto& proj = m_Projects[i];
-
-        // Category filter: 0=All, 1=2D, 2=3D, 3=Favorites
-        if (m_CategoryFilter == 1 && proj.templateType != "2D") continue;
-        if (m_CategoryFilter == 2 && proj.templateType != "3D") continue;
-        if (m_CategoryFilter == 3 && !IsFavorite(proj.path)) continue;
 
         if (lowerFilter.empty()) {
             indices.push_back(i);
@@ -146,17 +150,16 @@ std::vector<size_t> MainView::GetFilteredProjectIndices() const {
 
         if (m_SortMode == ProjectSortMode::Name) {
             return projA.name < projB.name;
-        } else if (m_SortMode == ProjectSortMode::Template) {
-            if (projA.templateType != projB.templateType) {
-                return projA.templateType < projB.templateType;
-            }
-            return projA.lastModified > projB.lastModified;
         }
         // Default: ProjectSortMode::LastModified
         return projA.lastModified > projB.lastModified;
     });
 
     return indices;
+}
+
+bool MainView::TriggerCreateProject(const std::string& name, const std::string& dir) {
+    return TriggerCreateProject(name, dir, "2D + 3D");
 }
 
 bool MainView::TriggerCreateProject(const std::string& name, const std::string& dir, const std::string& templateType) {
@@ -169,7 +172,7 @@ bool MainView::TriggerCreateProject(const std::string& name, const std::string& 
     }
     m_Projects = Functions::MainFunctions::LoadProjectList(m_SavesPath);
     m_SelectedIndex = 0;
-    m_StatusMessage = "Projeto '" + name + "' criado com sucesso em Documents/Sharp Projects!";
+    m_StatusMessage = "Projeto '" + name + "' criado com sucesso!";
     return true;
 }
 
@@ -183,6 +186,38 @@ bool MainView::TriggerImportProject(const std::string& path) {
     }
     m_SelectedIndex = 0;
     m_StatusMessage = "Projeto importado com sucesso!";
+    return true;
+}
+
+bool MainView::TriggerRenameProject(const std::string& newName) {
+    if (m_SelectedIndex < 0 || m_SelectedIndex >= static_cast<int>(m_Projects.size())) {
+        m_ErrorMessage = "Nenhum projeto selecionado para renomear.";
+        return false;
+    }
+
+    std::string err;
+    if (!Functions::MainFunctions::ValidateProjectName(newName, &err)) {
+        m_ErrorMessage = err;
+        return false;
+    }
+
+    auto& proj = m_Projects[m_SelectedIndex];
+    proj.name = newName;
+    proj.lastModified = Functions::MainFunctions::GetCurrentTimestamp();
+
+    // Update project.sharp on disk if present
+    std::error_code ec;
+    fs::path pSharp = fs::path(proj.path) / "project.sharp";
+    if (fs::exists(pSharp, ec)) {
+        std::ofstream pf(pSharp, std::ios::trunc);
+        if (pf.is_open()) {
+            pf << proj.Serialize();
+            pf.close();
+        }
+    }
+
+    Functions::MainFunctions::SaveProjectList(m_Projects, m_SavesPath);
+    m_StatusMessage = "Projeto renomeado com sucesso para '" + newName + "'.";
     return true;
 }
 
@@ -240,9 +275,9 @@ size_t MainView::TriggerScanProjects() {
         m_SavesPath
     );
     if (discovered > 0) {
-        m_StatusMessage = "Sincronizado! " + std::to_string(discovered) + " novo(s) projeto(s) detectado(s) em Sharp Projects.";
+        m_StatusMessage = "Sincronizado! " + std::to_string(discovered) + " novo(s) projeto(s) detectado(s).";
     } else {
-        m_StatusMessage = "Pasta Sharp Projects verificada. Todos os projetos já estão sincronizados.";
+        m_StatusMessage = "Pasta de projetos verificada. Todos os projetos já estão sincronizados.";
     }
     return discovered;
 }
@@ -380,26 +415,35 @@ void MainView::UpdateAndRender(float deltaTime) {
 
     // Dynamic breakpoint detection normalized by font scale
     bool isUltraCompact = (effectiveWidth < 460.0f) || (isPortrait && windowWidth < 600.0f);
-    bool isCompact = (effectiveWidth < 700.0f) || (isPortrait && windowWidth < 900.0f);
+    bool isCompact = (effectiveWidth < 740.0f) || (isPortrait && windowWidth < 900.0f);
 
-    RenderHeader(isUltraCompact, isCompact);
+    // 1. Top Header: Logo + "SHARP ENGINE" + "v0.1.0-alpha" + sleek search bar on the right
+    RenderTopHeader(windowWidth, isUltraCompact, isCompact);
 
     ImGui::Spacing();
 
-    // Render active Hub View
-    switch (m_ActiveTab) {
-        case HubTab::Projects:
-            RenderProjectList(isUltraCompact, isCompact);
-            break;
-        case HubTab::Templates:
-            RenderTemplatesHub(isUltraCompact, isCompact);
-            break;
-        case HubTab::Documentation:
-            RenderDocumentationHub(isUltraCompact, isCompact);
-            break;
-        case HubTab::Settings:
-            RenderSettingsHub(isUltraCompact, isCompact);
-            break;
+    // 2. Main Body Layout: Left/Center Project List + Right Action Sidebar
+    float footerHeightReserved = 26.0f * scale;
+    float availableHeight = ImGui::GetContentRegionAvail().y - footerHeightReserved;
+    if (availableHeight < 100.0f * scale) availableHeight = 100.0f * scale;
+
+    float totalAvailW = ImGui::GetContentRegionAvail().x;
+    float spacingX = ImGui::GetStyle().ItemSpacing.x;
+
+    // Sidebar width: compact adapts, ultra compact collapses or stacks
+    float sidebarW = isUltraCompact ? totalAvailW : std::clamp(175.0f * scale, 150.0f * scale, 210.0f * scale);
+    float listW = isUltraCompact ? totalAvailW : (totalAvailW - sidebarW - spacingX);
+
+    if (isUltraCompact) {
+        // Ultra-compact mode: Project list on top, quick actions below
+        float halfHeight = (availableHeight - spacingX) * 0.70f;
+        RenderProjectList(listW, halfHeight, isUltraCompact, isCompact);
+        ImGui::Spacing();
+        RenderRightActionSidebar(sidebarW, availableHeight - halfHeight - spacingX, scale);
+    } else {
+        RenderProjectList(listW, availableHeight, isUltraCompact, isCompact);
+        ImGui::SameLine();
+        RenderRightActionSidebar(sidebarW, availableHeight, scale);
     }
 
     ImGui::Spacing();
@@ -408,6 +452,7 @@ void MainView::UpdateAndRender(float deltaTime) {
     // Render Modals
     RenderCreateProjectModal();
     RenderImportProjectModal();
+    RenderRenameProjectModal();
     RenderDeleteConfirmModal();
 
     ImGui::End();
@@ -436,242 +481,80 @@ void MainView::RenderOrbitingDotsSpinner(const ImVec2& center, float radius, flo
     }
 }
 
-void MainView::RenderTopNavBar(float windowWidth, bool isUltraCompact, bool isCompact) {
-    float alpha = m_HeaderAlpha;
-    float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 screenPos = ImGui::GetCursorScreenPos();
-    float barH = std::max(44.0f * fontScale, ImGui::GetFrameHeight() * 1.4f);
-    ImVec2 barEnd(screenPos.x + windowWidth - (ImGui::GetStyle().WindowPadding.x * 2.0f), screenPos.y + barH);
-
-    // Dark gradient obsidian header bar
-    dl->AddRectFilled(screenPos, barEnd, IM_COL32(13, 18, 30, static_cast<int>(250 * alpha)), 8.0f * fontScale);
-    dl->AddRect(screenPos, barEnd, IM_COL32(38, 52, 78, static_cast<int>(180 * alpha)), 8.0f * fontScale, 0, 1.2f);
-
-    float padX = 14.0f * fontScale;
-    ImGui::SetCursorScreenPos(ImVec2(screenPos.x + padX, screenPos.y + (barH - ImGui::GetFrameHeight()) * 0.5f));
-
-    // Logo icon + Engine Name
-    float iconSize = 26.0f * fontScale;
-    if (m_HubLogoID != 0) {
-        ImGui::Image(m_HubLogoID, ImVec2(iconSize, iconSize), ImVec2(0, 0), ImVec2(1, 1), ImVec4(1.0f, 1.0f, 1.0f, alpha));
-        ImGui::SameLine(0, 10.0f * fontScale);
-    }
-    ImGui::TextColored(ImVec4(0.22f, 0.78f, 1.0f, alpha), "SHARP ENGINE");
-    ImGui::SameLine(0, 6.0f * fontScale);
-    ImGui::TextDisabled("2D+3D");
-    ImGui::SameLine(0, 22.0f * fontScale);
-
-    // Pill Tab selector with highlighted active pill
-    auto renderTabButton = [&](const char* label, HubTab tab) {
-        bool isActive = (m_ActiveTab == tab);
-        if (isActive) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, alpha));
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.40f, 0.80f, 0.90f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.16f, 0.48f, 0.92f, 1.0f));
-        } else {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.68f, 0.76f, 0.88f, alpha));
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.12f, 0.20f, 0.60f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.14f, 0.20f, 0.32f, 0.90f));
-        }
-
-        if (ImGui::Button(label)) {
-            m_ActiveTab = tab;
-        }
-
-        ImGui::PopStyleColor(3);
-    };
-
-    renderTabButton(isUltraCompact ? "Projetos" : "📁 Projetos", HubTab::Projects);
-
-    if (!isUltraCompact) {
-        ImGui::SameLine(0, 8.0f * fontScale);
-        renderTabButton("⚡ Modelos & Starters", HubTab::Templates);
-
-        if (!isCompact) {
-            ImGui::SameLine(0, 8.0f * fontScale);
-            renderTabButton("📖 Documentação", HubTab::Documentation);
-        }
-    }
-
-    // Right-aligned settings button
-    const char* settingsLabel = isUltraCompact ? "⚙" : "⚙ Configurações";
-    float txtW = ImGui::CalcTextSize(settingsLabel).x + 20.0f * fontScale;
-    ImGui::SameLine(windowWidth - txtW - 28.0f * fontScale);
-    bool isSettingsActive = (m_ActiveTab == HubTab::Settings);
-    if (isSettingsActive) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.40f, 0.80f, 0.90f));
-    } else {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.12f, 0.20f, 0.60f));
-    }
-    if (ImGui::Button(settingsLabel)) {
-        m_ActiveTab = HubTab::Settings;
-    }
-    ImGui::PopStyleColor();
-
-    ImGui::SetCursorScreenPos(ImVec2(screenPos.x, barEnd.y + 10.0f * fontScale));
-}
-
-void MainView::RenderActionAndFilterBar(float windowWidth, bool isUltraCompact, bool isCompact) {
-    float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
-    float btnH = std::max(36.0f * fontScale, ImGui::GetFrameHeight() * 1.25f);
-    float availW = ImGui::GetContentRegionAvail().x;
-
-    char searchBuf[128];
-    std::strncpy(searchBuf, m_SearchFilter.c_str(), sizeof(searchBuf) - 1);
-    searchBuf[sizeof(searchBuf) - 1] = '\0';
-
-    if (isUltraCompact) {
-        float spacingX = ImGui::GetStyle().ItemSpacing.x;
-        float btnW = (availW - spacingX) * 0.5f;
-
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.45f, 0.85f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.55f, 0.95f, 1.0f));
-        if (ImGui::Button("+ Novo Projeto", ImVec2(btnW, btnH))) {
-            m_ShowCreateModal = true;
-            m_ErrorMessage.clear();
-        }
-        ImGui::PopStyleColor(2);
-
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.20f, 0.32f, 0.95f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.30f, 0.46f, 1.0f));
-        if (ImGui::Button("Importar", ImVec2(btnW, btnH))) {
-            m_ShowImportModal = true;
-            m_ErrorMessage.clear();
-        }
-        ImGui::PopStyleColor(2);
-
-        ImGui::Spacing();
-        bool hasSearch = !m_SearchFilter.empty();
-        float clearBtnW = hasSearch ? (34.0f * fontScale) : 0.0f;
-        float inputW = availW - (hasSearch ? (clearBtnW + spacingX) : 0.0f);
-
-        ImGui::SetNextItemWidth(inputW);
-        if (ImGui::InputTextWithHint("##Search", "Filtrar Projetos...", searchBuf, sizeof(searchBuf))) {
-            m_SearchFilter = searchBuf;
-        }
-        if (hasSearch) {
-            ImGui::SameLine();
-            if (ImGui::Button("✕##ClearSearch", ImVec2(clearBtnW, ImGui::GetFrameHeight()))) {
-                m_SearchFilter.clear();
-            }
-        }
-
-        // Quick Category selector (All, 2D, 3D, Star)
-        ImGui::Spacing();
-        const char* cats[] = { "Todos", "2D", "3D", "★ Favoritos" };
-        float catW = (availW - 3.0f * spacingX) / 4.0f;
-        for (int c = 0; c < 4; ++c) {
-            if (c > 0) ImGui::SameLine();
-            bool isCatActive = (m_CategoryFilter == c);
-            if (isCatActive) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.40f, 0.70f, 1.0f));
-            } else {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.14f, 0.22f, 0.75f));
-            }
-            if (ImGui::Button(cats[c], ImVec2(catW, 26.0f * fontScale))) {
-                m_CategoryFilter = c;
-            }
-            ImGui::PopStyleColor();
-        }
-    } else {
-        float btnW1 = 125.0f * fontScale;
-        float btnW2 = 95.0f * fontScale;
-        float btnScanW = 95.0f * fontScale;
-
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.45f, 0.85f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.55f, 0.95f, 1.0f));
-        if (ImGui::Button("+ Novo Projeto", ImVec2(btnW1, btnH))) {
-            m_ShowCreateModal = true;
-            m_ErrorMessage.clear();
-        }
-        ImGui::PopStyleColor(2);
-
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.20f, 0.32f, 0.95f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.30f, 0.46f, 1.0f));
-        if (ImGui::Button("Importar", ImVec2(btnW2, btnH))) {
-            m_ShowImportModal = true;
-            m_ErrorMessage.clear();
-        }
-        ImGui::PopStyleColor(2);
-
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.28f, 0.38f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.16f, 0.36f, 0.48f, 1.0f));
-        if (ImGui::Button("↻ Puxar", ImVec2(btnScanW, btnH))) {
-            TriggerScanProjects();
-        }
-        ImGui::PopStyleColor(2);
-
-        // Category filter buttons
-        ImGui::SameLine();
-        const char* cats[] = { "Todos", "2D", "3D", "★" };
-        for (int c = 0; c < 4; ++c) {
-            ImGui::SameLine();
-            bool isCatActive = (m_CategoryFilter == c);
-            if (isCatActive) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.40f, 0.70f, 1.0f));
-            } else {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.14f, 0.22f, 0.75f));
-            }
-            if (ImGui::Button(cats[c], ImVec2(c == 3 ? 32.0f * fontScale : 48.0f * fontScale, btnH))) {
-                m_CategoryFilter = c;
-            }
-            ImGui::PopStyleColor();
-        }
-
-        ImGui::SameLine();
-        float sortW = isCompact ? 0.0f : (160.0f * fontScale);
-        bool hasSearch = !m_SearchFilter.empty();
-        float clearBtnW = hasSearch ? (34.0f * fontScale) : 0.0f;
-        float inputW = availW - (btnW1 + btnW2 + btnScanW + 190.0f * fontScale + sortW + (hasSearch ? (clearBtnW + 24.0f * fontScale) : 16.0f * fontScale));
-        inputW = std::clamp(inputW, 110.0f * fontScale, 280.0f * fontScale);
-
-        ImGui::SetNextItemWidth(inputW);
-        if (ImGui::InputTextWithHint("##Search", "Filtrar Projetos...", searchBuf, sizeof(searchBuf))) {
-            m_SearchFilter = searchBuf;
-        }
-        if (hasSearch) {
-            ImGui::SameLine();
-            if (ImGui::Button("✕##ClearSearch", ImVec2(clearBtnW, ImGui::GetFrameHeight()))) {
-                m_SearchFilter.clear();
-            }
-        }
-
-        if (!isCompact && sortW > 0.0f) {
-            ImGui::SameLine(windowWidth - sortW - 28.0f * fontScale);
-            const char* sortLabel = (m_SortMode == ProjectSortMode::LastModified) ? "Ordem: Recente ▾" :
-                                    (m_SortMode == ProjectSortMode::Name) ? "Ordem: Nome ▾" : "Ordem: Tipo ▾";
-            if (ImGui::Button(sortLabel, ImVec2(sortW, btnH))) {
-                if (m_SortMode == ProjectSortMode::LastModified) m_SortMode = ProjectSortMode::Name;
-                else if (m_SortMode == ProjectSortMode::Name) m_SortMode = ProjectSortMode::Template;
-                else m_SortMode = ProjectSortMode::LastModified;
-            }
-        }
-    }
-}
-
-void MainView::RenderHeader(bool isUltraCompact, bool isCompact) {
+void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool isCompact) {
     float alpha = m_HeaderAlpha;
     float offsetY = m_HeaderOffsetY;
+    float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
 
     ImVec2 currentCursor = ImGui::GetCursorPos();
     ImGui::SetCursorPos(ImVec2(currentCursor.x, currentCursor.y + offsetY));
 
-    float windowWidth = ImGui::GetWindowWidth();
-
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
 
-    // Multi-Hub Navigation Bar
-    RenderTopNavBar(windowWidth, isUltraCompact, isCompact);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 screenPos = ImGui::GetCursorScreenPos();
+    float headerH = std::max(46.0f * fontScale, ImGui::GetFrameHeight() * 1.4f);
+    float availW = ImGui::GetContentRegionAvail().x;
+    ImVec2 headerEnd(screenPos.x + availW, screenPos.y + headerH);
 
-    // Action and filter bar only for Projects tab
-    if (m_ActiveTab == HubTab::Projects) {
-        RenderActionAndFilterBar(windowWidth, isUltraCompact, isCompact);
+    // Sleek Godot-style charcoal obsidian header panel
+    dl->AddRectFilled(screenPos, headerEnd, IM_COL32(14, 19, 31, static_cast<int>(252 * alpha)), 8.0f * fontScale);
+    dl->AddRect(screenPos, headerEnd, IM_COL32(36, 48, 70, static_cast<int>(190 * alpha)), 8.0f * fontScale, 0, 1.2f);
+
+    float padX = 14.0f * fontScale;
+    float contentY = screenPos.y + (headerH - ImGui::GetFrameHeight()) * 0.5f;
+    ImGui::SetCursorScreenPos(ImVec2(screenPos.x + padX, contentY));
+
+    // Logo icon + Engine Name + Version label
+    float iconSize = 28.0f * fontScale;
+    if (m_HubLogoID != 0) {
+        ImGui::Image(m_HubLogoID, ImVec2(iconSize, iconSize), ImVec2(0, 0), ImVec2(1, 1), ImVec4(1.0f, 1.0f, 1.0f, alpha));
+        ImGui::SameLine(0, 10.0f * fontScale);
+    }
+    ImGui::TextColored(ImVec4(0.24f, 0.80f, 1.0f, alpha), "SHARP ENGINE");
+    ImGui::SameLine(0, 8.0f * fontScale);
+    ImGui::TextDisabled("v0.1.0-alpha");
+
+    // Right-aligned sleek real-time search bar + sort dropdown
+    char searchBuf[128];
+    std::strncpy(searchBuf, m_SearchFilter.c_str(), sizeof(searchBuf) - 1);
+    searchBuf[sizeof(searchBuf) - 1] = '\0';
+
+    float searchW = isUltraCompact ? (110.0f * fontScale) : (isCompact ? 160.0f * fontScale : 240.0f * fontScale);
+    bool hasSearch = !m_SearchFilter.empty();
+    float clearBtnW = hasSearch ? (26.0f * fontScale) : 0.0f;
+    float sortBtnW = (!isUltraCompact && !isCompact) ? (110.0f * fontScale) : 0.0f;
+
+    float rightGroupTotalW = searchW + clearBtnW + (sortBtnW > 0.0f ? sortBtnW + 8.0f * fontScale : 0.0f);
+    float rightStartX = headerEnd.x - rightGroupTotalW - padX;
+
+    if (rightStartX > ImGui::GetCursorPosX() + 10.0f * fontScale) {
+        ImGui::SameLine(rightStartX - screenPos.x);
+    } else {
+        ImGui::SameLine();
     }
 
+    // Sort toggle
+    if (sortBtnW > 0.0f) {
+        const char* sortLabel = (m_SortMode == ProjectSortMode::LastModified) ? "Recente ▾" : "Nome ▾";
+        if (ImGui::Button(sortLabel, ImVec2(sortBtnW, ImGui::GetFrameHeight()))) {
+            m_SortMode = (m_SortMode == ProjectSortMode::LastModified) ? ProjectSortMode::Name : ProjectSortMode::LastModified;
+        }
+        ImGui::SameLine(0, 8.0f * fontScale);
+    }
+
+    ImGui::SetNextItemWidth(searchW);
+    if (ImGui::InputTextWithHint("##HeaderSearch", "Buscar projetos...", searchBuf, sizeof(searchBuf))) {
+        m_SearchFilter = searchBuf;
+    }
+    if (hasSearch) {
+        ImGui::SameLine(0, 4.0f * fontScale);
+        if (ImGui::Button("✕##ClearSearch", ImVec2(clearBtnW, ImGui::GetFrameHeight()))) {
+            m_SearchFilter.clear();
+        }
+    }
+
+    ImGui::SetCursorScreenPos(ImVec2(screenPos.x, headerEnd.y + 8.0f * fontScale));
     ImGui::PopStyleVar();
 }
 
@@ -734,84 +617,108 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
 
         if (ImGui::Button("Limpar Filtros de Busca", ImVec2(200.0f * fontScale, 44.0f * fontScale))) {
             m_SearchFilter.clear();
-            m_CategoryFilter = 0;
         }
     }
 }
 
-void MainView::RenderRightActionSidebar(float sidebarWidth, float fontScale) {
+void MainView::RenderRightActionSidebar(float sidebarWidth, float availableHeight, float fontScale) {
     bool hasSelection = (m_SelectedIndex >= 0 && m_SelectedIndex < static_cast<int>(m_Projects.size()));
-    float btnH = std::max(30.0f * fontScale, ImGui::GetFrameHeight() * 1.15f);
-    ImVec2 btnSize(sidebarWidth - 12.0f * fontScale, btnH);
+    float btnH = std::max(34.0f * fontScale, ImGui::GetFrameHeight() * 1.25f);
+    float pad = 6.0f * fontScale;
+    ImVec2 btnSize(sidebarWidth - (pad * 2.0f), btnH);
 
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.13f, 0.17f, 0.24f, 0.85f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.28f, 0.40f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.38f, 0.65f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.08f, 0.13f, 0.70f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * fontScale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
 
-    if (!hasSelection) ImGui::BeginDisabled();
+    ImGui::BeginChild("RightActionSidebar", ImVec2(sidebarWidth, availableHeight), true);
 
-    if (ImGui::Button("Editar Projeto", btnSize)) {
-        TriggerOpenProject();
+    // Primary highlighted button: [ + Novo Projeto ]
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.45f, 0.88f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.55f, 0.98f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.09f, 0.38f, 0.75f, 1.0f));
+    if (ImGui::Button("+ Novo Projeto", btnSize)) {
+        m_ShowCreateModal = true;
+        m_ErrorMessage.clear();
+    }
+    ImGui::PopStyleColor(3);
+
+    ImGui::Spacing();
+
+    // Standard engine action buttons
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.17f, 0.25f, 0.85f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.26f, 0.38f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.35f, 0.60f, 1.0f));
+
+    if (ImGui::Button("📂 Importar", btnSize)) {
+        m_ShowImportModal = true;
+        m_ErrorMessage.clear();
     }
     ImGui::Spacing();
 
-    if (ImGui::Button("Executar (Play)", btnSize)) {
+    if (ImGui::Button("🔄 Escanear Pasta", btnSize)) {
+        TriggerScanProjects();
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    // Contextual project buttons (require selected project)
+    if (!hasSelection) ImGui::BeginDisabled();
+
+    // [ ▶ Editar ]
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.38f, 0.28f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.48f, 0.35f, 1.0f));
+    if (ImGui::Button("▶ Editar", btnSize)) {
+        TriggerOpenProject();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::Spacing();
+
+    // [ ▷ Executar ]
+    if (ImGui::Button("▷ Executar", btnSize)) {
         TriggerRunProject();
     }
     ImGui::Spacing();
 
-    if (hasSelection) {
-        bool fav = IsFavorite(m_Projects[m_SelectedIndex].path);
-        std::string favLabel = fav ? "Desfavoritar ★" : "Favoritar ☆";
-        if (ImGui::Button(favLabel.c_str(), btnSize)) {
-            ToggleFavorite(m_Projects[m_SelectedIndex].path);
-        }
-        ImGui::Spacing();
-    }
-
-    if (ImGui::Button("Renomear", btnSize)) {
-        m_StatusMessage = "Função de renomear selecionada.";
+    // [ ✏ Renomear ]
+    if (ImGui::Button("✏ Renomear", btnSize)) {
+        OpenRenameModal(true);
     }
     ImGui::Spacing();
 
-    if (ImGui::Button("Duplicar", btnSize)) {
-        m_StatusMessage = "Função de duplicar selecionada.";
-    }
-    ImGui::Spacing();
-
-    if (ImGui::Button("Remover", btnSize)) {
+    // [ 🗑 Remover ]
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.15f, 0.18f, 0.80f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.20f, 0.22f, 1.0f));
+    if (ImGui::Button("🗑 Remover", btnSize)) {
         m_ShowDeleteModal = true;
         m_DeleteFromDisk = false;
     }
+    ImGui::PopStyleColor(2);
 
     if (!hasSelection) ImGui::EndDisabled();
 
     ImGui::PopStyleColor(3);
+
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
 }
 
-void MainView::RenderProjectList(bool isUltraCompact, bool isCompact) {
+void MainView::RenderProjectList(float listWidth, float availableHeight, bool isUltraCompact, bool isCompact) {
     auto filteredIndices = GetFilteredProjectIndices();
 
     float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
     float lineHeight = ImGui::GetTextLineHeightWithSpacing();
 
-    // Reserve space for bottom status bar
-    float footerHeightReserved = 28.0f * fontScale;
-    float availableHeight = ImGui::GetContentRegionAvail().y - footerHeightReserved;
-    if (availableHeight < 100.0f * fontScale) availableHeight = 100.0f * fontScale;
-
-    float totalAvailW = ImGui::GetContentRegionAvail().x;
-    bool showSidebar = !isUltraCompact && (totalAvailW > 480.0f * fontScale);
-    float sidebarW = showSidebar ? std::clamp(150.0f * fontScale, 130.0f * fontScale, 180.0f * fontScale) : 0.0f;
-    float listW = showSidebar ? (totalAvailW - sidebarW - ImGui::GetStyle().ItemSpacing.x) : totalAvailW;
-
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f, 0.09f, 0.13f, 0.70f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f * fontScale);
-    ImGui::BeginChild("ProjectListScroll", ImVec2(listW, availableHeight), true);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.08f, 0.12f, 0.70f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * fontScale);
+    ImGui::BeginChild("ProjectListScroll", ImVec2(listWidth, availableHeight), true);
 
     if (m_IntroState == HubIntroState::InitialEmpty || m_IntroState == HubIntroState::HeaderEnter || m_IntroState == HubIntroState::LoadingSpinner) {
         ImVec2 listCenter(
-            ImGui::GetWindowPos().x + listW * 0.5f,
+            ImGui::GetWindowPos().x + listWidth * 0.5f,
             ImGui::GetWindowPos().y + availableHeight * 0.5f
         );
 
@@ -829,7 +736,7 @@ void MainView::RenderProjectList(bool isUltraCompact, bool isCompact) {
                 bool isFav = IsFavorite(proj.path);
 
                 // Sequential Stagger Card Animation
-                float delay = static_cast<float>(visualIndex) * 0.05f;
+                float delay = static_cast<float>(visualIndex) * 0.04f;
                 float cardProgress = 1.0f;
                 float cardAlpha = 1.0f;
 
@@ -838,7 +745,7 @@ void MainView::RenderProjectList(bool isUltraCompact, bool isCompact) {
                         continue;
                     }
                     float cardTime = m_CardsTimer - delay;
-                    const float cardAnimDuration = 0.25f;
+                    const float cardAnimDuration = 0.22f;
                     cardProgress = std::clamp(cardTime / cardAnimDuration, 0.0f, 1.0f);
                     cardAlpha = Core::Easing::EaseOutQuad(cardProgress);
                 }
@@ -846,27 +753,28 @@ void MainView::RenderProjectList(bool isUltraCompact, bool isCompact) {
                 ImGui::PushID(static_cast<int>(idx));
                 ImGui::PushStyleVar(ImGuiStyleVar_Alpha, cardAlpha);
 
-                float cardHeight = std::max(60.0f * fontScale, lineHeight * 2.8f);
+                float cardHeight = std::max(56.0f * fontScale, lineHeight * 2.7f);
 
                 std::string selectableLabel = "##Card_" + std::to_string(idx);
                 ImVec2 cursorPos = ImGui::GetCursorPos();
                 ImVec2 screenCursor = ImGui::GetCursorScreenPos();
                 float contentRegionW = ImGui::GetContentRegionAvail().x;
 
-                // Draw rich card row
+                // Draw sleek dense project row
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 ImVec2 p0(screenCursor.x, screenCursor.y);
                 ImVec2 p1(p0.x + contentRegionW, p0.y + cardHeight);
 
                 if (isSelected) {
-                    dl->AddRectFilled(p0, p1, IM_COL32(23, 37, 84, static_cast<int>(200 * cardAlpha)), 6.0f * fontScale);
-                    dl->AddRect(p0, p1, IM_COL32(56, 189, 248, static_cast<int>(220 * cardAlpha)), 6.0f * fontScale, 0, 1.5f);
+                    dl->AddRectFilled(p0, p1, IM_COL32(23, 44, 86, static_cast<int>(220 * cardAlpha)), 6.0f * fontScale);
+                    dl->AddRect(p0, p1, IM_COL32(56, 189, 248, static_cast<int>(230 * cardAlpha)), 6.0f * fontScale, 0, 1.5f);
                 } else {
-                    dl->AddRectFilled(p0, p1, (visualIndex % 2 == 0) ? IM_COL32(15, 20, 30, static_cast<int>(170 * cardAlpha))
-                                                                     : IM_COL32(12, 16, 24, static_cast<int>(170 * cardAlpha)), 6.0f * fontScale);
-                    dl->AddLine(ImVec2(p0.x, p1.y), p1, IM_COL32(26, 35, 50, static_cast<int>(140 * cardAlpha)), 1.0f);
+                    dl->AddRectFilled(p0, p1, (visualIndex % 2 == 0) ? IM_COL32(15, 21, 32, static_cast<int>(180 * cardAlpha))
+                                                                     : IM_COL32(12, 17, 26, static_cast<int>(180 * cardAlpha)), 6.0f * fontScale);
+                    dl->AddLine(ImVec2(p0.x, p1.y), p1, IM_COL32(28, 38, 56, static_cast<int>(140 * cardAlpha)), 1.0f);
                 }
 
+                // Double clicking directly triggers opening project in Editor
                 if (ImGui::Selectable(selectableLabel.c_str(), isSelected, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0, cardHeight))) {
                     m_SelectedIndex = static_cast<int>(idx);
                     if (ImGui::IsMouseDoubleClicked(0)) {
@@ -878,7 +786,7 @@ void MainView::RenderProjectList(bool isUltraCompact, bool isCompact) {
                 float currentX = cursorPos.x + 8.0f * fontScale;
                 float centerY = cursorPos.y + cardHeight * 0.5f;
 
-                // 1. Star / Favorite button
+                // 1. Favorite star toggle button
                 ImGui::SetCursorPos(ImVec2(currentX, centerY - lineHeight * 0.5f));
                 if (isFav) {
                     ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.2f, cardAlpha), "★");
@@ -890,63 +798,45 @@ void MainView::RenderProjectList(bool isUltraCompact, bool isCompact) {
                 }
                 currentX += 22.0f * fontScale;
 
-                // 2. Thumbnail / Dual 2D+3D Badge (Unified like Godot: every project supports both 2D and 3D)
-                float thumbW = std::max(52.0f * fontScale, lineHeight * 2.3f);
-                float thumbH = std::max(34.0f * fontScale, lineHeight * 1.7f);
-                ImVec2 thumbP0(screenCursor.x + currentX - cursorPos.x, screenCursor.y + (cardHeight - thumbH) * 0.5f);
-                ImVec2 thumbP1(thumbP0.x + thumbW, thumbP0.y + thumbH);
+                // 2. Project thumbnail / icon (fallback to Sharp emblem)
+                float thumbSize = std::max(34.0f * fontScale, lineHeight * 1.8f);
+                ImVec2 thumbP0(screenCursor.x + currentX - cursorPos.x, screenCursor.y + (cardHeight - thumbSize) * 0.5f);
+                ImVec2 thumbP1(thumbP0.x + thumbSize, thumbP0.y + thumbSize);
 
-                // Deep sapphire gradient style
-                dl->AddRectFilled(thumbP0, thumbP1, IM_COL32(15, 38, 75, 240), 6.0f * fontScale);
-                dl->AddRect(thumbP0, thumbP1, IM_COL32(56, 189, 248, 160), 6.0f * fontScale, 0, 1.0f);
+                if (m_HubLogoID != 0) {
+                    dl->AddImage(m_HubLogoID, thumbP0, thumbP1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, static_cast<int>(255 * cardAlpha)));
+                } else {
+                    dl->AddRectFilled(thumbP0, thumbP1, IM_COL32(18, 40, 75, 240), 6.0f * fontScale);
+                    dl->AddRect(thumbP0, thumbP1, IM_COL32(56, 189, 248, 160), 6.0f * fontScale, 0, 1.0f);
+                    const char* tag = "S";
+                    float tw = ImGui::CalcTextSize(tag).x;
+                    dl->AddText(ImVec2(thumbP0.x + (thumbSize - tw) * 0.5f, thumbP0.y + (thumbSize - lineHeight) * 0.5f),
+                                IM_COL32(224, 242, 254, 255), tag);
+                }
 
-                // Small badge text: "2D+3D"
-                const char* thumbText = "2D+3D";
-                float tw = ImGui::CalcTextSize(thumbText).x;
-                dl->AddText(ImVec2(thumbP0.x + (thumbW - tw) * 0.5f, thumbP0.y + (thumbH - lineHeight) * 0.5f),
-                            IM_COL32(224, 242, 254, 255), thumbText);
+                currentX += thumbSize + 10.0f * fontScale;
 
-                currentX += thumbW + 12.0f * fontScale;
-
-                // 3. Title (top) and Path (bottom)
+                // 3. Project Name (bold / highlighted) and Full Path on disk (subtle)
                 float textTopY = cursorPos.y + (cardHeight - lineHeight * 2.1f) * 0.5f;
                 ImGui::SetCursorPos(ImVec2(currentX, textTopY));
-                ImGui::TextColored(ImVec4(0.95f, 0.96f, 0.98f, cardAlpha), "%s", proj.name.c_str());
+                ImGui::TextColored(ImVec4(0.96f, 0.98f, 1.0f, cardAlpha), "%s", proj.name.c_str());
 
                 ImGui::SetCursorPos(ImVec2(currentX, textTopY + lineHeight * 1.05f));
                 std::string displayPath = proj.path;
-                size_t maxPathChars = isUltraCompact ? 24 : (isCompact ? 38 : 60);
+                size_t maxPathChars = isUltraCompact ? 26 : (isCompact ? 40 : 68);
                 if (displayPath.length() > maxPathChars) {
                     displayPath = "..." + displayPath.substr(displayPath.length() - (maxPathChars - 3));
                 }
                 ImGui::TextDisabled("%s", displayPath.c_str());
 
-                // 4. Quick Action Play Button on row
-                float rowRightX = cursorPos.x + contentRegionW - 12.0f * fontScale;
-                float playBtnW = 28.0f * fontScale;
-                float playBtnH = 28.0f * fontScale;
-                ImGui::SetCursorPos(ImVec2(rowRightX - playBtnW, centerY - playBtnH * 0.5f));
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.35f, 0.22f, 0.8f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.16f, 0.48f, 0.30f, 1.0f));
-                if (ImGui::Button("▶##RunCard", ImVec2(playBtnW, playBtnH))) {
-                    TriggerRunProject(static_cast<int>(idx));
-                }
-                ImGui::PopStyleColor(2);
-
+                // 4. Last modified timestamp on the right
                 if (!isUltraCompact) {
-                    // Date & Version
                     std::string dateStr = FormatTimestamp(proj.lastModified);
                     float dateW = ImGui::CalcTextSize(dateStr.c_str()).x;
-                    float dateX = rowRightX - playBtnW - dateW - 14.0f * fontScale;
-                    ImGui::SetCursorPos(ImVec2(dateX, centerY - lineHeight * 0.5f));
-                    ImGui::TextDisabled("%s", dateStr.c_str());
-
-                    std::string verStr = proj.engineVersion.empty() ? "0.1.0" : proj.engineVersion;
-                    float verW = ImGui::CalcTextSize(verStr.c_str()).x;
-                    float verX = dateX - verW - 20.0f * fontScale;
-                    if (verX > currentX + 160.0f * fontScale) {
-                        ImGui::SetCursorPos(ImVec2(verX, centerY - lineHeight * 0.5f));
-                        ImGui::TextDisabled("%s", verStr.c_str());
+                    float dateX = cursorPos.x + contentRegionW - dateW - 14.0f * fontScale;
+                    if (dateX > currentX + 160.0f * fontScale) {
+                        ImGui::SetCursorPos(ImVec2(dateX, centerY - lineHeight * 0.5f));
+                        ImGui::TextDisabled("%s", dateStr.c_str());
                     }
                 }
 
@@ -961,219 +851,28 @@ void MainView::RenderProjectList(bool isUltraCompact, bool isCompact) {
     ImGui::EndChild();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
-
-    // Right Sidebar for wide / desktop / landscape mode
-    if (showSidebar) {
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.08f, 0.12f, 0.50f));
-        ImGui::BeginChild("SidebarActions", ImVec2(sidebarW, availableHeight), false);
-        RenderRightActionSidebar(sidebarW, fontScale);
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
-    }
-}
-
-void MainView::RenderTemplatesHub(bool isUltraCompact, bool isCompact) {
-    float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
-    float availW = ImGui::GetContentRegionAvail().x;
-    float availH = ImGui::GetContentRegionAvail().y - 32.0f * fontScale;
-
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.08f, 0.12f, 0.65f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * fontScale);
-    ImGui::BeginChild("TemplatesScroll", ImVec2(availW, availH), true);
-
-    ImGui::TextColored(ImVec4(0.22f, 0.78f, 1.0f, 1.0f), "Modelos & Projetos Base Oficiais");
-    ImGui::TextDisabled("Todos os projetos da Sharp Engine suportam cenas 2D e 3D simultaneamente (como na Godot Engine).");
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    struct TemplateItem {
-        const char* title;
-        const char* focus;
-        const char* desc;
-        const char* tags;
-    };
-
-    TemplateItem starters[] = {
-        {"Sharp Universal Game", "2D + 3D", "Projeto híbrido completo com cenas 2D de interface/mapa e mundos 3D integrados na mesma engine.", "2D e 3D • Híbrido • Padrão"},
-        {"2D Action Platformer", "Foco 2D", "Controle de física com pulo responsivo, animações em SpriteSheet, colisores 2D e suporte 3D.", "Física 2D • Câmera • Sprites"},
-        {"3D Sandbox Adventure", "Foco 3D", "Câmera 3D em terceira/primeira pessoa, malhas geométricas tridimensionais com HUD e menus 2D.", "Câmera 3D • Malhas • Transform3D"},
-        {"Zone Hero Action Hero", "Foco 3D", "Base oficial do jogo de ação 3D com movimentação tridimensional acelerada para mobile e desktop.", "Ação 3D • Mobile Touch • Desktop"}
-    };
-
-    int columns = isUltraCompact ? 1 : (isCompact ? 1 : 2);
-    float cardSpacing = 12.0f * fontScale;
-    float cardW = (columns == 1) ? (availW - 16.0f * fontScale) : ((availW - cardSpacing - 16.0f * fontScale) * 0.5f);
-    float cardH = 145.0f * fontScale;
-
-    for (int i = 0; i < 4; ++i) {
-        if (columns == 2 && (i % 2 != 0)) {
-            ImGui::SameLine(0, cardSpacing);
-        }
-
-        ImGui::PushID(i);
-        ImVec2 screenPos = ImGui::GetCursorScreenPos();
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-
-        ImVec2 cardEnd(screenPos.x + cardW, screenPos.y + cardH);
-
-        // Elegant glassmorphic card design
-        dl->AddRectFilled(screenPos, cardEnd, IM_COL32(14, 20, 32, 235), 8.0f * fontScale);
-        dl->AddRectFilled(screenPos, ImVec2(cardEnd.x, screenPos.y + 32.0f * fontScale), IM_COL32(20, 32, 54, 255), 8.0f * fontScale, ImDrawFlags_RoundCornersTop);
-        dl->AddRect(screenPos, cardEnd, IM_COL32(45, 65, 95, 180), 8.0f * fontScale, 0, 1.2f);
-
-        // Header Title & Focus Tag
-        ImGui::SetCursorScreenPos(ImVec2(screenPos.x + 12.0f * fontScale, screenPos.y + 7.0f * fontScale));
-        ImGui::TextColored(ImVec4(0.96f, 0.98f, 1.0f, 1.0f), "%s", starters[i].title);
-
-        float focusW = ImGui::CalcTextSize(starters[i].focus).x + 14.0f * fontScale;
-        ImGui::SameLine(cardW - focusW - 8.0f * fontScale);
-        ImGui::TextColored(ImVec4(0.22f, 0.78f, 1.0f, 1.0f), "[%s]", starters[i].focus);
-
-        // Description Body
-        ImGui::SetCursorScreenPos(ImVec2(screenPos.x + 12.0f * fontScale, screenPos.y + 40.0f * fontScale));
-        ImGui::PushTextWrapPos(screenPos.x + cardW - 14.0f * fontScale);
-        ImGui::TextWrapped("%s", starters[i].desc);
-        ImGui::PopTextWrapPos();
-
-        // Footer Tags & Action Button
-        ImGui::SetCursorScreenPos(ImVec2(screenPos.x + 12.0f * fontScale, screenPos.y + cardH - 34.0f * fontScale));
-        ImGui::TextDisabled("%s", starters[i].tags);
-
-        float btnW = 105.0f * fontScale;
-        float btnH = 26.0f * fontScale;
-        ImGui::SetCursorScreenPos(ImVec2(screenPos.x + cardW - btnW - 12.0f * fontScale, screenPos.y + cardH - btnH - 8.0f * fontScale));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.45f, 0.85f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.55f, 0.95f, 1.0f));
-        if (ImGui::Button("Usar Modelo", ImVec2(btnW, btnH))) {
-            std::strncpy(m_NewProjectName, starters[i].title, sizeof(m_NewProjectName) - 1);
-            m_NewProjectTemplate = 0; // Universal 2D+3D
-            m_ShowCreateModal = true;
-        }
-        ImGui::PopStyleColor(2);
-
-        ImGui::SetCursorScreenPos(ImVec2(screenPos.x, screenPos.y + cardH + cardSpacing));
-        ImGui::PopID();
-    }
-
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-}
-
-void MainView::RenderDocumentationHub(bool /*isUltraCompact*/, bool /*isCompact*/) {
-    float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
-    float availW = ImGui::GetContentRegionAvail().x;
-    float availH = ImGui::GetContentRegionAvail().y - 32.0f * fontScale;
-
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.08f, 0.12f, 0.65f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * fontScale);
-    ImGui::BeginChild("DocsScroll", ImVec2(availW, availH), true);
-
-    ImGui::TextColored(ImVec4(0.22f, 0.78f, 1.0f, 1.0f), "Central de Documentação & Guias Rápidos");
-    ImGui::TextDisabled("Arquitetura 2D + 3D unificada, organização de projetos e referências rápidas.");
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    if (ImGui::CollapsingHeader("1. Arquitetura Unificada 2D + 3D (Igual a Godot)", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::TextWrapped("Na Sharp Engine, projetos não são restritos a uma visão única ou fechados em 'apenas 2D' ou 'apenas 3D'. Todo projeto é uma engine universal capaz de trabalhar com cenas 2D, mundos 3D, câmeras ortográficas e em perspectiva simultaneamente.");
-        ImGui::BulletText("2D Engine: Sprites, SpriteSheets, colisões 2D (AABB, círculos), física com gravidade e câmera 2D.");
-        ImGui::BulletText("3D Engine: Transform3D, quaternions, matrizes 4x4, câmera 3D em perspectiva, malhas poligonais e depth buffer.");
-        ImGui::BulletText("Híbrido: Você pode criar uma interface 2D completa por cima de um mundo tridimensional renderizado.");
-    }
-
-    if (ImGui::CollapsingHeader("2. Estrutura de Arquivos e Pastas", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::TextWrapped("Cada projeto criado na Sharp Engine é organizado automaticamente em subpastas padronizadas:");
-        ImGui::BulletText("Assets/  - Texturas, spritesheets, áudios, malhas 3D e recursos do jogo.");
-        ImGui::BulletText("Scenes/  - Arquivos de cenas 2D e 3D do projeto.");
-        ImGui::BulletText("Scripts/ - Código-fonte e scripts de jogabilidade.");
-        ImGui::BulletText("project.sharp - Arquivo central com metadados do projeto (chave=valor).");
-    }
-
-    if (ImGui::CollapsingHeader("3. Armazenamento e Sincronização Automática", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::TextWrapped("Todos os projetos são gravados e puxados diretamente da pasta oficial:");
-        ImGui::TextColored(ImVec4(0.38f, 0.85f, 0.55f, 1.0f), "%s", Functions::MainFunctions::GetDefaultProjectsDirectory().c_str());
-        ImGui::TextWrapped("Qualquer projeto criado ou colocado nessa pasta é automaticamente detectado pelo botão '↻ Puxar' e pela inicialização da engine, garantindo acesso em gerenciadores de arquivos externos no Android e Desktop.");
-    }
-
-    if (ImGui::CollapsingHeader("4. Atalhos Rápidos e Controles")) {
-        ImGui::BulletText("F11       - Alternar modo Tela Cheia.");
-        ImGui::BulletText("Esc       - Fechar modais ou sair do app.");
-        ImGui::BulletText("Double-Click no projeto - Abrir projeto selecionado.");
-    }
-
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-}
-
-void MainView::RenderSettingsHub(bool /*isUltraCompact*/, bool /*isCompact*/) {
-    float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
-    float availW = ImGui::GetContentRegionAvail().x;
-    float availH = ImGui::GetContentRegionAvail().y - 32.0f * fontScale;
-
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.08f, 0.12f, 0.65f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * fontScale);
-    ImGui::BeginChild("SettingsScroll", ImVec2(availW, availH), true);
-
-    ImGui::TextColored(ImVec4(0.22f, 0.78f, 1.0f, 1.0f), "Configurações da Engine & Hub");
-    ImGui::TextDisabled("Gerenciamento de caminhos, armazenamento e status dos subsistemas.");
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    ImGui::Text("Diretório Padrão de Projetos:");
-    ImGui::TextColored(ImVec4(0.38f, 0.85f, 0.55f, 1.0f), "%s", Functions::MainFunctions::GetDefaultProjectsDirectory().c_str());
-    ImGui::Spacing();
-
-    float btnH = std::max(32.0f * fontScale, ImGui::GetFrameHeight() * 1.2f);
-    if (ImGui::Button("↻ Sincronizar Agora (Puxar Projetos)", ImVec2(280.0f * fontScale, btnH))) {
-        TriggerScanProjects();
-    }
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    ImGui::Text("Arquitetura e Recursos:");
-    ImGui::BulletText("Suporte Simultâneo: 2D & 3D ativados em todos os projetos");
-    ImGui::BulletText("Armazenamento Aberto: Permissões públicas nativas no Android e Desktop");
-    ImGui::BulletText("Capacidades: Internet, Network State, Vibrate, Wake Lock");
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    ImGui::Text("Versão da Engine:");
-    ImGui::TextDisabled("Sharp Engine v0.1.0-alpha (Multiplataforma nativa Desktop & Android)");
-
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
 }
 
 void MainView::RenderBottomStatusBar(bool isUltraCompact, bool /*isCompact*/) {
     float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
     float availW = ImGui::GetContentRegionAvail().x;
 
-    // Left status message
+    // Minimal engine build and status info
     if (!m_ErrorMessage.empty()) {
         ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.40f, 1.0f), "• %s", m_ErrorMessage.c_str());
     } else if (!m_StatusMessage.empty()) {
         ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.50f, 1.0f), "• %s", m_StatusMessage.c_str());
     } else {
-        ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.35f, 1.0f), "Diretório ativo: %s", Functions::MainFunctions::GetDefaultProjectsDirectory().c_str());
+        ImGui::TextDisabled("Sharp Engine v0.1.0-alpha • Multiplataforma");
     }
 
-    // Right status / version
+    // Right-aligned project count
     if (!isUltraCompact) {
-        const char* rightText = "v0.1.0.stable.official";
-        float txtW = ImGui::CalcTextSize(rightText).x;
-        if (availW > txtW + 240.0f * fontScale) {
-            ImGui::SameLine(ImGui::GetWindowWidth() - txtW - 24.0f * fontScale);
-            ImGui::TextDisabled("%s", rightText);
+        std::string countText = std::to_string(m_Projects.size()) + " projeto(s)";
+        float txtW = ImGui::CalcTextSize(countText.c_str()).x;
+        if (availW > txtW + 200.0f * fontScale) {
+            ImGui::SameLine(ImGui::GetWindowWidth() - txtW - 20.0f * fontScale);
+            ImGui::TextColored(ImVec4(0.40f, 0.78f, 1.0f, 0.9f), "%s", countText.c_str());
         }
     }
 }
@@ -1229,41 +928,8 @@ void MainView::RenderCreateProjectModal() {
 
         ImGui::Spacing();
 
-        // Template Selection with styled cards
-        ImGui::Text("Foco Inicial do Projeto (ambos 2D e 3D são suportados igualmente):");
         ImGui::Spacing();
-
-        float availWidth = ImGui::GetContentRegionAvail().x;
-        float spacingX = ImGui::GetStyle().ItemSpacing.x;
-        float cardW = (availWidth - 2.0f * spacingX) / 3.0f;
-        float cardH = 62.0f * fontScale;
-
-        auto renderTemplateCard = [&](int index, const char* title, const char* subtitle, ImU32 activeBg, ImU32 activeBorder) {
-            bool isSel = (m_NewProjectTemplate == index);
-            ImVec2 curPos = ImGui::GetCursorScreenPos();
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-
-            ImU32 bg = isSel ? activeBg : IM_COL32(14, 20, 32, 200);
-            ImU32 border = isSel ? activeBorder : IM_COL32(40, 55, 80, 160);
-
-            dl->AddRectFilled(curPos, ImVec2(curPos.x + cardW, curPos.y + cardH), bg, 6.0f * fontScale);
-            dl->AddRect(curPos, ImVec2(curPos.x + cardW, curPos.y + cardH), border, 6.0f * fontScale, 0, isSel ? 2.0f : 1.0f);
-
-            std::string id = "##Tpl_" + std::to_string(index);
-            if (ImGui::Selectable(id.c_str(), isSel, 0, ImVec2(cardW, cardH))) {
-                m_NewProjectTemplate = index;
-            }
-            ImGui::SetCursorScreenPos(ImVec2(curPos.x + 8.0f * fontScale, curPos.y + 8.0f * fontScale));
-            ImGui::TextColored(isSel ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f) : ImVec4(0.85f, 0.90f, 0.95f, 1.0f), "%s", title);
-            ImGui::SetCursorScreenPos(ImVec2(curPos.x + 8.0f * fontScale, curPos.y + 30.0f * fontScale));
-            ImGui::TextDisabled("%s", subtitle);
-        };
-
-        renderTemplateCard(0, "★ Universal", "2D + 3D Completo", IM_COL32(16, 52, 98, 240), IM_COL32(56, 189, 248, 255));
-        ImGui::SameLine();
-        renderTemplateCard(1, "■ Foco 2D", "Sprites & Física", IM_COL32(18, 48, 80, 240), IM_COL32(37, 99, 235, 255));
-        ImGui::SameLine();
-        renderTemplateCard(2, "▲ Foco 3D", "Malhas & Câmera", IM_COL32(58, 28, 14, 240), IM_COL32(249, 115, 22, 255));
+        ImGui::Checkbox("Criar pasta do projeto automaticamente", &m_CreateFolder);
 
         ImGui::Spacing();
         if (!m_ErrorMessage.empty()) {
@@ -1273,14 +939,23 @@ void MainView::RenderCreateProjectModal() {
         ImGui::Separator();
         ImGui::Spacing();
 
-        float btnH = std::max(46.0f * fontScale, ImGui::GetFrameHeight() * 1.3f);
+        float spacingX = ImGui::GetStyle().ItemSpacing.x;
+        float btnH = std::max(42.0f * fontScale, ImGui::GetFrameHeight() * 1.3f);
         float modalBtnW = (ImGui::GetContentRegionAvail().x - spacingX) * 0.5f;
 
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.45f, 0.85f, 0.90f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.55f, 0.95f, 1.0f));
-        if (ImGui::Button("Criar & Iniciar", ImVec2(modalBtnW, btnH))) {
-            std::string tType = (m_NewProjectTemplate == 1) ? "2D" : ((m_NewProjectTemplate == 2) ? "3D" : "2D + 3D");
-            if (TriggerCreateProject(m_NewProjectName, m_NewProjectDir, tType)) {
+        if (ImGui::Button("Criar e Editar", ImVec2(modalBtnW, btnH))) {
+            std::string finalDir = m_NewProjectDir;
+            if (m_CreateFolder) {
+                fs::path p(m_NewProjectDir);
+                if (p.filename().string() != m_NewProjectName && std::strlen(m_NewProjectName) > 0) {
+                    p = p / m_NewProjectName;
+                }
+                finalDir = p.string();
+            }
+            if (TriggerCreateProject(m_NewProjectName, finalDir)) {
+                TriggerOpenProject(0);
                 m_ShowCreateModal = false;
                 ImGui::CloseCurrentPopup();
             }
@@ -1342,7 +1017,7 @@ void MainView::RenderImportProjectModal() {
         ImGui::Separator();
         ImGui::Spacing();
 
-        float btnH = std::max(46.0f * fontScale, ImGui::GetFrameHeight() * 1.3f);
+        float btnH = std::max(42.0f * fontScale, ImGui::GetFrameHeight() * 1.3f);
         float spacingX = ImGui::GetStyle().ItemSpacing.x;
         float btnW = (ImGui::GetContentRegionAvail().x - spacingX) * 0.5f;
 
@@ -1359,6 +1034,73 @@ void MainView::RenderImportProjectModal() {
         ImGui::SameLine();
         if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
             m_ShowImportModal = false;
+            m_ErrorMessage.clear();
+            ImGui::CloseCurrentPopup();
+        }
+
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+
+void MainView::RenderRenameProjectModal() {
+    if (m_ShowRenameModal) {
+        ImGui::OpenPopup("Renomear Projeto");
+    }
+
+    float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
+    ImVec2 viewportSize = ImGui::GetIO().DisplaySize;
+    if (ImGui::GetMainViewport()) {
+        viewportSize = ImGui::GetMainViewport()->Size;
+    }
+    float modalW = std::min(480.0f * fontScale, viewportSize.x * 0.94f);
+
+    ImVec2 center = ImVec2(viewportSize.x * 0.5f, viewportSize.y * 0.5f);
+    if (ImGui::GetMainViewport()) {
+        center = ImGui::GetMainViewport()->GetCenter();
+    }
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(modalW, 0.0f));
+
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.06f, 0.09f, 0.14f, 0.98f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
+
+    if (ImGui::BeginPopupModal("Renomear Projeto", &m_ShowRenameModal, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, 1.0f), "Renomear Projeto");
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        ImGui::Text("Novo Nome do Projeto:");
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputText("##RenameName", m_RenameProjectName, sizeof(m_RenameProjectName));
+
+        ImGui::Spacing();
+        if (!m_ErrorMessage.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "● %s", m_ErrorMessage.c_str());
+        }
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        float btnH = std::max(42.0f * fontScale, ImGui::GetFrameHeight() * 1.3f);
+        float spacingX = ImGui::GetStyle().ItemSpacing.x;
+        float btnW = (ImGui::GetContentRegionAvail().x - spacingX) * 0.5f;
+
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.45f, 0.85f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.55f, 0.95f, 1.0f));
+        if (ImGui::Button("Salvar", ImVec2(btnW, btnH))) {
+            if (TriggerRenameProject(m_RenameProjectName)) {
+                m_ShowRenameModal = false;
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::PopStyleColor(2);
+
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
+            m_ShowRenameModal = false;
             m_ErrorMessage.clear();
             ImGui::CloseCurrentPopup();
         }
