@@ -7,6 +7,7 @@
 #include <vector>
 #include <string>
 #include <memory>
+#include <unordered_map>
 
 namespace Sharp::Interface {
 
@@ -127,6 +128,13 @@ private:
 
     // Delete Modal field
     bool m_DeleteFromDisk = false;
+
+    // Project Icon Cache
+    std::unordered_map<std::string, std::shared_ptr<Renderer::Texture2D>> m_ProjectIconTextures;
+    std::unordered_map<std::string, ImTextureID> m_ProjectIconIDs;
+
+    ImTextureID GetOrLoadProjectIconID(const std::string& projectPath);
+    void ClearProjectIconCache();
 
     // Feedback messages
     std::string m_ErrorMessage;
