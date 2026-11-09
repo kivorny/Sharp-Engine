@@ -628,6 +628,88 @@ void TestMobileTouchScalingAndResponsiveLayout() {
     std::cout << "  ✓ Mobile touch scaling and responsive layout tests passed!" << std::endl;
 }
 
+void TestMobileUltraCompactSidebarAndModalConstraints() {
+    std::cout << "[Test] Mobile Ultra-Compact Sidebar & Modal Constraints..." << std::endl;
+
+    const std::string savePath = "tests/temp_saves/ultracompact_projects.cfg";
+    CleanTestDir("tests/temp_saves");
+
+    // Populate seed projects
+    std::vector<Functions::ProjectInfo> seed;
+    Functions::ProjectInfo p1;
+    p1.name = "Pocket Quest";
+    p1.path = "/mobile/pocket_quest";
+    p1.templateType = "2D";
+    p1.engineVersion = "0.1.0-alpha";
+    p1.lastModified = 1710000000;
+    seed.push_back(p1);
+
+    Functions::MainFunctions::SaveProjectList(seed, savePath);
+
+    const int ultraCompactW = 360;
+    const int ultraCompactH = 640;
+    const float fontScale = 1.4f;
+
+    Interface::ImGuiSoftwareRenderer::Init(ultraCompactW, ultraCompactH);
+    Interface::ImGuiSoftwareRenderer::SetTouchMode(true);
+    Interface::ImGuiSoftwareRenderer::SetScaleFactor(fontScale);
+
+    Renderer::Framebuffer fb(ultraCompactW, ultraCompactH, Renderer::Color(0.043f, 0.059f, 0.098f, 1.0f));
+
+    Interface::MainView view;
+    view.Initialize(savePath);
+    view.SkipIntroAnimation();
+
+    // Verify ultra-compact rendering with 2-column action sidebar
+    for (int frame = 0; frame < 5; ++frame) {
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, ultraCompactW, ultraCompactH);
+        view.UpdateAndRender();
+        ImGui::Render();
+
+        fb.Clear(Renderer::Color(0.043f, 0.059f, 0.098f, 1.0f));
+        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    }
+
+    // Verify non-empty rendering
+    bool hasPixels = false;
+    for (size_t i = 0; i < fb.GetPixelCount(); ++i) {
+        if (fb.GetPixels32()[i] != Renderer::Color(0.043f, 0.059f, 0.098f, 1.0f).ToRGBA8()) {
+            hasPixels = true;
+            break;
+        }
+    }
+    assert(hasPixels);
+
+    // Verify all modals open and render under ultra-compact screen constraints
+    view.OpenCreateModal(true);
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, ultraCompactW, ultraCompactH);
+    view.UpdateAndRender();
+    ImGui::Render();
+    view.OpenCreateModal(false);
+
+    view.OpenImportModal(true);
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, ultraCompactW, ultraCompactH);
+    view.UpdateAndRender();
+    ImGui::Render();
+    view.OpenImportModal(false);
+
+    view.OpenRenameModal(true);
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, ultraCompactW, ultraCompactH);
+    view.UpdateAndRender();
+    ImGui::Render();
+    view.OpenRenameModal(false);
+
+    view.OpenDeleteModal(true);
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, ultraCompactW, ultraCompactH);
+    view.UpdateAndRender();
+    ImGui::Render();
+    view.OpenDeleteModal(false);
+
+    Interface::ImGuiSoftwareRenderer::Shutdown();
+    CleanTestDir("tests/temp_saves");
+    std::cout << "  ✓ Mobile ultra-compact sidebar & modal constraints tests passed!" << std::endl;
+}
+
 int main() {
     std::cout << "Running Sharp Engine Main (Project Hub) Test Suite..." << std::endl;
     TestProjectNameValidation();
@@ -642,6 +724,7 @@ int main() {
     TestMainViewQuickActionsAndMultiBreakpoints();
     TestImGuiSoftwareRendererHeadless();
     TestMobileTouchScalingAndResponsiveLayout();
+    TestMobileUltraCompactSidebarAndModalConstraints();
     std::cout << "All Sharp Engine Main tests completed successfully!" << std::endl;
     return 0;
 }

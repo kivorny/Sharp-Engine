@@ -92,7 +92,7 @@ public:
 private:
     void RenderTopHeader(float windowWidth, bool isUltraCompact, bool isCompact);
     void RenderProjectList(float listWidth, float availableHeight, bool isUltraCompact, bool isCompact);
-    void RenderRightActionSidebar(float sidebarWidth, float availableHeight, float fontScale);
+    void RenderRightActionSidebar(float sidebarWidth, float availableHeight, float fontScale, bool isUltraCompact = false);
     void RenderOrbitingDotsSpinner(const ImVec2& center, float radius, float alpha, float scale);
     void RenderEmptyState(bool isUltraCompact);
     void RenderBottomStatusBar(bool isUltraCompact, bool isCompact);
