@@ -339,6 +339,9 @@ void AndroidWindow::OnGainFocus() {
 
 void AndroidWindow::OnLostFocus() {
     m_HasFocus = false;
+    if (m_AppState && m_AppState->activity) {
+        ANativeActivity_hideSoftInput(m_AppState->activity, 0);
+    }
 }
 
 int32_t AndroidWindow::HandleInput(AInputEvent* event) {
@@ -489,6 +492,24 @@ void AndroidWindow::Run() {
             } else if (currentState == AndroidAppState::MainHub) {
                 if (mainView) {
                     mainView->UpdateAndRender(dt);
+                }
+            }
+
+            // Virtual Keyboard (Soft Input) support for Android NativeActivity
+            static bool s_SoftInputVisible = false;
+            if (!m_HasFocus) {
+                s_SoftInputVisible = false;
+            }
+
+            if (io.WantTextInput && !s_SoftInputVisible) {
+                if (m_AppState && m_AppState->activity) {
+                    ANativeActivity_showSoftInput(m_AppState->activity, ANATIVEACTIVITY_SHOW_SOFT_INPUT_IMPLICIT);
+                    s_SoftInputVisible = true;
+                }
+            } else if (!io.WantTextInput && s_SoftInputVisible) {
+                if (m_AppState && m_AppState->activity) {
+                    ANativeActivity_hideSoftInput(m_AppState->activity, 0);
+                    s_SoftInputVisible = false;
                 }
             }
 
