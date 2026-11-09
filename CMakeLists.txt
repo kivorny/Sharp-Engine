@@ -42,8 +42,16 @@ file(GLOB_RECURSE FUNCTIONS_HEADERS
 )
 
 # Interface Library (Dear ImGui + Software Renderer + MainView)
-file(GLOB_RECURSE INTERFACE_SOURCES
-    "Interface/*.cpp"
+file(GLOB INTERFACE_MAIN_SOURCES "Interface/Main/*.cpp")
+file(GLOB INTERFACE_SPLASH_SOURCES "Interface/Splash/*.cpp")
+file(GLOB INTERFACE_RENDERER_SOURCES "Interface/Renderer/*.cpp")
+file(GLOB INTERFACE_IMGUI_SOURCES "Interface/ThirdParty/imgui/*.cpp")
+
+set(INTERFACE_SOURCES
+    ${INTERFACE_MAIN_SOURCES}
+    ${INTERFACE_SPLASH_SOURCES}
+    ${INTERFACE_RENDERER_SOURCES}
+    ${INTERFACE_IMGUI_SOURCES}
 )
 file(GLOB_RECURSE INTERFACE_HEADERS
     "Interface/*.hpp"
@@ -62,7 +70,11 @@ add_library(Functions STATIC ${FUNCTIONS_SOURCES} ${FUNCTIONS_HEADERS})
 target_include_directories(Functions PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_library(Interface STATIC ${INTERFACE_SOURCES} ${INTERFACE_HEADERS})
-target_include_directories(Interface PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(Interface PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/Interface/ThirdParty/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/Interface/ThirdParty/imgui/backends
+)
 target_link_libraries(Interface PUBLIC Engine2D Functions)
 
 if(X11_FOUND)
@@ -86,9 +98,15 @@ if(ANDROID)
     add_library(sharp_engine SHARED
         Platform/Android/AndroidWindow.cpp
         Platform/Android/AndroidWindow.hpp
+        Interface/ThirdParty/imgui/backends/imgui_impl_opengl3.cpp
+        Interface/ThirdParty/imgui/backends/imgui_impl_opengl3.h
+        Interface/ThirdParty/imgui/backends/imgui_impl_android.cpp
+        Interface/ThirdParty/imgui/backends/imgui_impl_android.h
     )
     target_include_directories(sharp_engine PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/Interface/ThirdParty/imgui
+        ${CMAKE_CURRENT_SOURCE_DIR}/Interface/ThirdParty/imgui/backends
         ${ANDROID_NDK}/sources/android/native_app_glue
     )
     target_link_libraries(sharp_engine PRIVATE
@@ -98,6 +116,8 @@ if(ANDROID)
         Engine3D
         Functions
         Interface
+        EGL
+        GLESv3
         android
         log
     )

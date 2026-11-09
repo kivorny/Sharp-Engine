@@ -2,10 +2,12 @@
 #include "Engine/2D/Engine2D.hpp"
 #include "Engine/2D/Input/Input.hpp"
 #include "Engine/Platform/AndroidAssetManager.hpp"
-#include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
 #include "Interface/Splash/SplashView.hpp"
 #include "Interface/Main/MainView.hpp"
 #include "Functions/Splash/SplashFunctions.hpp"
+#include "Interface/ThirdParty/imgui/imgui.h"
+#include "Interface/ThirdParty/imgui/backends/imgui_impl_android.h"
+#include "Interface/ThirdParty/imgui/backends/imgui_impl_opengl3.h"
 
 #include <android/log.h>
 #include <algorithm>
@@ -15,6 +17,25 @@
 #define LOGI(...) ((void)__android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__))
 #define LOGW(...) ((void)__android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__))
 #define LOGE(...) ((void)__android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__))
+
+namespace {
+
+void ApplyMobileStyle(float factor) {
+    if (!ImGui::GetCurrentContext()) return;
+    ImGuiIO& io = ImGui::GetIO();
+    ImGuiStyle& style = ImGui::GetStyle();
+
+    // Comfortable finger touch paddings and sizes
+    io.FontGlobalScale = factor;
+    style.ScaleAllSizes(factor);
+    style.TouchExtraPadding = ImVec2(4.0f * factor, 4.0f * factor);
+    style.ScrollbarSize = std::max(style.ScrollbarSize, 18.0f * factor);
+    style.GrabMinSize = std::max(style.GrabMinSize, 20.0f * factor);
+    style.FramePadding = ImVec2(style.FramePadding.x, std::max(style.FramePadding.y, 7.0f * factor));
+    style.ItemSpacing = ImVec2(style.ItemSpacing.x, std::max(style.ItemSpacing.y, 8.0f * factor));
+}
+
+} // anonymous namespace
 
 namespace {
 
@@ -76,7 +97,14 @@ AndroidWindow::AndroidWindow(struct android_app* state)
 }
 
 AndroidWindow::~AndroidWindow() {
-    OnTermWindow();
+    DestroyEGL();
+    if (m_ImGuiInitialized) {
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplAndroid_Shutdown();
+        ImGui::DestroyContext();
+        m_ImGuiInitialized = false;
+    }
+    m_Window = nullptr;
 }
 
 bool AndroidWindow::Init() {
@@ -93,44 +121,159 @@ bool AndroidWindow::Init() {
     return true;
 }
 
+bool AndroidWindow::InitEGL() {
+    if (!m_Window) return false;
+
+    // 1. eglGetDisplay
+    if (m_EglDisplay == EGL_NO_DISPLAY) {
+        m_EglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        if (m_EglDisplay == EGL_NO_DISPLAY) {
+            LOGE("eglGetDisplay failed: 0x%x", eglGetError());
+            return false;
+        }
+
+        // 2. eglInitialize
+        EGLint major = 0, minor = 0;
+        if (!eglInitialize(m_EglDisplay, &major, &minor)) {
+            LOGE("eglInitialize failed: 0x%x", eglGetError());
+            return false;
+        }
+        LOGI("EGL initialized: version %d.%d", major, minor);
+    }
+
+    // 3. eglChooseConfig (RGBA8888, ES3)
+    if (m_EglConfig == nullptr) {
+        const EGLint attribs[] = {
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+            EGL_BLUE_SIZE, 8,
+            EGL_GREEN_SIZE, 8,
+            EGL_RED_SIZE, 8,
+            EGL_ALPHA_SIZE, 8,
+            EGL_DEPTH_SIZE, 0,
+            EGL_STENCIL_SIZE, 0,
+            EGL_NONE
+        };
+
+        EGLint numConfigs = 0;
+        if (!eglChooseConfig(m_EglDisplay, attribs, &m_EglConfig, 1, &numConfigs) || numConfigs <= 0) {
+            LOGE("eglChooseConfig failed: 0x%x", eglGetError());
+            return false;
+        }
+    }
+
+    // 4. eglCreateWindowSurface
+    if (m_EglSurface == EGL_NO_SURFACE) {
+        m_EglSurface = eglCreateWindowSurface(m_EglDisplay, m_EglConfig, m_Window, nullptr);
+        if (m_EglSurface == EGL_NO_SURFACE) {
+            LOGE("eglCreateWindowSurface failed: 0x%x", eglGetError());
+            return false;
+        }
+    }
+
+    // 5. eglCreateContext (OpenGL ES 3.0)
+    if (m_EglContext == EGL_NO_CONTEXT) {
+        const EGLint contextAttribs[] = {
+            EGL_CONTEXT_CLIENT_VERSION, 3,
+            EGL_NONE
+        };
+        m_EglContext = eglCreateContext(m_EglDisplay, m_EglConfig, EGL_NO_CONTEXT, contextAttribs);
+        if (m_EglContext == EGL_NO_CONTEXT) {
+            LOGE("eglCreateContext failed: 0x%x", eglGetError());
+            return false;
+        }
+    }
+
+    // 6. eglMakeCurrent
+    if (!eglMakeCurrent(m_EglDisplay, m_EglSurface, m_EglSurface, m_EglContext)) {
+        LOGE("eglMakeCurrent failed: 0x%x", eglGetError());
+        return false;
+    }
+
+    // 7. eglSwapInterval(1)
+    eglSwapInterval(m_EglDisplay, 1);
+
+    // Query dimensions
+    eglQuerySurface(m_EglDisplay, m_EglSurface, EGL_WIDTH, &m_Width);
+    eglQuerySurface(m_EglDisplay, m_EglSurface, EGL_HEIGHT, &m_Height);
+    if (m_Width <= 0 || m_Height <= 0) {
+        m_Width = ANativeWindow_getWidth(m_Window);
+        m_Height = ANativeWindow_getHeight(m_Window);
+    }
+
+    LOGI("EGL and GLES 3.0 initialized successfully. Surface dimensions: %d x %d", m_Width, m_Height);
+    glViewport(0, 0, m_Width, m_Height);
+
+    return true;
+}
+
+void AndroidWindow::DestroyEGL() {
+    if (m_EglDisplay != EGL_NO_DISPLAY) {
+        eglMakeCurrent(m_EglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (m_EglSurface != EGL_NO_SURFACE) {
+            eglDestroySurface(m_EglDisplay, m_EglSurface);
+            m_EglSurface = EGL_NO_SURFACE;
+        }
+        if (m_EglContext != EGL_NO_CONTEXT) {
+            eglDestroyContext(m_EglDisplay, m_EglContext);
+            m_EglContext = EGL_NO_CONTEXT;
+        }
+        eglTerminate(m_EglDisplay);
+        m_EglDisplay = EGL_NO_DISPLAY;
+    }
+    m_EglConfig = nullptr;
+}
+
 void AndroidWindow::OnInitWindow(ANativeWindow* window) {
     m_Window = window;
     if (!m_Window) return;
 
-    // Get native display resolution
-    int32_t width = ANativeWindow_getWidth(m_Window);
-    int32_t height = ANativeWindow_getHeight(m_Window);
-
-    if (width <= 0 || height <= 0) {
-        width = 1280;
-        height = 720;
+    if (!InitEGL()) {
+        LOGE("OnInitWindow: InitEGL failed!");
+        return;
     }
 
-    // Set buffer geometry to native resolution with WINDOW_FORMAT_RGBA_8888
-    ANativeWindow_setBuffersGeometry(m_Window, width, height, WINDOW_FORMAT_RGBA_8888);
+    // Initialize ImGui if not initialized yet
+    if (!m_ImGuiInitialized) {
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
 
-    m_Width = width;
-    m_Height = height;
+        ImGui::StyleColorsDark();
+        ImGuiStyle& style = ImGui::GetStyle();
+        style.WindowRounding = 6.0f;
+        style.FrameRounding = 5.0f;
+        style.PopupRounding = 6.0f;
+        style.ScrollbarRounding = 5.0f;
+        style.GrabRounding = 4.0f;
 
-    LOGI("AndroidWindow initialized with resolution: %d x %d", m_Width, m_Height);
+        float mobileScale = 1.35f;
+        if (m_Width >= 1080 || m_Height >= 1080) {
+            mobileScale = 1.5f;
+        }
+        ApplyMobileStyle(mobileScale);
 
-    // Create / recreate software Framebuffer matching native resolution
-    m_Framebuffer = std::make_shared<Renderer::Framebuffer>(
-        m_Width, m_Height, Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f)
-    );
+        ImGui_ImplAndroid_Init(m_Window);
+        ImGui_ImplOpenGL3_Init("#version 300 es");
 
-    // Initialize ImGui Software Renderer with native display dimensions and mobile scaling
-    Interface::ImGuiSoftwareRenderer::Init(m_Width, m_Height);
-    Interface::ImGuiSoftwareRenderer::SetTouchMode(true);
-    // Adapt scale factor for mobile DPI / resolutions:
-    float mobileScale = 1.35f;
-    if (m_Width >= 1080 || m_Height >= 1080) {
-        mobileScale = 1.5f;
+        m_ImGuiInitialized = true;
+        LOGI("ImGui Android & OpenGL3 backends initialized successfully");
+    } else {
+        // Reconnection after pause/resume
+        ImGui_ImplOpenGL3_CreateDeviceObjects();
     }
-    Interface::ImGuiSoftwareRenderer::SetScaleFactor(mobileScale);
 }
 
 void AndroidWindow::OnTermWindow() {
+    if (m_ImGuiInitialized) {
+        ImGui_ImplOpenGL3_DestroyDeviceObjects();
+    }
+    if (m_EglDisplay != EGL_NO_DISPLAY && m_EglSurface != EGL_NO_SURFACE) {
+        eglMakeCurrent(m_EglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        eglDestroySurface(m_EglDisplay, m_EglSurface);
+        m_EglSurface = EGL_NO_SURFACE;
+    }
     if (m_Window) {
         LOGI("Releasing Android ANativeWindow reference");
         m_Window = nullptr;
@@ -162,7 +305,7 @@ int32_t AndroidWindow::HandleInput(AInputEvent* event) {
             case AMOTION_EVENT_ACTION_DOWN:
             case AMOTION_EVENT_ACTION_POINTER_DOWN:
                 Input::Input::SetTouchDown(pointerId, touchPos);
-                return 1;
+                break;
 
             case AMOTION_EVENT_ACTION_MOVE: {
                 size_t pointerCount = AMotionEvent_getPointerCount(event);
@@ -172,71 +315,40 @@ int32_t AndroidWindow::HandleInput(AInputEvent* event) {
                     float py = AMotionEvent_getY(event, i);
                     Input::Input::SetTouchPosition(id, Math::Vector2{px, py});
                 }
-                return 1;
+                break;
             }
 
             case AMOTION_EVENT_ACTION_UP:
             case AMOTION_EVENT_ACTION_POINTER_UP:
                 Input::Input::SetTouchUp(pointerId, touchPos);
-                return 1;
+                break;
 
             case AMOTION_EVENT_ACTION_CANCEL:
                 Input::Input::RemoveTouch(pointerId);
                 Input::Input::SetMouseButtonState(Input::MouseButton::Left, false);
-                return 1;
+                break;
 
             default:
                 break;
         }
     }
+
+    if (m_ImGuiInitialized) {
+        return ImGui_ImplAndroid_HandleInputEvent(event);
+    }
     return 0;
 }
 
-void AndroidWindow::BlitToWindow(const Renderer::Framebuffer& framebuffer) {
-    if (!m_Window) return;
-
-    ANativeWindow_Buffer buffer;
-    if (ANativeWindow_lock(m_Window, &buffer, nullptr) < 0) {
-        LOGW("ANativeWindow_lock failed");
-        return;
-    }
-
-    const uint32_t* srcPixels = framebuffer.GetPixels32();
-    uint32_t* dstPixels = static_cast<uint32_t*>(buffer.bits);
-
-    int32_t copyWidth = std::min(m_Width, buffer.width);
-    int32_t copyHeight = std::min(m_Height, buffer.height);
-    int32_t srcStride = framebuffer.GetWidth();
-    int32_t dstStride = buffer.stride;
-
-    if (srcStride == dstStride && copyWidth == srcStride) {
-        std::memcpy(dstPixels, srcPixels, copyWidth * copyHeight * sizeof(uint32_t));
-    } else {
-        for (int32_t y = 0; y < copyHeight; ++y) {
-            std::memcpy(
-                dstPixels + (y * dstStride),
-                srcPixels + (y * srcStride),
-                copyWidth * sizeof(uint32_t)
-            );
-        }
-    }
-
-    ANativeWindow_unlockAndPost(m_Window);
-}
-
 void AndroidWindow::Run() {
-    LOGI("Sharp Engine Android NativeActivity Run loop starting...");
+    LOGI("Sharp Engine Android NativeActivity GPU Run loop starting...");
 
     Time2D::SetTargetFPS(60);
 
-    // Initialize Splash and Main views
-    Interface::SplashView splashView;
-    splashView.Initialize("Logo/logo.png");
-
-    Interface::MainView mainView;
-    mainView.Initialize("Saves/projects.cfg");
+    std::unique_ptr<Interface::SplashView> splashView;
+    std::unique_ptr<Interface::MainView> mainView;
 
     AndroidAppState currentState = AndroidAppState::Splash;
+    bool viewsInitialized = false;
 
     while (true) {
         int ident;
@@ -245,7 +357,7 @@ void AndroidWindow::Run() {
 
         // Poll events: when window is active and focused, don't block (-1 vs 0 timeout)
         while ((ident = ALooper_pollOnce(
-                    (m_Window != nullptr && m_HasFocus) ? 0 : -1,
+                    (m_Window != nullptr && m_HasFocus && m_EglSurface != EGL_NO_SURFACE) ? 0 : -1,
                     nullptr,
                     &events,
                     (void**)&source)) >= 0) {
@@ -257,13 +369,41 @@ void AndroidWindow::Run() {
             // Check if application is exiting
             if (m_AppState->destroyRequested != 0) {
                 LOGI("Application destroyRequested received. Cleaning up...");
-                Interface::ImGuiSoftwareRenderer::Shutdown();
+                splashView.reset();
+                mainView.reset();
+                if (m_ImGuiInitialized) {
+                    ImGui_ImplOpenGL3_Shutdown();
+                    ImGui_ImplAndroid_Shutdown();
+                    ImGui::DestroyContext();
+                    m_ImGuiInitialized = false;
+                }
+                DestroyEGL();
                 return;
             }
         }
 
-        // Only render if we have a valid native window
-        if (m_Window != nullptr && m_Framebuffer != nullptr) {
+        // Only render if we have a valid native window and valid EGL surface
+        if (m_Window != nullptr && m_EglDisplay != EGL_NO_DISPLAY && m_EglSurface != EGL_NO_SURFACE && m_EglContext != EGL_NO_CONTEXT) {
+            // Update surface size / handle rotation or size change
+            EGLint currentW = 0, currentH = 0;
+            eglQuerySurface(m_EglDisplay, m_EglSurface, EGL_WIDTH, &currentW);
+            eglQuerySurface(m_EglDisplay, m_EglSurface, EGL_HEIGHT, &currentH);
+            if (currentW > 0 && currentH > 0 && (currentW != m_Width || currentH != m_Height)) {
+                m_Width = currentW;
+                m_Height = currentH;
+                LOGI("Surface dimensions changed to %d x %d", m_Width, m_Height);
+            }
+
+            // Lazy initialization of views when GL context is valid
+            if (!viewsInitialized) {
+                splashView = std::make_unique<Interface::SplashView>();
+                splashView->Initialize("Logo/logo.png");
+
+                mainView = std::make_unique<Interface::MainView>();
+                mainView->Initialize("Saves/projects.cfg");
+                viewsInitialized = true;
+            }
+
             Time2D::Update();
             float dt = Time2D::GetDeltaTime();
             if (dt <= 0.0f || dt > 0.1f) {
@@ -272,29 +412,42 @@ void AndroidWindow::Run() {
 
             Input::Input::NewFrame();
 
-            // Prepare ImGui Frame
-            Interface::ImGuiSoftwareRenderer::NewFrame(dt, m_Width, m_Height);
+            // Prepare ImGui Frame via official backends
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui_ImplAndroid_NewFrame();
+            ImGuiIO& io = ImGui::GetIO();
+            io.DisplaySize = ImVec2(static_cast<float>(m_Width), static_cast<float>(m_Height));
+            ImGui::NewFrame();
 
             // State Machine transitions: Splash -> MainHub
             if (currentState == AndroidAppState::Splash) {
-                splashView.UpdateAndRender(dt);
-                if (splashView.IsFinished()) {
-                    currentState = AndroidAppState::MainHub;
-                    mainView.ResetIntroAnimation();
-                    LOGI("Splash screen finished. Transitioned to Main Project Hub.");
+                if (splashView) {
+                    splashView->UpdateAndRender(dt);
+                    if (splashView->IsFinished()) {
+                        currentState = AndroidAppState::MainHub;
+                        if (mainView) {
+                            mainView->ResetIntroAnimation();
+                        }
+                        LOGI("Splash screen finished. Transitioned to Main Project Hub.");
+                    }
                 }
             } else if (currentState == AndroidAppState::MainHub) {
-                mainView.UpdateAndRender(dt);
+                if (mainView) {
+                    mainView->UpdateAndRender(dt);
+                }
             }
 
             ImGui::Render();
 
-            // Clear Framebuffer and draw ImGui DrawData
-            m_Framebuffer->Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
-            Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), *m_Framebuffer);
+            // Clear buffer with engine background color and draw ImGui via GPU
+            glViewport(0, 0, m_Width, m_Height);
+            glClearColor(0.051f, 0.067f, 0.090f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
 
-            // Blit pixels to ANativeWindow buffer and post to screen
-            BlitToWindow(*m_Framebuffer);
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+            // Present to screen via GPU EGL buffer swap
+            eglSwapBuffers(m_EglDisplay, m_EglSurface);
         }
     }
 }
