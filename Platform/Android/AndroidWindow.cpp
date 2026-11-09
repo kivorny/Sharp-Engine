@@ -6,6 +6,7 @@
 #include "Interface/Main/MainView.hpp"
 #include "Functions/Splash/SplashFunctions.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
+#include "Interface/Fonts/FontManager.hpp"
 #include "Interface/ThirdParty/imgui/backends/imgui_impl_android.h"
 #include "Interface/ThirdParty/imgui/backends/imgui_impl_opengl3.h"
 
@@ -297,6 +298,9 @@ void AndroidWindow::OnInitWindow(ANativeWindow* window) {
         float mobileScale = CalculateMobileScale(m_Width, m_Height);
         ApplyMobileStyle(mobileScale);
         LOGI("Applied responsive mobile scale: %.2f (Resolution: %d x %d)", mobileScale, m_Width, m_Height);
+
+        // Load smooth embedded vector TrueType font (with Latin/Portuguese + UI glyph ranges)
+        Interface::LoadEngineVectorFont(16.0f);
 
         ImGui_ImplAndroid_Init(m_Window);
         ImGui_ImplOpenGL3_Init("#version 300 es");

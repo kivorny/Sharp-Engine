@@ -1,4 +1,5 @@
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
+#include "Interface/Fonts/FontManager.hpp"
 #include "Engine/2D/Input/Input.hpp"
 #include <algorithm>
 #include <cmath>
@@ -107,7 +108,10 @@ void ImGuiSoftwareRenderer::Init(int width, int height) {
     if (s_TouchMode || s_ScaleFactor > 1.0f) {
         ApplyMobileStyle(s_ScaleFactor);
     }
-io.Fonts->AddFontFromFileTTF("Inter-Regular.ttf", 16.0f);
+
+    // Load smooth embedded vector TrueType font (with Latin/Portuguese + UI glyph ranges)
+    LoadEngineVectorFont(16.0f);
+
     // Build Font Atlas as RGBA32
     unsigned char* pixels = nullptr;
     int texW = 0, texH = 0;

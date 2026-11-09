@@ -390,19 +390,19 @@ void MainView::RenderTopNavBar(float windowWidth, bool isUltraCompact, bool /*is
     ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, alpha), "SHARP");
     ImGui::SameLine(0, 20.0f * fontScale);
 
-    // Navigation Tabs (Godot style: "Projetos", "Biblioteca de Recursos")
+    // Navigation Tabs (clean Godot-inspired style: "Projetos", "Biblioteca de Recursos")
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.22f, 0.74f, 0.98f, alpha));
-    ImGui::Text("⊞ Projetos");
+    ImGui::Text("Projetos");
     ImGui::PopStyleColor();
 
     if (!isUltraCompact) {
         ImGui::SameLine(0, 16.0f * fontScale);
-        ImGui::TextDisabled("📥 Biblioteca de Recursos");
+        ImGui::TextDisabled("Biblioteca de Recursos");
     }
 
     // Right-aligned settings icon
     if (!isUltraCompact) {
-        const char* settingsLabel = "⚙ Configurações";
+        const char* settingsLabel = "Configurações";
         float txtW = ImGui::CalcTextSize(settingsLabel).x;
         ImGui::SameLine(windowWidth - txtW - 32.0f * fontScale);
         ImGui::TextDisabled("%s", settingsLabel);
@@ -431,7 +431,7 @@ void MainView::RenderActionAndFilterBar(float windowWidth, bool isUltraCompact, 
             m_ErrorMessage.clear();
         }
         ImGui::SameLine();
-        if (ImGui::Button("📂 Importar", ImVec2(btnW, btnH))) {
+        if (ImGui::Button("Importar", ImVec2(btnW, btnH))) {
             m_ShowImportModal = true;
             m_ErrorMessage.clear();
         }
@@ -443,7 +443,7 @@ void MainView::RenderActionAndFilterBar(float windowWidth, bool isUltraCompact, 
         float inputW = availW - (hasSearch ? (clearBtnW + spacingX) : 0.0f);
 
         ImGui::SetNextItemWidth(inputW);
-        if (ImGui::InputTextWithHint("##Search", "🔍 Filtrar Projetos...", searchBuf, sizeof(searchBuf))) {
+        if (ImGui::InputTextWithHint("##Search", "Filtrar Projetos...", searchBuf, sizeof(searchBuf))) {
             m_SearchFilter = searchBuf;
         }
         if (hasSearch) {
@@ -463,7 +463,7 @@ void MainView::RenderActionAndFilterBar(float windowWidth, bool isUltraCompact, 
             m_ErrorMessage.clear();
         }
         ImGui::SameLine();
-        if (ImGui::Button("📂 Importar", ImVec2(btnW2, btnH))) {
+        if (ImGui::Button("Importar", ImVec2(btnW2, btnH))) {
             m_ShowImportModal = true;
             m_ErrorMessage.clear();
         }
@@ -477,7 +477,7 @@ void MainView::RenderActionAndFilterBar(float windowWidth, bool isUltraCompact, 
         inputW = std::clamp(inputW, 100.0f * fontScale, 320.0f * fontScale);
 
         ImGui::SetNextItemWidth(inputW);
-        if (ImGui::InputTextWithHint("##Search", "🔍 Filtrar Projetos", searchBuf, sizeof(searchBuf))) {
+        if (ImGui::InputTextWithHint("##Search", "Filtrar Projetos...", searchBuf, sizeof(searchBuf))) {
             m_SearchFilter = searchBuf;
         }
         if (hasSearch) {
@@ -533,7 +533,7 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
     ImGui::SetCursorScreenPos(ImVec2(pos.x + 20.0f * fontScale, pos.y + (isUltraCompact ? (18.0f * fontScale) : (28.0f * fontScale))));
 
     if (m_Projects.empty()) {
-        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, 1.0f), "🚀 Bem-vindo ao Sharp Engine!");
+        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, 1.0f), "Bem-vindo ao Sharp Engine!");
         ImGui::Spacing();
         ImGui::TextWrapped("Você ainda não possui projetos criados ou importados nesta máquina.");
         ImGui::TextDisabled("Crie um novo projeto com o template 2D ou 3D para começar o desenvolvimento.");
@@ -546,7 +546,7 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
 
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.45f, 0.85f, 0.90f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.55f, 0.95f, 1.0f));
-        if (ImGui::Button("⚡ Criar Meu Primeiro Projeto", ImVec2(btnW, btnH))) {
+        if (ImGui::Button("Criar Meu Primeiro Projeto", ImVec2(btnW, btnH))) {
             m_ShowCreateModal = true;
             m_ErrorMessage.clear();
         }
@@ -558,12 +558,12 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
             ImGui::Spacing();
         }
 
-        if (ImGui::Button("📂 Importar Projeto Existente", ImVec2(btnW, btnH))) {
+        if (ImGui::Button("Importar Projeto Existente", ImVec2(btnW, btnH))) {
             m_ShowImportModal = true;
             m_ErrorMessage.clear();
         }
     } else {
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "🔍 Nenhum projeto encontrado");
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "Nenhum projeto encontrado");
         ImGui::Spacing();
         ImGui::TextWrapped("Nenhum projeto corresponde ao filtro de busca '%s'.", m_SearchFilter.c_str());
 
@@ -587,38 +587,38 @@ void MainView::RenderRightActionSidebar(float sidebarWidth, float fontScale) {
 
     if (!hasSelection) ImGui::BeginDisabled();
 
-    if (ImGui::Button("✎  Editar", btnSize)) {
+    if (ImGui::Button("Editar", btnSize)) {
         TriggerOpenProject();
     }
     ImGui::Spacing();
 
-    if (ImGui::Button("▶  Executar", btnSize)) {
+    if (ImGui::Button("Executar", btnSize)) {
         TriggerRunProject();
     }
     ImGui::Spacing();
 
-    if (ImGui::Button("I  Renomear", btnSize)) {
+    if (ImGui::Button("Renomear", btnSize)) {
         m_StatusMessage = "Função de renomear selecionada.";
     }
     ImGui::Spacing();
 
-    if (ImGui::Button("⧉  Duplicar", btnSize)) {
+    if (ImGui::Button("Duplicar", btnSize)) {
         m_StatusMessage = "Função de duplicar selecionada.";
     }
     ImGui::Spacing();
 
-    if (ImGui::Button("🏷  Gerir Etiquetas", btnSize)) {
+    if (ImGui::Button("Gerir Etiquetas", btnSize)) {
         m_StatusMessage = "Gerenciamento de etiquetas.";
     }
     ImGui::Spacing();
 
-    if (ImGui::Button("🗑  Remover", btnSize)) {
+    if (ImGui::Button("Remover", btnSize)) {
         m_ShowDeleteModal = true;
         m_DeleteFromDisk = false;
     }
     ImGui::Spacing();
 
-    if (ImGui::Button("⊘  Remover Ausente", btnSize)) {
+    if (ImGui::Button("Remover Ausentes", btnSize)) {
         m_StatusMessage = "Verificação de projetos ausentes concluída.";
     }
 
@@ -803,16 +803,16 @@ void MainView::RenderBottomStatusBar(bool isUltraCompact, bool /*isCompact*/) {
 
     // Left status message
     if (!m_ErrorMessage.empty()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.40f, 1.0f), "● %s", m_ErrorMessage.c_str());
+        ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.40f, 1.0f), "• %s", m_ErrorMessage.c_str());
     } else if (!m_StatusMessage.empty()) {
-        ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.50f, 1.0f), "● %s", m_StatusMessage.c_str());
+        ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.50f, 1.0f), "• %s", m_StatusMessage.c_str());
     } else {
         ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.35f, 1.0f), "Atualização Disponível: 0.1.1-alpha");
     }
 
-    // Right status / heart donation (Godot reference: "♥ Doar   v0.1.0.stable.official")
+    // Right status / version
     if (!isUltraCompact) {
-        const char* rightText = "♥ Doar    v0.1.0.stable.official";
+        const char* rightText = "v0.1.0.stable.official";
         float txtW = ImGui::CalcTextSize(rightText).x;
         if (availW > txtW + 240.0f * fontScale) {
             ImGui::SameLine(ImGui::GetWindowWidth() - txtW - 24.0f * fontScale);
@@ -844,7 +844,7 @@ void MainView::RenderCreateProjectModal() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
 
     if (ImGui::BeginPopupModal("Criar Novo Projeto", &m_ShowCreateModal, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, 1.0f), "⚡ Novo Projeto Sharp Engine");
+        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, 1.0f), "Novo Projeto Sharp Engine");
         ImGui::TextDisabled("Configure as informações e o template do seu jogo");
         ImGui::Spacing();
         ImGui::Separator();
@@ -965,7 +965,7 @@ void MainView::RenderImportProjectModal() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
 
     if (ImGui::BeginPopupModal("Importar Projeto", &m_ShowImportModal, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, 1.0f), "📂 Importar Projeto Existente");
+        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, 1.0f), "Importar Projeto Existente");
         ImGui::Spacing();
         ImGui::TextWrapped("Informe o caminho da pasta raiz do projeto ou do arquivo 'project.sharp':");
         ImGui::Spacing();
@@ -1034,7 +1034,7 @@ void MainView::RenderDeleteConfirmModal() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
 
     if (ImGui::BeginPopupModal("Confirmar Remoção", &m_ShowDeleteModal, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.40f, 1.0f), "🗑 Remover Projeto");
+        ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.40f, 1.0f), "Remover Projeto");
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
