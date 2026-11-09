@@ -40,13 +40,23 @@ android {
         }
     }
 
+    signingConfigs {
+        release {
+            storeFile file('sharpengine.keystore')
+            storePassword 'sharpengine'
+            keyAlias 'sharpengine'
+            keyPassword 'sharpengine'
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {
+            signingConfig signingConfigs.release
             debuggable true
             jniDebuggable true
         }

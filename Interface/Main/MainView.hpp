@@ -77,8 +77,11 @@ public:
 
 private:
     void RenderHeader();
+    void RenderHeroBanner(float windowWidth, bool isUltraCompact, bool isCompact);
+    void RenderToolbar(float windowWidth, bool isUltraCompact, bool isCompact);
     void RenderProjectList();
     void RenderOrbitingDotsSpinner(const ImVec2& center, float radius, float alpha, float scale);
+    void RenderEmptyState(bool isUltraCompact);
     void RenderFooterActions();
     void RenderCreateProjectModal();
     void RenderImportProjectModal();
