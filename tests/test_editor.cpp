@@ -1,0 +1,224 @@
+#include "Functions/Editor/EditorFunctions.hpp"
+#include "Interface/Editor/EditorView.hpp"
+#include "Functions/Main/MainFunctions.hpp"
+#include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
+#include "Engine/2D/Engine2D.hpp"
+#include <cassert>
+#include <iostream>
+#include <fstream>
+#include <filesystem>
+
+namespace fs = std::filesystem;
+using namespace Sharp;
+
+void CleanTestDir(const std::string& path) {
+    std::error_code ec;
+    if (fs::exists(path, ec)) {
+        fs::remove_all(path, ec);
+    }
+}
+
+void TestEditorProjectLoadingAndAssets() {
+    std::cout << "[Test] Editor Project Loading & Asset Subfolder Navigation..." << std::endl;
+
+    const std::string testDir = "tests/temp_editor_project";
+    CleanTestDir(testDir);
+
+    std::string err;
+    bool ok = Functions::MainFunctions::CreateNewProject("EditorGame", testDir, &err);
+    assert(ok);
+
+    fs::path projPath = fs::path(testDir) / "EditorGame";
+    assert(fs::exists(projPath / "Assets" / "3D"));
+    assert(fs::exists(projPath / "Assets" / "Images"));
+    assert(fs::exists(projPath / "Assets" / "Videos"));
+    assert(fs::exists(projPath / "Assets" / "Audio"));
+    assert(fs::exists(projPath / "Assets" / "Fonts"));
+
+    // Create sample dummy asset files
+    {
+        std::ofstream(projPath / "Assets" / "3D" / "hero_model.obj") << "v 0 0 0\n";
+        std::ofstream(projPath / "Assets" / "Images" / "texture.png") << "png";
+        std::ofstream(projPath / "Assets" / "Audio" / "theme.ogg") << "ogg";
+        std::ofstream(projPath / "Assets" / "Fonts" / "roboto.ttf") << "ttf";
+        std::ofstream(projPath / "Assets" / "Videos" / "intro.mp4") << "mp4";
+    }
+
+    Functions::EditorFunctions editor;
+    assert(!editor.IsProjectLoaded());
+
+    // Load Project
+    assert(editor.LoadProject(projPath.string()));
+    assert(editor.IsProjectLoaded());
+    assert(editor.GetCurrentProject().name == "EditorGame");
+    assert(editor.GetProjectPath() == fs::absolute(projPath).lexically_normal().string() ||
+           editor.GetProjectPath() == projPath.string());
+
+    // Check Asset listing across subfolders
+    auto files3D = editor.GetAssetFiles("Assets/3D");
+    assert(files3D.size() == 1);
+    assert(files3D[0] == "hero_model.obj");
+
+    auto filesImages = editor.GetAssetFiles("Assets/Images");
+    assert(filesImages.size() == 1);
+    assert(filesImages[0] == "texture.png");
+
+    auto filesAudio = editor.GetAssetFiles("Assets/Audio");
+    assert(filesAudio.size() == 1);
+    assert(filesAudio[0] == "theme.ogg");
+
+    auto filesFonts = editor.GetAssetFiles("Assets/Fonts");
+    assert(filesFonts.size() == 1);
+    assert(filesFonts[0] == "roboto.ttf");
+
+    auto filesVideos = editor.GetAssetFiles("Assets/Videos");
+    assert(filesVideos.size() == 1);
+    assert(filesVideos[0] == "intro.mp4");
+
+    // Close Project
+    editor.CloseProject();
+    assert(!editor.IsProjectLoaded());
+    assert(editor.GetProjectPath().empty());
+
+    CleanTestDir(testDir);
+    std::cout << "  ✓ Editor Project Loading & Asset Navigation passed!" << std::endl;
+}
+
+void TestEditorSceneHierarchyAndNodes() {
+    std::cout << "[Test] Editor Scene Hierarchy (Add, Select, Remove Nodes)..." << std::endl;
+
+    Functions::EditorFunctions editor;
+    auto root = editor.GetRootNode();
+    assert(root != nullptr);
+    assert(root->name == "SceneRoot");
+
+    // Default scene starts with Camera2D and PlayerSprite
+    assert(root->children.size() == 2);
+    auto selNode = editor.GetSelectedNode();
+    assert(selNode != nullptr);
+
+    // Add a Node3D under Root
+    auto node3d = editor.AddNode(root, "EnemyMesh", "MeshInstance3D");
+    assert(node3d != nullptr);
+    assert(node3d->name == "EnemyMesh");
+    assert(node3d->type == "MeshInstance3D");
+    assert(root->children.size() == 3);
+    assert(editor.GetSelectedNodeId() == node3d->id);
+
+    // Add a Child to EnemyMesh
+    auto childLight = editor.AddNode(node3d, "EnemyLight", "Light3D");
+    assert(childLight != nullptr);
+    assert(node3d->children.size() == 1);
+    assert(childLight->parent.lock() == node3d);
+
+    // Node selection
+    editor.SelectNode(root->id);
+    assert(editor.GetSelectedNodeId() == root->id);
+
+    editor.SelectNode(childLight->id);
+    assert(editor.GetSelectedNodeId() == childLight->id);
+
+    // Remove child node
+    uint32_t lightId = childLight->id;
+    bool removed = editor.RemoveNode(lightId);
+    assert(removed);
+    assert(node3d->children.empty());
+
+    // Root node cannot be removed
+    assert(!editor.RemoveNode(root->id));
+
+    std::cout << "  ✓ Editor Scene Hierarchy tests passed!" << std::endl;
+}
+
+void TestEditorModesAndPlayState() {
+    std::cout << "[Test] Editor View Modes (2D / 3D) & Play State..." << std::endl;
+
+    Functions::EditorFunctions editor;
+    assert(editor.GetViewMode() == Functions::EditorViewMode::Mode2D);
+
+    // Toggle 3D
+    editor.SetViewMode(Functions::EditorViewMode::Mode3D);
+    assert(editor.GetViewMode() == Functions::EditorViewMode::Mode3D);
+
+    // Toggle 2D
+    editor.SetViewMode(Functions::EditorViewMode::Mode2D);
+    assert(editor.GetViewMode() == Functions::EditorViewMode::Mode2D);
+
+    // Play states
+    assert(editor.GetPlayState() == Functions::EditorPlayState::Stopped);
+    editor.SetPlayState(Functions::EditorPlayState::Playing);
+    assert(editor.GetPlayState() == Functions::EditorPlayState::Playing);
+
+    editor.SetPlayState(Functions::EditorPlayState::Paused);
+    assert(editor.GetPlayState() == Functions::EditorPlayState::Paused);
+
+    editor.SetPlayState(Functions::EditorPlayState::Stopped);
+    assert(editor.GetPlayState() == Functions::EditorPlayState::Stopped);
+
+    // Logs verify state changes recorded
+    const auto& logs = editor.GetLogs();
+    assert(!logs.empty());
+
+    std::cout << "  ✓ Editor View Modes & Play State tests passed!" << std::endl;
+}
+
+void TestEditorViewHeadlessRenderAndFlow() {
+    std::cout << "[Test] EditorView Headless UI Rasterization & Hub Flow..." << std::endl;
+
+    const std::string testDir = "tests/temp_editor_render";
+    CleanTestDir(testDir);
+    std::string err;
+    assert(Functions::MainFunctions::CreateNewProject("RenderProject", testDir, &err));
+    fs::path projPath = fs::path(testDir) / "RenderProject";
+
+    const int w = 1024;
+    const int h = 720;
+    Interface::ImGuiSoftwareRenderer::Init(w, h);
+
+    Interface::EditorView editorView;
+    assert(editorView.OpenProject(projPath.string()));
+    assert(!editorView.ShouldReturnToHub());
+
+    Renderer::Framebuffer fb(w, h, Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+
+    // Render 5 frames of Editor View
+    for (int i = 0; i < 5; ++i) {
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+        editorView.UpdateAndRender();
+        ImGui::Render();
+
+        fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    }
+
+    // Verify non-empty framebuffer rendered
+    bool hasPixels = false;
+    for (size_t i = 0; i < fb.GetPixelCount(); ++i) {
+        if (fb.GetPixels32()[i] != Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f).ToRGBA8()) {
+            hasPixels = true;
+            break;
+        }
+    }
+    assert(hasPixels);
+
+    // Close project and verify flow back to Hub
+    editorView.CloseProject();
+    assert(editorView.ShouldReturnToHub());
+    editorView.ClearReturnToHub();
+    assert(!editorView.ShouldReturnToHub());
+
+    Interface::ImGuiSoftwareRenderer::Shutdown();
+    CleanTestDir(testDir);
+
+    std::cout << "  ✓ EditorView Headless UI Rasterization passed!" << std::endl;
+}
+
+int main() {
+    std::cout << "Running Sharp Engine Editor Test Suite..." << std::endl;
+    TestEditorProjectLoadingAndAssets();
+    TestEditorSceneHierarchyAndNodes();
+    TestEditorModesAndPlayState();
+    TestEditorViewHeadlessRenderAndFlow();
+    std::cout << "All Sharp Engine Editor tests completed successfully!" << std::endl;
+    return 0;
+}
