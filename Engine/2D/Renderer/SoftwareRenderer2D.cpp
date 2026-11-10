@@ -5,8 +5,10 @@
 namespace Sharp::Renderer {
 
 SoftwareRenderer2D::SoftwareRenderer2D(std::shared_ptr<Framebuffer> target)
-    : m_Target(std::move(target)) {
-}
+    : m_Target(std::move(target)) {}
+
+SoftwareRenderer2D::SoftwareRenderer2D(Framebuffer* rawTarget)
+    : m_Target(rawTarget, [](Framebuffer*){}) {}
 
 void SoftwareRenderer2D::Clear(const Color& color) {
     if (m_Target) {

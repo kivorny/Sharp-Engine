@@ -28,6 +28,8 @@ public:
     [[nodiscard]] const uint32_t* GetPixels32() const noexcept { return m_Pixels.data(); }
     [[nodiscard]] uint8_t* GetData() noexcept { return reinterpret_cast<uint8_t*>(m_Pixels.data()); }
     [[nodiscard]] const uint8_t* GetData() const noexcept { return reinterpret_cast<const uint8_t*>(m_Pixels.data()); }
+    [[nodiscard]] const uint8_t* GetColorBuffer() const noexcept { return reinterpret_cast<const uint8_t*>(m_Pixels.data()); }
+    [[nodiscard]] uint8_t* GetColorBuffer() noexcept { return reinterpret_cast<uint8_t*>(m_Pixels.data()); }
     [[nodiscard]] const std::vector<uint32_t>& GetBuffer() const noexcept { return m_Pixels; }
 
     // Pixel manipulation with bounds checking
