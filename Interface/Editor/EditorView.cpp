@@ -147,8 +147,12 @@ bool EditorView::OpenProject(const std::string& projectPath) {
 }
 
 void EditorView::CloseProject(bool saveModifications) {
-    if (saveModifications && m_IsModified) {
+    if (saveModifications && IsModified()) {
+        // Salva os arquivos novos e modificados na pasta do projeto (Sharp Projects)
         m_Functions.SaveProject();
+    } else {
+        // Sai sem salvar: descarta tudo que está só na memória
+        m_Functions.DiscardUnsavedChanges();
     }
     m_Functions.CloseProject();
     m_ShouldReturnToHub = true;
@@ -162,19 +166,22 @@ void EditorView::CloseProject(bool saveModifications) {
 }
 
 void EditorView::RestartEditor(bool saveModifications) {
-    if (saveModifications && m_IsModified) {
+    if (saveModifications && IsModified()) {
+        // Salva os arquivos novos e modificados na pasta do projeto (Sharp Projects)
         m_Functions.SaveProject();
+    } else {
+        // Reinicia sem salvar: descarta tudo que está só na memória
+        m_Functions.DiscardUnsavedChanges();
     }
 
-    std::string projPath = m_CurrentProjectPath;
-    // Fechar e re-instanciar um novo ambiente de funções para reiniciar o editor do zero
+    const std::string projPath = m_CurrentProjectPath;
+
+    // Fecha o editor atual por completo...
     m_Functions.CloseProject();
     m_Functions = Functions::EditorFunctions();
 
-    if (!projPath.empty()) {
-        m_Functions.LoadProject(projPath);
-    }
-
+    // ...e inicia um editor novo, do zero, do mesmo projeto
+    m_ShouldReturnToHub = false;
     m_WorkspaceMode = WorkspaceMode::Mode2D;
     m_IsModified = false;
     m_ShowRestartConfirmModal = false;
@@ -182,8 +189,16 @@ void EditorView::RestartEditor(bool saveModifications) {
     m_ShowHamburgerMenu = false;
     m_ShowProjectHub = false;
     m_ShowExportHub = false;
-    m_Functions.SetPlayState(Functions::EditorPlayState::Stopped);
-    m_Functions.AddLog("[INFO] Editor reiniciado com sucesso.");
+
+    if (!projPath.empty() && m_Functions.LoadProject(projPath)) {
+        m_CurrentProjectPath = projPath;
+        m_Functions.SetPlayState(Functions::EditorPlayState::Stopped);
+        m_Functions.AddLog("[INFO] Editor reiniciado com sucesso.");
+    } else if (!projPath.empty()) {
+        // Projeto não pôde ser reaberto: volta para a página principal
+        m_CurrentProjectPath.clear();
+        m_ShouldReturnToHub = true;
+    }
 }
 
 bool EditorView::IsPlaying() const noexcept {
@@ -212,14 +227,14 @@ void EditorView::TriggerMenuOption(const std::string& option) {
         m_ShowHamburgerMenu = false;
     } else if (option == "Reiniciar Editor") {
         m_ShowHamburgerMenu = false;
-        if (m_IsModified) {
+        if (IsModified()) {
             m_ShowRestartConfirmModal = true;
         } else {
             RestartEditor(false);
         }
     } else if (option == "Sair") {
         m_ShowHamburgerMenu = false;
-        if (m_IsModified) {
+        if (IsModified()) {
             m_ShowExitConfirmModal = true;
         } else {
             CloseProject(false);
@@ -511,6 +526,28 @@ void EditorView::RenderExportHub(float scale) {
     ImGui::PopStyleColor(3);
 }
 
+void EditorView::RenderUnsavedFilesList(float scale) {
+    const auto newFiles = m_Functions.GetNewUnsavedFiles();
+    const auto modFiles = m_Functions.GetModifiedUnsavedFiles();
+    if (newFiles.empty() && modFiles.empty()) return;
+
+    ImGui::Spacing();
+    float listH = std::min(140.0f * scale, ImGui::GetTextLineHeightWithSpacing() *
+                           static_cast<float>(newFiles.size() + modFiles.size() + 1));
+    ImGui::BeginChild("##UnsavedFilesList", ImVec2(0.0f, listH), true);
+    for (const auto& f : newFiles) {
+        ImGui::TextColored(ImVec4(0.25f, 0.80f, 0.45f, 1.0f), "[Novo]");
+        ImGui::SameLine();
+        ImGui::TextUnformatted(f.c_str());
+    }
+    for (const auto& f : modFiles) {
+        ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.20f, 1.0f), "[Modificado]");
+        ImGui::SameLine();
+        ImGui::TextUnformatted(f.c_str());
+    }
+    ImGui::EndChild();
+}
+
 void EditorView::RenderRestartConfirmModal(float scale) {
     if (m_ShowRestartConfirmModal) {
         ImGui::OpenPopup("Reiniciar Editor");
@@ -534,10 +571,11 @@ void EditorView::RenderRestartConfirmModal(float scale) {
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::TextWrapped("Deseja salvar tudo que está modificado na memória dentro do app?");
+        ImGui::TextWrapped("Existem arquivos novos e modificados que ainda não foram salvos. Deseja salvar antes de reiniciar?");
+        RenderUnsavedFilesList(scale);
         ImGui::Spacing();
-        ImGui::TextDisabled("Se sim, as alterações serão salvas na pasta do projeto Sharp Engine.");
-        ImGui::TextDisabled("Se não, o editor será reiniciado descartando as modificações não salvas.");
+        ImGui::TextDisabled("Sim: salva os arquivos na pasta do projeto em Sharp Projects e reinicia.");
+        ImGui::TextDisabled("Não: apenas reinicia, sem salvar nada.");
 
         ImGui::Spacing();
         ImGui::Separator();
@@ -606,10 +644,11 @@ void EditorView::RenderExitConfirmModal(float scale) {
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::TextWrapped("Deseja salvar tudo que está modificado na memória dentro do app?");
+        ImGui::TextWrapped("Existem arquivos novos e modificados que ainda não foram salvos. Deseja salvar antes de sair?");
+        RenderUnsavedFilesList(scale);
         ImGui::Spacing();
-        ImGui::TextDisabled("Se sim, as alterações serão salvas na pasta do projeto Sharp Projects.");
-        ImGui::TextDisabled("Se não, você sairá para a página principal descartando as modificações não salvas.");
+        ImGui::TextDisabled("Sim: salva os arquivos na pasta do projeto em Sharp Projects e volta para a página principal.");
+        ImGui::TextDisabled("Não: apenas sai para a página principal, sem salvar nada.");
 
         ImGui::Spacing();
         ImGui::Separator();

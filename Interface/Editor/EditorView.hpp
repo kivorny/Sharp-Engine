@@ -46,7 +46,9 @@ public:
     void SetWorkspaceMode(WorkspaceMode mode);
 
     // Unsaved changes / dirty state
-    [[nodiscard]] bool IsModified() const noexcept { return m_IsModified; }
+    // True when there are new or modified files (scene, scripts, ...) that are not
+    // yet saved in the project folder inside Sharp Projects.
+    [[nodiscard]] bool IsModified() const { return m_IsModified || m_Functions.HasUnsavedChanges(); }
     void SetModified(bool modified = true) noexcept { m_IsModified = modified; }
 
     // Floating Hubs / Modals state
@@ -83,6 +85,7 @@ private:
     void RenderExportHub(float scale);
     void RenderRestartConfirmModal(float scale);
     void RenderExitConfirmModal(float scale);
+    void RenderUnsavedFilesList(float scale);
 
     Functions::EditorFunctions m_Functions;
     std::string m_CurrentProjectPath;

@@ -521,6 +521,58 @@ void TestEditorViewUIAndHubFlow() {
     assert(!editorView.GetFunctions().IsProjectLoaded());
     editorView.ClearReturnToHub();
 
+    // 8. Real unsaved-file detection: Reiniciar Editor -> Sim saves new/modified files
+    {
+        namespace fsx = std::filesystem;
+        fsx::path projDir = fsx::path(editorView.OpenProject(projPath.string()) ? editorView.GetFunctions().GetProjectPath() : "");
+        assert(!projDir.empty());
+        editorView.SetModified(false);
+        assert(!editorView.IsModified());
+
+        editorView.GetFunctions().StageFile("Scripts/NovoScript.cs", "class NovoScript {}\n");
+        assert(editorView.IsModified());
+        assert(editorView.GetFunctions().GetNewUnsavedFiles().size() == 1);
+        assert(!fsx::exists(projDir / "Scripts/NovoScript.cs"));
+
+        editorView.TriggerMenuOption("Reiniciar Editor");
+        assert(editorView.IsRestartConfirmModalOpen());
+        editorView.RestartEditor(true);
+        assert(fsx::exists(projDir / "Scripts/NovoScript.cs"));
+        assert(!editorView.IsModified());
+        assert(editorView.GetFunctions().IsProjectLoaded());
+
+        // Modified file + "Não" -> restart without saving anything
+        editorView.GetFunctions().StageFile("Scripts/NovoScript.cs", "class Alterado {}\n");
+        assert(editorView.GetFunctions().GetModifiedUnsavedFiles().size() == 1);
+        editorView.GetFunctions().AddNode(nullptr, "NovoNo", "Node2D");
+        assert(editorView.IsModified());
+        editorView.RestartEditor(false);
+        assert(!editorView.IsModified());
+        std::string content;
+        assert(editorView.GetFunctions().LoadScriptFile("Scripts/NovoScript.cs", content));
+        assert(content == "class NovoScript {}\n");
+        assert(editorView.GetFunctions().GetRootNode()->children.size() == 2);
+
+        // Sair with a modified scene shows the Hub; "Sim" saves to the project folder
+        editorView.GetFunctions().AddNode(nullptr, "NoSalvo", "Node2D");
+        editorView.TriggerMenuOption("Sair");
+        assert(editorView.IsExitConfirmModalOpen());
+        editorView.CloseProject(true);
+        assert(editorView.ShouldReturnToHub());
+        editorView.ClearReturnToHub();
+        assert(editorView.OpenProject(projPath.string()));
+        assert(editorView.GetFunctions().GetRootNode()->children.size() == 3);
+
+        // Sair with "Não" discards
+        editorView.GetFunctions().StageFile("Scripts/Descartado.cs", "x");
+        editorView.TriggerMenuOption("Sair");
+        assert(editorView.IsExitConfirmModalOpen());
+        editorView.CloseProject(false);
+        assert(editorView.ShouldReturnToHub());
+        assert(!fsx::exists(projDir / "Scripts/Descartado.cs"));
+        editorView.ClearReturnToHub();
+    }
+
     Interface::ImGuiSoftwareRenderer::Shutdown();
     CleanTestDir(testDir);
 

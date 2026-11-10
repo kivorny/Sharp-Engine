@@ -57,14 +57,107 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
 }
 } // namespace
 
+std::string EditorFunctions::SerializeScene() const {
+    std::ostringstream os;
+    os << "# SHARP SCENE FILE\n";
+    SerializeNode(os, m_RootNode, 0);
+    return os.str();
+}
+
 bool EditorFunctions::SaveSceneToFile(const std::string& filePath) const {
     if (!m_RootNode) return false;
     std::ofstream os(filePath, std::ios::trunc);
     if (!os.is_open()) return false;
 
-    os << "# SHARP SCENE FILE\n";
-    SerializeNode(os, m_RootNode, 0);
+    os << SerializeScene();
     return true;
+}
+
+bool EditorFunctions::IsSceneModified() const {
+    if (!m_IsProjectLoaded || m_ProjectPath.empty() || !m_RootNode) return false;
+    fs::path sceneFile = fs::path(m_ProjectPath) / "scene.sharp";
+    std::ifstream is(sceneFile, std::ios::binary);
+    if (!is.is_open()) return true; // scene never saved -> new file
+    std::stringstream ss;
+    ss << is.rdbuf();
+    return ss.str() != SerializeScene();
+}
+
+bool EditorFunctions::FileExistsOnDisk(const std::string& relativePath) const {
+    if (m_ProjectPath.empty()) return false;
+    std::error_code ec;
+    return fs::exists(fs::path(m_ProjectPath) / relativePath, ec);
+}
+
+void EditorFunctions::StageFile(const std::string& relativePath, const std::string& content) {
+    if (relativePath.empty() || m_ProjectPath.empty()) return;
+    std::ifstream is(fs::path(m_ProjectPath) / relativePath, std::ios::binary);
+    if (is.is_open()) {
+        std::stringstream ss;
+        ss << is.rdbuf();
+        if (ss.str() == content) {
+            // Same as what is already saved on disk: nothing pending
+            m_PendingFiles.erase(relativePath);
+            return;
+        }
+    }
+    m_PendingFiles[relativePath] = content;
+}
+
+bool EditorFunctions::HasUnsavedChanges() const {
+    if (!m_IsProjectLoaded) return false;
+    return !m_PendingFiles.empty() || IsSceneModified();
+}
+
+std::vector<std::string> EditorFunctions::GetNewUnsavedFiles() const {
+    std::vector<std::string> out;
+    if (!m_IsProjectLoaded) return out;
+    for (const auto& [path, _] : m_PendingFiles) {
+        if (!FileExistsOnDisk(path)) out.push_back(path);
+    }
+    std::error_code ec;
+    if (!fs::exists(fs::path(m_ProjectPath) / "scene.sharp", ec) && m_RootNode) {
+        out.push_back("scene.sharp");
+    }
+    return out;
+}
+
+std::vector<std::string> EditorFunctions::GetModifiedUnsavedFiles() const {
+    std::vector<std::string> out;
+    if (!m_IsProjectLoaded) return out;
+    for (const auto& [path, _] : m_PendingFiles) {
+        if (FileExistsOnDisk(path)) out.push_back(path);
+    }
+    std::error_code ec;
+    if (fs::exists(fs::path(m_ProjectPath) / "scene.sharp", ec) && IsSceneModified()) {
+        out.push_back("scene.sharp");
+    }
+    return out;
+}
+
+void EditorFunctions::DiscardUnsavedChanges() {
+    m_PendingFiles.clear();
+}
+
+bool EditorFunctions::WritePendingFiles() {
+    bool ok = true;
+    for (const auto& [rel, content] : m_PendingFiles) {
+        std::error_code ec;
+        fs::path fullPath = fs::path(m_ProjectPath) / rel;
+        if (fullPath.has_parent_path()) {
+            fs::create_directories(fullPath.parent_path(), ec);
+        }
+        std::ofstream os(fullPath, std::ios::trunc | std::ios::binary);
+        if (!os.is_open()) {
+            AddLog("[ERROR] Falha ao salvar arquivo: " + rel);
+            ok = false;
+            continue;
+        }
+        os << content;
+        AddLog("[INFO] Arquivo salvo: " + rel);
+    }
+    if (ok) m_PendingFiles.clear();
+    return ok;
 }
 
 bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
@@ -253,6 +346,7 @@ bool EditorFunctions::LoadProject(const std::string& projectPath) {
 }
 
 void EditorFunctions::CloseProject() {
+    m_PendingFiles.clear();
     m_IsProjectLoaded = false;
     m_ProjectPath.clear();
     m_CurrentProject = ProjectInfo{};
@@ -269,7 +363,7 @@ bool EditorFunctions::SaveProject() {
         return false;
     }
 
-    bool success = true;
+    bool success = WritePendingFiles();
     fs::path pSharp = fs::path(m_ProjectPath) / "project.sharp";
     std::ofstream file(pSharp, std::ios::trunc);
     if (file.is_open()) {
@@ -446,12 +540,17 @@ bool EditorFunctions::SaveScriptFile(const std::string& relativePath, const std:
     }
     os << content;
     os.close();
+    m_PendingFiles.erase(relativePath);
     AddLog("[INFO] Script salvo com sucesso: " + relativePath);
     return true;
 }
 
 bool EditorFunctions::LoadScriptFile(const std::string& relativePath, std::string& outContent) const {
     if (m_ProjectPath.empty()) return false;
+    if (auto it = m_PendingFiles.find(relativePath); it != m_PendingFiles.end()) {
+        outContent = it->second;
+        return true;
+    }
     fs::path fullPath = fs::path(m_ProjectPath) / relativePath;
     std::ifstream is(fullPath);
     if (!is.is_open()) {

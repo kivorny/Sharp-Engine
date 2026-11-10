@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <map>
 
 namespace Sharp::Functions {
 
@@ -20,6 +21,14 @@ public:
     [[nodiscard]] bool IsProjectLoaded() const noexcept { return m_IsProjectLoaded; }
     [[nodiscard]] const ProjectInfo& GetCurrentProject() const noexcept { return m_CurrentProject; }
     [[nodiscard]] const std::string& GetProjectPath() const noexcept { return m_ProjectPath; }
+
+    // Unsaved changes (new / modified files kept only in memory until saved
+    // into the project folder inside Sharp Projects)
+    void StageFile(const std::string& relativePath, const std::string& content);
+    [[nodiscard]] bool HasUnsavedChanges() const;
+    [[nodiscard]] std::vector<std::string> GetNewUnsavedFiles() const;
+    [[nodiscard]] std::vector<std::string> GetModifiedUnsavedFiles() const;
+    void DiscardUnsavedChanges();
 
     // Scene & Node Management
     std::shared_ptr<SceneNode> GetRootNode() const noexcept { return m_RootNode; }
@@ -65,6 +74,14 @@ private:
     EditorPlayState m_PlayState = EditorPlayState::Stopped;
 
     std::vector<std::string> m_ConsoleLogs;
+
+    // relativePath -> content of files created/edited in memory and not yet written to disk
+    std::map<std::string, std::string> m_PendingFiles;
+
+    [[nodiscard]] std::string SerializeScene() const;
+    [[nodiscard]] bool IsSceneModified() const;
+    [[nodiscard]] bool FileExistsOnDisk(const std::string& relativePath) const;
+    bool WritePendingFiles();
 
     void CreateDefaultScene();
     bool SaveSceneToFile(const std::string& filePath) const;
