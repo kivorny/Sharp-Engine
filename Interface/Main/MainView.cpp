@@ -433,20 +433,35 @@ void MainView::UpdateAndRender(float deltaTime) {
                                    ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoBringToFrontOnFocus;
 
-    // Elegant deep background: obsidian slate #0B0F19
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.043f, 0.059f, 0.098f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.94f, 0.96f, 0.98f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.18f, 0.24f, 0.35f, 0.60f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.18f, 0.28f, 0.85f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.28f, 0.44f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.38f, 0.65f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.08f, 0.12f, 0.18f, 0.90f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.12f, 0.18f, 0.28f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.14f, 0.22f, 0.35f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.941f, 0.965f, 0.988f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(0.545f, 0.580f, 0.620f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.160f, 0.184f, 0.216f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0.051f, 0.067f, 0.090f, 0.55f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(0.188f, 0.220f, 0.263f, 0.75f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(0.0f, 0.706f, 0.847f, 0.75f));
 
     float scale = (io.FontGlobalScale > 0.0f) ? io.FontGlobalScale : 1.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 8.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 9.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * scale, 12.0f * scale));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f * scale, 8.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f * scale, 7.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
 
     ImGui::Begin("Sharp Engine - Project Hub", nullptr, windowFlags);
 
@@ -506,8 +521,8 @@ void MainView::UpdateAndRender(float deltaTime) {
     RenderDeleteConfirmModal();
 
     ImGui::End();
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(9);
+    ImGui::PopStyleVar(12);
+    ImGui::PopStyleColor(15);
 }
 
 void MainView::RenderOrbitingDotsSpinner(const ImVec2& center, float radius, float alpha, float scale) {
@@ -526,7 +541,7 @@ void MainView::RenderOrbitingDotsSpinner(const ImVec2& center, float radius, flo
         float dotAlpha = alpha * trailFade;
         float dotRadius = 4.0f * scale;
 
-        ImU32 dotColor = IM_COL32(56, 189, 248, static_cast<int>(dotAlpha * 255.0f));
+        ImU32 dotColor = IM_COL32(0, 180, 216, static_cast<int>(dotAlpha * 255.0f));
         drawList->AddCircleFilled(ImVec2(x, y), dotRadius, dotColor, 16);
     }
 }
@@ -548,8 +563,8 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
     ImVec2 headerEnd(screenPos.x + availW, screenPos.y + headerH);
 
     // Sleek Godot-style charcoal obsidian header panel
-    dl->AddRectFilled(screenPos, headerEnd, IM_COL32(14, 19, 31, static_cast<int>(252 * alpha)), 8.0f * fontScale);
-    dl->AddRect(screenPos, headerEnd, IM_COL32(36, 48, 70, static_cast<int>(190 * alpha)), 8.0f * fontScale, 0, 1.2f);
+    dl->AddRectFilled(screenPos, headerEnd, IM_COL32(22, 27, 34, static_cast<int>(255 * alpha)), 8.0f * fontScale);
+    dl->AddRect(screenPos, headerEnd, IM_COL32(48, 54, 61, static_cast<int>(255 * alpha)), 8.0f * fontScale, 0, 1.2f);
 
     float padX = 14.0f * fontScale;
     float contentY = screenPos.y + (headerH - ImGui::GetFrameHeight()) * 0.5f;
@@ -558,11 +573,15 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
     // Logo icon + Engine Name + Version label
     float iconSize = 28.0f * fontScale;
     if (m_HubLogoID != 0) {
-        ImGui::Image(m_HubLogoID, ImVec2(iconSize, iconSize), ImVec2(0, 0), ImVec2(1, 1), ImVec4(1.0f, 1.0f, 1.0f, alpha));
+        const ImVec2 iconPos = ImGui::GetCursorScreenPos();
+        dl->AddImageRounded(m_HubLogoID, iconPos, ImVec2(iconPos.x + iconSize, iconPos.y + iconSize),
+                            ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, static_cast<int>(255 * alpha)),
+                            6.0f * fontScale);
+        ImGui::Dummy(ImVec2(iconSize, iconSize));
         ImGui::SameLine(0, 10.0f * fontScale);
     }
     const char* titleText = isUltraCompact ? "SHARP" : "SHARP ENGINE";
-    ImGui::TextColored(ImVec4(0.24f, 0.80f, 1.0f, alpha), "%s", titleText);
+    ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, alpha), "%s", titleText);
 
     if (!isUltraCompact) {
         ImGui::SameLine(0, 8.0f * fontScale);
@@ -631,16 +650,16 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
     float boxH = std::max(200.0f * fontScale, avail.y - 20.0f * fontScale);
     ImVec2 boxEnd(pos.x + boxW, pos.y + boxH);
 
-    dl->AddRectFilled(pos, boxEnd, IM_COL32(15, 23, 42, 180), 10.0f * fontScale);
-    dl->AddRect(pos, boxEnd, IM_COL32(56, 189, 248, 100), 10.0f * fontScale, 0, 1.5f);
+    dl->AddRectFilled(pos, boxEnd, IM_COL32(22, 27, 34, 255), 10.0f * fontScale);
+    dl->AddRect(pos, boxEnd, IM_COL32(48, 54, 61, 255), 10.0f * fontScale, 0, 1.5f);
 
     ImGui::SetCursorScreenPos(ImVec2(pos.x + 20.0f * fontScale, pos.y + (isUltraCompact ? (18.0f * fontScale) : (28.0f * fontScale))));
 
     if (m_Projects.empty()) {
-        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, 1.0f), "Bem-vindo à Sharp Engine!");
+        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Bem-vindo à Sharp Engine!");
         ImGui::Spacing();
         ImGui::TextWrapped("Seus projetos criados serão armazenados por padrão na pasta:");
-        ImGui::TextColored(ImVec4(0.38f, 0.85f, 0.55f, 1.0f), "%s", Functions::MainFunctions::GetDefaultProjectsDirectory().c_str());
+        ImGui::TextDisabled("%s", Functions::MainFunctions::GetDefaultProjectsDirectory().c_str());
         ImGui::TextDisabled("Crie um novo projeto com o template 2D ou 3D para começar o desenvolvimento.");
 
         ImGui::Spacing();
@@ -649,13 +668,14 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
         float btnW = isUltraCompact ? (boxW - 40.0f * fontScale) : (240.0f * fontScale);
         float btnH = 46.0f * fontScale;
 
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.45f, 0.85f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.55f, 0.95f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.78f, 0.91f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
         if (ImGui::Button("Criar Meu Primeiro Projeto", ImVec2(btnW, btnH))) {
             m_ShowCreateModal = true;
             m_ErrorMessage.clear();
         }
-        ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor(3);
 
         if (!isUltraCompact) {
             ImGui::SameLine();
@@ -688,8 +708,8 @@ void MainView::RenderRightActionSidebar(float sidebarWidth, float availableHeigh
     float btnH = std::max(30.0f * fontScale, ImGui::GetFrameHeight() * 1.15f);
     float pad = 6.0f * fontScale;
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.08f, 0.13f, 0.70f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * fontScale);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * fontScale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
 
     ImGui::BeginChild("RightActionSidebar", ImVec2(sidebarWidth, availableHeight), true,
@@ -701,21 +721,22 @@ void MainView::RenderRightActionSidebar(float sidebarWidth, float availableHeigh
     const ImVec2 btnSize(grid ? (fullW - spacingX) * 0.5f : fullW, btnH);
 
     // [ + Criar Projeto ]
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.45f, 0.88f, 0.95f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.55f, 0.98f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.09f, 0.38f, 0.75f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.78f, 0.91f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
     if (ImGui::Button("+ Criar Projeto", btnSize)) {
         m_ShowCreateModal = true;
         m_ErrorMessage.clear();
     }
-    ImGui::PopStyleColor(3);
+    ImGui::PopStyleColor(4);
 
     // [ Editar ]
     if (grid) ImGui::SameLine();
     if (!hasSelection) ImGui::BeginDisabled();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.38f, 0.28f, 0.90f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.48f, 0.35f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.30f, 0.22f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
     if (ImGui::Button("Editar", btnSize)) {
         TriggerOpenProject();
     }
@@ -723,9 +744,9 @@ void MainView::RenderRightActionSidebar(float sidebarWidth, float availableHeigh
     if (!hasSelection) ImGui::EndDisabled();
 
     // [ Recarregar ] (rescans the projects folder)
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.17f, 0.25f, 0.85f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.26f, 0.38f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.35f, 0.60f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
     if (ImGui::Button("Recarregar", btnSize)) {
         TriggerScanProjects();
     }
@@ -755,8 +776,8 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
     float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
     float lineHeight = ImGui::GetTextLineHeightWithSpacing();
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.08f, 0.12f, 0.70f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * fontScale);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * fontScale);
     ImGui::BeginChild("ProjectListScroll", ImVec2(listWidth, availableHeight), true);
 
     if (m_IntroState == HubIntroState::InitialEmpty || m_IntroState == HubIntroState::HeaderEnter || m_IntroState == HubIntroState::LoadingSpinner) {
@@ -809,12 +830,11 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
                 ImVec2 p1(p0.x + contentRegionW, p0.y + cardHeight);
 
                 if (isSelected) {
-                    dl->AddRectFilled(p0, p1, IM_COL32(23, 44, 86, static_cast<int>(220 * cardAlpha)), 6.0f * fontScale);
-                    dl->AddRect(p0, p1, IM_COL32(56, 189, 248, static_cast<int>(230 * cardAlpha)), 6.0f * fontScale, 0, 1.5f);
+                    dl->AddRectFilled(p0, p1, IM_COL32(25, 45, 54, static_cast<int>(255 * cardAlpha)), 8.0f * fontScale);
+                    dl->AddRect(p0, p1, IM_COL32(0, 180, 216, static_cast<int>(255 * cardAlpha)), 8.0f * fontScale, 0, 1.5f);
                 } else {
-                    dl->AddRectFilled(p0, p1, (visualIndex % 2 == 0) ? IM_COL32(15, 21, 32, static_cast<int>(180 * cardAlpha))
-                                                                     : IM_COL32(12, 17, 26, static_cast<int>(180 * cardAlpha)), 6.0f * fontScale);
-                    dl->AddLine(ImVec2(p0.x, p1.y), p1, IM_COL32(28, 38, 56, static_cast<int>(140 * cardAlpha)), 1.0f);
+                    dl->AddRectFilled(p0, p1, IM_COL32(22, 27, 34, static_cast<int>(255 * cardAlpha)), 8.0f * fontScale);
+                    dl->AddRect(p0, p1, IM_COL32(48, 54, 61, static_cast<int>(255 * cardAlpha)), 8.0f * fontScale);
                 }
 
                 // Double clicking directly triggers opening project in Editor
@@ -848,10 +868,11 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
 
                 ImTextureID projIconID = GetOrLoadProjectIconID(proj.path);
                 if (projIconID != 0) {
-                    dl->AddImage(projIconID, thumbP0, thumbP1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, static_cast<int>(255 * cardAlpha)));
+                    dl->AddImageRounded(projIconID, thumbP0, thumbP1, ImVec2(0, 0), ImVec2(1, 1),
+                                        IM_COL32(255, 255, 255, static_cast<int>(255 * cardAlpha)), 6.0f * fontScale);
                 } else {
-                    dl->AddRectFilled(thumbP0, thumbP1, IM_COL32(18, 40, 75, 240), 6.0f * fontScale);
-                    dl->AddRect(thumbP0, thumbP1, IM_COL32(56, 189, 248, 160), 6.0f * fontScale, 0, 1.0f);
+                    dl->AddRectFilled(thumbP0, thumbP1, IM_COL32(25, 67, 76, 255), 6.0f * fontScale);
+                    dl->AddRect(thumbP0, thumbP1, IM_COL32(0, 180, 216, 255), 6.0f * fontScale, 0, 1.0f);
                     const char* tag = "S";
                     float tw = ImGui::CalcTextSize(tag).x;
                     dl->AddText(ImVec2(thumbP0.x + (thumbSize - tw) * 0.5f, thumbP0.y + (thumbSize - lineHeight) * 0.5f),
@@ -941,11 +962,11 @@ void MainView::RenderCreateProjectModal() {
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, maxModalH));
 
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.06f, 0.09f, 0.14f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
 
     if (ImGui::BeginPopupModal("Criar Novo Projeto", &m_ShowCreateModal, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, 1.0f), "Novo Projeto Sharp Engine");
+        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Novo Projeto Sharp Engine");
         ImGui::TextDisabled("Configure as informações e o template do seu jogo");
         ImGui::Spacing();
         ImGui::Separator();
@@ -969,7 +990,7 @@ void MainView::RenderCreateProjectModal() {
             targetFolder = targetFolder / m_NewProjectName;
         }
         ImGui::TextDisabled("Pasta final do projeto:");
-        ImGui::TextColored(ImVec4(0.38f, 0.85f, 0.55f, 1.0f), "%s", targetFolder.string().c_str());
+        ImGui::TextDisabled("%s", targetFolder.string().c_str());
 
         ImGui::Spacing();
 
@@ -988,8 +1009,9 @@ void MainView::RenderCreateProjectModal() {
         float btnH = std::max(42.0f * fontScale, ImGui::GetFrameHeight() * 1.3f);
         float modalBtnW = (ImGui::GetContentRegionAvail().x - spacingX) * 0.5f;
 
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.45f, 0.85f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.55f, 0.95f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.78f, 0.91f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
         if (ImGui::Button("Criar e Editar", ImVec2(modalBtnW, btnH))) {
             std::string finalDir = m_NewProjectDir;
             if (m_CreateFolder) {
@@ -1005,7 +1027,7 @@ void MainView::RenderCreateProjectModal() {
                 ImGui::CloseCurrentPopup();
             }
         }
-        ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor(3);
 
         ImGui::SameLine();
         if (ImGui::Button("Cancelar", ImVec2(modalBtnW, btnH))) {
@@ -1040,11 +1062,11 @@ void MainView::RenderImportProjectModal() {
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, maxModalH));
 
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.06f, 0.09f, 0.14f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
 
     if (ImGui::BeginPopupModal("Importar Projeto", &m_ShowImportModal, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, 1.0f), "Importar Projeto Existente");
+        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Importar Projeto Existente");
         ImGui::Spacing();
         ImGui::TextWrapped("Informe o caminho da pasta raiz do projeto ou do arquivo 'project.sharp':");
         ImGui::Spacing();
@@ -1067,15 +1089,16 @@ void MainView::RenderImportProjectModal() {
         float spacingX = ImGui::GetStyle().ItemSpacing.x;
         float btnW = (ImGui::GetContentRegionAvail().x - spacingX) * 0.5f;
 
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.45f, 0.85f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.55f, 0.95f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.78f, 0.91f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
         if (ImGui::Button("Importar", ImVec2(btnW, btnH))) {
             if (TriggerImportProject(m_ImportPath)) {
                 m_ShowImportModal = false;
                 ImGui::CloseCurrentPopup();
             }
         }
-        ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor(3);
 
         ImGui::SameLine();
         if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
@@ -1110,11 +1133,11 @@ void MainView::RenderRenameProjectModal() {
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, maxModalH));
 
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.06f, 0.09f, 0.14f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
 
     if (ImGui::BeginPopupModal("Renomear Projeto", &m_ShowRenameModal, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.98f, 1.0f), "Renomear Projeto");
+        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Renomear Projeto");
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
@@ -1135,15 +1158,16 @@ void MainView::RenderRenameProjectModal() {
         float spacingX = ImGui::GetStyle().ItemSpacing.x;
         float btnW = (ImGui::GetContentRegionAvail().x - spacingX) * 0.5f;
 
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.45f, 0.85f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.55f, 0.95f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.78f, 0.91f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
         if (ImGui::Button("Salvar", ImVec2(btnW, btnH))) {
             if (TriggerRenameProject(m_RenameProjectName)) {
                 m_ShowRenameModal = false;
                 ImGui::CloseCurrentPopup();
             }
         }
-        ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor(3);
 
         ImGui::SameLine();
         if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
@@ -1178,7 +1202,7 @@ void MainView::RenderDeleteConfirmModal() {
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, maxModalH));
 
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.06f, 0.09f, 0.14f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
 
     if (ImGui::BeginPopupModal("Confirmar Remoção", &m_ShowDeleteModal, ImGuiWindowFlags_AlwaysAutoResize)) {
