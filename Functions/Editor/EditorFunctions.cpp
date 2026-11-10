@@ -1,6 +1,7 @@
 #include "Functions/Editor/EditorFunctions.hpp"
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <iostream>
 #include <chrono>
 #include <unordered_map>
@@ -39,6 +40,15 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
        << (node->hasCollision ? 1 : 0) << " "
        << (node->isRigidBody ? 1 : 0) << " "
        << node->color[0] << " " << node->color[1] << " " << node->color[2] << " " << node->color[3] << "\n";
+    os << "PHYSICS "
+       << static_cast<int>(node->bodyType) << " "
+       << node->mass << " "
+       << node->friction << " "
+       << node->bounce << " "
+       << node->collisionShape << "\n";
+    os << "VISUAL "
+       << (node->texturePath.empty() ? "-" : node->texturePath) << " "
+       << (node->meshPath.empty() ? "-" : node->meshPath) << "\n";
     os << "SCRIPT " << (node->scriptPath.empty() ? "-" : node->scriptPath) << "\n";
 
     for (const auto& child : node->children) {
@@ -74,6 +84,13 @@ bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
         bool hasCollision = false;
         bool isRigidBody = false;
         float col[4]{1, 1, 1, 1};
+        PhysicsBodyType bodyType = PhysicsBodyType::Dynamic;
+        float mass = 1.0f;
+        float friction = 0.5f;
+        float bounce = 0.0f;
+        int collisionShape = 0;
+        std::string texturePath;
+        std::string meshPath;
         std::string script;
     };
 
@@ -81,6 +98,7 @@ bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
     uint32_t maxId = 0;
 
     while (std::getline(is, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty() || line[0] == '#') continue;
         std::istringstream iss(line);
         std::string tag;
@@ -90,7 +108,6 @@ bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
             iss >> nd.id >> nd.parentId >> nd.type;
             std::string remName;
             std::getline(iss, remName);
-            // Trim leading space
             size_t first = remName.find_first_not_of(" \t");
             if (first != std::string::npos) {
                 nd.name = remName.substr(first);
@@ -112,6 +129,17 @@ bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
             nd.visible = (vis != 0);
             nd.hasCollision = (col != 0);
             nd.isRigidBody = (rb != 0);
+        } else if (tag == "PHYSICS" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            int bt = 1;
+            iss >> bt >> nd.mass >> nd.friction >> nd.bounce >> nd.collisionShape;
+            nd.bodyType = static_cast<PhysicsBodyType>(bt);
+        } else if (tag == "VISUAL" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            std::string tex, mesh;
+            iss >> tex >> mesh;
+            if (tex != "-") nd.texturePath = tex;
+            if (mesh != "-") nd.meshPath = mesh;
         } else if (tag == "SCRIPT" && !rawNodes.empty()) {
             auto& nd = rawNodes.back();
             std::string sc;
@@ -136,6 +164,13 @@ bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
         node->hasCollision = nd.hasCollision;
         node->isRigidBody = nd.isRigidBody;
         node->color[0] = nd.col[0]; node->color[1] = nd.col[1]; node->color[2] = nd.col[2]; node->color[3] = nd.col[3];
+        node->bodyType = nd.bodyType;
+        node->mass = nd.mass;
+        node->friction = nd.friction;
+        node->bounce = nd.bounce;
+        node->collisionShape = nd.collisionShape;
+        node->texturePath = nd.texturePath;
+        node->meshPath = nd.meshPath;
         node->scriptPath = nd.script;
 
         nodeMap[nd.id] = node;
@@ -290,6 +325,49 @@ bool EditorFunctions::RemoveNode(uint32_t nodeId) {
     return removed;
 }
 
+bool EditorFunctions::RenameNode(uint32_t nodeId, const std::string& newName) {
+    if (newName.empty() || !m_RootNode) return false;
+    auto node = m_RootNode->FindById(nodeId);
+    if (!node) return false;
+    node->name = newName;
+    AddLog("[INFO] Nó renomeado para: " + newName);
+    return true;
+}
+
+std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
+    if (!m_RootNode || m_RootNode->id == nodeId) return nullptr;
+    auto node = m_RootNode->FindById(nodeId);
+    if (!node) return nullptr;
+
+    auto parent = node->parent.lock();
+    if (!parent) parent = m_RootNode;
+
+    auto copy = AddNode(parent, node->name + "_Copia", node->type);
+    if (copy) {
+        for (int i = 0; i < 3; ++i) {
+            copy->position[i] = node->position[i] + 10.0f;
+            copy->rotation[i] = node->rotation[i];
+            copy->scale[i] = node->scale[i];
+        }
+        for (int i = 0; i < 4; ++i) {
+            copy->color[i] = node->color[i];
+        }
+        copy->visible = node->visible;
+        copy->hasCollision = node->hasCollision;
+        copy->isRigidBody = node->isRigidBody;
+        copy->bodyType = node->bodyType;
+        copy->mass = node->mass;
+        copy->friction = node->friction;
+        copy->bounce = node->bounce;
+        copy->collisionShape = node->collisionShape;
+        copy->texturePath = node->texturePath;
+        copy->meshPath = node->meshPath;
+        copy->scriptPath = node->scriptPath;
+        AddLog("[INFO] Nó duplicado: " + copy->name);
+    }
+    return copy;
+}
+
 void EditorFunctions::SelectNode(uint32_t nodeId) {
     if (!m_RootNode) {
         m_SelectedNode.reset();
@@ -317,6 +395,92 @@ void EditorFunctions::SetPlayState(EditorPlayState state) noexcept {
             AddLog("[STOP] Execução parada.");
             break;
     }
+}
+
+bool EditorFunctions::CreateScriptFile(const std::string& relativePath, const std::string& initialContent) {
+    if (m_ProjectPath.empty()) return false;
+    std::error_code ec;
+    fs::path fullPath = fs::path(m_ProjectPath) / relativePath;
+    if (fullPath.has_parent_path()) {
+        fs::create_directories(fullPath.parent_path(), ec);
+    }
+
+    std::string content = initialContent;
+    if (content.empty()) {
+        std::string className = fullPath.stem().string();
+        content =
+            "// Script Sharp Engine\n"
+            "using Sharp.Engine;\n\n"
+            "class " + className + " : Node2D {\n"
+            "    void OnReady() {\n"
+            "        Print(\"" + className + " inicializado!\");\n"
+            "    }\n\n"
+            "    void OnUpdate(float deltaTime) {\n"
+            "        // Atualização de frame\n"
+            "    }\n"
+            "}\n";
+    }
+
+    std::ofstream os(fullPath, std::ios::trunc);
+    if (!os.is_open()) {
+        AddLog("[ERROR] Falha ao criar arquivo de script: " + relativePath);
+        return false;
+    }
+    os << content;
+    os.close();
+    AddLog("[INFO] Script criado: " + relativePath);
+    return true;
+}
+
+bool EditorFunctions::SaveScriptFile(const std::string& relativePath, const std::string& content) {
+    if (m_ProjectPath.empty()) return false;
+    std::error_code ec;
+    fs::path fullPath = fs::path(m_ProjectPath) / relativePath;
+    if (fullPath.has_parent_path()) {
+        fs::create_directories(fullPath.parent_path(), ec);
+    }
+    std::ofstream os(fullPath, std::ios::trunc);
+    if (!os.is_open()) {
+        AddLog("[ERROR] Falha ao salvar script: " + relativePath);
+        return false;
+    }
+    os << content;
+    os.close();
+    AddLog("[INFO] Script salvo com sucesso: " + relativePath);
+    return true;
+}
+
+bool EditorFunctions::LoadScriptFile(const std::string& relativePath, std::string& outContent) const {
+    if (m_ProjectPath.empty()) return false;
+    fs::path fullPath = fs::path(m_ProjectPath) / relativePath;
+    std::ifstream is(fullPath);
+    if (!is.is_open()) {
+        return false;
+    }
+    std::stringstream ss;
+    ss << is.rdbuf();
+    outContent = ss.str();
+    return true;
+}
+
+std::vector<std::string> EditorFunctions::GetProjectScripts() const {
+    std::vector<std::string> scripts;
+    if (m_ProjectPath.empty()) return scripts;
+    std::error_code ec;
+    fs::path scriptsDir = fs::path(m_ProjectPath) / "Scripts";
+    if (fs::exists(scriptsDir, ec) && fs::is_directory(scriptsDir, ec)) {
+        for (const auto& entry : fs::recursive_directory_iterator(scriptsDir, ec)) {
+            if (entry.is_regular_file(ec)) {
+                std::string ext = entry.path().extension().string();
+                if (ext == ".sharp" || ext == ".cpp" || ext == ".h" || ext == ".hpp") {
+                    std::string rel = fs::relative(entry.path(), m_ProjectPath, ec).string();
+                    scripts.push_back(rel);
+                }
+            }
+        }
+    }
+    std::sort(scripts.begin(), scripts.end());
+    return scripts;
 }
 
 std::vector<std::string> EditorFunctions::GetAssetFiles(const std::string& subfolder) const {

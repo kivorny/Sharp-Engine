@@ -32,24 +32,7 @@ EditorView::EditorView() {
     m_AssistantHistory.push_back("Mini Assistente: Olá! Sharp Engine Editor iniciado.");
     m_CubeMesh = Geometry::Mesh3D::CreateCube(1.0f);
     m_PlaneMesh = Geometry::Mesh3D::CreatePlane(20.0f, 20.0f);
-
-    // Initial default script template
-    m_ScriptContent =
-        "// Sharp Engine Script\n"
-        "using Sharp.Engine;\n\n"
-        "class PlayerController : Node2D {\n"
-        "    void OnReady() {\n"
-        "        Print(\"Player initialized!\");\n"
-        "    }\n\n"
-        "    void OnUpdate(float deltaTime) {\n"
-        "        // Movimento do jogador\n"
-        "        float speed = 200.0f * deltaTime;\n"
-        "        if (Input.IsActionPressed(\"ui_right\")) {\n"
-        "            position.x += speed;\n"
-        "        }\n"
-        "    }\n"
-        "}\n";
-    std::strncpy(m_ScriptBuffer, m_ScriptContent.c_str(), sizeof(m_ScriptBuffer) - 1);
+    m_ScriptEditor.SetFunctions(&m_Functions);
 }
 
 EditorView::~EditorView() {
@@ -63,6 +46,13 @@ EditorView::~EditorView() {
         m_ViewportTextureId = 0;
     }
 #endif
+}
+
+float EditorView::CalculateMobileScale(int width, int height) {
+    int minDim = std::min(width, height);
+    if (minDim <= 0) return 1.25f;
+    float scale = static_cast<float>(minDim) / 720.0f;
+    return std::clamp(scale, 1.15f, 1.55f);
 }
 
 void EditorView::SetWorkspaceMode(WorkspaceMode mode) {
@@ -80,6 +70,13 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     if (ok) {
         m_AssistantHistory.push_back("Mini Assistente: Projeto aberto! Padrão Godot ativo.");
         m_SelectedFolder = m_Functions.GetProjectPath();
+        m_ScriptEditor.SetFunctions(&m_Functions);
+
+        // Auto open initial script if present
+        auto scripts = m_Functions.GetProjectScripts();
+        if (!scripts.empty()) {
+            m_ScriptEditor.OpenScript(scripts[0]);
+        }
     }
     return ok;
 }
@@ -106,6 +103,18 @@ void EditorView::UpdateAndRender(float deltaTime) {
 
     ImGuiIO& io = ImGui::GetIO();
     float scale = (io.FontGlobalScale > 0.0f) ? io.FontGlobalScale : 1.0f;
+
+#if defined(ANDROID) || defined(__ANDROID__)
+    float mobileScale = CalculateMobileScale(static_cast<int>(io.DisplaySize.x), static_cast<int>(io.DisplaySize.y));
+    if (scale < mobileScale) {
+        scale = mobileScale;
+    }
+#else
+    if (ImGuiSoftwareRenderer::IsTouchMode()) {
+        float touchScale = ImGuiSoftwareRenderer::GetScaleFactor();
+        if (touchScale > scale) scale = touchScale;
+    }
+#endif
 
     // Dark industrial Godot styling
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.063f, 0.078f, 0.106f, 1.0f)); // #10141b
@@ -155,7 +164,7 @@ void EditorView::UpdateAndRender(float deltaTime) {
 
     bool isCompact = (totalW < 850.0f * scale);
 
-    float bottomH = std::clamp(totalH * 0.26f, 120.0f * scale, 220.0f * scale);
+    float bottomH = std::clamp(totalH * 0.26f, 120.0f * scale, 240.0f * scale);
     float upperH = totalH - bottomH - ImGui::GetStyle().ItemSpacing.y;
 
     float leftW = isCompact ? std::clamp(totalW * 0.23f, 150.0f * scale, 200.0f * scale)
@@ -242,7 +251,7 @@ void EditorView::RenderTopMenuBar() {
             if (ImGui::MenuItem("Editor de Script", nullptr, m_WorkspaceMode == WorkspaceMode::Script)) {
                 SetWorkspaceMode(WorkspaceMode::Script);
             }
-            if (ImGui::MenuItem("Asset Library", nullptr, m_WorkspaceMode == WorkspaceMode::AssetLib)) {
+            if (ImGui::MenuItem("Arquivos e Assets", nullptr, m_WorkspaceMode == WorkspaceMode::AssetLib)) {
                 SetWorkspaceMode(WorkspaceMode::AssetLib);
             }
             ImGui::EndMenu();
@@ -266,7 +275,7 @@ void EditorView::RenderTopModeBar(float fontScale) {
     float barH = 26.0f * fontScale;
     float tabW = 90.0f * fontScale;
 
-    // Center mode tabs in Godot style [ 🎨 2D ] [ 🌐 3D ] [ 📜 Script ] [ 📦 AssetLib ]
+    // Centered Godot 4 Mode Tabs: [ 2D ] [ 3D ] [ Script ] [ Arquivos ]
     float totalTabsWidth = tabW * 4.0f + ImGui::GetStyle().ItemSpacing.x * 3.0f;
     float availW = ImGui::GetContentRegionAvail().x;
     float startX = std::max(0.0f, (availW - totalTabsWidth) * 0.5f);
@@ -290,13 +299,13 @@ void EditorView::RenderTopModeBar(float fontScale) {
         ImGui::PopStyleColor(2);
     };
 
-    renderModeTab("🎨 2D", WorkspaceMode::Mode2D);
+    renderModeTab("2D", WorkspaceMode::Mode2D);
     ImGui::SameLine();
-    renderModeTab("🌐 3D", WorkspaceMode::Mode3D);
+    renderModeTab("3D", WorkspaceMode::Mode3D);
     ImGui::SameLine();
-    renderModeTab("📜 Script", WorkspaceMode::Script);
+    renderModeTab("Script", WorkspaceMode::Script);
     ImGui::SameLine();
-    renderModeTab("📦 AssetLib", WorkspaceMode::AssetLib);
+    renderModeTab("Arquivos", WorkspaceMode::AssetLib);
 }
 
 void EditorView::RenderToolbar(float fontScale) {
@@ -305,7 +314,7 @@ void EditorView::RenderToolbar(float fontScale) {
     // 1. Return to Hub
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.22f, 0.32f, 0.90f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.32f, 0.46f, 1.0f));
-    if (ImGui::Button("← Hub", ImVec2(70.0f * fontScale, btnH))) {
+    if (ImGui::Button("← Voltar ao Hub", ImVec2(120.0f * fontScale, btnH))) {
         CloseProject();
     }
     ImGui::PopStyleColor(2);
@@ -322,13 +331,13 @@ void EditorView::RenderToolbar(float fontScale) {
 
     ImGui::SameLine(0, 10.0f * fontScale);
 
-    // 3. Play Controls: [ ▶ Play ] [ ⏸ Pause ] [ ⏹ Stop ]
+    // 3. Play Controls: [ ▶ Executar ] [ ⏸ Pausar ] [ ⏹ Parar ]
     auto playState = m_Functions.GetPlayState();
 
     if (playState == Functions::EditorPlayState::Playing) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.58f, 0.28f, 1.0f));
     }
-    if (ImGui::Button("▶", ImVec2(34.0f * fontScale, btnH))) {
+    if (ImGui::Button("▶ Executar", ImVec2(80.0f * fontScale, btnH))) {
         m_Functions.SetPlayState(Functions::EditorPlayState::Playing);
     }
     if (playState == Functions::EditorPlayState::Playing) {
@@ -340,7 +349,7 @@ void EditorView::RenderToolbar(float fontScale) {
     if (playState == Functions::EditorPlayState::Paused) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.55f, 0.10f, 1.0f));
     }
-    if (ImGui::Button("⏸", ImVec2(34.0f * fontScale, btnH))) {
+    if (ImGui::Button("⏸ Pausar", ImVec2(74.0f * fontScale, btnH))) {
         m_Functions.SetPlayState(Functions::EditorPlayState::Paused);
     }
     if (playState == Functions::EditorPlayState::Paused) {
@@ -349,7 +358,7 @@ void EditorView::RenderToolbar(float fontScale) {
 
     ImGui::SameLine();
 
-    if (ImGui::Button("⏹", ImVec2(34.0f * fontScale, btnH))) {
+    if (ImGui::Button("⏹ Parar", ImVec2(70.0f * fontScale, btnH))) {
         m_Functions.SetPlayState(Functions::EditorPlayState::Stopped);
     }
 
@@ -394,21 +403,22 @@ void EditorView::RenderToolbar(float fontScale) {
 }
 
 const char* EditorView::GetNodeIcon(const std::string& type) const {
-    if (type == "Sprite2D") return "[🖼]";
-    if (type == "RigidBody2D" || type == "CollisionShape2D") return "[📦]";
-    if (type == "Camera2D" || type == "Camera3D") return "[🎥]";
-    if (type == "MeshInstance3D") return "[🧊]";
-    if (type == "Light3D") return "[💡]";
-    if (type == "Node2D" || type == "Control" || type == "Label" || type == "Button") return "[2D]";
-    return "[⚪]";
+    if (type == "SceneRoot") return "[Raiz]";
+    if (type == "Sprite2D") return "[Sprite2D]";
+    if (type == "MeshInstance3D") return "[Mesh3D]";
+    if (type == "Camera2D" || type == "Camera3D") return "[Camera]";
+    if (type == "RigidBody2D" || type == "CollisionShape2D") return "[Colisor]";
+    if (type == "Light3D") return "[Light]";
+    if (type == "Control" || type == "Label" || type == "Button") return "[UI]";
+    return "[Node]";
 }
 
 void EditorView::RenderSceneHierarchy(float width, float height, float fontScale) {
     ImGui::BeginChild("SceneHierarchyPanel", ImVec2(width, height), true);
 
-    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "CENA");
-    ImGui::SameLine(width - 70.0f * fontScale);
-    if (ImGui::Button("+ Nó", ImVec2(62.0f * fontScale, ImGui::GetFrameHeight()))) {
+    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "HIERARQUIA DE CENA");
+    ImGui::SameLine(width - 120.0f * fontScale);
+    if (ImGui::Button("+ Adicionar Nó", ImVec2(110.0f * fontScale, ImGui::GetFrameHeight()))) {
         m_ShowAddNodePopup = true;
     }
 
@@ -434,7 +444,7 @@ void EditorView::RenderSceneHierarchy(float width, float height, float fontScale
         ImGui::Separator();
 
         auto addNodeButton = [&](const char* typeName) {
-            if (ImGui::Button(typeName, ImVec2(130.0f * fontScale, 24.0f * fontScale))) {
+            if (ImGui::Button(typeName, ImVec2(130.0f * fontScale, 26.0f * fontScale))) {
                 auto targetParent = m_Functions.GetSelectedNode() ? m_Functions.GetSelectedNode() : m_Functions.GetRootNode();
                 m_Functions.AddNode(targetParent, std::string(typeName) + "_" + std::to_string(std::rand() % 100), typeName);
                 m_ShowAddNodePopup = false;
@@ -442,7 +452,7 @@ void EditorView::RenderSceneHierarchy(float width, float height, float fontScale
             }
         };
 
-        ImGui::TextColored(ImVec4(0.38f, 0.85f, 0.55f, 1.0f), "2D:");
+        ImGui::TextColored(ImVec4(0.38f, 0.85f, 0.55f, 1.0f), "Nós 2D:");
         addNodeButton("Node2D");
         ImGui::SameLine();
         addNodeButton("Sprite2D");
@@ -451,7 +461,7 @@ void EditorView::RenderSceneHierarchy(float width, float height, float fontScale
         addNodeButton("RigidBody2D");
 
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.40f, 0.78f, 1.0f, 1.0f), "3D:");
+        ImGui::TextColored(ImVec4(0.40f, 0.78f, 1.0f, 1.0f), "Nós 3D:");
         addNodeButton("Node3D");
         ImGui::SameLine();
         addNodeButton("MeshInstance3D");
@@ -476,6 +486,28 @@ void EditorView::RenderSceneHierarchy(float width, float height, float fontScale
         ImGui::EndPopup();
     }
 
+    // Modal to rename node
+    if (m_ShowRenameModal) {
+        ImGui::OpenPopup("Renomear Nó");
+    }
+
+    if (ImGui::BeginPopupModal("Renomear Nó", &m_ShowRenameModal, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "Novo nome do nó:");
+        ImGui::InputText("##RenameNodeInput", m_RenameNodeBuf, sizeof(m_RenameNodeBuf));
+        ImGui::Spacing();
+        if (ImGui::Button("Confirmar", ImVec2(90.0f * fontScale, 24.0f * fontScale))) {
+            m_Functions.RenameNode(m_NodeToRenameId, m_RenameNodeBuf);
+            m_ShowRenameModal = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar", ImVec2(90.0f * fontScale, 24.0f * fontScale))) {
+            m_ShowRenameModal = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
     ImGui::EndChild();
 }
 
@@ -493,7 +525,6 @@ void EditorView::RenderHierarchyRecursive(const std::shared_ptr<Functions::Scene
             return static_cast<char>(std::tolower(c));
         });
         if (nameLower.find(filterLower) == std::string::npos) {
-            // Still render if children match
             bool childMatch = false;
             for (const auto& ch : node->children) {
                 if (ch && ch->name.find(filterLower) != std::string::npos) {
@@ -508,7 +539,7 @@ void EditorView::RenderHierarchyRecursive(const std::shared_ptr<Functions::Scene
     ImGui::PushID(static_cast<int>(node->id));
 
     // Godot Node Icon
-    const char* iconStr = GetNodeIcon(node->type);
+    const char* iconStr = (node->id == m_Functions.GetRootNode()->id) ? "[Raiz]" : GetNodeIcon(node->type);
     ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "%s", iconStr);
     ImGui::SameLine();
 
@@ -527,7 +558,7 @@ void EditorView::RenderHierarchyRecursive(const std::shared_ptr<Functions::Scene
         m_Functions.SelectNode(node->id);
     }
 
-    // Right-click context menu (Godot style)
+    // Right-click context menu (Godot style: Duplicar, Renomear, Excluir, Adicionar Filho)
     bool isRoot = (m_Functions.GetRootNode() && node->id == m_Functions.GetRootNode()->id);
     if (ImGui::BeginPopupContextItem()) {
         if (ImGui::MenuItem("Adicionar Filho...")) {
@@ -535,19 +566,13 @@ void EditorView::RenderHierarchyRecursive(const std::shared_ptr<Functions::Scene
             m_ShowAddNodePopup = true;
         }
         if (!isRoot) {
+            if (ImGui::MenuItem("Renomear")) {
+                m_NodeToRenameId = node->id;
+                std::strncpy(m_RenameNodeBuf, node->name.c_str(), sizeof(m_RenameNodeBuf) - 1);
+                m_ShowRenameModal = true;
+            }
             if (ImGui::MenuItem("Duplicar")) {
-                auto copy = m_Functions.AddNode(node->parent.lock(), node->name + "_Copia", node->type);
-                if (copy) {
-                    for (int i = 0; i < 3; ++i) {
-                        copy->position[i] = node->position[i] + 15.0f;
-                        copy->rotation[i] = node->rotation[i];
-                        copy->scale[i] = node->scale[i];
-                    }
-                    copy->visible = node->visible;
-                    copy->hasCollision = node->hasCollision;
-                    copy->isRigidBody = node->isRigidBody;
-                    copy->scriptPath = node->scriptPath;
-                }
+                m_Functions.DuplicateNode(node->id);
             }
             if (ImGui::MenuItem("Excluir")) {
                 m_Functions.RemoveNode(node->id);
@@ -601,10 +626,10 @@ void EditorView::RenderSceneToTexture(int width, int height) {
 
     // Check resize
     if (!m_ViewportFramebuffer || m_ViewportFramebuffer->GetWidth() != width || m_ViewportFramebuffer->GetHeight() != height) {
-        m_ViewportFramebuffer = std::make_unique<Renderer::Framebuffer>(width, height, Renderer::Color(0.078f, 0.098f, 0.137f, 1.0f));
-        m_ViewportDepthBuffer = std::make_unique<Renderer::DepthBuffer>(width, height, 1.0f);
-        m_Renderer2D = std::make_unique<Renderer::SoftwareRenderer2D>(m_ViewportFramebuffer.get());
-        m_Renderer3D = std::make_unique<Renderer::SoftwareRenderer3D>(m_ViewportFramebuffer.get(), m_ViewportDepthBuffer.get());
+        m_ViewportFramebuffer = std::make_unique<Engine::Framebuffer>(width, height, Renderer::Color(0.078f, 0.098f, 0.137f, 1.0f));
+        m_ViewportDepthBuffer = std::make_unique<Engine::DepthBuffer>(width, height, 1.0f);
+        m_Renderer2D = std::make_unique<Engine::SoftwareRenderer2D>(m_ViewportFramebuffer.get());
+        m_Renderer3D = std::make_unique<Engine::SoftwareRenderer3D>(m_ViewportFramebuffer.get(), m_ViewportDepthBuffer.get());
 
         // Update CPU texture wrapper for ImGuiSoftwareRenderer
         std::vector<uint8_t> initialPixels(width * height * 4, 0);
@@ -631,7 +656,7 @@ void EditorView::RenderSceneToTexture(int width, int height) {
         m_LastViewportH = height;
     }
 
-    // Industrial Godot dark slate background (#141923)
+    // Industrial Godot dark slate background (#141923 = 20, 25, 35 -> 0.078f, 0.098f, 0.137f)
     Renderer::Color clearColor(0.078f, 0.098f, 0.137f, 1.0f);
     m_ViewportFramebuffer->Clear(clearColor);
     m_ViewportDepthBuffer->Clear(1.0f);
@@ -640,33 +665,33 @@ void EditorView::RenderSceneToTexture(int width, int height) {
 
     if (is2DMode) {
         // --- Real 2D Software Rendering ---
-        m_EditorCamera2D.viewportSize = Math::Vector2(static_cast<float>(width), static_cast<float>(height));
-        m_EditorCamera2D.zoom = m_ViewportZoom;
-        m_EditorCamera2D.position = Math::Vector2(-m_ViewportPan[0] / m_ViewportZoom, -m_ViewportPan[1] / m_ViewportZoom);
+        m_Camera2D.viewportSize = Math::Vector2(static_cast<float>(width), static_cast<float>(height));
+        m_Camera2D.zoom = m_ViewportZoom;
+        m_Camera2D.position = Math::Vector2(-m_ViewportPan[0] / m_ViewportZoom, -m_ViewportPan[1] / m_ViewportZoom);
 
-        m_Renderer2D->BeginBatch(m_EditorCamera2D);
+        m_Renderer2D->BeginBatch(m_Camera2D);
 
         // Render reference grid lines
         float gridStep = 40.0f;
         Renderer::Color gridCol(0.137f, 0.176f, 0.243f, 0.5f);
         for (float x = -800.0f; x <= 800.0f; x += gridStep) {
-            Math::Vector2 p0 = m_EditorCamera2D.WorldToScreen(Math::Vector2(x, -600.0f));
-            Math::Vector2 p1 = m_EditorCamera2D.WorldToScreen(Math::Vector2(x, 600.0f));
+            Math::Vector2 p0 = m_Camera2D.WorldToScreen(Math::Vector2(x, -600.0f));
+            Math::Vector2 p1 = m_Camera2D.WorldToScreen(Math::Vector2(x, 600.0f));
             m_Renderer2D->DrawLine(p0, p1, gridCol);
         }
         for (float y = -600.0f; y <= 600.0f; y += gridStep) {
-            Math::Vector2 p0 = m_EditorCamera2D.WorldToScreen(Math::Vector2(-800.0f, y));
-            Math::Vector2 p1 = m_EditorCamera2D.WorldToScreen(Math::Vector2(800.0f, y));
+            Math::Vector2 p0 = m_Camera2D.WorldToScreen(Math::Vector2(-800.0f, y));
+            Math::Vector2 p1 = m_Camera2D.WorldToScreen(Math::Vector2(800.0f, y));
             m_Renderer2D->DrawLine(p0, p1, gridCol);
         }
 
-        // Render 2D axes
-        Math::Vector2 ax0 = m_EditorCamera2D.WorldToScreen(Math::Vector2(-1000.0f, 0.0f));
-        Math::Vector2 ax1 = m_EditorCamera2D.WorldToScreen(Math::Vector2(1000.0f, 0.0f));
+        // Render 2D axes (X Red, Y Green)
+        Math::Vector2 ax0 = m_Camera2D.WorldToScreen(Math::Vector2(-1000.0f, 0.0f));
+        Math::Vector2 ax1 = m_Camera2D.WorldToScreen(Math::Vector2(1000.0f, 0.0f));
         m_Renderer2D->DrawLine(ax0, ax1, Renderer::Color(0.9f, 0.25f, 0.25f, 0.8f));
 
-        Math::Vector2 ay0 = m_EditorCamera2D.WorldToScreen(Math::Vector2(0.0f, -1000.0f));
-        Math::Vector2 ay1 = m_EditorCamera2D.WorldToScreen(Math::Vector2(0.0f, 1000.0f));
+        Math::Vector2 ay0 = m_Camera2D.WorldToScreen(Math::Vector2(0.0f, -1000.0f));
+        Math::Vector2 ay1 = m_Camera2D.WorldToScreen(Math::Vector2(0.0f, 1000.0f));
         m_Renderer2D->DrawLine(ay0, ay1, Renderer::Color(0.25f, 0.85f, 0.35f, 0.8f));
 
         // Traverse Scene Tree and rasterize nodes
@@ -675,7 +700,7 @@ void EditorView::RenderSceneToTexture(int width, int height) {
             if (!node || !node->visible) return;
 
             Math::Vector2 worldPos(node->position[0], node->position[1]);
-            Math::Vector2 screenPos = m_EditorCamera2D.WorldToScreen(worldPos);
+            Math::Vector2 screenPos = m_Camera2D.WorldToScreen(worldPos);
 
             float quadW = 48.0f * std::abs(node->scale[0]) * m_ViewportZoom;
             float quadH = 48.0f * std::abs(node->scale[1]) * m_ViewportZoom;
@@ -729,13 +754,13 @@ void EditorView::RenderSceneToTexture(int width, int height) {
         float camY = m_Camera3DFocus.y + m_Camera3DDistance * std::sin(m_Camera3DPitch);
         float camZ = m_Camera3DFocus.z + m_Camera3DDistance * std::cos(m_Camera3DPitch) * std::cos(m_Camera3DYaw);
 
-        m_EditorCamera3D.position = Math::Vector3(camX, camY, camZ);
-        m_EditorCamera3D.target = m_Camera3DFocus;
-        m_EditorCamera3D.up = Math::Vector3(0.0f, 1.0f, 0.0f);
-        m_EditorCamera3D.fov = 1.04719755f; // 60 deg
-        m_EditorCamera3D.aspectRatio = aspect;
-        m_EditorCamera3D.nearPlane = 0.1f;
-        m_EditorCamera3D.farPlane = 500.0f;
+        m_Camera3D.position = Math::Vector3(camX, camY, camZ);
+        m_Camera3D.target = m_Camera3DFocus;
+        m_Camera3D.up = Math::Vector3(0.0f, 1.0f, 0.0f);
+        m_Camera3D.fov = 1.04719755f; // 60 deg
+        m_Camera3D.aspectRatio = aspect;
+        m_Camera3D.nearPlane = 0.1f;
+        m_Camera3D.farPlane = 500.0f;
 
         m_Renderer3D->SetLightDirection(Math::Vector3(0.5f, 1.0f, 0.5f));
         m_Renderer3D->SetAmbientIntensity(0.35f);
@@ -743,7 +768,7 @@ void EditorView::RenderSceneToTexture(int width, int height) {
 
         // Render reference ground plane / grid on XZ plane
         Math::Transform3D planeTransform(Math::Vector3(0.0f, -0.01f, 0.0f), Math::Quaternion::Identity(), Math::Vector3(1.0f, 1.0f, 1.0f));
-        m_Renderer3D->DrawMesh(m_PlaneMesh, planeTransform, m_EditorCamera3D, Renderer::Color(0.12f, 0.15f, 0.22f, 1.0f));
+        m_Renderer3D->DrawMesh(m_PlaneMesh, planeTransform, m_Camera3D, Renderer::Color(0.12f, 0.15f, 0.22f, 1.0f));
 
         // Traverse 3D Scene Nodes and rasterize geometry
         std::function<void(const std::shared_ptr<Functions::SceneNode>&)> draw3DRecursive;
@@ -759,7 +784,7 @@ void EditorView::RenderSceneToTexture(int width, int height) {
                 Math::Transform3D transform(pos, rotRad, scl);
                 Renderer::Color tint(node->color[0], node->color[1], node->color[2], node->color[3]);
 
-                m_Renderer3D->DrawMesh(m_CubeMesh, transform, m_EditorCamera3D, tint);
+                m_Renderer3D->DrawMesh(m_CubeMesh, transform, m_Camera3D, tint);
             }
 
             for (const auto& ch : node->children) {
@@ -775,7 +800,7 @@ void EditorView::RenderSceneToTexture(int width, int height) {
         }
     }
 
-    // Sync Framebuffer pixels to CPU texture (for ImGuiSoftwareRenderer fallback)
+    // Sync Framebuffer pixels to CPU texture (for ImGuiSoftwareRenderer)
     std::memcpy(m_ViewportCpuTexture->GetData(), m_ViewportFramebuffer->GetColorBuffer(), width * height * 4);
 
     // Sync to GPU texture when OpenGL is enabled
@@ -804,7 +829,7 @@ void EditorView::RenderViewport(float width, float height, float fontScale) {
     ImTextureID texIDToDisplay = (m_ViewportTextureId != 0) ? (ImTextureID)(intptr_t)m_ViewportTextureId : m_ViewportImTextureID;
     ImGui::Image(texIDToDisplay, viewSize);
 
-    // Handle Viewport input (Pan & Zoom)
+    // Navigation (Mouse + Touch gestures)
     if (ImGui::IsItemHovered()) {
         float wheel = ImGui::GetIO().MouseWheel;
         if (wheel != 0.0f) {
@@ -812,7 +837,15 @@ void EditorView::RenderViewport(float width, float height, float fontScale) {
             m_Camera3DDistance = std::clamp(m_Camera3DDistance - wheel * 0.8f, 1.5f, 40.0f);
         }
 
-        if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
+        // Pan: Middle button (Desktop) or 2-finger drag
+        if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
+            ImVec2 delta = ImGui::GetIO().MouseDelta;
+            m_ViewportPan[0] += delta.x;
+            m_ViewportPan[1] += delta.y;
+        }
+
+        // Orbit 3D: Right button or 1-finger drag
+        if (ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
             ImVec2 delta = ImGui::GetIO().MouseDelta;
             if (m_WorkspaceMode == WorkspaceMode::Mode2D || m_Functions.GetViewMode() == Functions::EditorViewMode::Mode2D) {
                 m_ViewportPan[0] += delta.x;
@@ -824,7 +857,7 @@ void EditorView::RenderViewport(float width, float height, float fontScale) {
         }
     }
 
-    // 3. Interactive Gizmos Overlay
+    // 3. Interactive Transformation Gizmos
     auto selectedNode = m_Functions.GetSelectedNode();
     bool is2DMode = (m_WorkspaceMode == WorkspaceMode::Mode2D || m_Functions.GetViewMode() == Functions::EditorViewMode::Mode2D);
 
@@ -836,7 +869,7 @@ void EditorView::RenderViewport(float width, float height, float fontScale) {
         }
     }
 
-    // 4. Godot Viewport Overlay Header (Mode, Resolution, FPS)
+    // 4. Viewport Overlay Header (Godot 4 style)
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     ImVec2 overlayP0(screenOrigin.x + 8.0f * fontScale, screenOrigin.y + 8.0f * fontScale);
     ImVec2 overlayP1(overlayP0.x + 240.0f * fontScale, overlayP0.y + 24.0f * fontScale);
@@ -860,7 +893,7 @@ void EditorView::RenderGizmo2D(const std::shared_ptr<Functions::SceneNode>& node
     bool mouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
 
     Math::Vector2 worldPos(node->position[0], node->position[1]);
-    Math::Vector2 screenNodePos = m_EditorCamera2D.WorldToScreen(worldPos);
+    Math::Vector2 screenNodePos = m_Camera2D.WorldToScreen(worldPos);
     ImVec2 center(screenOrigin.x + screenNodePos.x, screenOrigin.y + screenNodePos.y);
 
     float quadW = 48.0f * std::abs(node->scale[0]) * m_ViewportZoom;
@@ -936,7 +969,6 @@ void EditorView::RenderGizmo2D(const std::shared_ptr<Functions::SceneNode>& node
             if (m_ActiveGizmoAxis == GizmoAxis::X) {
                 node->position[0] = m_GizmoInitialPos[0] + deltaMouseX;
             } else if (m_ActiveGizmoAxis == GizmoAxis::Y) {
-                // In world space, Y is up, while screen space Y is down
                 node->position[1] = m_GizmoInitialPos[1] - deltaMouseY;
             } else if (m_ActiveGizmoAxis == GizmoAxis::Center) {
                 node->position[0] = m_GizmoInitialPos[0] + deltaMouseX;
@@ -959,7 +991,7 @@ void EditorView::RenderGizmo3D(const std::shared_ptr<Functions::SceneNode>& node
     Math::Vector3 worldPos(node->position[0], node->position[1], node->position[2]);
 
     auto projectWorldToScreen = [&](const Math::Vector3& pt) -> ImVec2 {
-        Math::Matrix4x4 vp = m_EditorCamera3D.GetViewProjectionMatrix();
+        Math::Matrix4x4 vp = m_Camera3D.GetViewProjectionMatrix();
         Math::Vector4 clip = vp * Math::Vector4(pt, 1.0f);
         if (clip.w <= 0.001f) clip.w = 0.001f;
         float invW = 1.0f / clip.w;
@@ -1029,58 +1061,58 @@ void EditorView::RenderGizmo3D(const std::shared_ptr<Functions::SceneNode>& node
 }
 
 void EditorView::RenderScriptWorkspace(float width, float height, float fontScale) {
-    ImGui::BeginChild("ScriptWorkspacePanel", ImVec2(width, height), true);
-
-    // Script header
-    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "EDITOR DE SCRIPT (.sharp)");
-    ImGui::SameLine();
-    if (ImGui::Button("💾 Salvar Script", ImVec2(100.0f * fontScale, ImGui::GetFrameHeight()))) {
-        if (!m_ActiveScriptPath.empty()) {
-            std::ofstream out(m_ActiveScriptPath);
-            if (out.is_open()) {
-                out << m_ScriptBuffer;
-                m_Functions.AddLog("[INFO] Script salvo: " + m_ActiveScriptPath);
-            }
-        } else {
-            m_Functions.AddLog("[INFO] Script compilado em memória com sucesso.");
-        }
-        m_ScriptModified = false;
-    }
-
-    ImGui::Separator();
-
-    // Line numbered text editor view
-    ImGuiInputTextFlags flags = ImGuiInputTextFlags_AllowTabInput;
-    ImGui::InputTextMultiline("##ScriptCodeEditor", m_ScriptBuffer, sizeof(m_ScriptBuffer),
-                             ImVec2(-1, height - 48.0f * fontScale), flags);
-
-    ImGui::EndChild();
+    m_ScriptEditor.Render(width, height, fontScale);
 }
 
 void EditorView::RenderAssetLibWorkspace(float width, float height, float fontScale) {
     ImGui::BeginChild("AssetLibWorkspacePanel", ImVec2(width, height), true);
 
-    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "BIBLIOTECA DE RECURSOS (ASSET LIBRARY)");
+    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "NAVEGADOR DE ARQUIVOS E ASSETS DO PROJETO");
     ImGui::Separator();
 
-    const char* sampleAssets[] = {
-        "Controles 2D Plataforma", "Shaders PBR 3D", "Controlador FPS 3D",
-        "Kit de Interface Sci-Fi", "Mecanismo de Física 2D", "Pack de Áudio Retro"
+    float folderColW = 180.0f * fontScale;
+    float filesColW = width - folderColW - ImGui::GetStyle().ItemSpacing.x * 2.0f;
+
+    // Left Column: Asset folders
+    ImGui::BeginChild("AssetFoldersNav", ImVec2(folderColW, height - 36.0f * fontScale), true);
+    const char* folders[] = {
+        "Assets", "Assets/3D", "Assets/Images", "Assets/Videos",
+        "Assets/Audio", "Assets/Fonts", "Scenes", "Scripts"
     };
 
-    float cardW = 180.0f * fontScale;
-    float cardH = 80.0f * fontScale;
-
-    for (int i = 0; i < 6; ++i) {
-        ImGui::BeginChild((std::string("AssetCard_") + std::to_string(i)).c_str(), ImVec2(cardW, cardH), true);
-        ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "%s", sampleAssets[i]);
-        ImGui::TextDisabled("v1.0 • Sharp Community");
-        if (ImGui::SmallButton("Baixar / Importar")) {
-            m_Functions.AddLog(std::string("[ASSETLIB] Importando ") + sampleAssets[i]);
+    for (int i = 0; i < 8; ++i) {
+        bool isSelected = (m_SelectedFolder == folders[i]);
+        if (isSelected) {
+            ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.00f, 0.467f, 0.714f, 0.7f));
         }
-        ImGui::EndChild();
-        if ((i + 1) % 3 != 0) ImGui::SameLine();
+        if (ImGui::Selectable(folders[i], isSelected)) {
+            m_SelectedFolder = folders[i];
+            m_ActiveAssetCategory = std::max(0, i - 1);
+        }
+        if (isSelected) {
+            ImGui::PopStyleColor();
+        }
     }
+    ImGui::EndChild();
+
+    ImGui::SameLine();
+
+    // Right Column: Files Grid
+    ImGui::BeginChild("AssetFilesNavGrid", ImVec2(filesColW, height - 36.0f * fontScale), true);
+    auto files = m_Functions.GetAssetFiles(m_SelectedFolder);
+    if (files.empty()) {
+        ImGui::TextDisabled("Nenhum arquivo encontrado em %s/", m_SelectedFolder.c_str());
+    } else {
+        float fileBtnW = 120.0f * fontScale;
+        for (const auto& file : files) {
+            if (ImGui::Button(file.c_str(), ImVec2(fileBtnW, 30.0f * fontScale))) {
+                m_Functions.AddLog("[FILES] Selecionado: " + file);
+            }
+            ImGui::SameLine();
+        }
+        ImGui::NewLine();
+    }
+    ImGui::EndChild();
 
     ImGui::EndChild();
 }
@@ -1107,9 +1139,9 @@ void EditorView::RenderInspector(float width, float height, float fontScale) {
         ImGui::Separator();
 
         // 1. Transform Section (Godot style with Reset ⟲ buttons)
-        if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::CollapsingHeader("▼ Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
             // Position
-            ImGui::Text("Posição");
+            ImGui::Text("Position (X, Y, Z)");
             ImGui::SameLine(width - 45.0f * fontScale);
             if (ImGui::SmallButton("⟲##Pos")) {
                 selected->position[0] = selected->position[1] = selected->position[2] = 0.0f;
@@ -1117,7 +1149,7 @@ void EditorView::RenderInspector(float width, float height, float fontScale) {
             ImGui::DragFloat3("##Pos", selected->position, 0.5f);
 
             // Rotation
-            ImGui::Text("Rotação (Graus)");
+            ImGui::Text("Rotation (X, Y, Z)");
             ImGui::SameLine(width - 45.0f * fontScale);
             if (ImGui::SmallButton("⟲##Rot")) {
                 selected->rotation[0] = selected->rotation[1] = selected->rotation[2] = 0.0f;
@@ -1125,7 +1157,7 @@ void EditorView::RenderInspector(float width, float height, float fontScale) {
             ImGui::DragFloat3("##Rot", selected->rotation, 1.0f, -360.0f, 360.0f);
 
             // Scale
-            ImGui::Text("Escala");
+            ImGui::Text("Scale (X, Y, Z)");
             ImGui::SameLine(width - 45.0f * fontScale);
             if (ImGui::SmallButton("⟲##Scl")) {
                 selected->scale[0] = selected->scale[1] = selected->scale[2] = 1.0f;
@@ -1134,45 +1166,59 @@ void EditorView::RenderInspector(float width, float height, float fontScale) {
         }
 
         // 2. Visual / Material Section
-        if (ImGui::CollapsingHeader("Visual / Material", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox("Visível na Cena", &selected->visible);
-            ImGui::ColorEdit4("Modulação / Cor", selected->color);
+        if (ImGui::CollapsingHeader("▼ Visual / Material", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Checkbox("Visível", &selected->visible);
+            ImGui::ColorEdit4("Cor Base", selected->color);
 
             ImGui::Text("Textura:");
-            ImGui::Button("[ Slot de Textura ]", ImVec2(-1, 24.0f * fontScale));
+            char texBuf[256];
+            std::strncpy(texBuf, selected->texturePath.c_str(), sizeof(texBuf) - 1);
+            texBuf[sizeof(texBuf) - 1] = '\0';
+            if (ImGui::InputTextWithHint("##TexPath", "Assets/Images/...", texBuf, sizeof(texBuf))) {
+                selected->texturePath = texBuf;
+            }
+
+            ImGui::Text("Malha 3D:");
+            char meshBuf[256];
+            std::strncpy(meshBuf, selected->meshPath.c_str(), sizeof(meshBuf) - 1);
+            meshBuf[sizeof(meshBuf) - 1] = '\0';
+            if (ImGui::InputTextWithHint("##MeshPath", "Assets/3D/...", meshBuf, sizeof(meshBuf))) {
+                selected->meshPath = meshBuf;
+            }
         }
 
-        // 3. Collision & Physics Section
-        if (ImGui::CollapsingHeader("Colisão e Física", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox("Habilitar Colisão (Collider)", &selected->hasCollision);
-            ImGui::Checkbox("Corpo Rígido (RigidBody)", &selected->isRigidBody);
+        // 3. Physics Section (Body Type, Mass, Colliders)
+        if (ImGui::CollapsingHeader("▼ Física", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Checkbox("Habilitar Colisor", &selected->hasCollision);
+            ImGui::Checkbox("Habilitar Corpo Rígido", &selected->isRigidBody);
 
-            static int shapeType = 0; // 0: Box, 1: Circle, 2: Capsule
-            const char* shapes[] = { "Box (Caixa)", "Circle (Círculo)", "Capsule (Cápsula)" };
-            ImGui::Combo("Forma de Colisão", &shapeType, shapes, 3);
+            int bt = static_cast<int>(selected->bodyType);
+            const char* bodyTypes[] = { "Estático (Static)", "Dinâmico (Dynamic)", "Cinemático (Kinematic)" };
+            if (ImGui::Combo("Tipo de Corpo", &bt, bodyTypes, 3)) {
+                selected->bodyType = static_cast<Functions::PhysicsBodyType>(bt);
+            }
 
-            static float mass = 1.0f;
-            static float friction = 0.5f;
-            static float bounce = 0.0f;
-            static bool isTrigger = false;
+            ImGui::DragFloat("Massa", &selected->mass, 0.1f, 0.01f, 100.0f);
+            ImGui::SliderFloat("Atrito", &selected->friction, 0.0f, 1.0f);
+            ImGui::SliderFloat("Elasticidade", &selected->bounce, 0.0f, 1.0f);
 
-            ImGui::DragFloat("Massa", &mass, 0.1f, 0.01f, 100.0f);
-            ImGui::SliderFloat("Atrito", &friction, 0.0f, 1.0f);
-            ImGui::SliderFloat("Elasticidade", &bounce, 0.0f, 1.0f);
-            ImGui::Checkbox("Gatilho (IsTrigger)", &isTrigger);
+            const char* shapes[] = { "Box (Caixa)", "Circle/Sphere (Esfera)", "Capsule (Cápsula)" };
+            ImGui::Combo("Forma do Colisor", &selected->collisionShape, shapes, 3);
         }
 
         // 4. Script Section
-        if (ImGui::CollapsingHeader("Script Anexado", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::CollapsingHeader("▼ Script", ImGuiTreeNodeFlags_DefaultOpen)) {
             char scriptBuf[256];
             std::strncpy(scriptBuf, selected->scriptPath.c_str(), sizeof(scriptBuf) - 1);
             scriptBuf[sizeof(scriptBuf) - 1] = '\0';
-            ImGui::InputTextWithHint("##ScriptPath", "Ex: Scripts/Player.sharp", scriptBuf, sizeof(scriptBuf));
-            if (std::strcmp(scriptBuf, selected->scriptPath.c_str()) != 0) {
+            if (ImGui::InputTextWithHint("##ScriptPath", "Scripts/Player.sharp", scriptBuf, sizeof(scriptBuf))) {
                 selected->scriptPath = scriptBuf;
             }
 
-            if (ImGui::Button("Abrir no Editor Interno", ImVec2(-1, 24.0f * fontScale))) {
+            if (ImGui::Button("Abrir no Editor", ImVec2(-1, 26.0f * fontScale))) {
+                if (!selected->scriptPath.empty()) {
+                    m_ScriptEditor.OpenScript(selected->scriptPath);
+                }
                 SetWorkspaceMode(WorkspaceMode::Script);
             }
         }
@@ -1189,8 +1235,8 @@ void EditorView::RenderBottomPanel(float width, float height, float fontScale) {
     ImGui::BeginChild("BottomDockPanel", ImVec2(width, height), true);
 
     if (ImGui::BeginTabBar("GodotBottomTabBar")) {
-        // Tab 1: Sistema de Arquivos (Godot two-column FileSystem dock)
-        if (ImGui::BeginTabItem("Sistema de Arquivos")) {
+        // Tab 1: [ 📁 Arquivos ]
+        if (ImGui::BeginTabItem("📁 Arquivos")) {
             float treeColW = 160.0f * fontScale;
             float gridColW = ImGui::GetContentRegionAvail().x - treeColW - ImGui::GetStyle().ItemSpacing.x;
 
@@ -1228,6 +1274,16 @@ void EditorView::RenderBottomPanel(float width, float height, float fontScale) {
                 for (const auto& file : files) {
                     if (ImGui::Button(file.c_str(), ImVec2(fileBtnW, 26.0f * fontScale))) {
                         m_Functions.AddLog("[FILESYSTEM] Arquivo selecionado: " + file);
+                        auto sel = m_Functions.GetSelectedNode();
+                        if (sel) {
+                            if (m_SelectedFolder == "Assets/Images") {
+                                sel->texturePath = m_SelectedFolder + "/" + file;
+                            } else if (m_SelectedFolder == "Assets/3D") {
+                                sel->meshPath = m_SelectedFolder + "/" + file;
+                            } else if (m_SelectedFolder == "Scripts") {
+                                sel->scriptPath = m_SelectedFolder + "/" + file;
+                            }
+                        }
                     }
                     ImGui::SameLine();
                 }
@@ -1238,8 +1294,8 @@ void EditorView::RenderBottomPanel(float width, float height, float fontScale) {
             ImGui::EndTabItem();
         }
 
-        // Tab 2: Console
-        if (ImGui::BeginTabItem("Console")) {
+        // Tab 2: [ 📋 Console ]
+        if (ImGui::BeginTabItem("📋 Console")) {
             if (ImGui::SmallButton("Limpar")) {
                 m_Functions.ClearLogs();
             }
@@ -1264,20 +1320,6 @@ void EditorView::RenderBottomPanel(float width, float height, float fontScale) {
             }
             ImGui::EndChild();
 
-            ImGui::EndTabItem();
-        }
-
-        // Tab 3: Animação
-        if (ImGui::BeginTabItem("Animação")) {
-            ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "LINHA DO TEMPO DE ANIMAÇÃO");
-            ImGui::TextDisabled("Nenhum AnimationPlayer ativo na cena.");
-            ImGui::EndTabItem();
-        }
-
-        // Tab 4: Saída de Build
-        if (ImGui::BeginTabItem("Saída de Build")) {
-            ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "COMPILAÇÃO E EXPORTAÇÃO");
-            ImGui::Text("Compilador C++17 / GLES3 pronto. Nenhum erro de build registrado.");
             ImGui::EndTabItem();
         }
 

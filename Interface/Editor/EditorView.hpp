@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Functions/Editor/EditorFunctions.hpp"
+#include "Interface/Editor/ScriptEditorView.hpp"
+#include "Engine/Core/Framebuffer.hpp"
+#include "Engine/EngineAliases.hpp"
 #include "Engine/2D/SoftwareRenderer2D.hpp"
 #include "Engine/3D/SoftwareRenderer3D.hpp"
-#include "Engine/Core/Framebuffer.hpp"
 #include "Engine/2D/Camera2D.hpp"
 #include "Engine/3D/Camera3D.hpp"
 #include "Engine/3D/Geometry/Mesh3D.hpp"
@@ -54,13 +56,21 @@ public:
 
     // Rendering pipeline accessors for tests & inspection
     void RenderSceneToTexture(int width, int height);
-    [[nodiscard]] Sharp::Renderer::Framebuffer* GetViewportFramebuffer() const noexcept { return m_ViewportFramebuffer.get(); }
-    [[nodiscard]] Sharp::Renderer::SoftwareRenderer2D* GetRenderer2D() const noexcept { return m_Renderer2D.get(); }
-    [[nodiscard]] Sharp::Renderer::SoftwareRenderer3D* GetRenderer3D() const noexcept { return m_Renderer3D.get(); }
-    [[nodiscard]] const Sharp::Renderer::Camera2D& GetEditorCamera2D() const noexcept { return m_EditorCamera2D; }
-    [[nodiscard]] const Sharp::Renderer::Camera3D& GetEditorCamera3D() const noexcept { return m_EditorCamera3D; }
+    [[nodiscard]] Sharp::Engine::Framebuffer* GetViewportFramebuffer() const noexcept { return m_ViewportFramebuffer.get(); }
+    [[nodiscard]] Sharp::Engine::SoftwareRenderer2D* GetRenderer2D() const noexcept { return m_Renderer2D.get(); }
+    [[nodiscard]] Sharp::Engine::SoftwareRenderer3D* GetRenderer3D() const noexcept { return m_Renderer3D.get(); }
+    [[nodiscard]] const Sharp::Engine::Camera2D& GetEditorCamera2D() const noexcept { return m_Camera2D; }
+    [[nodiscard]] const Sharp::Engine::Camera3D& GetEditorCamera3D() const noexcept { return m_Camera3D; }
     [[nodiscard]] unsigned int GetViewportTextureId() const noexcept { return m_ViewportTextureId; }
     [[nodiscard]] ImTextureID GetViewportImTextureID() const noexcept { return m_ViewportImTextureID; }
+
+    // Public member aliases requested by architecture specification
+    std::unique_ptr<Sharp::Engine::Framebuffer> m_ViewportFramebuffer;
+    std::unique_ptr<Sharp::Engine::SoftwareRenderer2D> m_Renderer2D;
+    std::unique_ptr<Sharp::Engine::SoftwareRenderer3D> m_Renderer3D;
+    Sharp::Engine::Camera2D m_Camera2D;
+    Sharp::Engine::Camera3D m_Camera3D;
+    unsigned int m_ViewportTextureId = 0;
 
 private:
     void RenderTopMenuBar();
@@ -82,19 +92,17 @@ private:
     // Node Tree icon & styling helper
     const char* GetNodeIcon(const std::string& type) const;
 
+    // Mobile touch scale calculator helper
+    float CalculateMobileScale(int width, int height);
+
     Functions::EditorFunctions m_Functions;
+    ScriptEditorView m_ScriptEditor;
     bool m_ShouldReturnToHub = false;
 
-    // Viewport real rendering resources
-    std::unique_ptr<Sharp::Renderer::Framebuffer> m_ViewportFramebuffer;
-    std::unique_ptr<Sharp::Renderer::DepthBuffer> m_ViewportDepthBuffer;
-    std::unique_ptr<Sharp::Renderer::SoftwareRenderer2D> m_Renderer2D;
-    std::unique_ptr<Sharp::Renderer::SoftwareRenderer3D> m_Renderer3D;
-    Sharp::Renderer::Camera2D m_EditorCamera2D;
-    Sharp::Renderer::Camera3D m_EditorCamera3D;
+    // Viewport depth buffer
+    std::unique_ptr<Sharp::Engine::DepthBuffer> m_ViewportDepthBuffer;
 
     // OpenGL & ImGui Texture descriptors
-    unsigned int m_ViewportTextureId = 0;
     std::shared_ptr<Sharp::Renderer::Texture2D> m_ViewportCpuTexture;
     ImTextureID m_ViewportImTextureID = 0;
     int m_LastViewportW = 0;
@@ -130,6 +138,9 @@ private:
     bool m_ShowAboutModal = false;
     bool m_ShowProjectSettingsModal = false;
     bool m_ShowMiniAssistant = false;
+    bool m_ShowRenameModal = false;
+    uint32_t m_NodeToRenameId = 0;
+    char m_RenameNodeBuf[128] = "";
 
     // Hierarchy filter
     char m_HierarchyFilter[64] = "";
@@ -138,14 +149,8 @@ private:
     std::unordered_map<uint32_t, bool> m_LockedNodes;
 
     // Asset browser active category & selected folder
-    int m_ActiveAssetCategory = 0; // 0: Assets/3D, 1: Images, 2: Videos, 3: Audio, 4: Fonts, 5: Scenes, 6: Scripts
+    int m_ActiveAssetCategory = 0;
     std::string m_SelectedFolder = "Assets";
-
-    // Script editor workspace state
-    std::string m_ActiveScriptPath;
-    std::string m_ScriptContent;
-    char m_ScriptBuffer[16384] = "";
-    bool m_ScriptModified = false;
 
     // Mini assistant prompt & dialogue
     char m_AssistantInput[256] = "";
