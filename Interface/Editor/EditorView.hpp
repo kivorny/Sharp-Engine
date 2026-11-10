@@ -25,7 +25,7 @@ public:
 
     // Project lifecycle
     bool OpenProject(const std::string& projectPath);
-    void CloseProject();
+    void CloseProject(bool saveModifications = false);
     void RestartEditor(bool saveModifications = false);
 
     // Loop
@@ -62,6 +62,9 @@ public:
     [[nodiscard]] bool IsRestartConfirmModalOpen() const noexcept { return m_ShowRestartConfirmModal; }
     void SetRestartConfirmModalOpen(bool open) noexcept { m_ShowRestartConfirmModal = open; }
 
+    [[nodiscard]] bool IsExitConfirmModalOpen() const noexcept { return m_ShowExitConfirmModal; }
+    void SetExitConfirmModalOpen(bool open) noexcept { m_ShowExitConfirmModal = open; }
+
     // Menu Actions
     void TriggerMenuOption(const std::string& option);
 
@@ -79,6 +82,7 @@ private:
     void RenderProjectHub(float scale);
     void RenderExportHub(float scale);
     void RenderRestartConfirmModal(float scale);
+    void RenderExitConfirmModal(float scale);
 
     Functions::EditorFunctions m_Functions;
     std::string m_CurrentProjectPath;
@@ -91,6 +95,7 @@ private:
     bool m_ShowProjectHub = false;
     bool m_ShowExportHub = false;
     bool m_ShowRestartConfirmModal = false;
+    bool m_ShowExitConfirmModal = false;
 };
 
 } // namespace Sharp::Interface

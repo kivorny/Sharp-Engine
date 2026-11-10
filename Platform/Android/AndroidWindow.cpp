@@ -458,7 +458,29 @@ int32_t AndroidWindow::HandleInput(AInputEvent* event) {
 
         if (keyAction == AKEY_EVENT_ACTION_UP && keyCode == AKEYCODE_BACK) {
             if (m_CurrentState == AndroidAppState::Editor && m_ActiveEditorView) {
-                m_ActiveEditorView->CloseProject();
+                // If sub-modals or dropdowns are open, close them first
+                if (m_ActiveEditorView->IsHamburgerMenuOpen()) {
+                    m_ActiveEditorView->SetHamburgerMenuOpen(false);
+                    return 1;
+                }
+                if (m_ActiveEditorView->IsProjectHubOpen()) {
+                    m_ActiveEditorView->SetProjectHubOpen(false);
+                    return 1;
+                }
+                if (m_ActiveEditorView->IsExportHubOpen()) {
+                    m_ActiveEditorView->SetExportHubOpen(false);
+                    return 1;
+                }
+                if (m_ActiveEditorView->IsRestartConfirmModalOpen()) {
+                    m_ActiveEditorView->SetRestartConfirmModalOpen(false);
+                    return 1;
+                }
+                if (m_ActiveEditorView->IsExitConfirmModalOpen()) {
+                    m_ActiveEditorView->SetExitConfirmModalOpen(false);
+                    return 1;
+                }
+                // When back is pressed on main editor screen, trigger exit flow (shows unsaved modal if modified)
+                m_ActiveEditorView->TriggerMenuOption("Sair");
                 return 1;
             } else if (m_CurrentState == AndroidAppState::MainHub && m_ActiveMainView) {
                 if (m_ActiveMainView->IsCreateModalOpen()) {
