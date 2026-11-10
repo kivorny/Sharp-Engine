@@ -469,6 +469,10 @@ void TestEditorViewUIAndHubFlow() {
     editorView.RestartEditor(true);
     assert(!editorView.IsModified());
     assert(!editorView.IsRestartConfirmModalOpen());
+    assert(editorView.GetFunctions().IsProjectLoaded());
+    assert(editorView.GetCurrentProjectPath() == projPath.string());
+    assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Mode2D);
+    assert(!editorView.ShouldReturnToHub());
 
     // Test restarting and discarding modifications
     editorView.SetModified(true);
@@ -570,6 +574,55 @@ void TestEditorViewUIAndHubFlow() {
         editorView.CloseProject(false);
         assert(editorView.ShouldReturnToHub());
         assert(!fsx::exists(projDir / "Scripts/Descartado.cs"));
+        editorView.ClearReturnToHub();
+    }
+
+    // Saving errors must not close or restart the editor and lose pending files.
+    {
+        const fs::path projDir = fs::path(projPath);
+        const fs::path blocker = projDir / "NotADirectory";
+        const fs::path blockedFile = blocker / "novo.cs";
+        {
+            std::ofstream file(blocker);
+            assert(file.is_open());
+            file << "block";
+        }
+
+        assert(editorView.OpenProject(projPath.string()));
+        editorView.GetFunctions().StageFile("NotADirectory/novo.cs", "class Novo {}\n");
+        editorView.TriggerMenuOption("Reiniciar Editor");
+        assert(editorView.IsRestartConfirmModalOpen());
+        editorView.RestartEditor(true);
+        assert(editorView.IsRestartConfirmModalOpen());
+        assert(editorView.GetFunctions().IsProjectLoaded());
+        assert(editorView.IsModified());
+        assert(!editorView.ShouldReturnToHub());
+        assert(!fs::exists(blockedFile));
+
+        fs::remove(blocker);
+        editorView.RestartEditor(false);
+        assert(editorView.GetFunctions().IsProjectLoaded());
+        assert(!editorView.IsModified());
+        assert(!fs::exists(blockedFile));
+
+        {
+            std::ofstream file(blocker);
+            assert(file.is_open());
+            file << "block";
+        }
+        editorView.GetFunctions().StageFile("NotADirectory/novo.cs", "class Novo {}\n");
+        editorView.TriggerMenuOption("Sair");
+        assert(editorView.IsExitConfirmModalOpen());
+        editorView.CloseProject(true);
+        assert(editorView.IsExitConfirmModalOpen());
+        assert(editorView.GetFunctions().IsProjectLoaded());
+        assert(editorView.IsModified());
+        assert(!editorView.ShouldReturnToHub());
+
+        fs::remove(blocker);
+        editorView.CloseProject(false);
+        assert(editorView.ShouldReturnToHub());
+        assert(!fs::exists(blockedFile));
         editorView.ClearReturnToHub();
     }
 

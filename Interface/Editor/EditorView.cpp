@@ -143,17 +143,24 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     m_ShowExportHub = false;
     m_ShowRestartConfirmModal = false;
     m_ShowExitConfirmModal = false;
+    m_SaveError.clear();
     return m_Functions.LoadProject(projectPath);
 }
 
 void EditorView::CloseProject(bool saveModifications) {
     if (saveModifications && IsModified()) {
         // Salva os arquivos novos e modificados na pasta do projeto (Sharp Projects)
-        m_Functions.SaveProject();
+        if (!m_Functions.SaveProject()) {
+            m_IsModified = true;
+            m_SaveError = "Não foi possível salvar o projeto. Verifique o espaço e as permissões e tente novamente.";
+            m_ShowExitConfirmModal = true;
+            return;
+        }
     } else {
         // Sai sem salvar: descarta tudo que está só na memória
         m_Functions.DiscardUnsavedChanges();
     }
+    m_SaveError.clear();
     m_Functions.CloseProject();
     m_ShouldReturnToHub = true;
     m_CurrentProjectPath.clear();
@@ -168,13 +175,19 @@ void EditorView::CloseProject(bool saveModifications) {
 void EditorView::RestartEditor(bool saveModifications) {
     if (saveModifications && IsModified()) {
         // Salva os arquivos novos e modificados na pasta do projeto (Sharp Projects)
-        m_Functions.SaveProject();
+        if (!m_Functions.SaveProject()) {
+            m_IsModified = true;
+            m_SaveError = "Não foi possível salvar o projeto. Verifique o espaço e as permissões e tente novamente.";
+            m_ShowRestartConfirmModal = true;
+            return;
+        }
     } else {
         // Reinicia sem salvar: descarta tudo que está só na memória
         m_Functions.DiscardUnsavedChanges();
     }
 
     const std::string projPath = m_CurrentProjectPath;
+    m_SaveError.clear();
 
     // Fecha o editor atual por completo...
     m_Functions.CloseProject();
@@ -227,6 +240,7 @@ void EditorView::TriggerMenuOption(const std::string& option) {
         m_ShowHamburgerMenu = false;
     } else if (option == "Reiniciar Editor") {
         m_ShowHamburgerMenu = false;
+        m_SaveError.clear();
         if (IsModified()) {
             m_ShowRestartConfirmModal = true;
         } else {
@@ -234,6 +248,7 @@ void EditorView::TriggerMenuOption(const std::string& option) {
         }
     } else if (option == "Sair") {
         m_ShowHamburgerMenu = false;
+        m_SaveError.clear();
         if (IsModified()) {
             m_ShowExitConfirmModal = true;
         } else {
@@ -572,6 +587,9 @@ void EditorView::RenderRestartConfirmModal(float scale) {
         ImGui::Spacing();
 
         ImGui::TextWrapped("Existem arquivos novos e modificados que ainda não foram salvos. Deseja salvar antes de reiniciar?");
+        if (!m_SaveError.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "%s", m_SaveError.c_str());
+        }
         RenderUnsavedFilesList(scale);
         ImGui::Spacing();
         ImGui::TextDisabled("Sim: salva os arquivos na pasta do projeto em Sharp Projects e reinicia.");
@@ -591,8 +609,9 @@ void EditorView::RenderRestartConfirmModal(float scale) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
         if (ImGui::Button("Sim", ImVec2(btnW, btnH))) {
             RestartEditor(true);
-            m_ShowRestartConfirmModal = false;
-            ImGui::CloseCurrentPopup();
+            if (!m_ShowRestartConfirmModal) {
+                ImGui::CloseCurrentPopup();
+            }
         }
         ImGui::PopStyleColor(3);
 
@@ -602,8 +621,9 @@ void EditorView::RenderRestartConfirmModal(float scale) {
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.20f, 0.22f, 1.0f));
         if (ImGui::Button("Não", ImVec2(btnW, btnH))) {
             RestartEditor(false);
-            m_ShowRestartConfirmModal = false;
-            ImGui::CloseCurrentPopup();
+            if (!m_ShowRestartConfirmModal) {
+                ImGui::CloseCurrentPopup();
+            }
         }
         ImGui::PopStyleColor(2);
 
@@ -645,6 +665,9 @@ void EditorView::RenderExitConfirmModal(float scale) {
         ImGui::Spacing();
 
         ImGui::TextWrapped("Existem arquivos novos e modificados que ainda não foram salvos. Deseja salvar antes de sair?");
+        if (!m_SaveError.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "%s", m_SaveError.c_str());
+        }
         RenderUnsavedFilesList(scale);
         ImGui::Spacing();
         ImGui::TextDisabled("Sim: salva os arquivos na pasta do projeto em Sharp Projects e volta para a página principal.");

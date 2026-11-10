@@ -99,6 +99,7 @@ private:
     bool m_ShowExportHub = false;
     bool m_ShowRestartConfirmModal = false;
     bool m_ShowExitConfirmModal = false;
+    std::string m_SaveError;
 };
 
 } // namespace Sharp::Interface
