@@ -20,9 +20,10 @@ bool HamburgerButton(const char* strId, const ImVec2& size) {
     bool clicked = ImGui::Button(strId, size);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float barW = 14.0f * scale;
-    float barH = 2.0f * scale;
-    float spacingY = 3.5f * scale;
+    // Enlarge hamburger bars for high-DPI and mobile touch screens
+    float barW = std::min(size.x * 0.52f, 22.0f * scale);
+    float barH = std::max(2.5f * scale, 3.0f);
+    float spacingY = std::max(4.5f * scale, 5.0f);
     float totalH = 3.0f * barH + 2.0f * spacingY;
 
     float startX = pos.x + (size.x - barW) * 0.5f;
@@ -31,7 +32,7 @@ bool HamburgerButton(const char* strId, const ImVec2& size) {
     ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
     for (int i = 0; i < 3; ++i) {
         float y = startY + static_cast<float>(i) * (barH + spacingY);
-        dl->AddRectFilled(ImVec2(startX, y), ImVec2(startX + barW, y + barH), col, 1.0f * scale);
+        dl->AddRectFilled(ImVec2(startX, y), ImVec2(startX + barW, y + barH), col, 1.5f * scale);
     }
 
     ImGui::PopStyleColor(3);
@@ -59,9 +60,9 @@ bool PlayIconButton(const char* strId, const ImVec2& size, bool isPlaying) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImU32 iconColor = isPlaying ? IM_COL32(255, 255, 255, 255) : ImGui::GetColorU32(ImGuiCol_Text);
 
-    // Sideways triangle icon pointing right: (x0, y0), (x0, y1), (x1, y_mid)
-    float triW = 10.0f * scale;
-    float triH = 12.0f * scale;
+    // Sideways triangle icon pointing right: enlarged for mobile visibility
+    float triW = std::min(size.x * 0.38f, 16.0f * scale);
+    float triH = std::min(size.y * 0.46f, 18.0f * scale);
     float cx = pos.x + size.x * 0.5f;
     float cy = pos.y + size.y * 0.5f;
 
@@ -92,24 +93,24 @@ bool RestartIconButton(const char* strId, const ImVec2& size) {
 
     float cx = pos.x + size.x * 0.5f;
     float cy = pos.y + size.y * 0.5f;
-    float r = 5.5f * scale;
-    float th = 1.8f * scale;
+    float r = std::min(size.y * 0.25f, 9.0f * scale);
+    float th = std::max(2.4f * scale, 2.5f);
 
     // Draw circular arc of ~280 degrees
     constexpr float PI = 3.1415926535f;
     float aMin = -PI * 0.45f;
     float aMax = PI * 1.15f;
-    dl->PathArcTo(ImVec2(cx, cy), r, aMin, aMax, 16);
+    dl->PathArcTo(ImVec2(cx, cy), r, aMin, aMax, 20);
     dl->PathStroke(iconColor, 0, th);
 
     // Draw arrowhead at end of arc (aMax)
     float endX = cx + r * std::cos(aMax);
     float endY = cy + r * std::sin(aMax);
-    float headSize = 3.5f * scale;
+    float headSize = std::max(4.8f * scale, 5.0f);
 
     ImVec2 tip(endX, endY);
-    ImVec2 base1(endX - headSize * 0.7f, endY - headSize * 0.9f);
-    ImVec2 base2(endX + headSize * 0.9f, endY - headSize * 0.4f);
+    ImVec2 base1(endX - headSize * 0.75f, endY - headSize * 0.95f);
+    ImVec2 base2(endX + headSize * 0.95f, endY - headSize * 0.4f);
     dl->AddTriangleFilled(tip, base1, base2, iconColor);
 
     ImGui::PopStyleColor(3);
@@ -141,10 +142,14 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     m_ShowProjectHub = false;
     m_ShowExportHub = false;
     m_ShowRestartConfirmModal = false;
+    m_ShowExitConfirmModal = false;
     return m_Functions.LoadProject(projectPath);
 }
 
-void EditorView::CloseProject() {
+void EditorView::CloseProject(bool saveModifications) {
+    if (saveModifications && m_IsModified) {
+        m_Functions.SaveProject();
+    }
     m_Functions.CloseProject();
     m_ShouldReturnToHub = true;
     m_CurrentProjectPath.clear();
@@ -153,6 +158,7 @@ void EditorView::CloseProject() {
     m_ShowProjectHub = false;
     m_ShowExportHub = false;
     m_ShowRestartConfirmModal = false;
+    m_ShowExitConfirmModal = false;
 }
 
 void EditorView::RestartEditor(bool saveModifications) {
@@ -161,13 +167,18 @@ void EditorView::RestartEditor(bool saveModifications) {
     }
 
     std::string projPath = m_CurrentProjectPath;
+    // Fechar e re-instanciar um novo ambiente de funções para reiniciar o editor do zero
+    m_Functions.CloseProject();
+    m_Functions = Functions::EditorFunctions();
+
     if (!projPath.empty()) {
-        m_Functions.CloseProject();
         m_Functions.LoadProject(projPath);
     }
 
+    m_WorkspaceMode = WorkspaceMode::Mode2D;
     m_IsModified = false;
     m_ShowRestartConfirmModal = false;
+    m_ShowExitConfirmModal = false;
     m_ShowHamburgerMenu = false;
     m_ShowProjectHub = false;
     m_ShowExportHub = false;
@@ -208,7 +219,11 @@ void EditorView::TriggerMenuOption(const std::string& option) {
         }
     } else if (option == "Sair") {
         m_ShowHamburgerMenu = false;
-        CloseProject();
+        if (m_IsModified) {
+            m_ShowExitConfirmModal = true;
+        } else {
+            CloseProject(false);
+        }
     }
 }
 
@@ -251,6 +266,7 @@ void EditorView::UpdateAndRender(float deltaTime) {
     RenderProjectHub(scale);
     RenderExportHub(scale);
     RenderRestartConfirmModal(scale);
+    RenderExitConfirmModal(scale);
 
     ImGui::End();
 
@@ -259,36 +275,38 @@ void EditorView::UpdateAndRender(float deltaTime) {
 }
 
 void EditorView::RenderTopBar(float scale) {
-    float barH = std::max(36.0f * scale, ImGui::GetFrameHeight() * 1.35f);
+    // Generously sized scene top bar for touch screens and mobile displays
+    float barH = std::max(52.0f * scale, ImGui::GetFrameHeight() * 1.75f);
     float availW = ImGui::GetContentRegionAvail().x;
     ImVec2 screenPos = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     // Top Bar Background
     dl->AddRectFilled(screenPos, ImVec2(screenPos.x + availW, screenPos.y + barH),
-                      IM_COL32(22, 27, 34, 255), 6.0f * scale);
+                      IM_COL32(22, 27, 34, 255), 8.0f * scale);
     dl->AddRect(screenPos, ImVec2(screenPos.x + availW, screenPos.y + barH),
-                IM_COL32(48, 54, 61, 255), 6.0f * scale, 0, 1.0f);
+                IM_COL32(48, 54, 61, 255), 8.0f * scale, 0, 1.0f);
 
-    float btnPadY = (barH - std::max(26.0f * scale, ImGui::GetFrameHeight())) * 0.5f;
+    float btnH = std::max(40.0f * scale, ImGui::GetFrameHeight() * 1.45f);
+    float btnPadY = (barH - btnH) * 0.5f;
     float curY = screenPos.y + btnPadY;
-    float curX = screenPos.x + 8.0f * scale;
+    float curX = screenPos.x + 10.0f * scale;
 
     // --- LEFT: Hamburger Button (≡) ---
-    float hamburgerSize = std::max(28.0f * scale, ImGui::GetFrameHeight());
+    float hamburgerSize = btnH;
     ImGui::SetCursorScreenPos(ImVec2(curX, curY));
     if (HamburgerButton("##HamburgerBtn", ImVec2(hamburgerSize, hamburgerSize))) {
         m_ShowHamburgerMenu = !m_ShowHamburgerMenu;
     }
 
     // --- RIGHT: Play and Restart buttons ---
-    // Two small buttons side-by-side with comfortable spacing to prevent misclicks
-    float playBtnW = std::max(32.0f * scale, ImGui::GetFrameHeight() * 1.15f);
+    // Enlarge buttons and provide safe distance to avoid misclicks on fingers
+    float playBtnW = std::max(46.0f * scale, ImGui::GetFrameHeight() * 1.55f);
     float restartBtnW = playBtnW;
-    float rightBtnH = hamburgerSize;
-    float rightSpacing = 10.0f * scale; // Adequate distance to avoid misclicks
+    float rightBtnH = btnH;
+    float rightSpacing = 16.0f * scale; // Increased distance between buttons to avoid misclicks
     float rightGroupW = playBtnW + rightSpacing + restartBtnW;
-    float rightStartX = screenPos.x + availW - rightGroupW - 8.0f * scale;
+    float rightStartX = screenPos.x + availW - rightGroupW - 10.0f * scale;
 
     ImGui::SetCursorScreenPos(ImVec2(rightStartX, curY));
     if (PlayIconButton("##PlayBtn", ImVec2(playBtnW, rightBtnH), IsPlaying())) {
@@ -313,28 +331,36 @@ void EditorView::RenderTopBar(float scale) {
         { WorkspaceMode::AIAssistant, "Assistente AI" }
     };
 
-    float modeSpacing = 6.0f * scale;
-    float modeBtnH = hamburgerSize;
+    float modeSpacing = 8.0f * scale;
+    float modeBtnH = btnH;
 
     // Calculate total center width to center the buttons nicely
     float totalModeW = 0.0f;
     float modeWidths[5];
     for (int i = 0; i < 5; ++i) {
         float textW = ImGui::CalcTextSize(modes[i].label).x;
-        modeWidths[i] = std::max(textW + 16.0f * scale, 38.0f * scale);
+        modeWidths[i] = std::max(textW + 24.0f * scale, 48.0f * scale);
         totalModeW += modeWidths[i];
         if (i < 4) totalModeW += modeSpacing;
     }
 
-    float leftBound = curX + hamburgerSize + 12.0f * scale;
-    float rightBound = rightStartX - 12.0f * scale;
+    float leftBound = curX + hamburgerSize + 14.0f * scale;
+    float rightBound = rightStartX - 14.0f * scale;
     float centerStartX = screenPos.x + (availW - totalModeW) * 0.5f;
 
-    // Prevent overlap on compact screens
+    // Responsive adaptation on smaller/compact screens to avoid clipping
     if (centerStartX < leftBound) centerStartX = leftBound;
     if (centerStartX + totalModeW > rightBound) {
-        // Fallback to compact spacing if needed
-        modeSpacing = 3.0f * scale;
+        float remainingSpace = std::max(0.0f, rightBound - leftBound);
+        if (remainingSpace > 0.0f) {
+            float availableForButtons = remainingSpace - (4.0f * 4.0f * scale);
+            float scaleRatio = std::clamp(availableForButtons / totalModeW, 0.65f, 1.0f);
+            modeSpacing = 4.0f * scale;
+            centerStartX = leftBound;
+            for (int i = 0; i < 5; ++i) {
+                modeWidths[i] *= scaleRatio;
+            }
+        }
     }
 
     float modeCursorX = centerStartX;
@@ -362,18 +388,18 @@ void EditorView::RenderTopBar(float scale) {
         modeCursorX += modeWidths[i] + modeSpacing;
     }
 
-    // Set cursor below top bar for future panels
-    ImGui::SetCursorScreenPos(ImVec2(screenPos.x, screenPos.y + barH + 6.0f * scale));
+    // Set cursor below top bar for scene view / future panels
+    ImGui::SetCursorScreenPos(ImVec2(screenPos.x, screenPos.y + barH + 8.0f * scale));
 }
 
 void EditorView::RenderHamburgerMenuModal(float scale) {
     if (!m_ShowHamburgerMenu) return;
 
     ImGuiIO& io = ImGui::GetIO();
-    float topBarH = std::max(36.0f * scale, ImGui::GetFrameHeight() * 1.35f);
-    float menuW = 190.0f * scale;
-    float posX = 8.0f * scale;
-    float posY = topBarH + 8.0f * scale;
+    float topBarH = std::max(52.0f * scale, ImGui::GetFrameHeight() * 1.75f);
+    float menuW = std::min(240.0f * scale, io.DisplaySize.x * 0.85f);
+    float posX = 10.0f * scale;
+    float posY = topBarH + 6.0f * scale;
 
     ImGui::SetNextWindowPos(ImVec2(posX, posY), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(menuW, 0.0f));
@@ -385,12 +411,12 @@ void EditorView::RenderHamburgerMenuModal(float scale) {
 
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * scale, 6.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * scale, 10.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * scale, 8.0f * scale));
 
     if (ImGui::Begin("##HamburgerMenuPopup", &m_ShowHamburgerMenu, flags)) {
-        float itemH = std::max(28.0f * scale, ImGui::GetFrameHeight() * 1.15f);
+        float itemH = std::max(38.0f * scale, ImGui::GetFrameHeight() * 1.35f);
         ImVec2 btnSize(-1, itemH);
 
         // Option 1: Projeto
@@ -517,7 +543,7 @@ void EditorView::RenderRestartConfirmModal(float scale) {
         ImGui::Separator();
         ImGui::Spacing();
 
-        float btnH = std::max(36.0f * scale, ImGui::GetFrameHeight() * 1.25f);
+        float btnH = std::max(42.0f * scale, ImGui::GetFrameHeight() * 1.45f);
         float spacingX = ImGui::GetStyle().ItemSpacing.x;
         float btnW = (ImGui::GetContentRegionAvail().x - spacingX * 2.0f) / 3.0f;
 
@@ -547,6 +573,78 @@ void EditorView::RenderRestartConfirmModal(float scale) {
         ImGui::SameLine();
         if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
             m_ShowRestartConfirmModal = false;
+            ImGui::CloseCurrentPopup();
+        }
+
+        ImGui::EndPopup();
+    }
+
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+void EditorView::RenderExitConfirmModal(float scale) {
+    if (m_ShowExitConfirmModal) {
+        ImGui::OpenPopup("Sair do Editor");
+    }
+
+    ImGuiIO& io = ImGui::GetIO();
+    float modalW = std::min(460.0f * scale, io.DisplaySize.x * 0.92f);
+    ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
+
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, io.DisplaySize.y * 0.8f));
+
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * scale, 14.0f * scale));
+
+    if (ImGui::BeginPopupModal("Sair do Editor", &m_ShowExitConfirmModal, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Sair do Editor");
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        ImGui::TextWrapped("Deseja salvar tudo que está modificado na memória dentro do app?");
+        ImGui::Spacing();
+        ImGui::TextDisabled("Se sim, as alterações serão salvas na pasta do projeto Sharp Projects.");
+        ImGui::TextDisabled("Se não, você sairá para a página principal descartando as modificações não salvas.");
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        float btnH = std::max(42.0f * scale, ImGui::GetFrameHeight() * 1.45f);
+        float spacingX = ImGui::GetStyle().ItemSpacing.x;
+        float btnW = (ImGui::GetContentRegionAvail().x - spacingX * 2.0f) / 3.0f;
+
+        // Button: Sim -> salva e fecha indo para o Hub
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.78f, 0.91f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
+        if (ImGui::Button("Sim", ImVec2(btnW, btnH))) {
+            m_ShowExitConfirmModal = false;
+            ImGui::CloseCurrentPopup();
+            CloseProject(true);
+        }
+        ImGui::PopStyleColor(3);
+
+        // Button: Não -> não salva e fecha indo para o Hub
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.15f, 0.18f, 0.80f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.20f, 0.22f, 1.0f));
+        if (ImGui::Button("Não", ImVec2(btnW, btnH))) {
+            m_ShowExitConfirmModal = false;
+            ImGui::CloseCurrentPopup();
+            CloseProject(false);
+        }
+        ImGui::PopStyleColor(2);
+
+        // Button: Cancelar -> fecha modal permanecendo no editor
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
+            m_ShowExitConfirmModal = false;
             ImGui::CloseCurrentPopup();
         }
 

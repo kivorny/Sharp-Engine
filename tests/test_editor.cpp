@@ -475,12 +475,51 @@ void TestEditorViewUIAndHubFlow() {
     editorView.RestartEditor(false);
     assert(!editorView.IsModified());
 
-    // 6. Test Option: Sair -> exits editor and returns to main screen / hub
+    // 6. Test Option: Sair without modifications -> closes immediately to hub
+    editorView.OpenProject(projPath.string());
+    editorView.SetModified(false);
+    assert(!editorView.IsExitConfirmModalOpen());
     editorView.TriggerMenuOption("Sair");
+    assert(!editorView.IsExitConfirmModalOpen());
+    assert(editorView.ShouldReturnToHub());
+    assert(!editorView.GetFunctions().IsProjectLoaded());
+
+    // 7. Test Option: Sair with modifications -> triggers Hub/Modal
+    editorView.OpenProject(projPath.string());
+    editorView.SetModified(true);
+    editorView.TriggerMenuOption("Sair");
+    assert(editorView.IsExitConfirmModalOpen());
+    assert(!editorView.ShouldReturnToHub());
+
+    // Render frame with Exit Confirm Modal open
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    // Cancel modal dismissal
+    editorView.SetExitConfirmModalOpen(false);
+    assert(!editorView.IsExitConfirmModalOpen());
+    assert(!editorView.ShouldReturnToHub());
+
+    // Exit and save modifications
+    editorView.SetExitConfirmModalOpen(true);
+    editorView.CloseProject(true);
+    assert(!editorView.IsModified());
+    assert(!editorView.IsExitConfirmModalOpen());
     assert(editorView.ShouldReturnToHub());
     assert(!editorView.GetFunctions().IsProjectLoaded());
     editorView.ClearReturnToHub();
-    assert(!editorView.ShouldReturnToHub());
+
+    // Exit without saving modifications
+    editorView.OpenProject(projPath.string());
+    editorView.SetModified(true);
+    editorView.CloseProject(false);
+    assert(!editorView.IsModified());
+    assert(editorView.ShouldReturnToHub());
+    assert(!editorView.GetFunctions().IsProjectLoaded());
+    editorView.ClearReturnToHub();
 
     Interface::ImGuiSoftwareRenderer::Shutdown();
     CleanTestDir(testDir);
