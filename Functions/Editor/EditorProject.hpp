@@ -18,21 +18,38 @@ enum class EditorPlayState {
     Paused
 };
 
+enum class PhysicsBodyType {
+    Static,
+    Dynamic,
+    Kinematic
+};
+
 struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     uint32_t id = 0;
     std::string name;
-    std::string type; // e.g., "Node2D", "Sprite2D", "Camera2D", "Node3D", "MeshInstance3D", "Camera3D", "Light3D"
+    std::string type; // e.g., "Node2D", "Sprite2D", "Camera2D", "RigidBody2D", "CollisionShape2D", "Node3D", "MeshInstance3D", "Camera3D", "Light3D", "Control", "Label", "Button"
 
     // Transform properties (supports 2D & 3D)
     float position[3] = {0.0f, 0.0f, 0.0f};
     float rotation[3] = {0.0f, 0.0f, 0.0f};
     float scale[3]    = {1.0f, 1.0f, 1.0f};
 
-    // Node state & properties
+    // Node state & visual properties
     bool visible = true;
     float color[4] = {1.0f, 1.0f, 1.0f, 1.0f}; // RGBA tint / modulation
+    std::string texturePath;
+    std::string meshPath;
+
+    // Physics & Collision properties
     bool hasCollision = false;
     bool isRigidBody = false;
+    PhysicsBodyType bodyType = PhysicsBodyType::Dynamic;
+    float mass = 1.0f;
+    float friction = 0.5f;
+    float bounce = 0.0f;
+    int collisionShape = 0; // 0: Box, 1: Circle/Sphere, 2: Capsule
+
+    // Script binding
     std::string scriptPath;
 
     // Hierarchy

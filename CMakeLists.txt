@@ -212,6 +212,7 @@ else()
     endif()
 
     add_executable(SharpEngineTestsEditor tests/test_editor.cpp)
+    target_compile_definitions(SharpEngineTestsEditor PRIVATE SHARP_TEST_FULL_EDITOR=1)
     target_link_libraries(SharpEngineTestsEditor PRIVATE Interface Functions Engine2D Engine3D)
     if(X11_FOUND)
         if(TARGET X11::X11)
