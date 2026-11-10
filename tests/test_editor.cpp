@@ -320,12 +320,80 @@ void TestEditorViewHeadlessRenderAndFlow() {
     std::cout << "  ✓ EditorView Headless UI Rasterization passed!" << std::endl;
 }
 
+void TestEditorRealSoftwareRenderPipeline() {
+    std::cout << "[Test] EditorView Real 2D and 3D Software Render Pipeline..." << std::endl;
+
+    Interface::EditorView editorView;
+
+    // 1. Test 2D Pipeline RenderSceneToTexture & Framebuffer Resize
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode2D);
+    assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Mode2D);
+
+    editorView.RenderSceneToTexture(400, 300);
+    auto fb = editorView.GetViewportFramebuffer();
+    assert(fb != nullptr);
+    assert(fb->GetWidth() == 400);
+    assert(fb->GetHeight() == 300);
+    assert(fb->IsValid());
+    assert(editorView.GetRenderer2D() != nullptr);
+
+    // Verify 2D Camera parameters
+    const auto& cam2d = editorView.GetEditorCamera2D();
+    assert(cam2d.viewportSize.x == 400.0f);
+    assert(cam2d.viewportSize.y == 300.0f);
+
+    // Verify background color (#141923 = 20, 25, 35) or drawn pixels
+    bool hasDrawnPixels2D = false;
+    for (size_t i = 0; i < fb->GetPixelCount(); ++i) {
+        if (fb->GetPixels32()[i] != Renderer::Color(0.078f, 0.098f, 0.137f, 1.0f).ToRGBA8()) {
+            hasDrawnPixels2D = true;
+            break;
+        }
+    }
+    // Scene has default Sprite2D and axes/grid, so it must render non-clear pixels
+    assert(hasDrawnPixels2D);
+
+    // 2. Test 3D Pipeline RenderSceneToTexture & Framebuffer Resize
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode3D);
+    assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Mode3D);
+
+    editorView.RenderSceneToTexture(640, 480);
+    assert(fb->GetWidth() == 640);
+    assert(fb->GetHeight() == 480);
+    assert(editorView.GetRenderer3D() != nullptr);
+
+    const auto& cam3d = editorView.GetEditorCamera3D();
+    assert(std::abs(cam3d.aspectRatio - (640.0f / 480.0f)) < 1e-4f);
+    assert(cam3d.nearPlane == 0.1f);
+    assert(cam3d.farPlane == 500.0f);
+
+    bool hasDrawnPixels3D = false;
+    for (size_t i = 0; i < fb->GetPixelCount(); ++i) {
+        if (fb->GetPixels32()[i] != Renderer::Color(0.078f, 0.098f, 0.137f, 1.0f).ToRGBA8()) {
+            hasDrawnPixels3D = true;
+            break;
+        }
+    }
+    // Scene has default MeshInstance3D and ground plane, so it must render 3D geometry pixels
+    assert(hasDrawnPixels3D);
+
+    // 3. Test Godot workspace modes switching
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Script);
+    assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Script);
+
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::AssetLib);
+    assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::AssetLib);
+
+    std::cout << "  ✓ EditorView Real 2D and 3D Software Render Pipeline passed!" << std::endl;
+}
+
 int main() {
     std::cout << "Running Sharp Engine Editor Test Suite..." << std::endl;
     TestEditorProjectLoadingAndAssets();
     TestEditorSceneHierarchyAndNodes();
     TestEditorScenePersistence();
     TestEditorModesAndPlayState();
+    TestEditorRealSoftwareRenderPipeline();
     TestEditorViewHeadlessRenderAndFlow();
     std::cout << "All Sharp Engine Editor tests completed successfully!" << std::endl;
     return 0;

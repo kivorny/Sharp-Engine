@@ -11,6 +11,13 @@ SoftwareRenderer3D::SoftwareRenderer3D(std::shared_ptr<Framebuffer> framebuffer,
     }
 }
 
+SoftwareRenderer3D::SoftwareRenderer3D(Framebuffer* framebuffer, DepthBuffer* depthBuffer)
+    : m_Framebuffer(framebuffer, [](Framebuffer*){}), m_DepthBuffer(depthBuffer, [](DepthBuffer*){}) {
+    if (m_LightDirection.LengthSquared() > 1e-6f) {
+        m_LightDirection.Normalize();
+    }
+}
+
 void SoftwareRenderer3D::Clear(const Color& color, float depth) {
     ClearColor(color);
     ClearDepth(depth);

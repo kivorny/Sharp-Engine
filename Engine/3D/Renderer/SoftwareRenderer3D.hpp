@@ -22,11 +22,14 @@ class SoftwareRenderer3D {
 public:
     SoftwareRenderer3D() = default;
     SoftwareRenderer3D(std::shared_ptr<Framebuffer> framebuffer, std::shared_ptr<DepthBuffer> depthBuffer);
+    SoftwareRenderer3D(Framebuffer* framebuffer, DepthBuffer* depthBuffer);
 
     void SetFramebuffer(std::shared_ptr<Framebuffer> framebuffer) { m_Framebuffer = framebuffer; }
+    void SetFramebuffer(Framebuffer* rawFramebuffer) { m_Framebuffer = std::shared_ptr<Framebuffer>(rawFramebuffer, [](Framebuffer*){}); }
     [[nodiscard]] std::shared_ptr<Framebuffer> GetFramebuffer() const noexcept { return m_Framebuffer; }
 
     void SetDepthBuffer(std::shared_ptr<DepthBuffer> depthBuffer) { m_DepthBuffer = depthBuffer; }
+    void SetDepthBuffer(DepthBuffer* rawDepthBuffer) { m_DepthBuffer = std::shared_ptr<DepthBuffer>(rawDepthBuffer, [](DepthBuffer*){}); }
     [[nodiscard]] std::shared_ptr<DepthBuffer> GetDepthBuffer() const noexcept { return m_DepthBuffer; }
 
     void Clear(const Color& color = Color::Black, float depth = 1.0f);

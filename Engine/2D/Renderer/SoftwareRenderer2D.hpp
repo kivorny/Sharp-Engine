@@ -16,7 +16,9 @@ enum class TextureFilterMode {
 
 class SoftwareRenderer2D {
 public:
-    explicit SoftwareRenderer2D(std::shared_ptr<Framebuffer> target = nullptr);
+    SoftwareRenderer2D() = default;
+    explicit SoftwareRenderer2D(std::shared_ptr<Framebuffer> target);
+    explicit SoftwareRenderer2D(Framebuffer* rawTarget);
     ~SoftwareRenderer2D() = default;
 
     void SetTarget(std::shared_ptr<Framebuffer> target) { m_Target = std::move(target); }
@@ -79,6 +81,15 @@ public:
         const Color& tint = Color::White
     );
 
+    // Batch rendering helpers
+    void BeginBatch(const Camera2D& camera) {
+        m_ActiveBatchCamera = camera;
+        m_HasActiveBatchCamera = true;
+    }
+    void EndBatch() {
+        m_HasActiveBatchCamera = false;
+    }
+
     // Render batch from Renderer2D directly to target framebuffer
     void RenderBatch(
         const std::vector<Vertex2D>& vertices,
@@ -90,6 +101,8 @@ public:
 private:
     std::shared_ptr<Framebuffer> m_Target;
     TextureFilterMode m_FilterMode = TextureFilterMode::Bilinear;
+    Camera2D m_ActiveBatchCamera;
+    bool m_HasActiveBatchCamera = false;
 
     uint32_t SampleTexture(const Texture2D& texture, float u, float v) const;
 };

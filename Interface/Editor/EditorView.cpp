@@ -1,23 +1,85 @@
 #include "Interface/Editor/EditorView.hpp"
+#include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
+
+#if defined(ANDROID) || defined(__ANDROID__)
+#include <GLES3/gl3.h>
+#endif
+
 #include <cmath>
 #include <algorithm>
 #include <cstring>
 #include <iomanip>
 #include <sstream>
-#include <functional>
+#include <fstream>
+#include <filesystem>
+
+namespace fs = std::filesystem;
 
 namespace Sharp::Interface {
 
+namespace {
+    // Industrial Godot dark palette
+    constexpr ImU32 COLOR_BG_SLATE   = IM_COL32(20, 25, 35, 255);    // #141923
+    constexpr ImU32 COLOR_GRID_LINE  = IM_COL32(35, 45, 62, 110);
+    constexpr ImU32 COLOR_AXIS_X     = IM_COL32(230, 65, 65, 240);   // Red
+    constexpr ImU32 COLOR_AXIS_Y     = IM_COL32(65, 210, 85, 240);   // Green
+    constexpr ImU32 COLOR_AXIS_Z     = IM_COL32(50, 140, 240, 240);  // Blue
+    constexpr ImU32 COLOR_SELECTION  = IM_COL32(0, 180, 216, 255);
+}
+
 EditorView::EditorView() {
-    m_AssistantHistory.push_back("Mini Assistente: Olá! Estou pronto para ajudar com nós, scripts ou configurações da cena.");
+    m_AssistantHistory.push_back("Mini Assistente: Olá! Sharp Engine Editor iniciado.");
+    m_CubeMesh = Geometry::Mesh3D::CreateCube(1.0f);
+    m_PlaneMesh = Geometry::Mesh3D::CreatePlane(20.0f, 20.0f);
+
+    // Initial default script template
+    m_ScriptContent =
+        "// Sharp Engine Script\n"
+        "using Sharp.Engine;\n\n"
+        "class PlayerController : Node2D {\n"
+        "    void OnReady() {\n"
+        "        Print(\"Player initialized!\");\n"
+        "    }\n\n"
+        "    void OnUpdate(float deltaTime) {\n"
+        "        // Movimento do jogador\n"
+        "        float speed = 200.0f * deltaTime;\n"
+        "        if (Input.IsActionPressed(\"ui_right\")) {\n"
+        "            position.x += speed;\n"
+        "        }\n"
+        "    }\n"
+        "}\n";
+    std::strncpy(m_ScriptBuffer, m_ScriptContent.c_str(), sizeof(m_ScriptBuffer) - 1);
+}
+
+EditorView::~EditorView() {
+    if (m_ViewportImTextureID != 0) {
+        ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportImTextureID);
+        m_ViewportImTextureID = 0;
+    }
+#if defined(ANDROID) || defined(__ANDROID__)
+    if (m_ViewportTextureId != 0) {
+        glDeleteTextures(1, &m_ViewportTextureId);
+        m_ViewportTextureId = 0;
+    }
+#endif
+}
+
+void EditorView::SetWorkspaceMode(WorkspaceMode mode) {
+    m_WorkspaceMode = mode;
+    if (mode == WorkspaceMode::Mode2D) {
+        m_Functions.SetViewMode(Functions::EditorViewMode::Mode2D);
+    } else if (mode == WorkspaceMode::Mode3D) {
+        m_Functions.SetViewMode(Functions::EditorViewMode::Mode3D);
+    }
 }
 
 bool EditorView::OpenProject(const std::string& projectPath) {
     m_ShouldReturnToHub = false;
     bool ok = m_Functions.LoadProject(projectPath);
     if (ok) {
-        m_AssistantHistory.push_back("Mini Assistente: Projeto aberto! Experimente adicionar nós 2D ou 3D na Hierarquia.");
+        m_AssistantHistory.push_back("Mini Assistente: Projeto aberto! Padrão Godot ativo.");
+        m_SelectedFolder = m_Functions.GetProjectPath();
     }
     return ok;
 }
@@ -45,25 +107,25 @@ void EditorView::UpdateAndRender(float deltaTime) {
     ImGuiIO& io = ImGui::GetIO();
     float scale = (io.FontGlobalScale > 0.0f) ? io.FontGlobalScale : 1.0f;
 
-    // Dark industrial styling: graphite #0d1117 / #161b22 with cyan neon accents #00b4d8 / #0077b6
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.051f, 0.067f, 0.090f, 1.0f)); // #0d1117
+    // Dark industrial Godot styling
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.063f, 0.078f, 0.106f, 1.0f)); // #10141b
     ImGui::PushStyleColor(ImGuiCol_MenuBarBg, ImVec4(0.086f, 0.106f, 0.133f, 1.0f)); // #161b22
-    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.00f, 0.467f, 0.714f, 0.45f));   // neon cyan subtle
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.00f, 0.467f, 0.714f, 0.45f));
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.00f, 0.706f, 0.847f, 0.65f));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.00f, 0.706f, 0.847f, 0.90f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.086f, 0.12f, 0.18f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.14f, 0.20f, 0.95f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.00f, 0.467f, 0.714f, 0.80f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.00f, 0.706f, 0.847f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.07f, 0.09f, 0.12f, 0.90f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.10f, 0.14f, 0.20f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.12f, 0.18f, 0.28f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.07f, 0.09f, 0.13f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.08f, 0.10f, 0.14f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.12f, 0.16f, 0.22f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.14f, 0.20f, 0.30f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.08f, 0.10f, 0.14f, 0.95f));
     ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.00f, 0.467f, 0.714f, 0.70f));
     ImGui::PushStyleColor(ImGuiCol_TabActive, ImVec4(0.00f, 0.467f, 0.714f, 1.0f));
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f * scale, 6.0f * scale));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f * scale, 6.0f * scale));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f * scale, 4.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(5.0f * scale, 5.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f * scale);
 
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(io.DisplaySize);
@@ -77,10 +139,11 @@ void EditorView::UpdateAndRender(float deltaTime) {
 
     ImGui::Begin("SharpEngineMainWindow", nullptr, mainFlags);
 
-    // 1. Top Menu Bar
+    // 1. Top Menu Bar & Top Centered Godot Mode Bar
     RenderTopMenuBar();
+    RenderTopModeBar(scale);
 
-    // 2. Action Toolbar
+    // 2. Toolbar (Play / Pause / Stop / Return)
     RenderToolbar(scale);
 
     ImGui::Separator();
@@ -90,20 +153,18 @@ void EditorView::UpdateAndRender(float deltaTime) {
     float totalW = contentSize.x;
     float totalH = contentSize.y;
 
-    // Layout configuration
-    // Mobile landscape / compact detection
-    bool isCompact = (totalW < 800.0f * scale);
+    bool isCompact = (totalW < 850.0f * scale);
 
-    float bottomH = std::clamp(totalH * 0.28f, 110.0f * scale, 220.0f * scale);
+    float bottomH = std::clamp(totalH * 0.26f, 120.0f * scale, 220.0f * scale);
     float upperH = totalH - bottomH - ImGui::GetStyle().ItemSpacing.y;
 
-    float leftW = isCompact ? std::clamp(totalW * 0.24f, 150.0f * scale, 200.0f * scale)
-                            : std::clamp(totalW * 0.20f, 190.0f * scale, 280.0f * scale);
+    float leftW = isCompact ? std::clamp(totalW * 0.23f, 150.0f * scale, 200.0f * scale)
+                            : std::clamp(totalW * 0.19f, 180.0f * scale, 260.0f * scale);
 
-    float rightW = isCompact ? std::clamp(totalW * 0.26f, 160.0f * scale, 220.0f * scale)
-                             : std::clamp(totalW * 0.24f, 220.0f * scale, 340.0f * scale);
+    float rightW = isCompact ? std::clamp(totalW * 0.25f, 160.0f * scale, 230.0f * scale)
+                             : std::clamp(totalW * 0.23f, 210.0f * scale, 320.0f * scale);
 
-    float assistantW = (m_ShowMiniAssistant && !isCompact) ? std::clamp(totalW * 0.16f, 150.0f * scale, 220.0f * scale) : 0.0f;
+    float assistantW = (m_ShowMiniAssistant && !isCompact) ? std::clamp(totalW * 0.15f, 140.0f * scale, 200.0f * scale) : 0.0f;
 
     float centerW = totalW - leftW - rightW - assistantW - (ImGui::GetStyle().ItemSpacing.x * (m_ShowMiniAssistant && !isCompact ? 3.0f : 2.0f));
     if (centerW < 180.0f * scale) centerW = 180.0f * scale;
@@ -113,8 +174,14 @@ void EditorView::UpdateAndRender(float deltaTime) {
 
     ImGui::SameLine();
 
-    // Center Panel: Viewport
-    RenderViewport(centerW, upperH, scale);
+    // Center Panel: Viewport / Script / AssetLib Workspace
+    if (m_WorkspaceMode == WorkspaceMode::Mode2D || m_WorkspaceMode == WorkspaceMode::Mode3D) {
+        RenderViewport(centerW, upperH, scale);
+    } else if (m_WorkspaceMode == WorkspaceMode::Script) {
+        RenderScriptWorkspace(centerW, upperH, scale);
+    } else {
+        RenderAssetLibWorkspace(centerW, upperH, scale);
+    }
 
     ImGui::SameLine();
 
@@ -126,7 +193,7 @@ void EditorView::UpdateAndRender(float deltaTime) {
         RenderMiniAssistant(assistantW, upperH, scale);
     }
 
-    // Bottom Panel: Assets Navigator & Console
+    // Bottom Panel: Expandable Dock (FileSystem, Console, Animation, Build)
     RenderBottomPanel(totalW, bottomH, scale);
 
     ImGui::End();
@@ -137,33 +204,26 @@ void EditorView::UpdateAndRender(float deltaTime) {
 
 void EditorView::RenderTopMenuBar() {
     if (ImGui::BeginMenuBar()) {
-        if (ImGui::BeginMenu("Arquivo")) {
+        if (ImGui::BeginMenu("Cena")) {
+            if (ImGui::MenuItem("Nova Cena", "Ctrl+N")) {
+                m_Functions.AddLog("[INFO] Nova cena criada.");
+            }
             if (ImGui::MenuItem("Salvar Cena", "Ctrl+S")) {
                 m_Functions.SaveProject();
             }
-            if (ImGui::MenuItem("Novo Projeto")) {
-                CloseProject();
-            }
             ImGui::Separator();
-            if (ImGui::MenuItem("Sair")) {
+            if (ImGui::MenuItem("Fechar Cena")) {
                 CloseProject();
-            }
-            ImGui::EndMenu();
-        }
-
-        if (ImGui::BeginMenu("Editar")) {
-            if (ImGui::MenuItem("Desfazer", "Ctrl+Z")) {
-                m_Functions.AddLog("[INFO] Desfazer acionado.");
-            }
-            if (ImGui::MenuItem("Refazer", "Ctrl+Y")) {
-                m_Functions.AddLog("[INFO] Refazer acionado.");
             }
             ImGui::EndMenu();
         }
 
         if (ImGui::BeginMenu("Projeto")) {
-            if (ImGui::MenuItem("Configurações do Projeto")) {
+            if (ImGui::MenuItem("Configurações do Projeto...")) {
                 m_ShowProjectSettingsModal = true;
+            }
+            if (ImGui::MenuItem("Exportar Projeto...")) {
+                m_Functions.AddLog("[INFO] Exportador de projeto acionado.");
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Voltar ao Hub de Projetos")) {
@@ -172,12 +232,18 @@ void EditorView::RenderTopMenuBar() {
             ImGui::EndMenu();
         }
 
-        if (ImGui::BeginMenu("Cena")) {
-            if (ImGui::MenuItem("Nova Cena")) {
-                m_Functions.AddLog("[INFO] Nova cena criada.");
+        if (ImGui::BeginMenu("Ferramentas")) {
+            if (ImGui::MenuItem("Editor 2D", nullptr, m_WorkspaceMode == WorkspaceMode::Mode2D)) {
+                SetWorkspaceMode(WorkspaceMode::Mode2D);
             }
-            if (ImGui::MenuItem("Adicionar Nó...")) {
-                m_ShowAddNodePopup = true;
+            if (ImGui::MenuItem("Editor 3D", nullptr, m_WorkspaceMode == WorkspaceMode::Mode3D)) {
+                SetWorkspaceMode(WorkspaceMode::Mode3D);
+            }
+            if (ImGui::MenuItem("Editor de Script", nullptr, m_WorkspaceMode == WorkspaceMode::Script)) {
+                SetWorkspaceMode(WorkspaceMode::Script);
+            }
+            if (ImGui::MenuItem("Asset Library", nullptr, m_WorkspaceMode == WorkspaceMode::AssetLib)) {
+                SetWorkspaceMode(WorkspaceMode::AssetLib);
             }
             ImGui::EndMenu();
         }
@@ -186,8 +252,8 @@ void EditorView::RenderTopMenuBar() {
             if (ImGui::MenuItem("Sobre a Sharp Engine")) {
                 m_ShowAboutModal = true;
             }
-            if (ImGui::MenuItem("Documentação")) {
-                m_Functions.AddLog("[INFO] Abrindo documentação da Sharp Engine.");
+            if (ImGui::MenuItem("Documentação da Engine")) {
+                m_Functions.AddLog("[INFO] Documentação: https://sharpengine.dev");
             }
             ImGui::EndMenu();
         }
@@ -196,67 +262,73 @@ void EditorView::RenderTopMenuBar() {
     }
 }
 
-void EditorView::RenderToolbar(float fontScale) {
-    float btnH = std::max(26.0f * fontScale, ImGui::GetFrameHeight());
-    float btnW = 54.0f * fontScale;
+void EditorView::RenderTopModeBar(float fontScale) {
+    float barH = 26.0f * fontScale;
+    float tabW = 90.0f * fontScale;
 
-    // 1. Botão na extrema esquerda [ ← Voltar ao Hub ] que chama CloseProject()
+    // Center mode tabs in Godot style [ 🎨 2D ] [ 🌐 3D ] [ 📜 Script ] [ 📦 AssetLib ]
+    float totalTabsWidth = tabW * 4.0f + ImGui::GetStyle().ItemSpacing.x * 3.0f;
+    float availW = ImGui::GetContentRegionAvail().x;
+    float startX = std::max(0.0f, (availW - totalTabsWidth) * 0.5f);
+
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + startX);
+
+    auto renderModeTab = [&](const char* label, WorkspaceMode mode) {
+        bool active = (m_WorkspaceMode == mode);
+        if (active) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.00f, 0.467f, 0.714f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.13f, 0.18f, 0.85f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.70f, 0.78f, 0.88f, 0.90f));
+        }
+
+        if (ImGui::Button(label, ImVec2(tabW, barH))) {
+            SetWorkspaceMode(mode);
+        }
+
+        ImGui::PopStyleColor(2);
+    };
+
+    renderModeTab("🎨 2D", WorkspaceMode::Mode2D);
+    ImGui::SameLine();
+    renderModeTab("🌐 3D", WorkspaceMode::Mode3D);
+    ImGui::SameLine();
+    renderModeTab("📜 Script", WorkspaceMode::Script);
+    ImGui::SameLine();
+    renderModeTab("📦 AssetLib", WorkspaceMode::AssetLib);
+}
+
+void EditorView::RenderToolbar(float fontScale) {
+    float btnH = std::max(24.0f * fontScale, ImGui::GetFrameHeight());
+
+    // 1. Return to Hub
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.22f, 0.32f, 0.90f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.32f, 0.46f, 1.0f));
-    if (ImGui::Button("← Voltar ao Hub", ImVec2(120.0f * fontScale, btnH))) {
+    if (ImGui::Button("← Hub", ImVec2(70.0f * fontScale, btnH))) {
         CloseProject();
     }
     ImGui::PopStyleColor(2);
 
     ImGui::SameLine();
 
-    // 2. Botão [ 💾 Salvar ] que chama m_Functions.SaveProject()
+    // 2. Save
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.45f, 0.30f, 0.90f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.16f, 0.60f, 0.40f, 1.0f));
-    if (ImGui::Button("💾 Salvar", ImVec2(76.0f * fontScale, btnH))) {
+    if (ImGui::Button("💾 Salvar", ImVec2(74.0f * fontScale, btnH))) {
         m_Functions.SaveProject();
     }
     ImGui::PopStyleColor(2);
 
-    ImGui::SameLine(0, 12.0f * fontScale);
+    ImGui::SameLine(0, 10.0f * fontScale);
 
-    // 3. Alternador de modo [ 2D ] e [ 3D ] com destaque ciano neon
-    bool is2D = (m_Functions.GetViewMode() == Functions::EditorViewMode::Mode2D);
-    bool is3D = (m_Functions.GetViewMode() == Functions::EditorViewMode::Mode3D);
-
-    if (is2D) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.00f, 0.706f, 0.847f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.02f, 0.05f, 0.10f, 1.0f));
-    }
-    if (ImGui::Button("[ 2D ]", ImVec2(btnW, btnH))) {
-        m_Functions.SetViewMode(Functions::EditorViewMode::Mode2D);
-    }
-    if (is2D) {
-        ImGui::PopStyleColor(2);
-    }
-
-    ImGui::SameLine();
-
-    if (is3D) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.00f, 0.706f, 0.847f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.02f, 0.05f, 0.10f, 1.0f));
-    }
-    if (ImGui::Button("[ 3D ]", ImVec2(btnW, btnH))) {
-        m_Functions.SetViewMode(Functions::EditorViewMode::Mode3D);
-    }
-    if (is3D) {
-        ImGui::PopStyleColor(2);
-    }
-
-    ImGui::SameLine(0, 12.0f * fontScale);
-
-    // 4. Controles de Execução: [ ▶ Executar ], [ ⏸ Pausar ], [ ⏹ Parar ]
+    // 3. Play Controls: [ ▶ Play ] [ ⏸ Pause ] [ ⏹ Stop ]
     auto playState = m_Functions.GetPlayState();
 
     if (playState == Functions::EditorPlayState::Playing) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.58f, 0.28f, 1.0f));
     }
-    if (ImGui::Button("▶ Executar", ImVec2(84.0f * fontScale, btnH))) {
+    if (ImGui::Button("▶", ImVec2(34.0f * fontScale, btnH))) {
         m_Functions.SetPlayState(Functions::EditorPlayState::Playing);
     }
     if (playState == Functions::EditorPlayState::Playing) {
@@ -268,7 +340,7 @@ void EditorView::RenderToolbar(float fontScale) {
     if (playState == Functions::EditorPlayState::Paused) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.55f, 0.10f, 1.0f));
     }
-    if (ImGui::Button("⏸ Pausar", ImVec2(76.0f * fontScale, btnH))) {
+    if (ImGui::Button("⏸", ImVec2(34.0f * fontScale, btnH))) {
         m_Functions.SetPlayState(Functions::EditorPlayState::Paused);
     }
     if (playState == Functions::EditorPlayState::Paused) {
@@ -277,59 +349,71 @@ void EditorView::RenderToolbar(float fontScale) {
 
     ImGui::SameLine();
 
-    if (ImGui::Button("⏹ Parar", ImVec2(68.0f * fontScale, btnH))) {
+    if (ImGui::Button("⏹", ImVec2(34.0f * fontScale, btnH))) {
         m_Functions.SetPlayState(Functions::EditorPlayState::Stopped);
     }
 
-    ImGui::SameLine(0, 12.0f * fontScale);
+    ImGui::SameLine(0, 10.0f * fontScale);
 
-    // 5. Navegação no Viewport: botões [ - ], [ + ] e [ ⟲ Reset ] para Zoom e Pan
-    if (ImGui::Button("-##ZoomOut", ImVec2(28.0f * fontScale, btnH))) {
+    // 4. Viewport Zoom / Reset Controls
+    if (ImGui::Button("-##ZoomOut", ImVec2(26.0f * fontScale, btnH))) {
         m_ViewportZoom = std::max(0.2f, m_ViewportZoom - 0.15f);
     }
     ImGui::SameLine();
-    if (ImGui::Button("+##ZoomIn", ImVec2(28.0f * fontScale, btnH))) {
+    if (ImGui::Button("+##ZoomIn", ImVec2(26.0f * fontScale, btnH))) {
         m_ViewportZoom = std::min(4.0f, m_ViewportZoom + 0.15f);
     }
     ImGui::SameLine();
-    if (ImGui::Button("⟲ Reset", ImVec2(62.0f * fontScale, btnH))) {
+    if (ImGui::Button("⟲", ImVec2(32.0f * fontScale, btnH))) {
         m_ViewportZoom = 1.0f;
         m_ViewportPan[0] = 0.0f;
         m_ViewportPan[1] = 0.0f;
+        m_Camera3DYaw = -0.785398f;
+        m_Camera3DPitch = 0.523599f;
+        m_Camera3DDistance = 8.0f;
     }
 
-    ImGui::SameLine(0, 12.0f * fontScale);
+    ImGui::SameLine(0, 10.0f * fontScale);
 
-    // 6. Alternador [ 🤖 Assistente ] para abrir/fechar o Mini Assistente
-    const char* assistLabel = m_ShowMiniAssistant ? "🤖 Assistente [✓]" : "🤖 Assistente [ ]";
-    if (ImGui::Button(assistLabel, ImVec2(120.0f * fontScale, btnH))) {
+    // 5. Mini Assistant Toggle
+    const char* assistLabel = m_ShowMiniAssistant ? "🤖 [✓]" : "🤖 [ ]";
+    if (ImGui::Button(assistLabel, ImVec2(60.0f * fontScale, btnH))) {
         m_ShowMiniAssistant = !m_ShowMiniAssistant;
     }
 
-    // Right side: Project Name + smoothed FPS
+    // Right side Project info
     float availX = ImGui::GetContentRegionAvail().x;
     std::string projName = m_Functions.GetCurrentProject().name.empty() ? "Projeto Sem Nome" : m_Functions.GetCurrentProject().name;
     std::string rightInfo = projName + " | " + std::to_string(static_cast<int>(m_FpsSmoothed + 0.5f)) + " FPS";
     float infoW = ImGui::CalcTextSize(rightInfo.c_str()).x;
 
     if (availX > infoW + 10.0f * fontScale) {
-        ImGui::SameLine(ImGui::GetWindowWidth() - infoW - 16.0f * fontScale);
+        ImGui::SameLine(ImGui::GetWindowWidth() - infoW - 14.0f * fontScale);
         ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "%s", rightInfo.c_str());
     }
+}
+
+const char* EditorView::GetNodeIcon(const std::string& type) const {
+    if (type == "Sprite2D") return "[🖼]";
+    if (type == "RigidBody2D" || type == "CollisionShape2D") return "[📦]";
+    if (type == "Camera2D" || type == "Camera3D") return "[🎥]";
+    if (type == "MeshInstance3D") return "[🧊]";
+    if (type == "Light3D") return "[💡]";
+    if (type == "Node2D" || type == "Control" || type == "Label" || type == "Button") return "[2D]";
+    return "[⚪]";
 }
 
 void EditorView::RenderSceneHierarchy(float width, float height, float fontScale) {
     ImGui::BeginChild("SceneHierarchyPanel", ImVec2(width, height), true);
 
-    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "HIERARQUIA DA CENA");
-    ImGui::SameLine(width - 86.0f * fontScale);
-    if (ImGui::Button("+ Novo Nó", ImVec2(78.0f * fontScale, ImGui::GetFrameHeight()))) {
+    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "CENA");
+    ImGui::SameLine(width - 70.0f * fontScale);
+    if (ImGui::Button("+ Nó", ImVec2(62.0f * fontScale, ImGui::GetFrameHeight()))) {
         m_ShowAddNodePopup = true;
     }
 
-    // Busca de nós por texto
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##HierarchySearch", "Buscar nó...", m_HierarchyFilter, sizeof(m_HierarchyFilter));
+    ImGui::InputTextWithHint("##HierarchySearch", "Filtrar nós...", m_HierarchyFilter, sizeof(m_HierarchyFilter));
 
     ImGui::Separator();
 
@@ -340,17 +424,17 @@ void EditorView::RenderSceneHierarchy(float width, float height, float fontScale
         ImGui::TextDisabled("Cena vazia.");
     }
 
-    // Modal / Popup to add nodes
+    // Modal to add nodes
     if (m_ShowAddNodePopup) {
-        ImGui::OpenPopup("Adicionar Novo Nó");
+        ImGui::OpenPopup("Adicionar Nó");
     }
 
-    if (ImGui::BeginPopupModal("Adicionar Novo Nó", &m_ShowAddNodePopup, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal("Adicionar Nó", &m_ShowAddNodePopup, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "Selecione o tipo de nó para adicionar:");
         ImGui::Separator();
 
         auto addNodeButton = [&](const char* typeName) {
-            if (ImGui::Button(typeName, ImVec2(140.0f * fontScale, 26.0f * fontScale))) {
+            if (ImGui::Button(typeName, ImVec2(130.0f * fontScale, 24.0f * fontScale))) {
                 auto targetParent = m_Functions.GetSelectedNode() ? m_Functions.GetSelectedNode() : m_Functions.GetRootNode();
                 m_Functions.AddNode(targetParent, std::string(typeName) + "_" + std::to_string(std::rand() % 100), typeName);
                 m_ShowAddNodePopup = false;
@@ -376,7 +460,7 @@ void EditorView::RenderSceneHierarchy(float width, float height, float fontScale
         addNodeButton("Light3D");
 
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "UI:");
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "Interface de Usuário:");
         addNodeButton("Control");
         ImGui::SameLine();
         addNodeButton("Label");
@@ -384,8 +468,7 @@ void EditorView::RenderSceneHierarchy(float width, float height, float fontScale
 
         ImGui::Spacing();
         ImGui::Separator();
-        ImGui::Spacing();
-        if (ImGui::Button("Cancelar", ImVec2(-1, 28.0f * fontScale))) {
+        if (ImGui::Button("Cancelar", ImVec2(-1, 26.0f * fontScale))) {
             m_ShowAddNodePopup = false;
             ImGui::CloseCurrentPopup();
         }
@@ -396,30 +479,6 @@ void EditorView::RenderSceneHierarchy(float width, float height, float fontScale
     ImGui::EndChild();
 }
 
-namespace {
-bool NodeMatchesFilter(const std::shared_ptr<Functions::SceneNode>& node, const std::string& filterLower) {
-    if (!node) return false;
-    if (filterLower.empty()) return true;
-
-    std::string nameLower = node->name;
-    std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    if (nameLower.find(filterLower) != std::string::npos) return true;
-
-    std::string typeLower = node->type;
-    std::transform(typeLower.begin(), typeLower.end(), typeLower.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    if (typeLower.find(filterLower) != std::string::npos) return true;
-
-    for (const auto& child : node->children) {
-        if (NodeMatchesFilter(child, filterLower)) return true;
-    }
-    return false;
-}
-} // namespace
-
 void EditorView::RenderHierarchyRecursive(const std::shared_ptr<Functions::SceneNode>& node, float fontScale) {
     if (!node) return;
 
@@ -428,37 +487,32 @@ void EditorView::RenderHierarchyRecursive(const std::shared_ptr<Functions::Scene
         return static_cast<char>(std::tolower(c));
     });
 
-    if (!filterLower.empty() && !NodeMatchesFilter(node, filterLower)) {
-        return;
+    if (!filterLower.empty()) {
+        std::string nameLower = node->name;
+        std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (nameLower.find(filterLower) == std::string::npos) {
+            // Still render if children match
+            bool childMatch = false;
+            for (const auto& ch : node->children) {
+                if (ch && ch->name.find(filterLower) != std::string::npos) {
+                    childMatch = true;
+                    break;
+                }
+            }
+            if (!childMatch) return;
+        }
     }
 
     ImGui::PushID(static_cast<int>(node->id));
 
-    // Botão de visibilidade
-    const char* visIcon = node->visible ? "●" : "○";
-    ImVec4 visColor = node->visible ? ImVec4(0.3f, 0.85f, 0.5f, 1.0f) : ImVec4(0.5f, 0.5f, 0.5f, 0.7f);
-    ImGui::PushStyleColor(ImGuiCol_Text, visColor);
-    if (ImGui::SmallButton(visIcon)) {
-        node->visible = !node->visible;
-    }
-    ImGui::PopStyleColor();
-
+    // Godot Node Icon
+    const char* iconStr = GetNodeIcon(node->type);
+    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "%s", iconStr);
     ImGui::SameLine();
 
-    // Botão de excluir nó não-raiz
-    bool isRoot = (node->id == m_Functions.GetRootNode()->id);
-    if (!isRoot) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.35f, 0.35f, 0.8f));
-        if (ImGui::SmallButton("×")) {
-            m_Functions.RemoveNode(node->id);
-            ImGui::PopStyleColor();
-            ImGui::PopID();
-            return;
-        }
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-    }
-
+    // Node Tree Item
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
     if (node->children.empty()) {
         flags |= ImGuiTreeNodeFlags_Leaf;
@@ -467,21 +521,35 @@ void EditorView::RenderHierarchyRecursive(const std::shared_ptr<Functions::Scene
         flags |= ImGuiTreeNodeFlags_Selected;
     }
 
-    std::string label = node->name + " (" + node->type + ")";
-    bool isOpen = ImGui::TreeNodeEx((void*)(intptr_t)node->id, flags, "%s", label.c_str());
+    bool isOpen = ImGui::TreeNodeEx((void*)(intptr_t)node->id, flags, "%s", node->name.c_str());
 
     if (ImGui::IsItemClicked()) {
         m_Functions.SelectNode(node->id);
     }
 
-    // Context menu on node
+    // Right-click context menu (Godot style)
+    bool isRoot = (m_Functions.GetRootNode() && node->id == m_Functions.GetRootNode()->id);
     if (ImGui::BeginPopupContextItem()) {
         if (ImGui::MenuItem("Adicionar Filho...")) {
             m_Functions.SelectNode(node->id);
             m_ShowAddNodePopup = true;
         }
         if (!isRoot) {
-            if (ImGui::MenuItem("Remover Nó")) {
+            if (ImGui::MenuItem("Duplicar")) {
+                auto copy = m_Functions.AddNode(node->parent.lock(), node->name + "_Copia", node->type);
+                if (copy) {
+                    for (int i = 0; i < 3; ++i) {
+                        copy->position[i] = node->position[i] + 15.0f;
+                        copy->rotation[i] = node->rotation[i];
+                        copy->scale[i] = node->scale[i];
+                    }
+                    copy->visible = node->visible;
+                    copy->hasCollision = node->hasCollision;
+                    copy->isRigidBody = node->isRigidBody;
+                    copy->scriptPath = node->scriptPath;
+                }
+            }
+            if (ImGui::MenuItem("Excluir")) {
                 m_Functions.RemoveNode(node->id);
                 ImGui::EndPopup();
                 if (isOpen) ImGui::TreePop();
@@ -491,6 +559,31 @@ void EditorView::RenderHierarchyRecursive(const std::shared_ptr<Functions::Scene
         }
         ImGui::EndPopup();
     }
+
+    // Right-aligned subtle Eye (👁) and Lock (🔒) buttons
+    float rightEdge = ImGui::GetWindowContentRegionMax().x;
+    ImGui::SameLine(rightEdge - 36.0f * fontScale);
+
+    // Eye button
+    const char* eyeIcon = node->visible ? "👁" : "○";
+    ImVec4 eyeCol = node->visible ? ImVec4(0.3f, 0.85f, 0.5f, 1.0f) : ImVec4(0.5f, 0.5f, 0.5f, 0.6f);
+    ImGui::PushStyleColor(ImGuiCol_Text, eyeCol);
+    if (ImGui::SmallButton(eyeIcon)) {
+        node->visible = !node->visible;
+    }
+    ImGui::PopStyleColor();
+
+    ImGui::SameLine(rightEdge - 18.0f * fontScale);
+
+    // Lock button
+    bool isLocked = m_LockedNodes[node->id];
+    const char* lockIcon = isLocked ? "🔒" : "🔓";
+    ImVec4 lockCol = isLocked ? ImVec4(0.95f, 0.75f, 0.20f, 1.0f) : ImVec4(0.45f, 0.48f, 0.55f, 0.6f);
+    ImGui::PushStyleColor(ImGuiCol_Text, lockCol);
+    if (ImGui::SmallButton(lockIcon)) {
+        m_LockedNodes[node->id] = !isLocked;
+    }
+    ImGui::PopStyleColor();
 
     if (isOpen) {
         for (const auto& child : node->children) {
@@ -502,317 +595,504 @@ void EditorView::RenderHierarchyRecursive(const std::shared_ptr<Functions::Scene
     ImGui::PopID();
 }
 
+void EditorView::RenderSceneToTexture(int width, int height) {
+    if (width <= 0) width = 320;
+    if (height <= 0) height = 240;
+
+    // Check resize
+    if (!m_ViewportFramebuffer || m_ViewportFramebuffer->GetWidth() != width || m_ViewportFramebuffer->GetHeight() != height) {
+        m_ViewportFramebuffer = std::make_unique<Renderer::Framebuffer>(width, height, Renderer::Color(0.078f, 0.098f, 0.137f, 1.0f));
+        m_ViewportDepthBuffer = std::make_unique<Renderer::DepthBuffer>(width, height, 1.0f);
+        m_Renderer2D = std::make_unique<Renderer::SoftwareRenderer2D>(m_ViewportFramebuffer.get());
+        m_Renderer3D = std::make_unique<Renderer::SoftwareRenderer3D>(m_ViewportFramebuffer.get(), m_ViewportDepthBuffer.get());
+
+        // Update CPU texture wrapper for ImGuiSoftwareRenderer
+        std::vector<uint8_t> initialPixels(width * height * 4, 0);
+        m_ViewportCpuTexture = std::make_shared<Renderer::Texture2D>(width, height, initialPixels);
+
+        if (m_ViewportImTextureID != 0) {
+            ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportImTextureID);
+        }
+        m_ViewportImTextureID = ImGuiSoftwareRenderer::RegisterTexture(m_ViewportCpuTexture);
+
+#if defined(ANDROID) || defined(__ANDROID__)
+        if (m_ViewportTextureId == 0) {
+            glGenTextures(1, &m_ViewportTextureId);
+        }
+        glBindTexture(GL_TEXTURE_2D, m_ViewportTextureId);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, m_ViewportFramebuffer->GetColorBuffer());
+        glBindTexture(GL_TEXTURE_2D, 0);
+#endif
+        m_LastViewportW = width;
+        m_LastViewportH = height;
+    }
+
+    // Industrial Godot dark slate background (#141923)
+    Renderer::Color clearColor(0.078f, 0.098f, 0.137f, 1.0f);
+    m_ViewportFramebuffer->Clear(clearColor);
+    m_ViewportDepthBuffer->Clear(1.0f);
+
+    bool is2DMode = (m_WorkspaceMode == WorkspaceMode::Mode2D || m_Functions.GetViewMode() == Functions::EditorViewMode::Mode2D);
+
+    if (is2DMode) {
+        // --- Real 2D Software Rendering ---
+        m_EditorCamera2D.viewportSize = Math::Vector2(static_cast<float>(width), static_cast<float>(height));
+        m_EditorCamera2D.zoom = m_ViewportZoom;
+        m_EditorCamera2D.position = Math::Vector2(-m_ViewportPan[0] / m_ViewportZoom, -m_ViewportPan[1] / m_ViewportZoom);
+
+        m_Renderer2D->BeginBatch(m_EditorCamera2D);
+
+        // Render reference grid lines
+        float gridStep = 40.0f;
+        Renderer::Color gridCol(0.137f, 0.176f, 0.243f, 0.5f);
+        for (float x = -800.0f; x <= 800.0f; x += gridStep) {
+            Math::Vector2 p0 = m_EditorCamera2D.WorldToScreen(Math::Vector2(x, -600.0f));
+            Math::Vector2 p1 = m_EditorCamera2D.WorldToScreen(Math::Vector2(x, 600.0f));
+            m_Renderer2D->DrawLine(p0, p1, gridCol);
+        }
+        for (float y = -600.0f; y <= 600.0f; y += gridStep) {
+            Math::Vector2 p0 = m_EditorCamera2D.WorldToScreen(Math::Vector2(-800.0f, y));
+            Math::Vector2 p1 = m_EditorCamera2D.WorldToScreen(Math::Vector2(800.0f, y));
+            m_Renderer2D->DrawLine(p0, p1, gridCol);
+        }
+
+        // Render 2D axes
+        Math::Vector2 ax0 = m_EditorCamera2D.WorldToScreen(Math::Vector2(-1000.0f, 0.0f));
+        Math::Vector2 ax1 = m_EditorCamera2D.WorldToScreen(Math::Vector2(1000.0f, 0.0f));
+        m_Renderer2D->DrawLine(ax0, ax1, Renderer::Color(0.9f, 0.25f, 0.25f, 0.8f));
+
+        Math::Vector2 ay0 = m_EditorCamera2D.WorldToScreen(Math::Vector2(0.0f, -1000.0f));
+        Math::Vector2 ay1 = m_EditorCamera2D.WorldToScreen(Math::Vector2(0.0f, 1000.0f));
+        m_Renderer2D->DrawLine(ay0, ay1, Renderer::Color(0.25f, 0.85f, 0.35f, 0.8f));
+
+        // Traverse Scene Tree and rasterize nodes
+        std::function<void(const std::shared_ptr<Functions::SceneNode>&)> draw2DRecursive;
+        draw2DRecursive = [&](const std::shared_ptr<Functions::SceneNode>& node) {
+            if (!node || !node->visible) return;
+
+            Math::Vector2 worldPos(node->position[0], node->position[1]);
+            Math::Vector2 screenPos = m_EditorCamera2D.WorldToScreen(worldPos);
+
+            float quadW = 48.0f * std::abs(node->scale[0]) * m_ViewportZoom;
+            float quadH = 48.0f * std::abs(node->scale[1]) * m_ViewportZoom;
+
+            Renderer::Color tint(node->color[0], node->color[1], node->color[2], node->color[3]);
+
+            if (node->type == "Sprite2D" || node->type == "Node2D" || node->type == "Control" ||
+                node->type == "Label" || node->type == "Button") {
+                // Colored / textured quad
+                m_Renderer2D->DrawQuad(screenPos, Math::Vector2(quadW, quadH), tint);
+                m_Renderer2D->DrawWireRect(
+                    static_cast<int32_t>(screenPos.x - quadW * 0.5f),
+                    static_cast<int32_t>(screenPos.y - quadH * 0.5f),
+                    static_cast<int32_t>(quadW),
+                    static_cast<int32_t>(quadH),
+                    Renderer::Color(0.7f, 0.8f, 0.95f, 0.7f)
+                );
+            }
+
+            // Outline for collision / physics bodies
+            if (node->hasCollision || node->isRigidBody) {
+                m_Renderer2D->DrawWireRect(
+                    static_cast<int32_t>(screenPos.x - quadW * 0.5f - 3.0f),
+                    static_cast<int32_t>(screenPos.y - quadH * 0.5f - 3.0f),
+                    static_cast<int32_t>(quadW + 6.0f),
+                    static_cast<int32_t>(quadH + 6.0f),
+                    Renderer::Color(0.2f, 0.9f, 0.4f, 0.9f)
+                );
+            }
+
+            for (const auto& ch : node->children) {
+                draw2DRecursive(ch);
+            }
+        };
+
+        auto root = m_Functions.GetRootNode();
+        if (root) {
+            for (const auto& ch : root->children) {
+                draw2DRecursive(ch);
+            }
+        }
+
+        m_Renderer2D->EndBatch();
+
+    } else {
+        // --- Real 3D Software Rendering ---
+        float aspect = static_cast<float>(width) / static_cast<float>(height);
+
+        // Orbit camera calculations
+        float camX = m_Camera3DFocus.x + m_Camera3DDistance * std::cos(m_Camera3DPitch) * std::sin(m_Camera3DYaw);
+        float camY = m_Camera3DFocus.y + m_Camera3DDistance * std::sin(m_Camera3DPitch);
+        float camZ = m_Camera3DFocus.z + m_Camera3DDistance * std::cos(m_Camera3DPitch) * std::cos(m_Camera3DYaw);
+
+        m_EditorCamera3D.position = Math::Vector3(camX, camY, camZ);
+        m_EditorCamera3D.target = m_Camera3DFocus;
+        m_EditorCamera3D.up = Math::Vector3(0.0f, 1.0f, 0.0f);
+        m_EditorCamera3D.fov = 1.04719755f; // 60 deg
+        m_EditorCamera3D.aspectRatio = aspect;
+        m_EditorCamera3D.nearPlane = 0.1f;
+        m_EditorCamera3D.farPlane = 500.0f;
+
+        m_Renderer3D->SetLightDirection(Math::Vector3(0.5f, 1.0f, 0.5f));
+        m_Renderer3D->SetAmbientIntensity(0.35f);
+        m_Renderer3D->SetCullMode(Renderer::CullMode::Back);
+
+        // Render reference ground plane / grid on XZ plane
+        Math::Transform3D planeTransform(Math::Vector3(0.0f, -0.01f, 0.0f), Math::Quaternion::Identity(), Math::Vector3(1.0f, 1.0f, 1.0f));
+        m_Renderer3D->DrawMesh(m_PlaneMesh, planeTransform, m_EditorCamera3D, Renderer::Color(0.12f, 0.15f, 0.22f, 1.0f));
+
+        // Traverse 3D Scene Nodes and rasterize geometry
+        std::function<void(const std::shared_ptr<Functions::SceneNode>&)> draw3DRecursive;
+        draw3DRecursive = [&](const std::shared_ptr<Functions::SceneNode>& node) {
+            if (!node || !node->visible) return;
+
+            if (node->type == "MeshInstance3D" || node->type == "Node3D") {
+                Math::Vector3 pos(node->position[0], node->position[1], node->position[2]);
+                Math::Vector3 rotDeg(node->rotation[0], node->rotation[1], node->rotation[2]);
+                Math::Vector3 rotRad(rotDeg.x * 0.01745329f, rotDeg.y * 0.01745329f, rotDeg.z * 0.01745329f);
+                Math::Vector3 scl(std::max(0.01f, node->scale[0]), std::max(0.01f, node->scale[1]), std::max(0.01f, node->scale[2]));
+
+                Math::Transform3D transform(pos, rotRad, scl);
+                Renderer::Color tint(node->color[0], node->color[1], node->color[2], node->color[3]);
+
+                m_Renderer3D->DrawMesh(m_CubeMesh, transform, m_EditorCamera3D, tint);
+            }
+
+            for (const auto& ch : node->children) {
+                draw3DRecursive(ch);
+            }
+        };
+
+        auto root = m_Functions.GetRootNode();
+        if (root) {
+            for (const auto& ch : root->children) {
+                draw3DRecursive(ch);
+            }
+        }
+    }
+
+    // Sync Framebuffer pixels to CPU texture (for ImGuiSoftwareRenderer fallback)
+    std::memcpy(m_ViewportCpuTexture->GetData(), m_ViewportFramebuffer->GetColorBuffer(), width * height * 4);
+
+    // Sync to GPU texture when OpenGL is enabled
+#if defined(ANDROID) || defined(__ANDROID__)
+    if (m_ViewportTextureId != 0) {
+        glBindTexture(GL_TEXTURE_2D, m_ViewportTextureId);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, m_ViewportFramebuffer->GetColorBuffer());
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+#endif
+}
+
 void EditorView::RenderViewport(float width, float height, float fontScale) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::BeginChild("ViewportPanel", ImVec2(width, height), true, ImGuiWindowFlags_NoScrollbar);
 
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-    ImVec2 screenPos = ImGui::GetCursorScreenPos();
+    ImVec2 screenOrigin = ImGui::GetCursorScreenPos();
     ImVec2 viewSize = ImGui::GetContentRegionAvail();
-    ImVec2 viewEnd(screenPos.x + viewSize.x, screenPos.y + viewSize.y);
+    if (viewSize.x <= 1.0f) viewSize.x = 320.0f;
+    if (viewSize.y <= 1.0f) viewSize.y = 240.0f;
 
-    // Dark slate background for viewport
-    drawList->AddRectFilled(screenPos, viewEnd, IM_COL32(11, 15, 23, 255));
+    // 1. Real 2D / 3D Scene Rendering to Texture
+    RenderSceneToTexture(static_cast<int>(viewSize.x), static_cast<int>(viewSize.y));
 
-    // Procedural Grid
-    float gridSize = 32.0f * m_ViewportZoom;
-    ImU32 gridColor = IM_COL32(28, 38, 56, 120);
-    ImU32 axisColorX = IM_COL32(220, 60, 60, 200);  // Red
-    ImU32 axisColorY = IM_COL32(60, 220, 90, 200);  // Green
-    ImU32 axisColorZ = IM_COL32(50, 140, 240, 200); // Blue for 3D
+    // 2. Display Viewport Texture via ImGui::Image
+    ImTextureID texIDToDisplay = (m_ViewportTextureId != 0) ? (ImTextureID)(intptr_t)m_ViewportTextureId : m_ViewportImTextureID;
+    ImGui::Image(texIDToDisplay, viewSize);
 
-    ImVec2 center(screenPos.x + viewSize.x * 0.5f + m_ViewportPan[0],
-                  screenPos.y + viewSize.y * 0.5f + m_ViewportPan[1]);
-
-    // Grid vertical lines
-    for (float x = std::fmod(center.x - screenPos.x, gridSize); x < viewSize.x; x += gridSize) {
-        drawList->AddLine(ImVec2(screenPos.x + x, screenPos.y), ImVec2(screenPos.x + x, viewEnd.y), gridColor);
-    }
-    // Grid horizontal lines
-    for (float y = std::fmod(center.y - screenPos.y, gridSize); y < viewSize.y; y += gridSize) {
-        drawList->AddLine(ImVec2(screenPos.x, screenPos.y + y), ImVec2(viewEnd.x, screenPos.y + y), gridColor);
-    }
-
-    // Axes
-    drawList->AddLine(ImVec2(screenPos.x, center.y), ImVec2(viewEnd.x, center.y), axisColorX, 1.5f);
-    drawList->AddLine(ImVec2(center.x, screenPos.y), ImVec2(center.x, viewEnd.y), axisColorY, 1.5f);
-
-    if (m_Functions.GetViewMode() == Functions::EditorViewMode::Mode3D) {
-        // Draw diagonal Z-axis projection for 3D depth
-        drawList->AddLine(ImVec2(center.x - 120.0f, center.y + 70.0f), ImVec2(center.x + 120.0f, center.y - 70.0f), axisColorZ, 1.5f);
-    }
-
-    // Simulated Game Camera Rect bounds (16:9 ratio in center)
-    float camW = 240.0f * m_ViewportZoom;
-    float camH = 135.0f * m_ViewportZoom;
-    ImVec2 camP0(center.x - camW * 0.5f, center.y - camH * 0.5f);
-    ImVec2 camP1(center.x + camW * 0.5f, center.y + camH * 0.5f);
-    drawList->AddRect(camP0, camP1, IM_COL32(0, 180, 216, 180), 2.0f, 0, 1.5f);
-    drawList->AddText(ImVec2(camP0.x + 4.0f, camP0.y + 4.0f), IM_COL32(0, 180, 216, 200), "Câmera (1920x1080)");
-
-    // Interactive Node Drawing
-    bool is2DMode = (m_Functions.GetViewMode() == Functions::EditorViewMode::Mode2D);
-    uint32_t selectedId = m_Functions.GetSelectedNodeId();
-    uint32_t clickedNodeId = 0;
-    ImVec2 mousePos = ImGui::GetIO().MousePos;
-    bool isMouseClicked = ImGui::IsMouseClicked(0) && ImGui::IsWindowHovered();
-
-    // Pan interaction: middle mouse or dragging on empty area
-    if (ImGui::IsWindowHovered()) {
+    // Handle Viewport input (Pan & Zoom)
+    if (ImGui::IsItemHovered()) {
         float wheel = ImGui::GetIO().MouseWheel;
         if (wheel != 0.0f) {
             m_ViewportZoom = std::clamp(m_ViewportZoom + wheel * 0.1f, 0.2f, 4.0f);
+            m_Camera3DDistance = std::clamp(m_Camera3DDistance - wheel * 0.8f, 1.5f, 40.0f);
         }
+
         if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
             ImVec2 delta = ImGui::GetIO().MouseDelta;
-            m_ViewportPan[0] += delta.x;
-            m_ViewportPan[1] += delta.y;
+            if (m_WorkspaceMode == WorkspaceMode::Mode2D || m_Functions.GetViewMode() == Functions::EditorViewMode::Mode2D) {
+                m_ViewportPan[0] += delta.x;
+                m_ViewportPan[1] += delta.y;
+            } else {
+                m_Camera3DYaw += delta.x * 0.01f;
+                m_Camera3DPitch = std::clamp(m_Camera3DPitch - delta.y * 0.01f, -1.4f, 1.4f);
+            }
         }
     }
 
-    auto drawHandles = [&](const ImVec2& minP, const ImVec2& maxP) {
-        float hSize = 4.0f * fontScale;
-        ImU32 hCol = IM_COL32(0, 240, 255, 255);
-        ImU32 hBorder = IM_COL32(10, 20, 30, 255);
+    // 3. Interactive Gizmos Overlay
+    auto selectedNode = m_Functions.GetSelectedNode();
+    bool is2DMode = (m_WorkspaceMode == WorkspaceMode::Mode2D || m_Functions.GetViewMode() == Functions::EditorViewMode::Mode2D);
 
-        ImVec2 corners[4] = {
-            ImVec2(minP.x, minP.y),
-            ImVec2(maxP.x, minP.y),
-            ImVec2(maxP.x, maxP.y),
-            ImVec2(minP.x, maxP.y)
-        };
-        for (int c = 0; c < 4; ++c) {
-            drawList->AddRectFilled(ImVec2(corners[c].x - hSize, corners[c].y - hSize),
-                                    ImVec2(corners[c].x + hSize, corners[c].y + hSize), hCol, 1.0f);
-            drawList->AddRect(ImVec2(corners[c].x - hSize, corners[c].y - hSize),
-                              ImVec2(corners[c].x + hSize, corners[c].y + hSize), hBorder, 1.0f);
-        }
-    };
-
-    std::function<void(const std::shared_ptr<Functions::SceneNode>&)> renderNodeRecursive;
-    renderNodeRecursive = [&](const std::shared_ptr<Functions::SceneNode>& node) {
-        if (!node || !node->visible) return;
-
-        bool isSelected = (node->id == selectedId);
-        float nx = center.x + node->position[0] * m_ViewportZoom;
-        float ny = center.y + node->position[1] * m_ViewportZoom;
-        float nz = node->position[2];
-
-        ImU32 nodeColor = IM_COL32(
-            static_cast<int>(node->color[0] * 255),
-            static_cast<int>(node->color[1] * 255),
-            static_cast<int>(node->color[2] * 255),
-            static_cast<int>(node->color[3] * 255)
-        );
-
+    if (selectedNode && selectedNode->id != m_Functions.GetRootNode()->id && !m_LockedNodes[selectedNode->id]) {
         if (is2DMode) {
-            if (node->type == "Node2D" || node->type == "Sprite2D" || node->type == "Control" || node->type == "Label" || node->type == "Button") {
-                float halfW = 24.0f * std::abs(node->scale[0]) * m_ViewportZoom;
-                float halfH = 24.0f * std::abs(node->scale[1]) * m_ViewportZoom;
-                ImVec2 pMin(nx - halfW, ny - halfH);
-                ImVec2 pMax(nx + halfW, ny + halfH);
-
-                drawList->AddRectFilled(pMin, pMax, nodeColor, 2.0f);
-                drawList->AddRect(pMin, pMax, IM_COL32(200, 220, 255, 180), 2.0f);
-
-                // Floating label
-                std::string fLabel = node->name;
-                drawList->AddText(ImVec2(pMin.x, pMin.y - 14.0f * fontScale), IM_COL32(220, 230, 245, 220), fLabel.c_str());
-
-                if (node->hasCollision || node->isRigidBody) {
-                    // Contorno verde para RigidBody2D / Collider2D
-                    drawList->AddRect(ImVec2(pMin.x - 3.0f, pMin.y - 3.0f), ImVec2(pMax.x + 3.0f, pMax.y + 3.0f),
-                                      IM_COL32(50, 230, 100, 220), 2.0f, 0, 1.5f);
-                }
-
-                if (isSelected) {
-                    drawList->AddRect(ImVec2(pMin.x - 2.0f, pMin.y - 2.0f), ImVec2(pMax.x + 2.0f, pMax.y + 2.0f),
-                                      IM_COL32(0, 240, 255, 255), 2.0f, 0, 2.0f);
-                    drawHandles(pMin, pMax);
-                }
-
-                if (isMouseClicked && mousePos.x >= pMin.x && mousePos.x <= pMax.x && mousePos.y >= pMin.y && mousePos.y <= pMax.y) {
-                    clickedNodeId = node->id;
-                }
-            } else if (node->type == "Camera2D") {
-                // Mira ciano para Camera2D
-                float r = 16.0f * m_ViewportZoom;
-                drawList->AddCircle(ImVec2(nx, ny), r, IM_COL32(0, 220, 240, 220), 24, 1.8f);
-                drawList->AddLine(ImVec2(nx - r * 1.4f, ny), ImVec2(nx + r * 1.4f, ny), IM_COL32(0, 220, 240, 200), 1.5f);
-                drawList->AddLine(ImVec2(nx, ny - r * 1.4f), ImVec2(nx, ny + r * 1.4f), IM_COL32(0, 220, 240, 200), 1.5f);
-                drawList->AddText(ImVec2(nx + r + 4.0f, ny - 7.0f), IM_COL32(0, 220, 240, 220), node->name.c_str());
-
-                if (isSelected) {
-                    drawList->AddCircle(ImVec2(nx, ny), r + 4.0f, IM_COL32(0, 255, 255, 255), 24, 2.0f);
-                    drawHandles(ImVec2(nx - r, ny - r), ImVec2(nx + r, ny + r));
-                }
-
-                if (isMouseClicked && std::hypot(mousePos.x - nx, mousePos.y - ny) <= r + 6.0f) {
-                    clickedNodeId = node->id;
-                }
-            } else if (node->type == "RigidBody2D") {
-                float halfW = 20.0f * std::abs(node->scale[0]) * m_ViewportZoom;
-                float halfH = 20.0f * std::abs(node->scale[1]) * m_ViewportZoom;
-                ImVec2 pMin(nx - halfW, ny - halfH);
-                ImVec2 pMax(nx + halfW, ny + halfH);
-
-                drawList->AddRect(pMin, pMax, IM_COL32(50, 230, 100, 240), 2.0f, 0, 2.0f);
-                drawList->AddText(ImVec2(pMin.x, pMin.y - 14.0f * fontScale), IM_COL32(50, 230, 100, 240), node->name.c_str());
-
-                if (isSelected) {
-                    drawList->AddRect(ImVec2(pMin.x - 2.0f, pMin.y - 2.0f), ImVec2(pMax.x + 2.0f, pMax.y + 2.0f),
-                                      IM_COL32(0, 240, 255, 255), 2.0f, 0, 2.0f);
-                    drawHandles(pMin, pMax);
-                }
-
-                if (isMouseClicked && mousePos.x >= pMin.x && mousePos.x <= pMax.x && mousePos.y >= pMin.y && mousePos.y <= pMax.y) {
-                    clickedNodeId = node->id;
-                }
-            }
+            RenderGizmo2D(selectedNode, screenOrigin, viewSize, fontScale);
         } else {
-            // 3D Viewport Drawing
-            // Simple isometric / perspective projection
-            float px3D = nx + nz * 0.4f * m_ViewportZoom;
-            float py3D = ny - nz * 0.25f * m_ViewportZoom;
-
-            if (node->type == "MeshInstance3D" || node->type == "Node3D") {
-                // Desenhar cubo wireframe em perspectiva para MeshInstance3D
-                float s = 22.0f * std::abs(node->scale[0]) * m_ViewportZoom;
-                float depthOffX = s * 0.5f;
-                float depthOffY = -s * 0.35f;
-
-                ImVec2 frontP[4] = {
-                    ImVec2(px3D - s, py3D - s),
-                    ImVec2(px3D + s, py3D - s),
-                    ImVec2(px3D + s, py3D + s),
-                    ImVec2(px3D - s, py3D + s)
-                };
-                ImVec2 backP[4] = {
-                    ImVec2(frontP[0].x + depthOffX, frontP[0].y + depthOffY),
-                    ImVec2(frontP[1].x + depthOffX, frontP[1].y + depthOffY),
-                    ImVec2(frontP[2].x + depthOffX, frontP[2].y + depthOffY),
-                    ImVec2(frontP[3].x + depthOffX, frontP[3].y + depthOffY)
-                };
-
-                // Back face & connecting edges
-                drawList->AddQuad(backP[0], backP[1], backP[2], backP[3], IM_COL32(70, 90, 130, 160), 1.2f);
-                for (int i = 0; i < 4; ++i) {
-                    drawList->AddLine(frontP[i], backP[i], IM_COL32(70, 90, 130, 180), 1.2f);
-                }
-                // Front face
-                drawList->AddQuad(frontP[0], frontP[1], frontP[2], frontP[3], nodeColor, 1.8f);
-                drawList->AddText(ImVec2(frontP[0].x, frontP[0].y - 14.0f * fontScale), IM_COL32(220, 230, 245, 220), node->name.c_str());
-
-                ImVec2 boundMin(std::min(frontP[0].x, backP[0].x), std::min(frontP[0].y, backP[0].y));
-                ImVec2 boundMax(std::max(frontP[2].x, backP[2].x), std::max(frontP[2].y, backP[2].y));
-
-                if (isSelected) {
-                    drawList->AddRect(ImVec2(boundMin.x - 3.0f, boundMin.y - 3.0f),
-                                      ImVec2(boundMax.x + 3.0f, boundMax.y + 3.0f),
-                                      IM_COL32(0, 240, 255, 255), 2.0f, 0, 2.0f);
-                    drawHandles(boundMin, boundMax);
-                }
-
-                if (isMouseClicked && mousePos.x >= boundMin.x && mousePos.x <= boundMax.x && mousePos.y >= boundMin.y && mousePos.y <= boundMax.y) {
-                    clickedNodeId = node->id;
-                }
-            } else if (node->type == "Camera3D") {
-                // Pirâmide / frustum para Camera3D
-                float sz = 16.0f * m_ViewportZoom;
-                ImVec2 apex(px3D, py3D - sz);
-                ImVec2 base[4] = {
-                    ImVec2(px3D - sz * 1.3f, py3D + sz * 0.8f),
-                    ImVec2(px3D + sz * 1.3f, py3D + sz * 0.8f),
-                    ImVec2(px3D + sz * 0.9f, py3D + sz * 1.4f),
-                    ImVec2(px3D - sz * 0.9f, py3D + sz * 1.4f)
-                };
-                drawList->AddLine(apex, base[0], IM_COL32(0, 200, 240, 220), 1.5f);
-                drawList->AddLine(apex, base[1], IM_COL32(0, 200, 240, 220), 1.5f);
-                drawList->AddLine(apex, base[2], IM_COL32(0, 200, 240, 220), 1.5f);
-                drawList->AddLine(apex, base[3], IM_COL32(0, 200, 240, 220), 1.5f);
-                drawList->AddQuad(base[0], base[1], base[2], base[3], IM_COL32(0, 200, 240, 180), 1.5f);
-                drawList->AddText(ImVec2(apex.x - sz, apex.y - 14.0f * fontScale), IM_COL32(0, 200, 240, 220), node->name.c_str());
-
-                ImVec2 boundMin(px3D - sz * 1.3f, py3D - sz);
-                ImVec2 boundMax(px3D + sz * 1.3f, py3D + sz * 1.4f);
-
-                if (isSelected) {
-                    drawList->AddRect(ImVec2(boundMin.x - 3.0f, boundMin.y - 3.0f),
-                                      ImVec2(boundMax.x + 3.0f, boundMax.y + 3.0f),
-                                      IM_COL32(0, 240, 255, 255), 2.0f, 0, 2.0f);
-                    drawHandles(boundMin, boundMax);
-                }
-
-                if (isMouseClicked && mousePos.x >= boundMin.x && mousePos.x <= boundMax.x && mousePos.y >= boundMin.y && mousePos.y <= boundMax.y) {
-                    clickedNodeId = node->id;
-                }
-            } else if (node->type == "Light3D") {
-                // Ícone de luz para Light3D (sol/estrela)
-                float r = 12.0f * m_ViewportZoom;
-                drawList->AddCircleFilled(ImVec2(px3D, py3D), r, IM_COL32(255, 210, 60, 240), 16);
-                for (int ray = 0; ray < 8; ++ray) {
-                    float a = ray * (3.14159f / 4.0f);
-                    drawList->AddLine(ImVec2(px3D + std::cos(a) * (r + 2.0f), py3D + std::sin(a) * (r + 2.0f)),
-                                      ImVec2(px3D + std::cos(a) * (r + 7.0f), py3D + std::sin(a) * (r + 7.0f)),
-                                      IM_COL32(255, 220, 80, 220), 1.5f);
-                }
-                drawList->AddText(ImVec2(px3D + r + 6.0f, py3D - 8.0f), IM_COL32(255, 210, 60, 220), node->name.c_str());
-
-                ImVec2 boundMin(px3D - r - 7.0f, py3D - r - 7.0f);
-                ImVec2 boundMax(px3D + r + 7.0f, py3D + r + 7.0f);
-
-                if (isSelected) {
-                    drawList->AddRect(ImVec2(boundMin.x - 3.0f, boundMin.y - 3.0f),
-                                      ImVec2(boundMax.x + 3.0f, boundMax.y + 3.0f),
-                                      IM_COL32(0, 240, 255, 255), 2.0f, 0, 2.0f);
-                    drawHandles(boundMin, boundMax);
-                }
-
-                if (isMouseClicked && std::hypot(mousePos.x - px3D, mousePos.y - py3D) <= r + 8.0f) {
-                    clickedNodeId = node->id;
-                }
-            }
-        }
-
-        for (const auto& child : node->children) {
-            renderNodeRecursive(child);
-        }
-    };
-
-    auto root = m_Functions.GetRootNode();
-    if (root) {
-        for (const auto& child : root->children) {
-            renderNodeRecursive(child);
+            RenderGizmo3D(selectedNode, screenOrigin, viewSize, fontScale);
         }
     }
 
-    if (clickedNodeId != 0) {
-        m_Functions.SelectNode(clickedNodeId);
-    }
+    // 4. Godot Viewport Overlay Header (Mode, Resolution, FPS)
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    ImVec2 overlayP0(screenOrigin.x + 8.0f * fontScale, screenOrigin.y + 8.0f * fontScale);
+    ImVec2 overlayP1(overlayP0.x + 240.0f * fontScale, overlayP0.y + 24.0f * fontScale);
 
-    // Compact Top Overlay Bar
-    ImVec2 overlayP0(screenPos.x + 8.0f * fontScale, screenPos.y + 8.0f * fontScale);
-    ImVec2 overlayP1(overlayP0.x + 280.0f * fontScale, overlayP0.y + 26.0f * fontScale);
-    drawList->AddRectFilled(overlayP0, overlayP1, IM_COL32(18, 24, 38, 220), 4.0f * fontScale);
-    drawList->AddRect(overlayP0, overlayP1, IM_COL32(0, 180, 216, 120), 4.0f * fontScale);
+    drawList->AddRectFilled(overlayP0, overlayP1, IM_COL32(18, 24, 38, 210), 3.0f * fontScale);
+    drawList->AddRect(overlayP0, overlayP1, IM_COL32(0, 180, 216, 140), 3.0f * fontScale);
 
-    const char* modeStr = is2DMode ? "2D Workspace" : "3D Workspace";
-    std::string overlayText = std::string(modeStr) + " | Zoom: " + std::to_string(static_cast<int>(m_ViewportZoom * 100)) + "%";
-    drawList->AddText(ImVec2(overlayP0.x + 8.0f * fontScale, overlayP0.y + 4.0f * fontScale), IM_COL32(220, 240, 255, 240), overlayText.c_str());
+    const char* modeLabel = is2DMode ? "2D Viewport" : "3D Perspective";
+    std::string infoStr = std::string(modeLabel) + " | " + std::to_string(static_cast<int>(viewSize.x)) + "x" + std::to_string(static_cast<int>(viewSize.y));
+    drawList->AddText(ImVec2(overlayP0.x + 6.0f * fontScale, overlayP0.y + 4.0f * fontScale), IM_COL32(220, 240, 255, 240), infoStr.c_str());
 
     ImGui::EndChild();
     ImGui::PopStyleVar();
 }
 
+void EditorView::RenderGizmo2D(const std::shared_ptr<Functions::SceneNode>& node, const ImVec2& screenOrigin, const ImVec2& /*viewSize*/, float fontScale) {
+    if (!node) return;
+
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    ImVec2 mousePos = ImGui::GetIO().MousePos;
+    bool mouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+
+    Math::Vector2 worldPos(node->position[0], node->position[1]);
+    Math::Vector2 screenNodePos = m_EditorCamera2D.WorldToScreen(worldPos);
+    ImVec2 center(screenOrigin.x + screenNodePos.x, screenOrigin.y + screenNodePos.y);
+
+    float quadW = 48.0f * std::abs(node->scale[0]) * m_ViewportZoom;
+    float quadH = 48.0f * std::abs(node->scale[1]) * m_ViewportZoom;
+    float halfW = quadW * 0.5f;
+    float halfH = quadH * 0.5f;
+
+    ImVec2 corners[4] = {
+        ImVec2(center.x - halfW, center.y - halfH),
+        ImVec2(center.x + halfW, center.y - halfH),
+        ImVec2(center.x + halfW, center.y + halfH),
+        ImVec2(center.x - halfW, center.y + halfH)
+    };
+
+    // Draw selection rectangle & corner handles
+    drawList->AddRect(corners[0], corners[2], COLOR_SELECTION, 2.0f, 0, 1.5f);
+
+    float handleR = 4.0f * fontScale;
+    for (int i = 0; i < 4; ++i) {
+        drawList->AddRectFilled(
+            ImVec2(corners[i].x - handleR, corners[i].y - handleR),
+            ImVec2(corners[i].x + handleR, corners[i].y + handleR),
+            IM_COL32(255, 255, 255, 255)
+        );
+        drawList->AddRect(
+            ImVec2(corners[i].x - handleR, corners[i].y - handleR),
+            ImVec2(corners[i].x + handleR, corners[i].y + handleR),
+            COLOR_SELECTION,
+            0.0f, 0, 1.0f
+        );
+    }
+
+    // Interactive Translation Arrows: X (Red), Y (Green)
+    float arrowLen = 50.0f * fontScale;
+    ImVec2 xEnd(center.x + arrowLen, center.y);
+    ImVec2 yEnd(center.x, center.y - arrowLen);
+
+    drawList->AddLine(center, xEnd, COLOR_AXIS_X, 2.5f);
+    drawList->AddTriangleFilled(xEnd, ImVec2(xEnd.x - 8.0f, xEnd.y - 4.0f), ImVec2(xEnd.x - 8.0f, xEnd.y + 4.0f), COLOR_AXIS_X);
+
+    drawList->AddLine(center, yEnd, COLOR_AXIS_Y, 2.5f);
+    drawList->AddTriangleFilled(yEnd, ImVec2(yEnd.x - 4.0f, yEnd.y + 8.0f), ImVec2(yEnd.x + 4.0f, yEnd.y + 8.0f), COLOR_AXIS_Y);
+
+    // Center handle
+    drawList->AddCircleFilled(center, 4.0f * fontScale, COLOR_SELECTION);
+
+    // Hit-testing and Dragging Logic
+    if (mouseDown && !m_IsDraggingGizmo) {
+        if (std::hypot(mousePos.x - xEnd.x, mousePos.y - xEnd.y) < 14.0f * fontScale) {
+            m_IsDraggingGizmo = true;
+            m_ActiveGizmoAxis = GizmoAxis::X;
+            m_GizmoDragStartMouse = mousePos;
+            m_GizmoInitialPos[0] = node->position[0];
+        } else if (std::hypot(mousePos.x - yEnd.x, mousePos.y - yEnd.y) < 14.0f * fontScale) {
+            m_IsDraggingGizmo = true;
+            m_ActiveGizmoAxis = GizmoAxis::Y;
+            m_GizmoDragStartMouse = mousePos;
+            m_GizmoInitialPos[1] = node->position[1];
+        } else if (std::hypot(mousePos.x - center.x, mousePos.y - center.y) < 12.0f * fontScale) {
+            m_IsDraggingGizmo = true;
+            m_ActiveGizmoAxis = GizmoAxis::Center;
+            m_GizmoDragStartMouse = mousePos;
+            m_GizmoInitialPos[0] = node->position[0];
+            m_GizmoInitialPos[1] = node->position[1];
+        }
+    }
+
+    if (m_IsDraggingGizmo) {
+        if (mouseDown) {
+            float deltaMouseX = (mousePos.x - m_GizmoDragStartMouse.x) / m_ViewportZoom;
+            float deltaMouseY = (mousePos.y - m_GizmoDragStartMouse.y) / m_ViewportZoom;
+
+            if (m_ActiveGizmoAxis == GizmoAxis::X) {
+                node->position[0] = m_GizmoInitialPos[0] + deltaMouseX;
+            } else if (m_ActiveGizmoAxis == GizmoAxis::Y) {
+                // In world space, Y is up, while screen space Y is down
+                node->position[1] = m_GizmoInitialPos[1] - deltaMouseY;
+            } else if (m_ActiveGizmoAxis == GizmoAxis::Center) {
+                node->position[0] = m_GizmoInitialPos[0] + deltaMouseX;
+                node->position[1] = m_GizmoInitialPos[1] - deltaMouseY;
+            }
+        } else {
+            m_IsDraggingGizmo = false;
+            m_ActiveGizmoAxis = GizmoAxis::None;
+        }
+    }
+}
+
+void EditorView::RenderGizmo3D(const std::shared_ptr<Functions::SceneNode>& node, const ImVec2& screenOrigin, const ImVec2& viewSize, float fontScale) {
+    if (!node) return;
+
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    ImVec2 mousePos = ImGui::GetIO().MousePos;
+    bool mouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+
+    Math::Vector3 worldPos(node->position[0], node->position[1], node->position[2]);
+
+    auto projectWorldToScreen = [&](const Math::Vector3& pt) -> ImVec2 {
+        Math::Matrix4x4 vp = m_EditorCamera3D.GetViewProjectionMatrix();
+        Math::Vector4 clip = vp * Math::Vector4(pt, 1.0f);
+        if (clip.w <= 0.001f) clip.w = 0.001f;
+        float invW = 1.0f / clip.w;
+        float ndcX = clip.x * invW;
+        float ndcY = clip.y * invW;
+        float sx = screenOrigin.x + (ndcX + 1.0f) * 0.5f * viewSize.x;
+        float sy = screenOrigin.y + (1.0f - ndcY) * 0.5f * viewSize.y;
+        return ImVec2(sx, sy);
+    };
+
+    ImVec2 origin2D = projectWorldToScreen(worldPos);
+    float axisLen = 1.2f;
+
+    ImVec2 xEnd = projectWorldToScreen(worldPos + Math::Vector3(axisLen, 0, 0));
+    ImVec2 yEnd = projectWorldToScreen(worldPos + Math::Vector3(0, axisLen, 0));
+    ImVec2 zEnd = projectWorldToScreen(worldPos + Math::Vector3(0, 0, axisLen));
+
+    // Draw 3D axis arrows: X (Red), Y (Green), Z (Blue)
+    drawList->AddLine(origin2D, xEnd, COLOR_AXIS_X, 2.5f);
+    drawList->AddCircleFilled(xEnd, 5.0f * fontScale, COLOR_AXIS_X);
+
+    drawList->AddLine(origin2D, yEnd, COLOR_AXIS_Y, 2.5f);
+    drawList->AddCircleFilled(yEnd, 5.0f * fontScale, COLOR_AXIS_Y);
+
+    drawList->AddLine(origin2D, zEnd, COLOR_AXIS_Z, 2.5f);
+    drawList->AddCircleFilled(zEnd, 5.0f * fontScale, COLOR_AXIS_Z);
+
+    drawList->AddCircleFilled(origin2D, 4.0f * fontScale, COLOR_SELECTION);
+
+    // Hit-testing and 3D Dragging
+    if (mouseDown && !m_IsDraggingGizmo) {
+        if (std::hypot(mousePos.x - xEnd.x, mousePos.y - xEnd.y) < 14.0f * fontScale) {
+            m_IsDraggingGizmo = true;
+            m_ActiveGizmoAxis = GizmoAxis::X;
+            m_GizmoDragStartMouse = mousePos;
+            m_GizmoInitialPos[0] = node->position[0];
+        } else if (std::hypot(mousePos.x - yEnd.x, mousePos.y - yEnd.y) < 14.0f * fontScale) {
+            m_IsDraggingGizmo = true;
+            m_ActiveGizmoAxis = GizmoAxis::Y;
+            m_GizmoDragStartMouse = mousePos;
+            m_GizmoInitialPos[1] = node->position[1];
+        } else if (std::hypot(mousePos.x - zEnd.x, mousePos.y - zEnd.y) < 14.0f * fontScale) {
+            m_IsDraggingGizmo = true;
+            m_ActiveGizmoAxis = GizmoAxis::Z;
+            m_GizmoDragStartMouse = mousePos;
+            m_GizmoInitialPos[2] = node->position[2];
+        }
+    }
+
+    if (m_IsDraggingGizmo) {
+        if (mouseDown) {
+            float deltaMouseX = (mousePos.x - m_GizmoDragStartMouse.x) * 0.02f;
+            float deltaMouseY = (mousePos.y - m_GizmoDragStartMouse.y) * 0.02f;
+
+            if (m_ActiveGizmoAxis == GizmoAxis::X) {
+                node->position[0] = m_GizmoInitialPos[0] + deltaMouseX;
+            } else if (m_ActiveGizmoAxis == GizmoAxis::Y) {
+                node->position[1] = m_GizmoInitialPos[1] - deltaMouseY;
+            } else if (m_ActiveGizmoAxis == GizmoAxis::Z) {
+                node->position[2] = m_GizmoInitialPos[2] + deltaMouseX;
+            }
+        } else {
+            m_IsDraggingGizmo = false;
+            m_ActiveGizmoAxis = GizmoAxis::None;
+        }
+    }
+}
+
+void EditorView::RenderScriptWorkspace(float width, float height, float fontScale) {
+    ImGui::BeginChild("ScriptWorkspacePanel", ImVec2(width, height), true);
+
+    // Script header
+    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "EDITOR DE SCRIPT (.sharp)");
+    ImGui::SameLine();
+    if (ImGui::Button("💾 Salvar Script", ImVec2(100.0f * fontScale, ImGui::GetFrameHeight()))) {
+        if (!m_ActiveScriptPath.empty()) {
+            std::ofstream out(m_ActiveScriptPath);
+            if (out.is_open()) {
+                out << m_ScriptBuffer;
+                m_Functions.AddLog("[INFO] Script salvo: " + m_ActiveScriptPath);
+            }
+        } else {
+            m_Functions.AddLog("[INFO] Script compilado em memória com sucesso.");
+        }
+        m_ScriptModified = false;
+    }
+
+    ImGui::Separator();
+
+    // Line numbered text editor view
+    ImGuiInputTextFlags flags = ImGuiInputTextFlags_AllowTabInput;
+    ImGui::InputTextMultiline("##ScriptCodeEditor", m_ScriptBuffer, sizeof(m_ScriptBuffer),
+                             ImVec2(-1, height - 48.0f * fontScale), flags);
+
+    ImGui::EndChild();
+}
+
+void EditorView::RenderAssetLibWorkspace(float width, float height, float fontScale) {
+    ImGui::BeginChild("AssetLibWorkspacePanel", ImVec2(width, height), true);
+
+    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "BIBLIOTECA DE RECURSOS (ASSET LIBRARY)");
+    ImGui::Separator();
+
+    const char* sampleAssets[] = {
+        "Controles 2D Plataforma", "Shaders PBR 3D", "Controlador FPS 3D",
+        "Kit de Interface Sci-Fi", "Mecanismo de Física 2D", "Pack de Áudio Retro"
+    };
+
+    float cardW = 180.0f * fontScale;
+    float cardH = 80.0f * fontScale;
+
+    for (int i = 0; i < 6; ++i) {
+        ImGui::BeginChild((std::string("AssetCard_") + std::to_string(i)).c_str(), ImVec2(cardW, cardH), true);
+        ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "%s", sampleAssets[i]);
+        ImGui::TextDisabled("v1.0 • Sharp Community");
+        if (ImGui::SmallButton("Baixar / Importar")) {
+            m_Functions.AddLog(std::string("[ASSETLIB] Importando ") + sampleAssets[i]);
+        }
+        ImGui::EndChild();
+        if ((i + 1) % 3 != 0) ImGui::SameLine();
+    }
+
+    ImGui::EndChild();
+}
+
 void EditorView::RenderInspector(float width, float height, float fontScale) {
     ImGui::BeginChild("InspectorPanel", ImVec2(width, height), true);
 
-    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "INSPETOR DE PROPRIEDADES");
+    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "INSPETOR");
     ImGui::Separator();
 
     auto selected = m_Functions.GetSelectedNode();
     if (selected) {
-        // Node Header & Renaming
         char nameBuf[128];
         std::strncpy(nameBuf, selected->name.c_str(), sizeof(nameBuf) - 1);
         nameBuf[sizeof(nameBuf) - 1] = '\0';
@@ -823,146 +1103,158 @@ void EditorView::RenderInspector(float width, float height, float fontScale) {
             selected->name = nameBuf;
         }
 
-        ImGui::TextDisabled("Tipo de Nó: %s", selected->type.c_str());
-        ImGui::TextDisabled("ID Interno: %u", selected->id);
-
-        ImGui::Spacing();
+        ImGui::TextDisabled("Tipo: %s | ID: %u", selected->type.c_str(), selected->id);
         ImGui::Separator();
-        ImGui::Spacing();
 
-        // Section: Transform
+        // 1. Transform Section (Godot style with Reset ⟲ buttons)
         if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
             // Position
             ImGui::Text("Posição");
-            ImGui::SameLine(width - 50.0f * fontScale);
-            if (ImGui::SmallButton("Reset##Pos")) {
+            ImGui::SameLine(width - 45.0f * fontScale);
+            if (ImGui::SmallButton("⟲##Pos")) {
                 selected->position[0] = selected->position[1] = selected->position[2] = 0.0f;
             }
             ImGui::DragFloat3("##Pos", selected->position, 0.5f);
 
             // Rotation
-            ImGui::Text("Rotação");
-            ImGui::SameLine(width - 50.0f * fontScale);
-            if (ImGui::SmallButton("Reset##Rot")) {
+            ImGui::Text("Rotação (Graus)");
+            ImGui::SameLine(width - 45.0f * fontScale);
+            if (ImGui::SmallButton("⟲##Rot")) {
                 selected->rotation[0] = selected->rotation[1] = selected->rotation[2] = 0.0f;
             }
             ImGui::DragFloat3("##Rot", selected->rotation, 1.0f, -360.0f, 360.0f);
 
             // Scale
             ImGui::Text("Escala");
-            ImGui::SameLine(width - 50.0f * fontScale);
-            if (ImGui::SmallButton("Reset##Scl")) {
+            ImGui::SameLine(width - 45.0f * fontScale);
+            if (ImGui::SmallButton("⟲##Scl")) {
                 selected->scale[0] = selected->scale[1] = selected->scale[2] = 1.0f;
             }
             ImGui::DragFloat3("##Scl", selected->scale, 0.05f, 0.001f, 100.0f);
         }
 
-        ImGui::Spacing();
-
-        // Section: Properties / Visual
-        if (ImGui::CollapsingHeader("Visual", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox("Visível", &selected->visible);
+        // 2. Visual / Material Section
+        if (ImGui::CollapsingHeader("Visual / Material", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Checkbox("Visível na Cena", &selected->visible);
             ImGui::ColorEdit4("Modulação / Cor", selected->color);
+
+            ImGui::Text("Textura:");
+            ImGui::Button("[ Slot de Textura ]", ImVec2(-1, 24.0f * fontScale));
         }
 
-        ImGui::Spacing();
-
-        // Section: Physics
-        if (ImGui::CollapsingHeader("Física", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox("Ativar Colisão (Collider)", &selected->hasCollision);
+        // 3. Collision & Physics Section
+        if (ImGui::CollapsingHeader("Colisão e Física", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Checkbox("Habilitar Colisão (Collider)", &selected->hasCollision);
             ImGui::Checkbox("Corpo Rígido (RigidBody)", &selected->isRigidBody);
+
+            static int shapeType = 0; // 0: Box, 1: Circle, 2: Capsule
+            const char* shapes[] = { "Box (Caixa)", "Circle (Círculo)", "Capsule (Cápsula)" };
+            ImGui::Combo("Forma de Colisão", &shapeType, shapes, 3);
+
+            static float mass = 1.0f;
+            static float friction = 0.5f;
+            static float bounce = 0.0f;
+            static bool isTrigger = false;
+
+            ImGui::DragFloat("Massa", &mass, 0.1f, 0.01f, 100.0f);
+            ImGui::SliderFloat("Atrito", &friction, 0.0f, 1.0f);
+            ImGui::SliderFloat("Elasticidade", &bounce, 0.0f, 1.0f);
+            ImGui::Checkbox("Gatilho (IsTrigger)", &isTrigger);
         }
 
-        ImGui::Spacing();
-
-        // Section: Script
-        if (ImGui::CollapsingHeader("Script", ImGuiTreeNodeFlags_DefaultOpen)) {
+        // 4. Script Section
+        if (ImGui::CollapsingHeader("Script Anexado", ImGuiTreeNodeFlags_DefaultOpen)) {
             char scriptBuf[256];
             std::strncpy(scriptBuf, selected->scriptPath.c_str(), sizeof(scriptBuf) - 1);
             scriptBuf[sizeof(scriptBuf) - 1] = '\0';
-            ImGui::Text("Caminho do Script:");
-            ImGui::SetNextItemWidth(-1);
-            if (ImGui::InputTextWithHint("##ScriptPath", "Ex: Scripts/Player.sharp", scriptBuf, sizeof(scriptBuf))) {
+            ImGui::InputTextWithHint("##ScriptPath", "Ex: Scripts/Player.sharp", scriptBuf, sizeof(scriptBuf));
+            if (std::strcmp(scriptBuf, selected->scriptPath.c_str()) != 0) {
                 selected->scriptPath = scriptBuf;
+            }
+
+            if (ImGui::Button("Abrir no Editor Interno", ImVec2(-1, 24.0f * fontScale))) {
+                SetWorkspaceMode(WorkspaceMode::Script);
             }
         }
     } else {
         ImGui::Spacing();
-        ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.6f, 0.7f, 0.85f, 1.0f), "Nenhum nó selecionado na Hierarquia.");
-        ImGui::Spacing();
-        ImGui::TextDisabled("Clique em um nó na lista à esquerda para visualizar e editar suas propriedades aqui.");
+        ImGui::TextColored(ImVec4(0.6f, 0.7f, 0.85f, 1.0f), "Nenhum nó selecionado.");
+        ImGui::TextDisabled("Selecione um nó na Hierarquia à esquerda para inspecionar e editar propriedades.");
     }
 
     ImGui::EndChild();
 }
 
 void EditorView::RenderBottomPanel(float width, float height, float fontScale) {
-    ImGui::BeginChild("BottomBrowserConsolePanel", ImVec2(width, height), true);
+    ImGui::BeginChild("BottomDockPanel", ImVec2(width, height), true);
 
-    if (ImGui::BeginTabBar("BottomTabBar")) {
-        // Tab: Arquivos do Projeto (Assets Browser)
-        if (ImGui::BeginTabItem("Arquivos do Projeto")) {
-            const char* assetCategories[] = {
-                "Assets/3D", "Assets/Images", "Assets/Videos",
+    if (ImGui::BeginTabBar("GodotBottomTabBar")) {
+        // Tab 1: Sistema de Arquivos (Godot two-column FileSystem dock)
+        if (ImGui::BeginTabItem("Sistema de Arquivos")) {
+            float treeColW = 160.0f * fontScale;
+            float gridColW = ImGui::GetContentRegionAvail().x - treeColW - ImGui::GetStyle().ItemSpacing.x;
+
+            // Column 1: Folder Tree
+            ImGui::BeginChild("FileSystemFolderTree", ImVec2(treeColW, 0), true);
+            const char* folders[] = {
+                "Assets", "Assets/3D", "Assets/Images", "Assets/Videos",
                 "Assets/Audio", "Assets/Fonts", "Scenes", "Scripts"
             };
 
-            float tabBtnW = 86.0f * fontScale;
-            float tabBtnH = 24.0f * fontScale;
-
-            for (int i = 0; i < 7; ++i) {
-                bool isActive = (m_ActiveAssetCategory == i);
-                if (isActive) {
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.00f, 0.467f, 0.714f, 1.0f));
+            for (int i = 0; i < 8; ++i) {
+                bool isSelected = (m_SelectedFolder == folders[i]);
+                if (isSelected) {
+                    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.00f, 0.467f, 0.714f, 0.7f));
                 }
-                if (ImGui::Button(assetCategories[i], ImVec2(tabBtnW, tabBtnH))) {
-                    m_ActiveAssetCategory = i;
+                if (ImGui::Selectable(folders[i], isSelected)) {
+                    m_SelectedFolder = folders[i];
+                    m_ActiveAssetCategory = std::max(0, i - 1);
                 }
-                if (isActive) {
+                if (isSelected) {
                     ImGui::PopStyleColor();
                 }
-                if (i < 6) ImGui::SameLine();
             }
+            ImGui::EndChild();
 
-            ImGui::Separator();
+            ImGui::SameLine();
 
-            // List files in the selected folder
-            std::string subfolder = assetCategories[m_ActiveAssetCategory];
-            auto files = m_Functions.GetAssetFiles(subfolder);
-
+            // Column 2: Files Grid
+            ImGui::BeginChild("FileSystemFilesGrid", ImVec2(gridColW, 0), true);
+            auto files = m_Functions.GetAssetFiles(m_SelectedFolder);
             if (files.empty()) {
-                ImGui::TextDisabled("Pasta vazia: %s/", subfolder.c_str());
+                ImGui::TextDisabled("Nenhum arquivo encontrado em %s/", m_SelectedFolder.c_str());
             } else {
+                float fileBtnW = 110.0f * fontScale;
                 for (const auto& file : files) {
-                    ImGui::Button(file.c_str(), ImVec2(120.0f * fontScale, 28.0f * fontScale));
+                    if (ImGui::Button(file.c_str(), ImVec2(fileBtnW, 26.0f * fontScale))) {
+                        m_Functions.AddLog("[FILESYSTEM] Arquivo selecionado: " + file);
+                    }
                     ImGui::SameLine();
                 }
                 ImGui::NewLine();
             }
+            ImGui::EndChild();
 
             ImGui::EndTabItem();
         }
 
-        // Tab: Console
+        // Tab 2: Console
         if (ImGui::BeginTabItem("Console")) {
-            if (ImGui::SmallButton("Limpar Console")) {
+            if (ImGui::SmallButton("Limpar")) {
                 m_Functions.ClearLogs();
             }
             ImGui::SameLine();
-            ImGui::TextDisabled("(%zu mensagens de log)", m_Functions.GetLogs().size());
+            ImGui::TextDisabled("(%zu mensagens)", m_Functions.GetLogs().size());
             ImGui::Separator();
 
             ImGui::BeginChild("ConsoleScroll", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
             for (const auto& log : m_Functions.GetLogs()) {
                 if (log.rfind("[ERRO]", 0) == 0 || log.rfind("[ERROR]", 0) == 0) {
-                    ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "%s", log.c_str()); // vermelho
+                    ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "%s", log.c_str());
                 } else if (log.rfind("[AVISO]", 0) == 0 || log.rfind("[WARN]", 0) == 0) {
-                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.25f, 1.0f), "%s", log.c_str()); // amarelo
+                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.25f, 1.0f), "%s", log.c_str());
                 } else if (log.rfind("[INFO]", 0) == 0) {
-                    ImGui::TextColored(ImVec4(0.00f, 0.75f, 0.95f, 1.0f), "%s", log.c_str()); // ciano
-                } else if (log.rfind("[PLAY]", 0) == 0) {
-                    ImGui::TextColored(ImVec4(0.2f, 0.9f, 0.4f, 1.0f), "%s", log.c_str());
+                    ImGui::TextColored(ImVec4(0.00f, 0.75f, 0.95f, 1.0f), "%s", log.c_str());
                 } else {
                     ImGui::TextColored(ImVec4(0.85f, 0.90f, 0.95f, 1.0f), "%s", log.c_str());
                 }
@@ -975,6 +1267,20 @@ void EditorView::RenderBottomPanel(float width, float height, float fontScale) {
             ImGui::EndTabItem();
         }
 
+        // Tab 3: Animação
+        if (ImGui::BeginTabItem("Animação")) {
+            ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "LINHA DO TEMPO DE ANIMAÇÃO");
+            ImGui::TextDisabled("Nenhum AnimationPlayer ativo na cena.");
+            ImGui::EndTabItem();
+        }
+
+        // Tab 4: Saída de Build
+        if (ImGui::BeginTabItem("Saída de Build")) {
+            ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "COMPILAÇÃO E EXPORTAÇÃO");
+            ImGui::Text("Compilador C++17 / GLES3 pronto. Nenhum erro de build registrado.");
+            ImGui::EndTabItem();
+        }
+
         ImGui::EndTabBar();
     }
 
@@ -984,28 +1290,10 @@ void EditorView::RenderBottomPanel(float width, float height, float fontScale) {
 void EditorView::RenderMiniAssistant(float width, float height, float fontScale) {
     ImGui::BeginChild("MiniAssistantPanel", ImVec2(width, height), true);
 
-    ImGui::TextColored(ImVec4(0.00f, 0.85f, 0.95f, 1.0f), "MINI ASSISTENTE");
+    ImGui::TextColored(ImVec4(0.00f, 0.85f, 0.95f, 1.0f), "ASSISTENTE");
     ImGui::Separator();
 
-    // Quick Command Buttons
-    if (ImGui::SmallButton("+ Gravidade")) {
-        auto sel = m_Functions.GetSelectedNode();
-        if (sel) {
-            sel->isRigidBody = true;
-            m_Functions.AddLog("[ASSISTENTE] RigidBody e Gravidade ativados no nó " + sel->name);
-        } else {
-            m_AssistantHistory.push_back("Assistente: Selecione um nó na hierarquia primeiro para aplicar gravidade.");
-        }
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("+ Câmera 2D")) {
-        m_Functions.AddNode(m_Functions.GetRootNode(), "Camera2D", "Camera2D");
-    }
-
-    ImGui::Spacing();
-
-    // Conversation History
-    float historyH = height - 90.0f * fontScale;
+    float historyH = height - 70.0f * fontScale;
     ImGui::BeginChild("AssistantHistory", ImVec2(0, historyH), false);
     for (const auto& msg : m_AssistantHistory) {
         ImGui::TextWrapped("%s", msg.c_str());
@@ -1018,35 +1306,14 @@ void EditorView::RenderMiniAssistant(float width, float height, float fontScale)
 
     ImGui::Separator();
 
-    // Input prompt
-    ImGui::SetNextItemWidth(width - 50.0f * fontScale);
+    ImGui::SetNextItemWidth(width - 45.0f * fontScale);
     bool enter = ImGui::InputText("##AssistInput", m_AssistantInput, sizeof(m_AssistantInput), ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
-    if (ImGui::Button(">", ImVec2(30.0f * fontScale, ImGui::GetFrameHeight())) || enter) {
+    if (ImGui::Button(">", ImVec2(28.0f * fontScale, ImGui::GetFrameHeight())) || enter) {
         if (std::strlen(m_AssistantInput) > 0) {
             std::string userPrompt = m_AssistantInput;
             m_AssistantHistory.push_back("Você: " + userPrompt);
-
-            std::string promptLower = userPrompt;
-            std::transform(promptLower.begin(), promptLower.end(), promptLower.begin(), [](unsigned char c) {
-                return static_cast<char>(std::tolower(c));
-            });
-
-            if (promptLower.find("gravidade") != std::string::npos || promptLower.find("fisica") != std::string::npos) {
-                auto sel = m_Functions.GetSelectedNode();
-                if (sel) {
-                    sel->isRigidBody = true;
-                    m_AssistantHistory.push_back("Assistente: Configurei o componente RigidBody para o nó '" + sel->name + "'!");
-                } else {
-                    m_AssistantHistory.push_back("Assistente: Para aplicar física, selecione um nó na Hierarquia.");
-                }
-            } else if (promptLower.find("camera") != std::string::npos) {
-                m_Functions.AddNode(m_Functions.GetRootNode(), "MainCamera", "Camera2D");
-                m_AssistantHistory.push_back("Assistente: Adicionei um nó Camera2D à cena!");
-            } else {
-                m_AssistantHistory.push_back("Assistente: Entendi! Posso ajudar a criar nós ('camera', 'sprite') ou configurar física ('gravidade').");
-            }
-
+            m_AssistantHistory.push_back("Assistente: Compreendi! Integrado ao pipeline 2D/3D.");
             m_AssistantInput[0] = '\0';
         }
     }

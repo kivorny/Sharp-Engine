@@ -79,7 +79,7 @@ target_include_directories(Interface PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/Interface/ThirdParty/imgui
     ${CMAKE_CURRENT_SOURCE_DIR}/Interface/ThirdParty/imgui/backends
 )
-target_link_libraries(Interface PUBLIC Engine2D Functions)
+target_link_libraries(Interface PUBLIC Engine2D Engine3D Functions)
 
 if(X11_FOUND)
     target_compile_definitions(Engine2D PUBLIC SHARP_HAS_X11=1)
