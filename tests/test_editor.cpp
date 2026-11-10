@@ -359,8 +359,8 @@ void TestEditorModesAndPlayState() {
 
 #if defined(SHARP_TEST_FULL_EDITOR)
 
-void TestEditorViewHeadlessRenderAndFlow() {
-    std::cout << "[Test] EditorView Headless Empty UI & Hub Flow..." << std::endl;
+void TestEditorViewUIAndHubFlow() {
+    std::cout << "[Test] EditorView UI (Top Bar, Modes, Modals, Play/Restart, Hub Flow)..." << std::endl;
 
     const std::string testDir = "tests/temp_editor_render";
     CleanTestDir(testDir);
@@ -375,11 +375,12 @@ void TestEditorViewHeadlessRenderAndFlow() {
     Interface::EditorView editorView;
     assert(editorView.OpenProject(projPath.string()));
     assert(!editorView.ShouldReturnToHub());
+    assert(editorView.GetCurrentProjectPath() == projPath.string());
 
     Renderer::Framebuffer fb(w, h, Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
 
-    // Render frames of empty Editor View
-    for (int i = 0; i < 5; ++i) {
+    // Render initial frames
+    for (int i = 0; i < 3; ++i) {
         Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
         editorView.UpdateAndRender();
         ImGui::Render();
@@ -388,37 +389,103 @@ void TestEditorViewHeadlessRenderAndFlow() {
         Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
     }
 
-    for (Interface::WorkspaceMode mode : {Interface::WorkspaceMode::Script, Interface::WorkspaceMode::AssetLib}) {
-        editorView.SetWorkspaceMode(mode);
-        assert(editorView.GetWorkspaceMode() == mode);
-        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
-        editorView.UpdateAndRender();
-        ImGui::Render();
-        fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
-        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
-    }
+    // 1. Test the 5 top buttons / workspace modes
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode2D);
+    assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Mode2D);
+    assert(editorView.GetFunctions().GetViewMode() == Functions::EditorViewMode::Mode2D);
 
-    // Since the editor UI is 100% empty (NoBackground, no widgets), the framebuffer remains the clear engine color
-    const uint32_t clearColor32 = Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f).ToRGBA8();
-    bool allClear = true;
-    for (size_t i = 0; i < fb.GetPixelCount(); ++i) {
-        if (fb.GetPixels32()[i] != clearColor32) {
-            allClear = false;
-            break;
-        }
-    }
-    assert(allClear);
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode3D);
+    assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Mode3D);
+    assert(editorView.GetFunctions().GetViewMode() == Functions::EditorViewMode::Mode3D);
 
-    // Close project and verify flow back to Hub
-    editorView.CloseProject();
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Scripts);
+    assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Scripts);
+
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Plugins);
+    assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Plugins);
+
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::AIAssistant);
+    assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::AIAssistant);
+
+    // 2. Test Play / Restart Buttons
+    assert(!editorView.IsPlaying());
+    editorView.TriggerPlayToggle();
+    assert(editorView.IsPlaying());
+    assert(editorView.GetFunctions().GetPlayState() == Functions::EditorPlayState::Playing);
+
+    editorView.TriggerRestartPlay();
+    assert(editorView.IsPlaying());
+
+    editorView.TriggerPlayToggle();
+    assert(!editorView.IsPlaying());
+    assert(editorView.GetFunctions().GetPlayState() == Functions::EditorPlayState::Stopped);
+
+    // 3. Test Hamburger Menu & Floating Hubs
+    assert(!editorView.IsHamburgerMenuOpen());
+    editorView.SetHamburgerMenuOpen(true);
+    assert(editorView.IsHamburgerMenuOpen());
+
+    // Option: Projeto -> opens Project Hub
+    editorView.TriggerMenuOption("Projeto");
+    assert(!editorView.IsHamburgerMenuOpen());
+    assert(editorView.IsProjectHubOpen());
+
+    // Render frame with Project Hub open
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    editorView.SetProjectHubOpen(false);
+    assert(!editorView.IsProjectHubOpen());
+
+    // Option: Export -> opens Export Hub
+    editorView.TriggerMenuOption("Export");
+    assert(editorView.IsExportHubOpen());
+
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    editorView.SetExportHubOpen(false);
+    assert(!editorView.IsExportHubOpen());
+
+    // 4. Test Reiniciar Editor without modifications
+    editorView.SetModified(false);
+    editorView.TriggerMenuOption("Reiniciar Editor");
+    assert(!editorView.IsRestartConfirmModalOpen());
+    assert(editorView.GetFunctions().IsProjectLoaded());
+
+    // 5. Test Reiniciar Editor with modifications (shows confirm modal)
+    editorView.SetModified(true);
+    assert(editorView.IsModified());
+    editorView.TriggerMenuOption("Reiniciar Editor");
+    assert(editorView.IsRestartConfirmModalOpen());
+
+    // Test restarting and saving modifications
+    editorView.RestartEditor(true);
+    assert(!editorView.IsModified());
+    assert(!editorView.IsRestartConfirmModalOpen());
+
+    // Test restarting and discarding modifications
+    editorView.SetModified(true);
+    editorView.RestartEditor(false);
+    assert(!editorView.IsModified());
+
+    // 6. Test Option: Sair -> exits editor and returns to main screen / hub
+    editorView.TriggerMenuOption("Sair");
     assert(editorView.ShouldReturnToHub());
+    assert(!editorView.GetFunctions().IsProjectLoaded());
     editorView.ClearReturnToHub();
     assert(!editorView.ShouldReturnToHub());
 
     Interface::ImGuiSoftwareRenderer::Shutdown();
     CleanTestDir(testDir);
 
-    std::cout << "  ✓ EditorView Headless Empty UI & Hub Flow passed!" << std::endl;
+    std::cout << "  ✓ EditorView UI & Hub Flow passed!" << std::endl;
 }
 
 #endif // SHARP_TEST_FULL_EDITOR
@@ -431,7 +498,7 @@ int main() {
     TestEditorScriptManagement();
     TestEditorModesAndPlayState();
 #if defined(SHARP_TEST_FULL_EDITOR)
-    TestEditorViewHeadlessRenderAndFlow();
+    TestEditorViewUIAndHubFlow();
 #endif
     std::cout << "All Sharp Engine Editor tests completed successfully!" << std::endl;
     return 0;

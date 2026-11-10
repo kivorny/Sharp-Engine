@@ -10,8 +10,12 @@ namespace Sharp::Interface {
 enum class WorkspaceMode {
     Mode2D,
     Mode3D,
-    Script,
-    AssetLib
+    Scripts,
+    Plugins,
+    AIAssistant,
+    // Aliases for backwards compatibility with existing tests
+    Script = Scripts,
+    AssetLib = Plugins
 };
 
 class EditorView {
@@ -22,6 +26,7 @@ public:
     // Project lifecycle
     bool OpenProject(const std::string& projectPath);
     void CloseProject();
+    void RestartEditor(bool saveModifications = false);
 
     // Loop
     void Update(float deltaTime);
@@ -40,10 +45,52 @@ public:
     [[nodiscard]] WorkspaceMode GetWorkspaceMode() const noexcept { return m_WorkspaceMode; }
     void SetWorkspaceMode(WorkspaceMode mode);
 
+    // Unsaved changes / dirty state
+    [[nodiscard]] bool IsModified() const noexcept { return m_IsModified; }
+    void SetModified(bool modified = true) noexcept { m_IsModified = modified; }
+
+    // Floating Hubs / Modals state
+    [[nodiscard]] bool IsHamburgerMenuOpen() const noexcept { return m_ShowHamburgerMenu; }
+    void SetHamburgerMenuOpen(bool open) noexcept { m_ShowHamburgerMenu = open; }
+
+    [[nodiscard]] bool IsProjectHubOpen() const noexcept { return m_ShowProjectHub; }
+    void SetProjectHubOpen(bool open) noexcept { m_ShowProjectHub = open; }
+
+    [[nodiscard]] bool IsExportHubOpen() const noexcept { return m_ShowExportHub; }
+    void SetExportHubOpen(bool open) noexcept { m_ShowExportHub = open; }
+
+    [[nodiscard]] bool IsRestartConfirmModalOpen() const noexcept { return m_ShowRestartConfirmModal; }
+    void SetRestartConfirmModalOpen(bool open) noexcept { m_ShowRestartConfirmModal = open; }
+
+    // Menu Actions
+    void TriggerMenuOption(const std::string& option);
+
+    // Playback control
+    [[nodiscard]] bool IsPlaying() const noexcept;
+    void TriggerPlayToggle();
+    void TriggerRestartPlay();
+
+    // Project path
+    [[nodiscard]] const std::string& GetCurrentProjectPath() const noexcept { return m_CurrentProjectPath; }
+
 private:
+    void RenderTopBar(float scale);
+    void RenderHamburgerMenuModal(float scale);
+    void RenderProjectHub(float scale);
+    void RenderExportHub(float scale);
+    void RenderRestartConfirmModal(float scale);
+
     Functions::EditorFunctions m_Functions;
+    std::string m_CurrentProjectPath;
     bool m_ShouldReturnToHub = false;
     WorkspaceMode m_WorkspaceMode = WorkspaceMode::Mode2D;
+    bool m_IsModified = false;
+
+    // UI state
+    bool m_ShowHamburgerMenu = false;
+    bool m_ShowProjectHub = false;
+    bool m_ShowExportHub = false;
+    bool m_ShowRestartConfirmModal = false;
 };
 
 } // namespace Sharp::Interface
