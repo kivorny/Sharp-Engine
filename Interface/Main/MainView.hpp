@@ -136,6 +136,16 @@ private:
     ImTextureID GetOrLoadProjectIconID(const std::string& projectPath);
     void ClearProjectIconCache();
 
+    // Project Transition to Editor
+    bool m_HasProjectToOpen = false;
+    std::string m_ProjectToOpenPath;
+
+public:
+    [[nodiscard]] bool HasProjectToOpen() const noexcept { return m_HasProjectToOpen; }
+    [[nodiscard]] std::string GetProjectToOpenPath() const noexcept { return m_ProjectToOpenPath; }
+    void ClearProjectToOpen() noexcept { m_HasProjectToOpen = false; m_ProjectToOpenPath.clear(); }
+
+private:
     // Feedback messages
     std::string m_ErrorMessage;
     std::string m_StatusMessage;

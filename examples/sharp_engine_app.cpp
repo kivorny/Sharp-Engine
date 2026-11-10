@@ -2,6 +2,7 @@
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
 #include "Interface/Splash/SplashView.hpp"
 #include "Interface/Main/MainView.hpp"
+#include "Interface/Editor/EditorView.hpp"
 #include <iostream>
 #include <memory>
 #include <string>
@@ -10,7 +11,8 @@ using namespace Sharp;
 
 enum class AppState {
     Splash,
-    MainHub
+    MainHub,
+    Editor
 };
 
 int main(int argc, char** argv) {
@@ -65,6 +67,8 @@ int main(int argc, char** argv) {
     Interface::MainView mainView;
     mainView.Initialize("Saves/projects.cfg");
 
+    Interface::EditorView editorView;
+
     AppState currentState = AppState::Splash;
     std::cout << "Sharp Engine Application initialized. Starting at Splash Screen." << std::endl;
 
@@ -114,7 +118,26 @@ int main(int argc, char** argv) {
                 std::cout << "Splash screen finished. Transitioned to Main Project Hub." << std::endl;
             }
         } else if (currentState == AppState::MainHub) {
-            mainView.UpdateAndRender(dt);
+            if (mainView.HasProjectToOpen()) {
+                std::string projPath = mainView.GetProjectToOpenPath();
+                mainView.ClearProjectToOpen();
+                if (editorView.OpenProject(projPath)) {
+                    currentState = AppState::Editor;
+                    std::cout << "Transitioned from Main Hub to Editor: " << projPath << std::endl;
+                }
+            } else {
+                mainView.UpdateAndRender(dt);
+            }
+        } else if (currentState == AppState::Editor) {
+            editorView.UpdateAndRender(dt);
+            if (editorView.ShouldReturnToHub()) {
+                editorView.CloseProject();
+                editorView.ResetReturnToHub();
+                currentState = AppState::MainHub;
+                mainView.Initialize("Saves/projects.cfg");
+                mainView.ResetIntroAnimation();
+                std::cout << "Returned from Editor to Main Project Hub." << std::endl;
+            }
         }
 
         ImGui::Render();

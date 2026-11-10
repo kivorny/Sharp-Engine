@@ -243,6 +243,11 @@ size_t MainFunctions::ScanProjectsDirectory(
 
                 // Create subfolders if missing
                 fs::create_directories(folderPath / "Assets", ec);
+                fs::create_directories(folderPath / "Assets" / "3D", ec);
+                fs::create_directories(folderPath / "Assets" / "Images", ec);
+                fs::create_directories(folderPath / "Assets" / "Videos", ec);
+                fs::create_directories(folderPath / "Assets" / "Audio", ec);
+                fs::create_directories(folderPath / "Assets" / "Fonts", ec);
                 fs::create_directories(folderPath / "Scenes", ec);
                 fs::create_directories(folderPath / "Scripts", ec);
 
@@ -333,6 +338,11 @@ bool MainFunctions::CreateNewProject(
 
         // Create standard subdirectories: Assets/, Scenes/, Scripts/
         fs::create_directories(projPath / "Assets");
+        fs::create_directories(projPath / "Assets" / "3D");
+        fs::create_directories(projPath / "Assets" / "Images");
+        fs::create_directories(projPath / "Assets" / "Videos");
+        fs::create_directories(projPath / "Assets" / "Audio");
+        fs::create_directories(projPath / "Assets" / "Fonts");
         fs::create_directories(projPath / "Scenes");
         fs::create_directories(projPath / "Scripts");
 

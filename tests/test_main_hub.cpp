@@ -73,6 +73,11 @@ void TestDefaultProjectsDirectoryAndCreation() {
     assert(fs::exists(expected / "icon.png"));
     assert(fs::file_size(expected / "icon.png") > 0);
     assert(fs::exists(expected / "Assets"));
+    assert(fs::is_directory(expected / "Assets" / "3D"));
+    assert(fs::is_directory(expected / "Assets" / "Images"));
+    assert(fs::is_directory(expected / "Assets" / "Videos"));
+    assert(fs::is_directory(expected / "Assets" / "Audio"));
+    assert(fs::is_directory(expected / "Assets" / "Fonts"));
     assert(fs::exists(expected / "Scenes"));
     assert(fs::exists(expected / "Scripts"));
 
@@ -99,6 +104,11 @@ void TestProjectCreation2DAnd3D() {
     assert(fs::exists(pUni));
     assert(fs::is_directory(pUni));
     assert(fs::is_directory(pUni / "Assets"));
+    assert(fs::is_directory(pUni / "Assets" / "3D"));
+    assert(fs::is_directory(pUni / "Assets" / "Images"));
+    assert(fs::is_directory(pUni / "Assets" / "Videos"));
+    assert(fs::is_directory(pUni / "Assets" / "Audio"));
+    assert(fs::is_directory(pUni / "Assets" / "Fonts"));
     assert(fs::is_directory(pUni / "Scenes"));
     assert(fs::is_directory(pUni / "Scripts"));
     assert(fs::exists(pUni / "project.sharp"));
@@ -124,6 +134,11 @@ void TestProjectCreation2DAnd3D() {
     assert(fs::exists(pCustom));
     assert(fs::is_directory(pCustom));
     assert(fs::is_directory(pCustom / "Assets"));
+    assert(fs::is_directory(pCustom / "Assets" / "3D"));
+    assert(fs::is_directory(pCustom / "Assets" / "Images"));
+    assert(fs::is_directory(pCustom / "Assets" / "Videos"));
+    assert(fs::is_directory(pCustom / "Assets" / "Audio"));
+    assert(fs::is_directory(pCustom / "Assets" / "Fonts"));
     assert(fs::is_directory(pCustom / "Scenes"));
     assert(fs::is_directory(pCustom / "Scripts"));
     assert(fs::exists(pCustom / "project.sharp"));

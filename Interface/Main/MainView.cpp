@@ -288,6 +288,8 @@ bool MainView::TriggerOpenProject(int index) {
     m_SelectedIndex = target;
     m_ErrorMessage.clear();
     m_StatusMessage = "Abrindo projeto: " + m_Projects[target].name;
+    m_HasProjectToOpen = true;
+    m_ProjectToOpenPath = m_Projects[target].path;
     return true;
 }
 
