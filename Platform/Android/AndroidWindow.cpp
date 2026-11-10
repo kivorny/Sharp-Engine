@@ -4,6 +4,7 @@
 #include "Engine/Platform/AndroidAssetManager.hpp"
 #include "Interface/Splash/SplashView.hpp"
 #include "Interface/Main/MainView.hpp"
+#include "Interface/Editor/EditorView.hpp"
 #include "Functions/Splash/SplashFunctions.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include "Interface/Fonts/FontManager.hpp"
@@ -144,11 +145,6 @@ void SetImmersiveFullscreen(ANativeActivity* activity) {
 } // anonymous namespace
 
 namespace {
-
-enum class AndroidAppState {
-    Splash,
-    MainHub
-};
 
 static void AppHandleCmd(struct android_app* app, int32_t cmd) {
     auto* window = static_cast<Sharp::Platform::Android::AndroidWindow*>(app->userData);
@@ -459,6 +455,31 @@ int32_t AndroidWindow::HandleInput(AInputEvent* event) {
     if (eventType == AINPUT_EVENT_TYPE_KEY && m_ImGuiInitialized && m_AppState && m_AppState->activity) {
         int32_t keyAction = AKeyEvent_getAction(event);
         int32_t keyCode = AKeyEvent_getKeyCode(event);
+
+        if (keyAction == AKEY_EVENT_ACTION_UP && keyCode == AKEYCODE_BACK) {
+            if (m_CurrentState == AndroidAppState::Editor && m_ActiveEditorView) {
+                m_ActiveEditorView->CloseProject();
+                return 1;
+            } else if (m_CurrentState == AndroidAppState::MainHub && m_ActiveMainView) {
+                if (m_ActiveMainView->IsCreateModalOpen()) {
+                    m_ActiveMainView->OpenCreateModal(false);
+                    return 1;
+                }
+                if (m_ActiveMainView->IsImportModalOpen()) {
+                    m_ActiveMainView->OpenImportModal(false);
+                    return 1;
+                }
+                if (m_ActiveMainView->IsRenameModalOpen()) {
+                    m_ActiveMainView->OpenRenameModal(false);
+                    return 1;
+                }
+                if (m_ActiveMainView->IsDeleteModalOpen()) {
+                    m_ActiveMainView->OpenDeleteModal(false);
+                    return 1;
+                }
+            }
+        }
+
         if (keyAction == AKEY_EVENT_ACTION_DOWN && keyCode != AKEYCODE_DEL && keyCode != AKEYCODE_ENTER) {
             int uc = GetUnicodeChar(m_AppState->activity, keyAction, keyCode, AKeyEvent_getMetaState(event));
             if (uc > 0) {
@@ -480,8 +501,9 @@ void AndroidWindow::Run() {
 
     std::unique_ptr<Interface::SplashView> splashView;
     std::unique_ptr<Interface::MainView> mainView;
+    std::unique_ptr<Interface::EditorView> editorView;
 
-    AndroidAppState currentState = AndroidAppState::Splash;
+    m_CurrentState = AndroidAppState::Splash;
     bool viewsInitialized = false;
 
     while (true) {
@@ -503,6 +525,9 @@ void AndroidWindow::Run() {
             // Check if application is exiting
             if (m_AppState->destroyRequested != 0) {
                 LOGI("Application destroyRequested received. Cleaning up...");
+                m_ActiveEditorView = nullptr;
+                m_ActiveMainView = nullptr;
+                editorView.reset();
                 splashView.reset();
                 mainView.reset();
                 if (m_ImGuiInitialized) {
@@ -537,6 +562,7 @@ void AndroidWindow::Run() {
 
                 mainView = std::make_unique<Interface::MainView>();
                 mainView->Initialize("Saves/projects.cfg");
+                m_ActiveMainView = mainView.get();
                 viewsInitialized = true;
             }
 
@@ -555,21 +581,45 @@ void AndroidWindow::Run() {
             io.DisplaySize = ImVec2(static_cast<float>(m_Width), static_cast<float>(m_Height));
             ImGui::NewFrame();
 
-            // State Machine transitions: Splash -> MainHub
-            if (currentState == AndroidAppState::Splash) {
+            // State Machine transitions: Splash -> MainHub -> Editor -> MainHub
+            if (m_CurrentState == AndroidAppState::Splash) {
                 if (splashView) {
                     splashView->UpdateAndRender(dt);
                     if (splashView->IsFinished()) {
-                        currentState = AndroidAppState::MainHub;
+                        m_CurrentState = AndroidAppState::MainHub;
                         if (mainView) {
                             mainView->ResetIntroAnimation();
                         }
                         LOGI("Splash screen finished. Transitioned to Main Project Hub.");
                     }
                 }
-            } else if (currentState == AndroidAppState::MainHub) {
-                if (mainView) {
+            } else if (m_CurrentState == AndroidAppState::MainHub) {
+                if (mainView && mainView->HasProjectToOpen()) {
+                    std::string projPath = mainView->GetProjectToOpenPath();
+                    mainView->ClearProjectToOpen();
+                    if (!editorView) {
+                        editorView = std::make_unique<Interface::EditorView>();
+                    }
+                    m_ActiveEditorView = editorView.get();
+                    if (editorView->OpenProject(projPath)) {
+                        m_CurrentState = AndroidAppState::Editor;
+                        LOGI("Transicionado do Hub para o Editor: %s", projPath.c_str());
+                    }
+                } else if (mainView) {
                     mainView->UpdateAndRender(dt);
+                }
+            } else if (m_CurrentState == AndroidAppState::Editor) {
+                if (editorView) {
+                    editorView->UpdateAndRender(dt);
+                    if (editorView->ShouldReturnToHub()) {
+                        editorView->ClearReturnToHub();
+                        m_CurrentState = AndroidAppState::MainHub;
+                        if (mainView) {
+                            mainView->Initialize("Saves/projects.cfg");
+                            mainView->SkipIntroAnimation();
+                        }
+                        LOGI("Retornou do Editor para o Hub.");
+                    }
                 }
             }
 

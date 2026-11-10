@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iostream>
 #include <chrono>
+#include <unordered_map>
 
 namespace fs = std::filesystem;
 
@@ -15,14 +16,151 @@ EditorFunctions::EditorFunctions() {
 void EditorFunctions::CreateDefaultScene() {
     m_NextNodeId = 1;
     m_RootNode = std::make_shared<SceneNode>(m_NextNodeId++, "SceneRoot", "Node2D");
-    auto camera = std::make_shared<SceneNode>(m_NextNodeId++, "Camera2D", "Camera2D");
-    auto sprite = std::make_shared<SceneNode>(m_NextNodeId++, "PlayerSprite", "Sprite2D");
+    auto sprite = std::make_shared<SceneNode>(m_NextNodeId++, "Sprite2D", "Sprite2D");
+    auto mesh = std::make_shared<SceneNode>(m_NextNodeId++, "MeshInstance3D", "MeshInstance3D");
 
-    m_RootNode->AddChild(camera);
     m_RootNode->AddChild(sprite);
+    m_RootNode->AddChild(mesh);
 
     m_SelectedNode = sprite;
     m_SelectedNodeId = sprite->id;
+}
+
+namespace {
+void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uint32_t parentId) {
+    if (!node) return;
+    os << "NODE " << node->id << " " << parentId << " " << node->type << " " << node->name << "\n";
+    os << "TRANSFORM "
+       << node->position[0] << " " << node->position[1] << " " << node->position[2] << " "
+       << node->rotation[0] << " " << node->rotation[1] << " " << node->rotation[2] << " "
+       << node->scale[0] << " " << node->scale[1] << " " << node->scale[2] << "\n";
+    os << "PROPERTIES "
+       << (node->visible ? 1 : 0) << " "
+       << (node->hasCollision ? 1 : 0) << " "
+       << (node->isRigidBody ? 1 : 0) << " "
+       << node->color[0] << " " << node->color[1] << " " << node->color[2] << " " << node->color[3] << "\n";
+    os << "SCRIPT " << (node->scriptPath.empty() ? "-" : node->scriptPath) << "\n";
+
+    for (const auto& child : node->children) {
+        SerializeNode(os, child, node->id);
+    }
+}
+} // namespace
+
+bool EditorFunctions::SaveSceneToFile(const std::string& filePath) const {
+    if (!m_RootNode) return false;
+    std::ofstream os(filePath, std::ios::trunc);
+    if (!os.is_open()) return false;
+
+    os << "# SHARP SCENE FILE\n";
+    SerializeNode(os, m_RootNode, 0);
+    return true;
+}
+
+bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
+    std::ifstream is(filePath);
+    if (!is.is_open()) return false;
+
+    std::string line;
+    struct NodeData {
+        uint32_t id = 0;
+        uint32_t parentId = 0;
+        std::string type;
+        std::string name;
+        float pos[3]{0, 0, 0};
+        float rot[3]{0, 0, 0};
+        float scl[3]{1, 1, 1};
+        bool visible = true;
+        bool hasCollision = false;
+        bool isRigidBody = false;
+        float col[4]{1, 1, 1, 1};
+        std::string script;
+    };
+
+    std::vector<NodeData> rawNodes;
+    uint32_t maxId = 0;
+
+    while (std::getline(is, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream iss(line);
+        std::string tag;
+        iss >> tag;
+        if (tag == "NODE") {
+            NodeData nd;
+            iss >> nd.id >> nd.parentId >> nd.type;
+            std::string remName;
+            std::getline(iss, remName);
+            // Trim leading space
+            size_t first = remName.find_first_not_of(" \t");
+            if (first != std::string::npos) {
+                nd.name = remName.substr(first);
+            } else {
+                nd.name = nd.type;
+            }
+            if (nd.id > maxId) maxId = nd.id;
+            rawNodes.push_back(nd);
+        } else if (tag == "TRANSFORM" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            iss >> nd.pos[0] >> nd.pos[1] >> nd.pos[2]
+                >> nd.rot[0] >> nd.rot[1] >> nd.rot[2]
+                >> nd.scl[0] >> nd.scl[1] >> nd.scl[2];
+        } else if (tag == "PROPERTIES" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            int vis = 1, col = 0, rb = 0;
+            iss >> vis >> col >> rb
+                >> nd.col[0] >> nd.col[1] >> nd.col[2] >> nd.col[3];
+            nd.visible = (vis != 0);
+            nd.hasCollision = (col != 0);
+            nd.isRigidBody = (rb != 0);
+        } else if (tag == "SCRIPT" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            std::string sc;
+            iss >> sc;
+            if (sc != "-") {
+                nd.script = sc;
+            }
+        }
+    }
+
+    if (rawNodes.empty()) return false;
+
+    std::unordered_map<uint32_t, std::shared_ptr<SceneNode>> nodeMap;
+    std::shared_ptr<SceneNode> newRoot = nullptr;
+
+    for (const auto& nd : rawNodes) {
+        auto node = std::make_shared<SceneNode>(nd.id, nd.name, nd.type);
+        node->position[0] = nd.pos[0]; node->position[1] = nd.pos[1]; node->position[2] = nd.pos[2];
+        node->rotation[0] = nd.rot[0]; node->rotation[1] = nd.rot[1]; node->rotation[2] = nd.rot[2];
+        node->scale[0] = nd.scl[0]; node->scale[1] = nd.scl[1]; node->scale[2] = nd.scl[2];
+        node->visible = nd.visible;
+        node->hasCollision = nd.hasCollision;
+        node->isRigidBody = nd.isRigidBody;
+        node->color[0] = nd.col[0]; node->color[1] = nd.col[1]; node->color[2] = nd.col[2]; node->color[3] = nd.col[3];
+        node->scriptPath = nd.script;
+
+        nodeMap[nd.id] = node;
+        if (nd.parentId == 0 && !newRoot) {
+            newRoot = node;
+        }
+    }
+
+    for (const auto& nd : rawNodes) {
+        if (nd.parentId != 0) {
+            auto pIt = nodeMap.find(nd.parentId);
+            auto cIt = nodeMap.find(nd.id);
+            if (pIt != nodeMap.end() && cIt != nodeMap.end()) {
+                pIt->second->AddChild(cIt->second);
+            }
+        }
+    }
+
+    if (!newRoot) return false;
+
+    m_RootNode = newRoot;
+    m_NextNodeId = maxId + 1;
+    m_SelectedNode = m_RootNode;
+    m_SelectedNodeId = m_RootNode->id;
+    return true;
 }
 
 bool EditorFunctions::LoadProject(const std::string& projectPath) {
@@ -54,8 +192,22 @@ bool EditorFunctions::LoadProject(const std::string& projectPath) {
     m_CurrentProject.path = m_ProjectPath;
     m_IsProjectLoaded = true;
 
-    // Reset default scene and state
-    CreateDefaultScene();
+    // Check if scene.sharp exists
+    fs::path sceneFile = fs::path(m_ProjectPath) / "scene.sharp";
+    if (fs::exists(sceneFile, ec)) {
+        if (LoadSceneFromFile(sceneFile.string())) {
+            AddLog("[INFO] Cena carregada de scene.sharp.");
+        } else {
+            CreateDefaultScene();
+            SaveSceneToFile(sceneFile.string());
+            AddLog("[WARN] scene.sharp inválido. Cena padrão criada.");
+        }
+    } else {
+        CreateDefaultScene();
+        SaveSceneToFile(sceneFile.string());
+        AddLog("[INFO] scene.sharp criado com nós padrão.");
+    }
+
     m_PlayState = EditorPlayState::Stopped;
 
     AddLog("[INFO] Projeto '" + m_CurrentProject.name + "' carregado com sucesso.");
@@ -76,21 +228,32 @@ void EditorFunctions::CloseProject() {
     AddLog("[INFO] Projeto fechado.");
 }
 
-void EditorFunctions::SaveProject() {
+bool EditorFunctions::SaveProject() {
     if (!m_IsProjectLoaded || m_ProjectPath.empty()) {
         AddLog("[WARN] Nenhum projeto ativo para salvar.");
-        return;
+        return false;
     }
 
+    bool success = true;
     fs::path pSharp = fs::path(m_ProjectPath) / "project.sharp";
     std::ofstream file(pSharp, std::ios::trunc);
     if (file.is_open()) {
         file << m_CurrentProject.Serialize();
         file.close();
-        AddLog("[INFO] Projeto e cena salvos com sucesso.");
     } else {
         AddLog("[ERROR] Falha ao salvar project.sharp.");
+        success = false;
     }
+
+    fs::path sceneFile = fs::path(m_ProjectPath) / "scene.sharp";
+    if (SaveSceneToFile(sceneFile.string())) {
+        AddLog("[INFO] Projeto e cena salvos com sucesso.");
+    } else {
+        AddLog("[ERROR] Falha ao salvar scene.sharp.");
+        success = false;
+    }
+
+    return success;
 }
 
 std::shared_ptr<SceneNode> EditorFunctions::AddNode(

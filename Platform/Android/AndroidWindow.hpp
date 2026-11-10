@@ -7,7 +7,18 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 
+namespace Sharp::Interface {
+    class MainView;
+    class EditorView;
+}
+
 namespace Sharp::Platform::Android {
+
+enum class AndroidAppState {
+    Splash,
+    MainHub,
+    Editor
+};
 
 class AndroidWindow {
 public:
@@ -54,6 +65,11 @@ private:
     EGLContext m_EglContext = EGL_NO_CONTEXT;
     EGLConfig  m_EglConfig = nullptr;
     bool m_ImGuiInitialized = false;
+
+    // Active state and view references for lifecycle & input handling
+    AndroidAppState m_CurrentState = AndroidAppState::Splash;
+    Interface::MainView* m_ActiveMainView = nullptr;
+    Interface::EditorView* m_ActiveEditorView = nullptr;
 };
 
 } // namespace Sharp::Platform::Android

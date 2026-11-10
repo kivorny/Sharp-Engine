@@ -16,7 +16,7 @@ public:
     // Project lifecycle
     bool LoadProject(const std::string& projectPath);
     void CloseProject();
-    void SaveProject();
+    bool SaveProject();
     [[nodiscard]] bool IsProjectLoaded() const noexcept { return m_IsProjectLoaded; }
     [[nodiscard]] const ProjectInfo& GetCurrentProject() const noexcept { return m_CurrentProject; }
     [[nodiscard]] const std::string& GetProjectPath() const noexcept { return m_ProjectPath; }
@@ -59,6 +59,8 @@ private:
     std::vector<std::string> m_ConsoleLogs;
 
     void CreateDefaultScene();
+    bool SaveSceneToFile(const std::string& filePath) const;
+    bool LoadSceneFromFile(const std::string& filePath);
 };
 
 } // namespace Sharp::Functions

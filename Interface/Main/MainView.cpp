@@ -281,6 +281,9 @@ bool MainView::TriggerRemoveProject(bool deleteFromDisk) {
 
 bool MainView::TriggerOpenProject(int index) {
     int target = (index >= 0) ? index : m_SelectedIndex;
+    if (target == -1 && !m_Projects.empty()) {
+        target = 0;
+    }
     if (target < 0 || target >= static_cast<int>(m_Projects.size())) {
         m_ErrorMessage = "Nenhum projeto selecionado para abrir.";
         return false;
