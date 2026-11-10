@@ -6,6 +6,7 @@
 #include <fstream>
 #include <filesystem>
 #include <cmath>
+#include <initializer_list>
 
 #if defined(SHARP_TEST_FULL_EDITOR)
 #include "Interface/Editor/EditorView.hpp"
@@ -387,6 +388,15 @@ void TestEditorViewHeadlessRenderAndFlow() {
         Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
     }
 
+    for (Interface::WorkspaceMode mode : {Interface::WorkspaceMode::Script, Interface::WorkspaceMode::AssetLib}) {
+        editorView.SetWorkspaceMode(mode);
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+        editorView.UpdateAndRender();
+        ImGui::Render();
+        fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    }
+
     // Verify non-empty framebuffer rendered
     bool hasPixels = false;
     for (size_t i = 0; i < fb.GetPixelCount(); ++i) {
@@ -433,10 +443,10 @@ void TestEditorRealSoftwareRenderPipeline() {
     assert(cam2d.viewportSize.x == 400.0f);
     assert(cam2d.viewportSize.y == 300.0f);
 
-    // Verify background color (#141923 = 20, 25, 35) or drawn pixels
+    // Verify the #0d1117 viewport background or rendered scene pixels
     bool hasDrawnPixels2D = false;
     for (size_t i = 0; i < fb->GetPixelCount(); ++i) {
-        if (fb->GetPixels32()[i] != Renderer::Color(0.078f, 0.098f, 0.137f, 1.0f).ToRGBA8()) {
+        if (fb->GetPixels32()[i] != Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f).ToRGBA8()) {
             hasDrawnPixels2D = true;
             break;
         }
@@ -461,7 +471,7 @@ void TestEditorRealSoftwareRenderPipeline() {
 
     bool hasDrawnPixels3D = false;
     for (size_t i = 0; i < fb->GetPixelCount(); ++i) {
-        if (fb->GetPixels32()[i] != Renderer::Color(0.078f, 0.098f, 0.137f, 1.0f).ToRGBA8()) {
+        if (fb->GetPixels32()[i] != Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f).ToRGBA8()) {
             hasDrawnPixels3D = true;
             break;
         }

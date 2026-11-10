@@ -70,45 +70,53 @@ void ScriptEditorView::CreateNewScript(const std::string& scriptName) {
 void ScriptEditorView::Render(float width, float height, float fontScale) {
     ImGui::BeginChild("ScriptEditorMainLayout", ImVec2(width, height), false);
 
-    // Top action bar for Script Editor
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.10f, 0.14f, 1.0f));
-    ImGui::BeginChild("ScriptEditorToolbar", ImVec2(width, 32.0f * fontScale), true);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 1.0f));
+    ImGui::BeginChild("ScriptEditorToolbar", ImVec2(width, 68.0f * fontScale), false);
 
-    float btnH = 24.0f * fontScale;
-
-    // Save button
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.45f, 0.30f, 0.90f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.16f, 0.60f, 0.40f, 1.0f));
-    if (ImGui::Button("💾 Salvar Script", ImVec2(120.0f * fontScale, btnH))) {
+    const float btnH = 26.0f * fontScale;
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
+    if (ImGui::Button("Salvar Script", ImVec2(120.0f * fontScale, btnH))) {
         SaveCurrentScript();
     }
-    ImGui::PopStyleColor(2);
+    ImGui::PopStyleColor(3);
 
     ImGui::SameLine();
 
-    // New script button
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.22f, 0.32f, 0.90f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.32f, 0.46f, 1.0f));
     if (ImGui::Button("+ Novo Script", ImVec2(110.0f * fontScale, btnH))) {
         m_ShowNewScriptModal = true;
     }
-    ImGui::PopStyleColor(2);
-
-    ImGui::SameLine(0, 15.0f * fontScale);
-
-    // Active file tag & status
-    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "Arquivo: %s", m_ActiveScriptPath.c_str());
     if (m_IsModified) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.20f, 1.0f), "(*modificado)");
+        ImGui::SameLine(0.0f, 10.0f * fontScale);
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.20f, 1.0f), "● Modificado");
+    }
+
+    ImGui::SetCursorPosY(36.0f * fontScale);
+    if (ImGui::BeginTabBar("OpenScriptTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
+        for (const auto& scriptPath : m_RecentScripts) {
+            const size_t slash = scriptPath.find_last_of("/\\");
+            const std::string fileName = slash == std::string::npos ? scriptPath : scriptPath.substr(slash + 1);
+            const std::string tabLabel = fileName + "###" + scriptPath;
+            ImGui::PushID(scriptPath.c_str());
+            if (ImGui::BeginTabItem(tabLabel.c_str(), nullptr,
+                                    scriptPath == m_ActiveScriptPath ? ImGuiTabItemFlags_SetSelected : 0)) {
+                if (scriptPath != m_ActiveScriptPath) OpenScript(scriptPath);
+                ImGui::EndTabItem();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTabBar();
     }
 
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
-    float contentH = height - 36.0f * fontScale;
-    float sidebarW = 180.0f * fontScale;
-    float codeAreaW = width - sidebarW - ImGui::GetStyle().ItemSpacing.x;
+    const float contentH = std::max(80.0f * fontScale, height - 72.0f * fontScale);
+    const float sidebarMin = std::min(80.0f * fontScale, width * 0.25f);
+    const float sidebarMax = std::min(180.0f * fontScale, width * 0.45f);
+    const float sidebarW = std::clamp(width * 0.22f, sidebarMin, sidebarMax);
+    const float codeAreaW = std::max(1.0f, width - sidebarW - ImGui::GetStyle().ItemSpacing.x);
 
     // Sidebar with Project Scripts and Recent Scripts
     RenderScriptListSidebar(sidebarW, contentH, fontScale);
@@ -149,9 +157,10 @@ void ScriptEditorView::Render(float width, float height, float fontScale) {
 }
 
 void ScriptEditorView::RenderScriptListSidebar(float sidebarWidth, float height, float /*fontScale*/) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 1.0f));
     ImGui::BeginChild("ScriptSidebar", ImVec2(sidebarWidth, height), true);
 
-    ImGui::TextColored(ImVec4(0.00f, 0.706f, 0.847f, 1.0f), "SCRIPTS DO PROJETO");
+    ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "SCRIPTS");
     ImGui::Separator();
 
     std::vector<std::string> scripts;
@@ -165,7 +174,7 @@ void ScriptEditorView::RenderScriptListSidebar(float sidebarWidth, float height,
     for (const auto& sc : scripts) {
         bool isSelected = (sc == m_ActiveScriptPath);
         if (isSelected) {
-            ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.00f, 0.467f, 0.714f, 0.7f));
+            ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.0f, 0.706f, 0.847f, 0.35f));
         }
         if (ImGui::Selectable(sc.c_str(), isSelected)) {
             OpenScript(sc);
@@ -176,9 +185,11 @@ void ScriptEditorView::RenderScriptListSidebar(float sidebarWidth, float height,
     }
 
     ImGui::EndChild();
+    ImGui::PopStyleColor();
 }
 
 void ScriptEditorView::RenderLineNumbersAndCode(float codeWidth, float height, float fontScale) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
     ImGui::BeginChild("CodeEditorContainer", ImVec2(codeWidth, height), true);
 
     // Compute number of lines in m_CodeBuffer
@@ -191,15 +202,21 @@ void ScriptEditorView::RenderLineNumbersAndCode(float codeWidth, float height, f
     float textEditorW = codeWidth - lineNumW - ImGui::GetStyle().ItemSpacing.x * 2.0f;
 
     // Fixed Left Column: Line Numbers
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.09f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 1.0f));
     ImGui::BeginChild("LineNumbersColumn", ImVec2(lineNumW, height - 16.0f * fontScale), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoInputs);
     for (int l = 1; l <= lineCount; ++l) {
-        ImGui::TextColored(ImVec4(0.40f, 0.45f, 0.55f, 0.85f), "%3d", l);
+        ImGui::TextColored(ImVec4(0.545f, 0.580f, 0.620f, 0.85f), "%3d", l);
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
     ImGui::SameLine();
+    ImGui::GetWindowDrawList()->AddLine(
+        ImVec2(ImGui::GetCursorScreenPos().x - ImGui::GetStyle().ItemSpacing.x * 0.5f,
+               ImGui::GetCursorScreenPos().y),
+        ImVec2(ImGui::GetCursorScreenPos().x - ImGui::GetStyle().ItemSpacing.x * 0.5f,
+               ImGui::GetCursorScreenPos().y + height - 16.0f * fontScale),
+        IM_COL32(48, 54, 61, 255), 1.0f);
 
     // Right Column: Editable Code buffer
     ImGuiInputTextFlags flags = ImGuiInputTextFlags_AllowTabInput;
@@ -209,6 +226,7 @@ void ScriptEditorView::RenderLineNumbersAndCode(float codeWidth, float height, f
     }
 
     ImGui::EndChild();
+    ImGui::PopStyleColor();
 }
 
 } // namespace Sharp::Interface

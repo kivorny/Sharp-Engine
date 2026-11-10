@@ -84,6 +84,7 @@ private:
     void RenderInspector(float width, float height, float fontScale);
     void RenderBottomPanel(float width, float height, float fontScale);
     void RenderMiniAssistant(float width, float height, float fontScale);
+    void AdjustViewportZoom(float amount);
 
     // Interactive Gizmo helpers
     void RenderGizmo2D(const std::shared_ptr<Functions::SceneNode>& node, const ImVec2& screenOrigin, const ImVec2& viewSize, float fontScale);
