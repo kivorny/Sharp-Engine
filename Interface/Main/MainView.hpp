@@ -87,6 +87,11 @@ public:
     // Filter projects matching search filter
     [[nodiscard]] std::vector<size_t> GetFilteredProjectIndices() const;
 
+    // Project transition to Editor accessors
+    [[nodiscard]] bool HasProjectToOpen() const noexcept { return m_HasProjectToOpen; }
+    [[nodiscard]] std::string GetProjectToOpenPath() const noexcept { return m_ProjectToOpenPath; }
+    void ClearProjectToOpen() noexcept { m_HasProjectToOpen = false; m_ProjectToOpenPath.clear(); }
+
     [[nodiscard]] const std::string& GetErrorMessage() const noexcept { return m_ErrorMessage; }
     [[nodiscard]] const std::string& GetStatusMessage() const noexcept { return m_StatusMessage; }
 
@@ -135,6 +140,10 @@ private:
 
     ImTextureID GetOrLoadProjectIconID(const std::string& projectPath);
     void ClearProjectIconCache();
+
+    // Transition to Editor flags
+    bool m_HasProjectToOpen = false;
+    std::string m_ProjectToOpenPath;
 
     // Feedback messages
     std::string m_ErrorMessage;

@@ -41,9 +41,10 @@ file(GLOB_RECURSE FUNCTIONS_HEADERS
     "Functions/*.hpp"
 )
 
-# Interface Library (Dear ImGui + Software Renderer + MainView)
+# Interface Library (Dear ImGui + Software Renderer + MainView + EditorView)
 file(GLOB INTERFACE_MAIN_SOURCES "Interface/Main/*.cpp")
 file(GLOB INTERFACE_SPLASH_SOURCES "Interface/Splash/*.cpp")
+file(GLOB INTERFACE_EDITOR_SOURCES "Interface/Editor/*.cpp")
 file(GLOB INTERFACE_RENDERER_SOURCES "Interface/Renderer/*.cpp")
 file(GLOB INTERFACE_FONTS_SOURCES "Interface/Fonts/*.cpp")
 file(GLOB INTERFACE_IMGUI_SOURCES "Interface/ThirdParty/imgui/*.cpp")
@@ -51,6 +52,7 @@ file(GLOB INTERFACE_IMGUI_SOURCES "Interface/ThirdParty/imgui/*.cpp")
 set(INTERFACE_SOURCES
     ${INTERFACE_MAIN_SOURCES}
     ${INTERFACE_SPLASH_SOURCES}
+    ${INTERFACE_EDITOR_SOURCES}
     ${INTERFACE_RENDERER_SOURCES}
     ${INTERFACE_FONTS_SOURCES}
     ${INTERFACE_IMGUI_SOURCES}
@@ -209,6 +211,16 @@ else()
         endif()
     endif()
 
+    add_executable(SharpEngineTestsEditor tests/test_editor.cpp)
+    target_link_libraries(SharpEngineTestsEditor PRIVATE Interface Functions Engine2D Engine3D)
+    if(X11_FOUND)
+        if(TARGET X11::X11)
+            target_link_libraries(SharpEngineTestsEditor PRIVATE X11::X11)
+        else()
+            target_link_libraries(SharpEngineTestsEditor PRIVATE ${X11_LIBRARIES})
+        endif()
+    endif()
+
     add_test(NAME AllTests COMMAND SharpEngineTests)
     set_tests_properties(AllTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
@@ -223,4 +235,7 @@ else()
 
     add_test(NAME SplashAndTransitionsTests COMMAND SharpEngineTestsSplash)
     set_tests_properties(SplashAndTransitionsTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_test(NAME EditorTests COMMAND SharpEngineTestsEditor)
+    set_tests_properties(EditorTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()

@@ -2,6 +2,7 @@
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
 #include "Interface/Splash/SplashView.hpp"
 #include "Interface/Main/MainView.hpp"
+#include "Interface/Editor/EditorView.hpp"
 #include <iostream>
 #include <memory>
 #include <string>
@@ -10,7 +11,8 @@ using namespace Sharp;
 
 enum class AppState {
     Splash,
-    MainHub
+    MainHub,
+    Editor
 };
 
 int main(int argc, char** argv) {
@@ -65,6 +67,8 @@ int main(int argc, char** argv) {
     Interface::MainView mainView;
     mainView.Initialize("Saves/projects.cfg");
 
+    Interface::EditorView editorView;
+
     AppState currentState = AppState::Splash;
     std::cout << "Sharp Engine Application initialized. Starting at Splash Screen." << std::endl;
 
@@ -96,7 +100,8 @@ int main(int argc, char** argv) {
         // Close on Escape when no modal is open in MainView
         if (Input::Input::IsKeyDown(Input::KeyCode::Escape)) {
             if (currentState == AppState::Splash ||
-                (!mainView.IsCreateModalOpen() && !mainView.IsImportModalOpen() && !mainView.IsDeleteModalOpen())) {
+                (currentState == AppState::MainHub &&
+                 !mainView.IsCreateModalOpen() && !mainView.IsImportModalOpen() && !mainView.IsDeleteModalOpen())) {
                 running = false;
                 break;
             }
@@ -114,7 +119,25 @@ int main(int argc, char** argv) {
                 std::cout << "Splash screen finished. Transitioned to Main Project Hub." << std::endl;
             }
         } else if (currentState == AppState::MainHub) {
-            mainView.UpdateAndRender(dt);
+            if (mainView.HasProjectToOpen()) {
+                std::string projPath = mainView.GetProjectToOpenPath();
+                mainView.ClearProjectToOpen();
+                if (editorView.OpenProject(projPath)) {
+                    currentState = AppState::Editor;
+                    std::cout << "Transitioned from Main Hub to Editor for: " << projPath << std::endl;
+                }
+            } else {
+                mainView.UpdateAndRender(dt);
+            }
+        } else if (currentState == AppState::Editor) {
+            editorView.UpdateAndRender(dt);
+            if (editorView.ShouldReturnToHub()) {
+                editorView.ClearReturnToHub();
+                currentState = AppState::MainHub;
+                mainView.Initialize("Saves/projects.cfg");
+                mainView.SkipIntroAnimation();
+                std::cout << "Transitioned from Editor back to Main Project Hub." << std::endl;
+            }
         }
 
         ImGui::Render();
