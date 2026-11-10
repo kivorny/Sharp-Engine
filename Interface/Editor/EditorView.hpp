@@ -47,6 +47,7 @@ private:
     // Viewport camera / pan & zoom simulation
     float m_ViewportZoom = 1.0f;
     float m_ViewportPan[2] = {0.0f, 0.0f};
+    bool m_IsPanning = false;
 
     // UI state
     bool m_ShowAddNodePopup = false;
@@ -54,8 +55,11 @@ private:
     bool m_ShowProjectSettingsModal = false;
     bool m_ShowMiniAssistant = true;
 
+    // Hierarchy filter
+    char m_HierarchyFilter[64] = "";
+
     // Asset browser active category
-    int m_ActiveAssetCategory = 0; // 0: 3D, 1: Images, 2: Videos, 3: Audio, 4: Fonts, 5: Scenes
+    int m_ActiveAssetCategory = 0; // 0: Assets/3D, 1: Images, 2: Videos, 3: Audio, 4: Fonts, 5: Scenes, 6: Scripts
 
     // Mini assistant prompt & dialogue
     char m_AssistantInput[256] = "";

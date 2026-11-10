@@ -33,6 +33,7 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float color[4] = {1.0f, 1.0f, 1.0f, 1.0f}; // RGBA tint / modulation
     bool hasCollision = false;
     bool isRigidBody = false;
+    std::string scriptPath;
 
     // Hierarchy
     std::weak_ptr<SceneNode> parent;

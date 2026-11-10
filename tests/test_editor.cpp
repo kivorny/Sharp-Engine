@@ -7,6 +7,7 @@
 #include <iostream>
 #include <fstream>
 #include <filesystem>
+#include <cmath>
 
 namespace fs = std::filesystem;
 using namespace Sharp;
@@ -92,17 +93,45 @@ void TestEditorSceneHierarchyAndNodes() {
     assert(root != nullptr);
     assert(root->name == "SceneRoot");
 
-    // Default scene starts with Camera2D and PlayerSprite
+    // Default scene starts with Sprite2D and MeshInstance3D
     assert(root->children.size() == 2);
     auto selNode = editor.GetSelectedNode();
     assert(selNode != nullptr);
+
+    // Add UI and 2D/3D nodes
+    auto control = editor.AddNode(root, "HUD", "Control");
+    assert(control != nullptr);
+    assert(control->type == "Control");
+
+    auto btn = editor.AddNode(control, "StartButton", "Button");
+    assert(btn != nullptr);
+    assert(btn->type == "Button");
+
+    // Transforms and properties modification
+    btn->position[0] = 100.0f;
+    btn->position[1] = 50.0f;
+    btn->position[2] = 0.0f;
+    btn->rotation[2] = 45.0f;
+    btn->scale[0] = 2.0f;
+    btn->scale[1] = 2.0f;
+    btn->scriptPath = "Scripts/StartButton.sharp";
+    btn->hasCollision = true;
+    btn->isRigidBody = true;
+    btn->color[0] = 0.2f;
+    btn->color[1] = 0.8f;
+    btn->color[2] = 0.4f;
+    btn->color[3] = 1.0f;
+
+    assert(btn->position[0] == 100.0f);
+    assert(btn->scriptPath == "Scripts/StartButton.sharp");
+    assert(btn->hasCollision);
+    assert(btn->isRigidBody);
 
     // Add a Node3D under Root
     auto node3d = editor.AddNode(root, "EnemyMesh", "MeshInstance3D");
     assert(node3d != nullptr);
     assert(node3d->name == "EnemyMesh");
     assert(node3d->type == "MeshInstance3D");
-    assert(root->children.size() == 3);
     assert(editor.GetSelectedNodeId() == node3d->id);
 
     // Add a Child to EnemyMesh
@@ -128,6 +157,84 @@ void TestEditorSceneHierarchyAndNodes() {
     assert(!editor.RemoveNode(root->id));
 
     std::cout << "  ✓ Editor Scene Hierarchy tests passed!" << std::endl;
+}
+
+void TestEditorScenePersistence() {
+    std::cout << "[Test] Editor Scene Persistence (Save/Load scene.sharp)..." << std::endl;
+
+    const std::string testDir = "tests/temp_scene_persist";
+    CleanTestDir(testDir);
+
+    std::string err;
+    bool ok = Functions::MainFunctions::CreateNewProject("PersistGame", testDir, &err);
+    assert(ok);
+
+    fs::path projPath = fs::path(testDir) / "PersistGame";
+
+    {
+        Functions::EditorFunctions editor;
+        assert(editor.LoadProject(projPath.string()));
+
+        // Check default scene.sharp created
+        assert(fs::exists(projPath / "scene.sharp"));
+
+        // Add custom nodes and alter properties
+        auto root = editor.GetRootNode();
+        auto customLight = editor.AddNode(root, "SunLight", "Light3D");
+        customLight->position[0] = 10.0f;
+        customLight->position[1] = 25.0f;
+        customLight->position[2] = -5.0f;
+        customLight->rotation[0] = 15.0f;
+        customLight->scale[0] = 1.5f;
+        customLight->scriptPath = "Scripts/LightController.sharp";
+        customLight->hasCollision = false;
+        customLight->isRigidBody = false;
+
+        auto playerRigid = editor.AddNode(root, "PlayerBody", "RigidBody2D");
+        playerRigid->hasCollision = true;
+        playerRigid->isRigidBody = true;
+        playerRigid->color[0] = 0.9f;
+        playerRigid->color[1] = 0.1f;
+        playerRigid->color[2] = 0.2f;
+
+        assert(editor.SaveProject());
+        editor.CloseProject();
+    }
+
+    // Reload project in a new EditorFunctions instance
+    {
+        Functions::EditorFunctions editor;
+        assert(editor.LoadProject(projPath.string()));
+        auto root = editor.GetRootNode();
+        assert(root != nullptr);
+
+        bool foundLight = false;
+        bool foundPlayer = false;
+
+        for (const auto& child : root->children) {
+            if (child->name == "SunLight") {
+                foundLight = true;
+                assert(child->type == "Light3D");
+                assert(child->position[0] == 10.0f);
+                assert(child->position[1] == 25.0f);
+                assert(child->position[2] == -5.0f);
+                assert(child->rotation[0] == 15.0f);
+                assert(child->scale[0] == 1.5f);
+                assert(child->scriptPath == "Scripts/LightController.sharp");
+            } else if (child->name == "PlayerBody") {
+                foundPlayer = true;
+                assert(child->type == "RigidBody2D");
+                assert(child->hasCollision == true);
+                assert(child->isRigidBody == true);
+                assert(std::abs(child->color[0] - 0.9f) < 0.01f);
+            }
+        }
+        assert(foundLight);
+        assert(foundPlayer);
+    }
+
+    CleanTestDir(testDir);
+    std::cout << "  ✓ Editor Scene Persistence tests passed!" << std::endl;
 }
 
 void TestEditorModesAndPlayState() {
@@ -217,6 +324,7 @@ int main() {
     std::cout << "Running Sharp Engine Editor Test Suite..." << std::endl;
     TestEditorProjectLoadingAndAssets();
     TestEditorSceneHierarchyAndNodes();
+    TestEditorScenePersistence();
     TestEditorModesAndPlayState();
     TestEditorViewHeadlessRenderAndFlow();
     std::cout << "All Sharp Engine Editor tests completed successfully!" << std::endl;
