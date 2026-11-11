@@ -52,7 +52,14 @@ public:
     bool LoadScriptFile(const std::string& relativePath, std::string& outContent) const;
     std::vector<std::string> GetProjectScripts() const;
 
-    // Asset Management
+    // Asset & Directory Management
+    struct DirectoryItem {
+        std::string name;
+        std::string relativePath;
+        bool isDirectory = false;
+        size_t sizeBytes = 0;
+    };
+    std::vector<DirectoryItem> GetDirectoryEntries(const std::string& relativePath = "") const;
     std::vector<std::string> GetAssetFiles(const std::string& subfolder) const;
 
     // Console Logs

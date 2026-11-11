@@ -582,6 +582,47 @@ std::vector<std::string> EditorFunctions::GetProjectScripts() const {
     return scripts;
 }
 
+std::vector<EditorFunctions::DirectoryItem> EditorFunctions::GetDirectoryEntries(const std::string& relativePath) const {
+    std::vector<DirectoryItem> results;
+    if (m_ProjectPath.empty()) return results;
+
+    std::error_code ec;
+    fs::path target = relativePath.empty() ? fs::path(m_ProjectPath) : (fs::path(m_ProjectPath) / relativePath);
+    if (!fs::exists(target, ec) || !fs::is_directory(target, ec)) {
+        return results;
+    }
+
+    std::vector<DirectoryItem> dirs;
+    std::vector<DirectoryItem> files;
+
+    for (const auto& entry : fs::directory_iterator(target, ec)) {
+        DirectoryItem item;
+        item.name = entry.path().filename().string();
+        if (item.name.empty() || item.name[0] == '.') continue; // Skip hidden files
+
+        item.isDirectory = entry.is_directory(ec);
+        std::string rel = relativePath.empty() ? item.name : (relativePath + "/" + item.name);
+        item.relativePath = rel;
+        if (!item.isDirectory) {
+            item.sizeBytes = static_cast<size_t>(entry.file_size(ec));
+            files.push_back(item);
+        } else {
+            dirs.push_back(item);
+        }
+    }
+
+    std::sort(dirs.begin(), dirs.end(), [](const DirectoryItem& a, const DirectoryItem& b) {
+        return a.name < b.name;
+    });
+    std::sort(files.begin(), files.end(), [](const DirectoryItem& a, const DirectoryItem& b) {
+        return a.name < b.name;
+    });
+
+    results.insert(results.end(), dirs.begin(), dirs.end());
+    results.insert(results.end(), files.begin(), files.end());
+    return results;
+}
+
 std::vector<std::string> EditorFunctions::GetAssetFiles(const std::string& subfolder) const {
     std::vector<std::string> results;
     if (m_ProjectPath.empty()) return results;

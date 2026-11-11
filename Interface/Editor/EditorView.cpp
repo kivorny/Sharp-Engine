@@ -1,5 +1,6 @@
 #include "Interface/Editor/EditorView.hpp"
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
+#include "Interface/Icons/EmbeddedIcons.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include <algorithm>
 #include <cmath>
@@ -131,6 +132,29 @@ EditorView::~EditorView() {
         ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportTextureID);
         m_ViewportTextureID = 0;
     }
+    if (m_FolderIconID != 0) {
+        ImGuiSoftwareRenderer::UnregisterTexture(m_FolderIconID);
+        m_FolderIconID = 0;
+    }
+    if (m_FileIconID != 0) {
+        ImGuiSoftwareRenderer::UnregisterTexture(m_FileIconID);
+        m_FileIconID = 0;
+    }
+}
+
+void EditorView::EnsureFileManagerIcons() {
+    if (m_FolderIconID == 0 && s_PastaIconPngSize > 0) {
+        m_FolderIconTexture = Renderer::Texture2D::LoadFromMemory(s_PastaIconPngData, s_PastaIconPngSize);
+        if (m_FolderIconTexture && m_FolderIconTexture->IsValid()) {
+            m_FolderIconID = ImGuiSoftwareRenderer::RegisterTexture(m_FolderIconTexture);
+        }
+    }
+    if (m_FileIconID == 0 && s_ArquivoIconPngSize > 0) {
+        m_FileIconTexture = Renderer::Texture2D::LoadFromMemory(s_ArquivoIconPngData, s_ArquivoIconPngSize);
+        if (m_FileIconTexture && m_FileIconTexture->IsValid()) {
+            m_FileIconID = ImGuiSoftwareRenderer::RegisterTexture(m_FileIconTexture);
+        }
+    }
 }
 
 void EditorView::SetHamburgerMenuOpen(bool open) noexcept {
@@ -160,6 +184,8 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     m_ShowRestartConfirmModal = false;
     m_ShowExitConfirmModal = false;
     m_SaveError.clear();
+    m_CurrentFileBrowserPath.clear();
+    m_SelectedBrowserItem.clear();
     return m_Functions.LoadProject(projectPath);
 }
 
@@ -297,7 +323,14 @@ void EditorView::UpdateViewportTexture(int width, int height) {
         m_SoftwareRenderer2D = std::make_unique<Renderer::SoftwareRenderer2D>(m_ViewportFramebuffer);
         m_SoftwareRenderer3D = std::make_unique<Renderer::SoftwareRenderer3D>(m_ViewportFramebuffer, m_ViewportDepthBuffer);
 
-        std::vector<uint8_t> initialPixels(static_cast<size_t>(width * height * 4), 255);
+        // Initialize texture with dark viewport background (#12171f) instead of blank white (255)
+        std::vector<uint8_t> initialPixels(static_cast<size_t>(width * height * 4), 0);
+        for (size_t i = 0; i < static_cast<size_t>(width * height); ++i) {
+            initialPixels[i * 4 + 0] = 18;  // R
+            initialPixels[i * 4 + 1] = 23;  // G
+            initialPixels[i * 4 + 2] = 31;  // B
+            initialPixels[i * 4 + 3] = 255; // A
+        }
         m_ViewportTexture = std::make_shared<Renderer::Texture2D>(width, height, std::move(initialPixels));
 
         if (m_ViewportTextureID != 0) {
@@ -898,44 +931,178 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
 
         // Single shared panel with switching UI depending on active tab
         if (m_ActiveBottomTab == BottomBarTab::FileManagement) {
-            // Subfolder navigation bar
-            const char* folders[] = { "Assets", "Assets/3D", "Assets/Images", "Assets/Audio", "Assets/Fonts", "Assets/Videos", "Scripts" };
-            ImGui::Text("Pasta:");
+            EnsureFileManagerIcons();
+
+            // Breadcrumb / Path Navigation Bar
+            std::string displayPath = m_CurrentFileBrowserPath.empty() ? "raiz" : m_CurrentFileBrowserPath;
+            ImGui::TextColored(ImVec4(0.7f, 0.75f, 0.82f, 1.0f), "Local: /%s", displayPath.c_str());
             ImGui::SameLine();
-            for (const char* f : folders) {
-                bool isCurrent = (m_CurrentAssetFolder == f);
-                if (isCurrent) {
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
-                }
-                const char* shortName = strrchr(f, '/');
-                const char* displayName = shortName ? shortName + 1 : f;
-                if (ImGui::SmallButton(displayName)) {
-                    m_CurrentAssetFolder = f;
-                }
-                if (isCurrent) {
-                    ImGui::PopStyleColor(2);
-                }
-                ImGui::SameLine();
+
+            // Quick jump shortcuts for common root folders
+            if (ImGui::SmallButton("Raiz")) {
+                m_CurrentFileBrowserPath.clear();
             }
-            ImGui::NewLine();
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Assets")) {
+                m_CurrentFileBrowserPath = "Assets";
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Scripts")) {
+                m_CurrentFileBrowserPath = "Scripts";
+            }
             ImGui::Separator();
+            ImGui::Spacing();
 
-            // List files in current asset folder
-            std::vector<std::string> files;
-            if (m_CurrentAssetFolder == "Scripts") {
-                files = m_Functions.GetProjectScripts();
-            } else {
-                files = m_Functions.GetAssetFiles(m_CurrentAssetFolder);
+            // Retrieve directory items
+            auto entries = m_Functions.GetDirectoryEntries(m_CurrentFileBrowserPath);
+
+            // Card grid layout parameters
+            float availWidth = ImGui::GetContentRegionAvail().x;
+            float cardWidth = 84.0f * scale;
+            float cardHeight = 88.0f * scale;
+            float iconSize = 42.0f * scale;
+            int columns = std::max(1, static_cast<int>(availWidth / (cardWidth + 8.0f * scale)));
+
+            // Begin child container for scrolling file cards
+            ImGui::BeginChild("##FileManagerHubGrid", ImVec2(0, 0), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+
+            int itemIndex = 0;
+
+            // 1. "Voltar" (Back) Hub card: Always present if inside a subfolder
+            if (!m_CurrentFileBrowserPath.empty()) {
+                ImGui::PushID("##BackHubCard");
+                ImVec2 cardScreenPos = ImGui::GetCursorScreenPos();
+                bool clicked = ImGui::InvisibleButton("##BackCardBtn", ImVec2(cardWidth, cardHeight));
+                bool hovered = ImGui::IsItemHovered();
+                bool doubleClicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hovered;
+
+                if (clicked || doubleClicked) {
+                    // Navigate to parent folder
+                    size_t slashPos = m_CurrentFileBrowserPath.find_last_of("/\\");
+                    if (slashPos != std::string::npos) {
+                        m_CurrentFileBrowserPath = m_CurrentFileBrowserPath.substr(0, slashPos);
+                    } else {
+                        m_CurrentFileBrowserPath.clear();
+                    }
+                }
+
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                ImU32 bgCol = hovered ? IM_COL32(35, 45, 60, 255) : IM_COL32(22, 27, 34, 230);
+                ImU32 borderCol = hovered ? IM_COL32(0, 180, 216, 255) : IM_COL32(48, 54, 61, 200);
+                dl->AddRectFilled(cardScreenPos, ImVec2(cardScreenPos.x + cardWidth, cardScreenPos.y + cardHeight), bgCol, 6.0f * scale);
+                dl->AddRect(cardScreenPos, ImVec2(cardScreenPos.x + cardWidth, cardScreenPos.y + cardHeight), borderCol, 6.0f * scale, 0, 1.2f * scale);
+
+                // Draw Back Arrow Icon (procedural arrow)
+                float arrowCenterX = cardScreenPos.x + cardWidth * 0.5f;
+                float arrowCenterY = cardScreenPos.y + 24.0f * scale;
+                ImU32 arrowCol = IM_COL32(0, 180, 216, 255);
+                dl->AddTriangleFilled(
+                    ImVec2(arrowCenterX - 14.0f * scale, arrowCenterY),
+                    ImVec2(arrowCenterX + 2.0f * scale, arrowCenterY - 10.0f * scale),
+                    ImVec2(arrowCenterX + 2.0f * scale, arrowCenterY + 10.0f * scale),
+                    arrowCol
+                );
+                dl->AddRectFilled(
+                    ImVec2(arrowCenterX, arrowCenterY - 4.0f * scale),
+                    ImVec2(arrowCenterX + 14.0f * scale, arrowCenterY + 4.0f * scale),
+                    arrowCol, 2.0f * scale
+                );
+
+                // Label: "Voltar"
+                const char* backLabel = "Voltar";
+                ImVec2 labelSize = ImGui::CalcTextSize(backLabel);
+                float labelX = cardScreenPos.x + (cardWidth - labelSize.x) * 0.5f;
+                float labelY = cardScreenPos.y + cardHeight - labelSize.y - 8.0f * scale;
+                dl->AddText(ImVec2(labelX, labelY), IM_COL32(230, 235, 240, 255), backLabel);
+
+                ImGui::PopID();
+                itemIndex++;
             }
 
-            if (files.empty()) {
-                ImGui::TextDisabled("Nenhum arquivo encontrado em %s", m_CurrentAssetFolder.c_str());
-            } else {
-                for (const auto& file : files) {
-                    ImGui::BulletText("%s", file.c_str());
+            // 2. Render each folder and file Hub card
+            for (const auto& entry : entries) {
+                if (itemIndex > 0 && (itemIndex % columns) != 0) {
+                    ImGui::SameLine(0.0f, 8.0f * scale);
+                }
+
+                ImGui::PushID(entry.relativePath.c_str());
+                ImVec2 cardScreenPos = ImGui::GetCursorScreenPos();
+                bool clicked = ImGui::InvisibleButton("##ItemCardBtn", ImVec2(cardWidth, cardHeight));
+                bool hovered = ImGui::IsItemHovered();
+                bool doubleClicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hovered;
+                bool isSelected = (m_SelectedBrowserItem == entry.relativePath);
+
+                if (clicked) {
+                    m_SelectedBrowserItem = entry.relativePath;
+                }
+
+                if (doubleClicked) {
+                    if (entry.isDirectory) {
+                        // Open folder and navigate inside: user stays in file manager!
+                        m_CurrentFileBrowserPath = entry.relativePath;
+                        m_SelectedBrowserItem.clear();
+                    } else {
+                        // Open file: if script, switch to script editor
+                        if (entry.name.rfind(".sharp") != std::string::npos || entry.name.rfind(".cs") != std::string::npos) {
+                            m_CurrentEditingScript = entry.relativePath;
+                            m_Functions.LoadScriptFile(entry.relativePath, m_ScriptBuffer);
+                            SetWorkspaceMode(WorkspaceMode::Scripts);
+                        }
+                    }
+                }
+
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                ImU32 bgCol = isSelected ? IM_COL32(20, 50, 75, 255) : (hovered ? IM_COL32(30, 38, 50, 240) : IM_COL32(18, 22, 28, 220));
+                ImU32 borderCol = isSelected ? IM_COL32(0, 180, 216, 255) : (hovered ? IM_COL32(100, 120, 140, 200) : IM_COL32(40, 46, 56, 180));
+
+                dl->AddRectFilled(cardScreenPos, ImVec2(cardScreenPos.x + cardWidth, cardScreenPos.y + cardHeight), bgCol, 6.0f * scale);
+                dl->AddRect(cardScreenPos, ImVec2(cardScreenPos.x + cardWidth, cardScreenPos.y + cardHeight), borderCol, 6.0f * scale, 0, isSelected ? 1.5f * scale : 1.0f * scale);
+
+                // Render SVG/PNG Icon
+                ImTextureID iconID = entry.isDirectory ? m_FolderIconID : m_FileIconID;
+                float iconX = cardScreenPos.x + (cardWidth - iconSize) * 0.5f;
+                float iconY = cardScreenPos.y + 6.0f * scale;
+
+                if (iconID != 0) {
+                    dl->AddImage(
+                        iconID,
+                        ImVec2(iconX, iconY),
+                        ImVec2(iconX + iconSize, iconY + iconSize),
+                        ImVec2(0, 0),
+                        ImVec2(1, 1),
+                        IM_COL32(255, 255, 255, 255)
+                    );
+                } else {
+                    // Fallback procedural icon
+                    if (entry.isDirectory) {
+                        dl->AddRectFilled(ImVec2(iconX, iconY + 6.0f * scale), ImVec2(iconX + iconSize, iconY + iconSize), IM_COL32(255, 183, 77, 255), 4.0f * scale);
+                    } else {
+                        dl->AddRectFilled(ImVec2(iconX + 6.0f * scale, iconY), ImVec2(iconX + iconSize - 6.0f * scale, iconY + iconSize), IM_COL32(220, 225, 230, 255), 3.0f * scale);
+                    }
+                }
+
+                // Render item name (truncated if long)
+                std::string truncated = entry.name;
+                if (truncated.length() > 10) {
+                    truncated = truncated.substr(0, 8) + "..";
+                }
+                ImVec2 labelSize = ImGui::CalcTextSize(truncated.c_str());
+                float labelX = cardScreenPos.x + (cardWidth - labelSize.x) * 0.5f;
+                float labelY = cardScreenPos.y + cardHeight - labelSize.y - 6.0f * scale;
+                ImU32 textCol = entry.isDirectory ? IM_COL32(255, 204, 128, 255) : IM_COL32(220, 225, 230, 240);
+                dl->AddText(ImVec2(labelX, labelY), textCol, truncated.c_str());
+
+                ImGui::PopID();
+                itemIndex++;
+            }
+
+            if (entries.empty()) {
+                if (itemIndex == 0) {
+                    ImGui::TextDisabled("Esta pasta está vazia.");
                 }
             }
+
+            ImGui::EndChild();
         } else if (m_ActiveBottomTab == BottomBarTab::Console) {
             const auto& logs = m_Functions.GetLogs();
             if (logs.empty()) {

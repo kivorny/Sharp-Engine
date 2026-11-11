@@ -104,6 +104,12 @@ public:
     [[nodiscard]] ImVec2 GetBottomHubPos() const noexcept { return m_BottomHubPos; }
     [[nodiscard]] ImVec2 GetBottomHubSize() const noexcept { return m_BottomHubSize; }
 
+    // File Browser Path controls
+    [[nodiscard]] const std::string& GetCurrentFileBrowserPath() const noexcept { return m_CurrentFileBrowserPath; }
+    void SetCurrentFileBrowserPath(const std::string& path) { m_CurrentFileBrowserPath = path; }
+    [[nodiscard]] ImTextureID GetFolderIconID() const noexcept { return m_FolderIconID; }
+    [[nodiscard]] ImTextureID GetFileIconID() const noexcept { return m_FileIconID; }
+
     // Viewport and UI Layout Accessors (useful for tests and automation)
     [[nodiscard]] ImVec2 GetLeftHubPos() const noexcept { return m_LeftHubPos; }
     [[nodiscard]] ImVec2 GetLeftHubSize() const noexcept { return m_LeftHubSize; }
@@ -193,6 +199,16 @@ private:
     BottomBarTab m_ActiveBottomTab = BottomBarTab::None;
     float m_BottomHubHeight = 0.0f; // 0 means default computed height when opened
     std::string m_CurrentAssetFolder = "Assets";
+    std::string m_CurrentFileBrowserPath = ""; // Path relative to project root
+    std::string m_SelectedBrowserItem = "";
+
+    // File Manager Icons
+    std::shared_ptr<Renderer::Texture2D> m_FolderIconTexture;
+    std::shared_ptr<Renderer::Texture2D> m_FileIconTexture;
+    ImTextureID m_FolderIconID = 0;
+    ImTextureID m_FileIconID = 0;
+
+    void EnsureFileManagerIcons();
 
     // Viewport workspace UI states
     std::string m_CurrentEditingScript;

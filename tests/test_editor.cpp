@@ -90,6 +90,32 @@ void TestEditorProjectLoadingAndAssets() {
     assert(filesVideos.size() == 1);
     assert(filesVideos[0] == "intro.mp4");
 
+    // Check GetDirectoryEntries for folder and file Hub navigation
+    auto rootEntries = editor.GetDirectoryEntries("");
+    assert(!rootEntries.empty());
+    bool foundAssets = false;
+    for (const auto& item : rootEntries) {
+        if (item.name == "Assets" && item.isDirectory) {
+            foundAssets = true;
+        }
+    }
+    assert(foundAssets);
+
+    auto assetEntries = editor.GetDirectoryEntries("Assets");
+    assert(!assetEntries.empty());
+    bool found3D = false;
+    for (const auto& item : assetEntries) {
+        if (item.name == "3D" && item.isDirectory) {
+            found3D = true;
+        }
+    }
+    assert(found3D);
+
+    auto entries3D = editor.GetDirectoryEntries("Assets/3D");
+    assert(entries3D.size() == 1);
+    assert(entries3D[0].name == "hero_model.obj");
+    assert(!entries3D[0].isDirectory);
+
     // Close Project
     editor.CloseProject();
     assert(!editor.IsProjectLoaded());
@@ -482,6 +508,26 @@ void TestEditorViewUIAndHubFlow() {
     fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
     Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
 
+    // Verify File Browser Icons are loaded and registered
+    assert(editorView.GetFolderIconID() != 0);
+    assert(editorView.GetFileIconID() != 0);
+
+    // Verify File Browser path navigation
+    assert(editorView.GetCurrentFileBrowserPath().empty());
+    editorView.SetCurrentFileBrowserPath("Assets");
+    assert(editorView.GetCurrentFileBrowserPath() == "Assets");
+
+    // Render frame inside subfolder "Assets" (displays "Voltar" Hub card)
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    // Reset path back to root
+    editorView.SetCurrentFileBrowserPath("");
+    assert(editorView.GetCurrentFileBrowserPath().empty());
+
     ImVec2 bottomHubPos = editorView.GetBottomHubPos();
     ImVec2 bottomHubSize = editorView.GetBottomHubSize();
     assert(bottomHubSize.y > 0.0f);
@@ -534,9 +580,27 @@ void TestEditorViewUIAndHubFlow() {
     fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
     Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
 
+    // Verify 2D central viewport rendering (not pure white)
+    int vpCenterX = static_cast<int>(centerPos.x + centerSize.x * 0.5f);
+    int vpCenterY = static_cast<int>(centerPos.y + centerSize.y * 0.5f);
+    uint32_t pixel2D = fb.GetPixel(vpCenterX, vpCenterY);
+    // Ensure pixel is NOT solid white (0xFFFFFFFF)
+    assert(pixel2D != 0xFFFFFFFF);
+
     editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode3D);
     assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Mode3D);
     assert(editorView.GetFunctions().GetViewMode() == Functions::EditorViewMode::Mode3D);
+
+    // Render frame in 3D mode
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    // Verify 3D central viewport rendering (not pure white)
+    uint32_t pixel3D = fb.GetPixel(vpCenterX, vpCenterY);
+    assert(pixel3D != 0xFFFFFFFF);
 
     // Render frame in 3D mode
     Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
