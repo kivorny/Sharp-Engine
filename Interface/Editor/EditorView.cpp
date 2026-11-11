@@ -365,49 +365,6 @@ void EditorView::RenderEngineScene2D(int width, int height) {
 
     // Render Scene Nodes from Project (e.g. Sprite2D or custom colored nodes)
     auto root = m_Functions.GetRootNode();
-    if (!root || root->children.empty()) {
-        // Empty scene: draw a default demo node so the 2D grid never looks blank
-        const float demoW = 96.0f;
-        const float demoH = 96.0f;
-        const float demoX = static_cast<float>(centerX) - demoW * 0.5f;
-        const float demoY = static_cast<float>(centerY) - demoH * 0.5f;
-        const Renderer::Color demoFill(0.0f, 0.706f, 0.847f, 0.85f);
-        const Renderer::Color demoOutline(1.0f, 1.0f, 1.0f, 0.85f);
-        const Renderer::Color demoIcon(0.05f, 0.09f, 0.13f, 0.95f);
-
-        // DrawQuad takes the quad CENTER as position
-        m_SoftwareRenderer2D->DrawQuad(
-            Math::Vector2{static_cast<float>(centerX), static_cast<float>(centerY)},
-            Math::Vector2{demoW, demoH},
-            demoFill
-        );
-        m_SoftwareRenderer2D->DrawWireRect(
-            static_cast<int32_t>(demoX), static_cast<int32_t>(demoY),
-            static_cast<int32_t>(demoW), static_cast<int32_t>(demoH),
-            demoOutline
-        );
-        m_SoftwareRenderer2D->DrawWireRect(
-            static_cast<int32_t>(demoX) - 1, static_cast<int32_t>(demoY) - 1,
-            static_cast<int32_t>(demoW) + 2, static_cast<int32_t>(demoH) + 2,
-            demoOutline
-        );
-
-        // Centered "sprite" icon: a small mountain + sun pictogram
-        const float iconBaseY = static_cast<float>(centerY) + 22.0f;
-        m_SoftwareRenderer2D->DrawFilledTriangle(
-            Math::Vector2{static_cast<float>(centerX) - 32.0f, iconBaseY},
-            Math::Vector2{static_cast<float>(centerX) - 6.0f, iconBaseY - 34.0f},
-            Math::Vector2{static_cast<float>(centerX) + 20.0f, iconBaseY},
-            demoIcon
-        );
-        m_SoftwareRenderer2D->DrawFilledTriangle(
-            Math::Vector2{static_cast<float>(centerX) + 2.0f, iconBaseY},
-            Math::Vector2{static_cast<float>(centerX) + 18.0f, iconBaseY - 20.0f},
-            Math::Vector2{static_cast<float>(centerX) + 34.0f, iconBaseY},
-            demoIcon
-        );
-        m_SoftwareRenderer2D->DrawFilledCircle(centerX + 18, centerY - 22, 8, demoIcon);
-    }
     if (root) {
         for (const auto& child : root->children) {
             float posX = static_cast<float>(centerX) + child->position[0];
@@ -461,27 +418,24 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     Math::Matrix4x4 groundModel = Math::Matrix4x4::Translation(0.0f, -0.6f, 0.0f);
     m_SoftwareRenderer3D->DrawMesh(planeMesh, groundModel, camera, Renderer::Color(0.18f, 0.22f, 0.28f, 1.0f));
 
-    // Draw 3D Mesh in Scene (Cube / MeshInstance3D)
-    auto meshCube = Geometry::Mesh3D::CreateCube(1.2f);
-    // Animate the demo cube so the live 3D software renderer is clearly visible.
-    // 1.2 rad/s == 0.02 rad per frame at 60 FPS, but stays smooth at any frame rate.
-    float frameDelta = 1.0f / 60.0f;
-    if (ImGui::GetCurrentContext()) {
-        const float dt = ImGui::GetIO().DeltaTime;
-        if (dt > 0.0f) frameDelta = std::min(dt, 0.1f);
+    // Draw 3D scene nodes from project (MeshInstance3D, etc.)
+    auto root = m_Functions.GetRootNode();
+    if (root) {
+        for (const auto& child : root->children) {
+            if (child->type == "MeshInstance3D" || child->type == "Node3D") {
+                Math::Transform3D nodeTransform(
+                    Math::Vector3(child->position[0], child->position[1], child->position[2]),
+                    Math::Quaternion::FromEuler(child->rotation[0], child->rotation[1], child->rotation[2]),
+                    Math::Vector3(child->scale[0], child->scale[1], child->scale[2])
+                );
+                if (child->type == "MeshInstance3D") {
+                    auto mesh = Geometry::Mesh3D::CreateCube(1.0f);
+                    Renderer::Color nodeColor(child->color[0], child->color[1], child->color[2], child->color[3]);
+                    m_SoftwareRenderer3D->DrawMesh(mesh, nodeTransform, camera, nodeColor);
+                }
+            }
+        }
     }
-    m_ViewportDemoCubeAngle += 1.2f * frameDelta;
-    constexpr float kTwoPi = 6.28318530718f;
-    if (m_ViewportDemoCubeAngle > kTwoPi) {
-        m_ViewportDemoCubeAngle = std::fmod(m_ViewportDemoCubeAngle, kTwoPi);
-    }
-
-    Math::Transform3D cubeTransform(
-        Math::Vector3(0.0f, 0.4f, 0.0f),
-        Math::Quaternion::FromEuler(0.35f, m_ViewportDemoCubeAngle, 0.2f),
-        Math::Vector3(1.0f, 1.0f, 1.0f)
-    );
-    m_SoftwareRenderer3D->DrawMesh(meshCube, cubeTransform, camera, Renderer::Color(0.0f, 0.706f, 0.847f, 1.0f));
 
     // Copy rendered Framebuffer to Texture2D and upload it to the GPU for ImGui display
     PresentViewportToTexture(width, height);
@@ -642,7 +596,9 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
         // Scene Hierarchy List
         auto root = m_Functions.GetRootNode();
-        if (root) {
+        bool hasChildren = root && !root->children.empty();
+
+        if (hasChildren) {
             uint32_t selectedId = m_Functions.GetSelectedNodeId();
             for (const auto& child : root->children) {
                 bool isSelected = (child->id == selectedId);
@@ -651,6 +607,55 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     m_Functions.SelectNode(child->id);
                 }
             }
+        } else {
+            // Empty scene: show 3 buttons to create scene type
+            ImGui::TextDisabled("Nenhuma cena aberta");
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            float btnH = std::max(36.0f * scale, ImGui::GetFrameHeight() * 1.3f);
+            float btnW = size.x - 16.0f * scale;
+
+            // Button 1: Cena 2D
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+            if (ImGui::Button("Cena 2D", ImVec2(btnW, btnH))) {
+                // Create 2D scene node (Sprite2D)
+                if (root) {
+                    m_Functions.AddNode(root, "Sprite2D", "Sprite2D");
+                }
+                SetWorkspaceMode(WorkspaceMode::Mode2D);
+            }
+            ImGui::PopStyleColor(4);
+            ImGui::Spacing();
+
+            // Button 2: Cena 3D
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+            if (ImGui::Button("Cena 3D", ImVec2(btnW, btnH))) {
+                // Create 3D scene node (MeshInstance3D)
+                if (root) {
+                    m_Functions.AddNode(root, "MeshInstance3D", "MeshInstance3D");
+                }
+                SetWorkspaceMode(WorkspaceMode::Mode3D);
+            }
+            ImGui::PopStyleColor(4);
+            ImGui::Spacing();
+
+            // Button 3: Pedir para IA
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+            if (ImGui::Button("Pedir para IA", ImVec2(btnW, btnH))) {
+                SetWorkspaceMode(WorkspaceMode::AIAssistant);
+            }
+            ImGui::PopStyleColor(4);
         }
     }
     ImGui::EndChild();
