@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <linearGradient id="folderGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#FFB74D;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#FF8F00;stop-opacity:1" />
+    </linearGradient>
+    <linearGradient id="tabGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#FFCC80;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#FFB74D;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Sombra -->
+  <rect x="22" y="62" rx="8" ry="8" width="160" height="110" fill="#00000020" />
+
+  <!-- Aba da pasta -->
+  <path d="M30 55 Q30 45 40 45 L85 45 Q92 45 96 52 L100 58 L30 58 Z"
+        fill="url(#tabGradient)" />
+
+  <!-- Corpo da pasta -->
+  <rect x="25" y="55" rx="6" ry="6" width="150" height="105" fill="url(#folderGradient)" />
+
+  <!-- Brilho superior -->
+  <rect x="25" y="55" rx="6" ry="6" width="150" height="25" fill="#FFFFFF15" />
+
+  <!-- Linha de destaque na aba -->
+  <line x1="38" y1="52" x2="90" y2="52" stroke="#FFE0B2" stroke-width="2" stroke-linecap="round" opacity="0.7" />
+
+  <!-- Ícone de documento dentro da pasta -->
+  <rect x="65" y="85" rx="3" ry="3" width="70" height="50" fill="#FFFFFF" opacity="0.9" />
+  <line x1="75" y1="97" x2="125" y2="97" stroke="#FFB74D" stroke-width="3" stroke-linecap="round" />
+  <line x1="75" y1="107" x2="115" y2="107" stroke="#FFB74D" stroke-width="3" stroke-linecap="round" />
+  <line x1="75" y1="117" x2="105" y2="117" stroke="#FFB74D" stroke-width="3" stroke-linecap="round" />
+
+  <!-- Canto dobrado do documento -->
+  <path d="M120 85 L135 85 L135 100 Z" fill="#FFE0B2" />
+</svg>
