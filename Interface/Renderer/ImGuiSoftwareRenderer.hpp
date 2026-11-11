@@ -31,6 +31,12 @@ public:
     static ImTextureID RegisterTexture(const std::shared_ptr<Renderer::Texture2D>& texture);
     static ImTextureID RegisterTexture(const Renderer::Texture2D* texture);
     static void UnregisterTexture(ImTextureID textureId);
+
+    // Re-uploads the pixels of an already registered texture so the GPU copy matches the CPU buffer.
+    // On Android/OpenGL this calls glTexSubImage2D (or reallocates with glTexImage2D if the size changed).
+    // On Desktop the software renderer samples the CPU Texture2D directly, so this is a safe no-op.
+    static void UpdateTexture(ImTextureID textureId, const Renderer::Texture2D* texture);
+    static void UpdateTexture(ImTextureID textureId, const std::shared_ptr<Renderer::Texture2D>& texture);
     static const Renderer::Texture2D* GetTexture(ImTextureID textureId);
 
     // Mobile / Touch UI scaling adaptation

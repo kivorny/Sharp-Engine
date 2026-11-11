@@ -120,6 +120,11 @@ public:
     [[nodiscard]] ImVec2 GetBottomBarPos() const noexcept { return m_BottomBarPos; }
     [[nodiscard]] ImVec2 GetBottomBarSize() const noexcept { return m_BottomBarSize; }
 
+    // Viewport render target accessors (read-only, useful for tests and automation)
+    [[nodiscard]] ImTextureID GetViewportTextureID() const noexcept { return m_ViewportTextureID; }
+    [[nodiscard]] std::shared_ptr<const Renderer::Texture2D> GetViewportTexture() const noexcept { return m_ViewportTexture; }
+    [[nodiscard]] float GetViewportDemoCubeAngle() const noexcept { return m_ViewportDemoCubeAngle; }
+
     // Hub size customization methods (resize in place)
     void SetLeftHubSize(float width, float height) noexcept {
         m_LeftHubCustomWidth = width;
@@ -149,6 +154,8 @@ private:
     void UpdateViewportTexture(int width, int height);
     void RenderEngineScene2D(int width, int height);
     void RenderEngineScene3D(int width, int height);
+    // Copies the CPU framebuffer into the viewport texture and pushes it to the GPU (glTexSubImage2D on Android)
+    void PresentViewportToTexture(int width, int height);
 
     Functions::EditorFunctions m_Functions;
     std::string m_CurrentProjectPath;
@@ -174,6 +181,7 @@ private:
     ImTextureID m_ViewportTextureID = 0;
     int m_ViewportWidth = 0;
     int m_ViewportHeight = 0;
+    float m_ViewportDemoCubeAngle = 0.0f; // Animated yaw of the 3D demo cube (radians)
 
     // Layout tracking bounds
     ImVec2 m_LeftHubPos{0, 0};

@@ -365,6 +365,49 @@ void EditorView::RenderEngineScene2D(int width, int height) {
 
     // Render Scene Nodes from Project (e.g. Sprite2D or custom colored nodes)
     auto root = m_Functions.GetRootNode();
+    if (!root || root->children.empty()) {
+        // Empty scene: draw a default demo node so the 2D grid never looks blank
+        const float demoW = 96.0f;
+        const float demoH = 96.0f;
+        const float demoX = static_cast<float>(centerX) - demoW * 0.5f;
+        const float demoY = static_cast<float>(centerY) - demoH * 0.5f;
+        const Renderer::Color demoFill(0.0f, 0.706f, 0.847f, 0.85f);
+        const Renderer::Color demoOutline(1.0f, 1.0f, 1.0f, 0.85f);
+        const Renderer::Color demoIcon(0.05f, 0.09f, 0.13f, 0.95f);
+
+        // DrawQuad takes the quad CENTER as position
+        m_SoftwareRenderer2D->DrawQuad(
+            Math::Vector2{static_cast<float>(centerX), static_cast<float>(centerY)},
+            Math::Vector2{demoW, demoH},
+            demoFill
+        );
+        m_SoftwareRenderer2D->DrawWireRect(
+            static_cast<int32_t>(demoX), static_cast<int32_t>(demoY),
+            static_cast<int32_t>(demoW), static_cast<int32_t>(demoH),
+            demoOutline
+        );
+        m_SoftwareRenderer2D->DrawWireRect(
+            static_cast<int32_t>(demoX) - 1, static_cast<int32_t>(demoY) - 1,
+            static_cast<int32_t>(demoW) + 2, static_cast<int32_t>(demoH) + 2,
+            demoOutline
+        );
+
+        // Centered "sprite" icon: a small mountain + sun pictogram
+        const float iconBaseY = static_cast<float>(centerY) + 22.0f;
+        m_SoftwareRenderer2D->DrawFilledTriangle(
+            Math::Vector2{static_cast<float>(centerX) - 32.0f, iconBaseY},
+            Math::Vector2{static_cast<float>(centerX) - 6.0f, iconBaseY - 34.0f},
+            Math::Vector2{static_cast<float>(centerX) + 20.0f, iconBaseY},
+            demoIcon
+        );
+        m_SoftwareRenderer2D->DrawFilledTriangle(
+            Math::Vector2{static_cast<float>(centerX) + 2.0f, iconBaseY},
+            Math::Vector2{static_cast<float>(centerX) + 18.0f, iconBaseY - 20.0f},
+            Math::Vector2{static_cast<float>(centerX) + 34.0f, iconBaseY},
+            demoIcon
+        );
+        m_SoftwareRenderer2D->DrawFilledCircle(centerX + 18, centerY - 22, 8, demoIcon);
+    }
     if (root) {
         for (const auto& child : root->children) {
             float posX = static_cast<float>(centerX) + child->position[0];
@@ -373,12 +416,16 @@ void EditorView::RenderEngineScene2D(int width, int height) {
             float szY = 48.0f * (child->scale[1] > 0.0f ? child->scale[1] : 1.0f);
 
             Renderer::Color nodeColor(child->color[0], child->color[1], child->color[2], child->color[3]);
-            if (nodeColor.a < 0.05f) {
+            // Invisible or untinted (default pure white modulation) nodes use the editor's cyan node color
+            const bool untinted = child->color[0] >= 0.999f && child->color[1] >= 0.999f
+                && child->color[2] >= 0.999f && child->color[3] >= 0.999f;
+            if (nodeColor.a < 0.05f || untinted) {
                 nodeColor = Renderer::Color(0.0f, 0.706f, 0.847f, 0.9f);
             }
 
+            // DrawQuad takes the quad CENTER as position (keeps fill aligned with the wire outline)
             m_SoftwareRenderer2D->DrawQuad(
-                Math::Vector2{posX - szX * 0.5f, posY - szY * 0.5f},
+                Math::Vector2{posX, posY},
                 Math::Vector2{szX, szY},
                 nodeColor
             );
@@ -392,14 +439,8 @@ void EditorView::RenderEngineScene2D(int width, int height) {
         }
     }
 
-    // Copy rendered Framebuffer to Texture2D for ImGui display
-    if (m_ViewportTexture && m_ViewportFramebuffer) {
-        const uint8_t* srcData = m_ViewportFramebuffer->GetData();
-        uint8_t* dstData = m_ViewportTexture->GetData();
-        if (srcData && dstData) {
-            std::memcpy(dstData, srcData, static_cast<size_t>(width * height * 4));
-        }
-    }
+    // Copy rendered Framebuffer to Texture2D and upload it to the GPU for ImGui display
+    PresentViewportToTexture(width, height);
 }
 
 void EditorView::RenderEngineScene3D(int width, int height) {
@@ -422,21 +463,43 @@ void EditorView::RenderEngineScene3D(int width, int height) {
 
     // Draw 3D Mesh in Scene (Cube / MeshInstance3D)
     auto meshCube = Geometry::Mesh3D::CreateCube(1.2f);
+    // Animate the demo cube so the live 3D software renderer is clearly visible.
+    // 1.2 rad/s == 0.02 rad per frame at 60 FPS, but stays smooth at any frame rate.
+    float frameDelta = 1.0f / 60.0f;
+    if (ImGui::GetCurrentContext()) {
+        const float dt = ImGui::GetIO().DeltaTime;
+        if (dt > 0.0f) frameDelta = std::min(dt, 0.1f);
+    }
+    m_ViewportDemoCubeAngle += 1.2f * frameDelta;
+    constexpr float kTwoPi = 6.28318530718f;
+    if (m_ViewportDemoCubeAngle > kTwoPi) {
+        m_ViewportDemoCubeAngle = std::fmod(m_ViewportDemoCubeAngle, kTwoPi);
+    }
+
     Math::Transform3D cubeTransform(
         Math::Vector3(0.0f, 0.4f, 0.0f),
-        Math::Quaternion::FromEuler(0.35f, 0.55f, 0.0f),
+        Math::Quaternion::FromEuler(0.35f, m_ViewportDemoCubeAngle, 0.2f),
         Math::Vector3(1.0f, 1.0f, 1.0f)
     );
     m_SoftwareRenderer3D->DrawMesh(meshCube, cubeTransform, camera, Renderer::Color(0.0f, 0.706f, 0.847f, 1.0f));
 
-    // Copy rendered Framebuffer to Texture2D for ImGui display
-    if (m_ViewportTexture && m_ViewportFramebuffer) {
-        const uint8_t* srcData = m_ViewportFramebuffer->GetData();
-        uint8_t* dstData = m_ViewportTexture->GetData();
-        if (srcData && dstData) {
-            std::memcpy(dstData, srcData, static_cast<size_t>(width * height * 4));
-        }
+    // Copy rendered Framebuffer to Texture2D and upload it to the GPU for ImGui display
+    PresentViewportToTexture(width, height);
+}
+
+void EditorView::PresentViewportToTexture(int width, int height) {
+    if (!m_ViewportTexture || !m_ViewportFramebuffer || width <= 0 || height <= 0) return;
+
+    const uint8_t* srcData = m_ViewportFramebuffer->GetData();
+    uint8_t* dstData = m_ViewportTexture->GetData();
+    if (srcData && dstData) {
+        const size_t frameBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+        const size_t copyBytes = std::min(frameBytes, m_ViewportTexture->GetByteSize());
+        std::memcpy(dstData, srcData, copyBytes);
     }
+
+    // Push the CPU-rendered image to the GPU texture used by ImGui (glTexSubImage2D on Android)
+    ImGuiSoftwareRenderer::UpdateTexture(m_ViewportTextureID, m_ViewportTexture);
 }
 
 void EditorView::UpdateAndRender(float deltaTime) {

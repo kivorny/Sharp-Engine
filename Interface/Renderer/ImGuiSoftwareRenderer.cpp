@@ -3,6 +3,7 @@
 #include "Engine/2D/Input/Input.hpp"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #if defined(ANDROID) || defined(__ANDROID__)
 #include <GLES3/gl3.h>
@@ -21,6 +22,8 @@ namespace {
     std::unordered_map<ImTextureID, std::shared_ptr<Renderer::Texture2D>> s_ManagedTextures;
 #if defined(ANDROID) || defined(__ANDROID__)
     std::unordered_map<ImTextureID, GLuint> s_GlTextures;
+    // Allocated GPU size of each GL texture (needed to know when glTexSubImage2D is safe)
+    std::unordered_map<ImTextureID, std::pair<int32_t, int32_t>> s_GlTextureSizes;
 #endif
     uintptr_t s_NextTextureId = 100;
 
@@ -235,6 +238,7 @@ ImTextureID ImGuiSoftwareRenderer::RegisterTexture(const std::shared_ptr<Rendere
         s_ManagedTextures[id] = texture;
         s_CustomTextures[id] = texture.get();
         s_GlTextures[id] = glTex;
+        s_GlTextureSizes[id] = {texture->GetWidth(), texture->GetHeight()};
         return id;
     }
 #endif
@@ -252,6 +256,7 @@ ImTextureID ImGuiSoftwareRenderer::RegisterTexture(const Renderer::Texture2D* te
         ImTextureID id = static_cast<ImTextureID>(glTex);
         s_CustomTextures[id] = texture;
         s_GlTextures[id] = glTex;
+        s_GlTextureSizes[id] = {texture->GetWidth(), texture->GetHeight()};
         return id;
     }
 #endif
@@ -270,9 +275,73 @@ void ImGuiSoftwareRenderer::UnregisterTexture(ImTextureID textureId) {
         }
         s_GlTextures.erase(glIt);
     }
+    s_GlTextureSizes.erase(textureId);
 #endif
     s_CustomTextures.erase(textureId);
     s_ManagedTextures.erase(textureId);
+}
+
+void ImGuiSoftwareRenderer::UpdateTexture(ImTextureID textureId, const Renderer::Texture2D* texture) {
+    if (!texture || !texture->IsValid() || textureId == 0) return;
+
+#if defined(ANDROID) || defined(__ANDROID__)
+    auto it = s_GlTextures.find(textureId);
+    if (it == s_GlTextures.end() || it->second == 0) return;
+
+    const int32_t width = texture->GetWidth();
+    const int32_t height = texture->GetHeight();
+
+    // Preserve whatever texture the caller (e.g. the ImGui OpenGL3 backend) had bound
+    GLint previousBinding = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousBinding);
+
+    glBindTexture(GL_TEXTURE_2D, it->second);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+
+    auto sizeIt = s_GlTextureSizes.find(textureId);
+    const bool sameSize = sizeIt != s_GlTextureSizes.end()
+        && sizeIt->second.first == width
+        && sizeIt->second.second == height;
+
+    if (sameSize) {
+        // Fast path: overwrite the existing GPU storage with the new CPU pixels
+        glTexSubImage2D(
+            GL_TEXTURE_2D,
+            0,
+            0,
+            0,
+            width,
+            height,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            texture->GetData()
+        );
+    } else {
+        // Size changed since registration: glTexSubImage2D would fail, so reallocate storage
+        glTexImage2D(
+            GL_TEXTURE_2D,
+            0,
+            GL_RGBA,
+            width,
+            height,
+            0,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            texture->GetData()
+        );
+        s_GlTextureSizes[textureId] = {width, height};
+    }
+
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousBinding));
+#else
+    // Desktop software path: RenderDrawData samples the registered CPU Texture2D every frame,
+    // so the latest pixels are already visible. Nothing to upload.
+    (void)textureId;
+#endif
+}
+
+void ImGuiSoftwareRenderer::UpdateTexture(ImTextureID textureId, const std::shared_ptr<Renderer::Texture2D>& texture) {
+    UpdateTexture(textureId, texture ? texture.get() : nullptr);
 }
 
 const Renderer::Texture2D* ImGuiSoftwareRenderer::GetTexture(ImTextureID textureId) {
@@ -322,6 +391,7 @@ void ImGuiSoftwareRenderer::Shutdown() {
             }
         }
         s_GlTextures.clear();
+        s_GlTextureSizes.clear();
 #endif
         s_CustomTextures.clear();
         s_ManagedTextures.clear();

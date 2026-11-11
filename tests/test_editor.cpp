@@ -964,6 +964,104 @@ void TestEditorViewUIAndHubFlow() {
     std::cout << "  ✓ EditorView UI & Hub Flow passed!" << std::endl;
 }
 
+void TestEditorViewportTextureUpdates() {
+    std::cout << "[Test] Editor Viewport Texture Updates (2D/3D frames reach the displayed texture)..." << std::endl;
+
+    // UpdateTexture must be a safe no-op for invalid inputs
+    Interface::ImGuiSoftwareRenderer::UpdateTexture(0, std::shared_ptr<Renderer::Texture2D>());
+    Interface::ImGuiSoftwareRenderer::UpdateTexture(static_cast<ImTextureID>(12345), static_cast<const Renderer::Texture2D*>(nullptr));
+    {
+        auto tex = std::make_shared<Renderer::Texture2D>(4, 4, Renderer::Color32{10, 20, 30, 255});
+        Interface::ImGuiSoftwareRenderer::UpdateTexture(0, tex); // id 0 -> ignored
+    }
+
+    const std::string testDir = "tests/temp_editor_viewport";
+    CleanTestDir(testDir);
+    std::string err;
+    assert(Functions::MainFunctions::CreateNewProject("ViewportProject", testDir, &err));
+    fs::path projPath = fs::path(testDir) / "ViewportProject";
+
+    const int w = 1024;
+    const int h = 720;
+    Interface::ImGuiSoftwareRenderer::Init(w, h);
+
+    Interface::EditorView editorView;
+    assert(editorView.OpenProject(projPath.string()));
+
+    auto renderFrame = [&]() {
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+        editorView.UpdateAndRender();
+        ImGui::Render();
+    };
+
+    // Counts pixels that still hold the initial placeholder gray (R=18, G=23, B=31)
+    auto countPlaceholderPixels = [](const Renderer::Texture2D& tex) {
+        size_t count = 0;
+        const uint8_t* px = tex.GetData();
+        const size_t total = static_cast<size_t>(tex.GetWidth()) * static_cast<size_t>(tex.GetHeight());
+        for (size_t i = 0; i < total; ++i) {
+            if (px[i * 4 + 0] == 18 && px[i * 4 + 1] == 23 && px[i * 4 + 2] == 31) ++count;
+        }
+        return count;
+    };
+
+    // --- 2D viewport ---
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode2D);
+    for (int i = 0; i < 3; ++i) renderFrame();
+
+    assert(editorView.GetViewportTextureID() != 0);
+    auto tex2D = editorView.GetViewportTexture();
+    assert(tex2D && tex2D->IsValid());
+    // The texture registered with ImGui is the same object the editor keeps writing into
+    assert(Interface::ImGuiSoftwareRenderer::GetTexture(editorView.GetViewportTextureID()) == tex2D.get());
+
+    const size_t total2D = static_cast<size_t>(tex2D->GetWidth()) * static_cast<size_t>(tex2D->GetHeight());
+    // Not stuck on the static gray placeholder anymore
+    assert(countPlaceholderPixels(*tex2D) < total2D / 2);
+
+    // Untinted default nodes / the empty-scene demo node are drawn in cyan at the grid center
+    {
+        const Renderer::Color32 c = tex2D->GetPixel(tex2D->GetWidth() / 2 - 12, tex2D->GetHeight() / 2 - 12);
+        assert(c.b > 150 && c.g > 120 && c.r < 80);
+    }
+
+    // Empty scene still shows the cyan demo node
+    auto root = editorView.GetFunctions().GetRootNode();
+    if (root) {
+        auto savedChildren = root->children;
+        root->children.clear();
+        renderFrame();
+        auto texEmpty = editorView.GetViewportTexture();
+        const Renderer::Color32 c = texEmpty->GetPixel(texEmpty->GetWidth() / 2 - 40, texEmpty->GetHeight() / 2 - 40);
+        assert(c.b > 150 && c.g > 120 && c.r < 80);
+        root->children = savedChildren;
+    }
+
+    // --- 3D viewport: cube rotates and new pixels land in the texture each frame ---
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode3D);
+    renderFrame();
+    auto tex3D = editorView.GetViewportTexture();
+    assert(tex3D && tex3D->IsValid());
+    const std::vector<uint8_t> frameA = tex3D->GetPixelBuffer();
+    const float angleA = editorView.GetViewportDemoCubeAngle();
+
+    for (int i = 0; i < 10; ++i) renderFrame();
+    tex3D = editorView.GetViewportTexture();
+    const std::vector<uint8_t> frameB = tex3D->GetPixelBuffer();
+    const float angleB = editorView.GetViewportDemoCubeAngle();
+
+    // 10 frames at 60 FPS -> 0.02 rad per frame -> 0.2 rad
+    assert(std::fabs((angleB - angleA) - 0.2f) < 0.01f);
+    assert(frameA.size() == frameB.size());
+    assert(frameA != frameB);
+    assert(countPlaceholderPixels(*tex3D) < frameB.size() / 8);
+
+    Interface::ImGuiSoftwareRenderer::Shutdown();
+    CleanTestDir(testDir);
+
+    std::cout << "  ✓ Editor Viewport Texture Updates passed!" << std::endl;
+}
+
 #endif // SHARP_TEST_FULL_EDITOR
 
 int main() {
@@ -975,6 +1073,7 @@ int main() {
     TestEditorModesAndPlayState();
 #if defined(SHARP_TEST_FULL_EDITOR)
     TestEditorViewUIAndHubFlow();
+    TestEditorViewportTextureUpdates();
 #endif
     std::cout << "All Sharp Engine Editor tests completed successfully!" << std::endl;
     return 0;
