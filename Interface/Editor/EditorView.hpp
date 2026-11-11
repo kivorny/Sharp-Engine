@@ -1,8 +1,14 @@
 #pragma once
 
 #include "Functions/Editor/EditorFunctions.hpp"
+#include "Engine/2D/Renderer/Framebuffer.hpp"
+#include "Engine/2D/Renderer/Texture2D.hpp"
+#include "Engine/2D/Renderer/SoftwareRenderer2D.hpp"
+#include "Engine/3D/Renderer/SoftwareRenderer3D.hpp"
+#include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 
+#include <memory>
 #include <string>
 
 namespace Sharp::Interface {
@@ -78,14 +84,34 @@ public:
     // Project path
     [[nodiscard]] const std::string& GetCurrentProjectPath() const noexcept { return m_CurrentProjectPath; }
 
+    // Viewport and UI Layout Accessors (useful for tests and automation)
+    [[nodiscard]] ImVec2 GetLeftHubPos() const noexcept { return m_LeftHubPos; }
+    [[nodiscard]] ImVec2 GetLeftHubSize() const noexcept { return m_LeftHubSize; }
+    [[nodiscard]] ImVec2 GetRightHubPos() const noexcept { return m_RightHubPos; }
+    [[nodiscard]] ImVec2 GetRightHubSize() const noexcept { return m_RightHubSize; }
+    [[nodiscard]] ImVec2 GetCentralViewportPos() const noexcept { return m_CentralViewportPos; }
+    [[nodiscard]] ImVec2 GetCentralViewportSize() const noexcept { return m_CentralViewportSize; }
+    [[nodiscard]] ImVec2 GetBottomBarPos() const noexcept { return m_BottomBarPos; }
+    [[nodiscard]] ImVec2 GetBottomBarSize() const noexcept { return m_BottomBarSize; }
+
 private:
-    void RenderTopBar(float scale);
+    void RenderTopBar(float scale, float& outTopBarH);
     void RenderHamburgerMenuModal(float scale);
     void RenderProjectHub(float scale);
     void RenderExportHub(float scale);
     void RenderRestartConfirmModal(float scale);
     void RenderExitConfirmModal(float scale);
     void RenderUnsavedFilesList(float scale);
+
+    // New layout components: Left Hub, Right Hub, Central Viewport, Bottom Bar
+    void RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scale);
+    void RenderRightHub(const ImVec2& pos, const ImVec2& size, float scale);
+    void RenderCentralViewport(const ImVec2& pos, const ImVec2& size, float scale);
+    void RenderBottomBar(const ImVec2& pos, const ImVec2& size, float scale);
+
+    void UpdateViewportTexture(int width, int height);
+    void RenderEngineScene2D(int width, int height);
+    void RenderEngineScene3D(int width, int height);
 
     Functions::EditorFunctions m_Functions;
     std::string m_CurrentProjectPath;
@@ -101,6 +127,26 @@ private:
     bool m_ShowRestartConfirmModal = false;
     bool m_ShowExitConfirmModal = false;
     std::string m_SaveError;
+
+    // Viewport Rendering State
+    std::shared_ptr<Renderer::Framebuffer> m_ViewportFramebuffer;
+    std::shared_ptr<Renderer::DepthBuffer> m_ViewportDepthBuffer;
+    std::shared_ptr<Renderer::Texture2D> m_ViewportTexture;
+    std::unique_ptr<Renderer::SoftwareRenderer2D> m_SoftwareRenderer2D;
+    std::unique_ptr<Renderer::SoftwareRenderer3D> m_SoftwareRenderer3D;
+    ImTextureID m_ViewportTextureID = 0;
+    int m_ViewportWidth = 0;
+    int m_ViewportHeight = 0;
+
+    // Layout tracking bounds
+    ImVec2 m_LeftHubPos{0, 0};
+    ImVec2 m_LeftHubSize{0, 0};
+    ImVec2 m_RightHubPos{0, 0};
+    ImVec2 m_RightHubSize{0, 0};
+    ImVec2 m_CentralViewportPos{0, 0};
+    ImVec2 m_CentralViewportSize{0, 0};
+    ImVec2 m_BottomBarPos{0, 0};
+    ImVec2 m_BottomBarSize{0, 0};
 };
 
 } // namespace Sharp::Interface
