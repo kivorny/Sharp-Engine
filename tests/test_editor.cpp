@@ -390,14 +390,62 @@ void TestEditorViewUIAndHubFlow() {
         Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
     }
 
-    // 1. Test the 5 top buttons / workspace modes
+    // 1. Test UI Layout geometry: Left Hub, Right Hub, Central Viewport, Bottom Bar
+    ImVec2 leftPos = editorView.GetLeftHubPos();
+    ImVec2 leftSize = editorView.GetLeftHubSize();
+    ImVec2 rightPos = editorView.GetRightHubPos();
+    ImVec2 rightSize = editorView.GetRightHubSize();
+    ImVec2 centerPos = editorView.GetCentralViewportPos();
+    ImVec2 centerSize = editorView.GetCentralViewportSize();
+    ImVec2 bottomPos = editorView.GetBottomBarPos();
+    ImVec2 bottomSize = editorView.GetBottomBarSize();
+
+    // Verify sizes are positive
+    assert(leftSize.x > 0.0f && leftSize.y > 0.0f);
+    assert(rightSize.x > 0.0f && rightSize.y > 0.0f);
+    assert(centerSize.x > 0.0f && centerSize.y > 0.0f);
+    assert(bottomSize.x > 0.0f && bottomSize.y > 0.0f);
+
+    // Left and Right Hubs do not touch top bar or screen bottom
+    assert(leftPos.y > 52.0f); // Top margin below top bar
+    assert(leftPos.y + leftSize.y < static_cast<float>(h)); // Margin above screen bottom
+    assert(rightPos.y > 52.0f);
+    assert(rightPos.y + rightSize.y < static_cast<float>(h));
+
+    // Central Viewport is positioned between Left and Right Hubs without touching them
+    assert(centerPos.x > leftPos.x + leftSize.x);
+    assert(centerPos.x + centerSize.x < rightPos.x);
+
+    // Central Viewport does not touch top bar or bottom bar
+    assert(centerPos.y > 52.0f);
+    assert(bottomPos.y > centerPos.y + centerSize.y);
+    assert(bottomPos.y + bottomSize.y <= static_cast<float>(h));
+
+    // Bottom Bar is smaller in height than the top bar
+    assert(bottomSize.y < 52.0f);
+
+    // 2. Test the 5 top buttons / workspace modes (and rendering in 2D and 3D modes)
     editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode2D);
     assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Mode2D);
     assert(editorView.GetFunctions().GetViewMode() == Functions::EditorViewMode::Mode2D);
 
+    // Render frame in 2D mode
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
     editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode3D);
     assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Mode3D);
     assert(editorView.GetFunctions().GetViewMode() == Functions::EditorViewMode::Mode3D);
+
+    // Render frame in 3D mode
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
 
     editorView.SetWorkspaceMode(Interface::WorkspaceMode::Scripts);
     assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Scripts);
