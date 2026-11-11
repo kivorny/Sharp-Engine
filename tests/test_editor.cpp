@@ -424,7 +424,105 @@ void TestEditorViewUIAndHubFlow() {
     // Bottom Bar is smaller in height than the top bar
     assert(bottomSize.y < 52.0f);
 
-    // 2. Test the 5 top buttons / workspace modes (and rendering in 2D and 3D modes)
+    // 1b. Test Hub Resizing in place (fixed anchor positions)
+    float origLeftW = leftSize.x;
+    float origLeftH = leftSize.y;
+    float origLeftPosX = leftPos.x;
+    float origLeftPosY = leftPos.y;
+
+    float origRightW = rightSize.x;
+    float origRightH = rightSize.y;
+    float origRightPosY = rightPos.y;
+    float origRightEdge = rightPos.x + rightSize.x;
+
+    // Resize left hub (larger width and smaller height)
+    editorView.SetLeftHubSize(origLeftW + 50.0f, origLeftH - 40.0f);
+    // Resize right hub (larger width and smaller height)
+    editorView.SetRightHubSize(origRightW + 60.0f, origRightH - 50.0f);
+
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    ImVec2 newLeftPos = editorView.GetLeftHubPos();
+    ImVec2 newLeftSize = editorView.GetLeftHubSize();
+    ImVec2 newRightPos = editorView.GetRightHubPos();
+    ImVec2 newRightSize = editorView.GetRightHubSize();
+
+    // Verify left hub position remains cravada (anchored top-left)
+    assert(newLeftPos.x == origLeftPosX);
+    assert(newLeftPos.y == origLeftPosY);
+    assert(newLeftSize.x > origLeftW);
+    assert(newLeftSize.y < origLeftH);
+
+    // Verify right hub right edge remains cravada (anchored to right edge)
+    assert(std::abs((newRightPos.x + newRightSize.x) - origRightEdge) < 1.0f);
+    assert(newRightPos.y == origRightPosY);
+    assert(newRightSize.x > origRightW);
+    assert(newRightSize.y < origRightH);
+
+    // Reset hub sizes to default
+    editorView.SetLeftHubSize(0.0f, 0.0f);
+    editorView.SetRightHubSize(0.0f, 0.0f);
+
+    // 1c. Test Bottom Bar: "Gerenciar Arquivos" and Glued Bottom Hub
+    assert(!editorView.IsBottomHubOpen());
+    assert(editorView.GetActiveBottomBarTab() == Interface::BottomBarTab::None);
+
+    // Open File Management tab
+    editorView.SetActiveBottomBarTab(Interface::BottomBarTab::FileManagement);
+    assert(editorView.IsBottomHubOpen());
+    assert(editorView.GetActiveBottomBarTab() == Interface::BottomBarTab::FileManagement);
+
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    ImVec2 bottomHubPos = editorView.GetBottomHubPos();
+    ImVec2 bottomHubSize = editorView.GetBottomHubSize();
+    assert(bottomHubSize.y > 0.0f);
+    // Glued directly above bottom bar
+    assert(std::abs((bottomHubPos.y + bottomHubSize.y) - editorView.GetBottomBarPos().y) < 1.0f);
+
+    // Resize height of glued bottom hub
+    float origHubH = bottomHubSize.y;
+    editorView.SetBottomHubHeight(origHubH + 40.0f);
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    assert(editorView.GetBottomHubSize().y > origHubH);
+
+    // Switch between tabs using the same glued hub
+    editorView.SetActiveBottomBarTab(Interface::BottomBarTab::Console);
+    assert(editorView.GetActiveBottomBarTab() == Interface::BottomBarTab::Console);
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+
+    editorView.SetActiveBottomBarTab(Interface::BottomBarTab::Options);
+    assert(editorView.GetActiveBottomBarTab() == Interface::BottomBarTab::Options);
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+
+    editorView.SetActiveBottomBarTab(Interface::BottomBarTab::Animation);
+    assert(editorView.GetActiveBottomBarTab() == Interface::BottomBarTab::Animation);
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+
+    // Toggle tab off
+    editorView.ToggleBottomBarTab(Interface::BottomBarTab::Animation);
+    assert(!editorView.IsBottomHubOpen());
+    assert(editorView.GetActiveBottomBarTab() == Interface::BottomBarTab::None);
+
+    // 2. Test the 5 top buttons / workspace modes (and rendering in 2D, 3D, Scripts, Plugins, AIAssistant)
     editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode2D);
     assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Mode2D);
     assert(editorView.GetFunctions().GetViewMode() == Functions::EditorViewMode::Mode2D);
@@ -450,11 +548,32 @@ void TestEditorViewUIAndHubFlow() {
     editorView.SetWorkspaceMode(Interface::WorkspaceMode::Scripts);
     assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Scripts);
 
+    // Render frame in Scripts mode
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
     editorView.SetWorkspaceMode(Interface::WorkspaceMode::Plugins);
     assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::Plugins);
 
+    // Render frame in Plugins mode
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
     editorView.SetWorkspaceMode(Interface::WorkspaceMode::AIAssistant);
     assert(editorView.GetWorkspaceMode() == Interface::WorkspaceMode::AIAssistant);
+
+    // Render frame in AIAssistant mode
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
 
     // 2. Test Play / Restart Buttons
     assert(!editorView.IsPlaying());

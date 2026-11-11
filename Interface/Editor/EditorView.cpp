@@ -123,6 +123,7 @@ bool RestartIconButton(const char* strId, const ImVec2& size) {
 } // namespace
 
 EditorView::EditorView() {
+    m_AIChatMessages.push_back({"Sharp AI", "Olá! Sou o Assistente AI do Sharp Engine. Como posso ajudar com sua cena, nós ou scripts hoje?"});
 }
 
 EditorView::~EditorView() {
@@ -443,17 +444,26 @@ void EditorView::UpdateAndRender(float deltaTime) {
     float contentH = std::max(60.0f * scale, availableBottomY - availableTopY);
 
     // Left and Right Hubs span between below Top Bar (plus margin) and above screen bottom (plus margin)
-    // Left Hub width: ~22% of screen width clamped
-    float hubW = std::clamp(io.DisplaySize.x * 0.22f, 160.0f * scale, 300.0f * scale);
-    float hubH = contentH;
+    // Left Hub default width: ~22% of screen width clamped
+    float defaultHubW = std::clamp(io.DisplaySize.x * 0.22f, 160.0f * scale, 300.0f * scale);
+    float maxHubW = std::max(180.0f * scale, io.DisplaySize.x * 0.42f);
+    float minHubW = 120.0f * scale;
+    float minHubH = 100.0f * scale;
+    float maxHubH = contentH;
 
-    // Left Hub: Pos (marginX, availableTopY)
+    float leftHubW = (m_LeftHubCustomWidth > 0.0f) ? std::clamp(m_LeftHubCustomWidth, minHubW, maxHubW) : defaultHubW;
+    float leftHubH = (m_LeftHubCustomHeight > 0.0f) ? std::clamp(m_LeftHubCustomHeight, minHubH, maxHubH) : contentH;
+
+    float rightHubW = (m_RightHubCustomWidth > 0.0f) ? std::clamp(m_RightHubCustomWidth, minHubW, maxHubW) : defaultHubW;
+    float rightHubH = (m_RightHubCustomHeight > 0.0f) ? std::clamp(m_RightHubCustomHeight, minHubH, maxHubH) : contentH;
+
+    // Left Hub: Pos (marginX, availableTopY) - fixed in place, expands to the right and down
     m_LeftHubPos = ImVec2(marginX, availableTopY);
-    m_LeftHubSize = ImVec2(hubW, hubH);
+    m_LeftHubSize = ImVec2(leftHubW, leftHubH);
 
-    // Right Hub: Pos (io.DisplaySize.x - marginX - hubW, availableTopY)
-    m_RightHubPos = ImVec2(io.DisplaySize.x - marginX - hubW, availableTopY);
-    m_RightHubSize = ImVec2(hubW, hubH);
+    // Right Hub: Pos (io.DisplaySize.x - marginX - rightHubW, availableTopY) - right edge fixed in place, expands to the left and down
+    m_RightHubPos = ImVec2(io.DisplaySize.x - marginX - rightHubW, availableTopY);
+    m_RightHubSize = ImVec2(rightHubW, rightHubH);
 
     // Center area between Left Hub and Right Hub
     float centerStartX = m_LeftHubPos.x + m_LeftHubSize.x + gap;
@@ -463,20 +473,48 @@ void EditorView::UpdateAndRender(float deltaTime) {
     // Bottom Bar height: smaller than Top Bar (around 60% of top bar height)
     float bottomBarH = std::max(32.0f * scale, topBarH * 0.60f);
 
-    // Central Viewport height: from availableTopY down to above Bottom Bar (with gap)
-    float viewportH = std::max(60.0f * scale, contentH - bottomBarH - gap);
+    // Check if bottom attached hub is open
+    bool hasBottomHub = (m_ActiveBottomTab != BottomBarTab::None);
+    float defaultBottomHubH = std::clamp(contentH * 0.35f, 90.0f * scale, 260.0f * scale);
+    float minBottomHubH = 60.0f * scale;
+    float maxBottomHubH = std::max(minBottomHubH, contentH - bottomBarH - 60.0f * scale);
+
+    float activeBottomHubH = 0.0f;
+    if (hasBottomHub) {
+        if (m_BottomHubHeight <= 0.0f) {
+            m_BottomHubHeight = defaultBottomHubH;
+        }
+        m_BottomHubHeight = std::clamp(m_BottomHubHeight, minBottomHubH, maxBottomHubH);
+        activeBottomHubH = m_BottomHubHeight;
+    }
+
+    // Bottom Bar position: sits at the bottom of available content
+    m_BottomBarPos = ImVec2(centerStartX, availableBottomY - bottomBarH);
+    m_BottomBarSize = ImVec2(centerW, bottomBarH);
+
+    // If bottom hub is open, it sits directly glued above the bottom bar
+    if (hasBottomHub) {
+        m_BottomHubPos = ImVec2(centerStartX, m_BottomBarPos.y - activeBottomHubH);
+        m_BottomHubSize = ImVec2(centerW, activeBottomHubH);
+    } else {
+        m_BottomHubPos = ImVec2(centerStartX, m_BottomBarPos.y);
+        m_BottomHubSize = ImVec2(centerW, 0.0f);
+    }
+
+    // Central Viewport: fills from availableTopY down to the top of the Bottom Hub (or Bottom Bar if closed)
+    float viewportBottomY = hasBottomHub ? m_BottomHubPos.y - gap : m_BottomBarPos.y - gap;
+    float viewportH = std::max(40.0f * scale, viewportBottomY - availableTopY);
 
     m_CentralViewportPos = ImVec2(centerStartX, availableTopY);
     m_CentralViewportSize = ImVec2(centerW, viewportH);
 
-    // Bottom Bar position: directly below the Central Viewport with gap, matching center width
-    m_BottomBarPos = ImVec2(centerStartX, availableTopY + viewportH + gap);
-    m_BottomBarSize = ImVec2(centerW, bottomBarH);
-
-    // Render Left Hub, Central Viewport, Bottom Bar, and Right Hub
+    // Render Left Hub, Central Viewport, Bottom Hub (if open), Bottom Bar, and Right Hub
     RenderLeftHub(m_LeftHubPos, m_LeftHubSize, scale);
     RenderRightHub(m_RightHubPos, m_RightHubSize, scale);
     RenderCentralViewport(m_CentralViewportPos, m_CentralViewportSize, scale);
+    if (hasBottomHub) {
+        RenderBottomHub(m_BottomHubPos, m_BottomHubSize, scale);
+    }
     RenderBottomBar(m_BottomBarPos, m_BottomBarSize, scale);
 
     // 3. Render Floating Hubs and Modals
@@ -523,6 +561,33 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
+
+    // Interactive resize handles for Left Hub (fixed at top-left, resize width rightwards & height downwards)
+    ImGuiIO& io = ImGui::GetIO();
+    float handleThickness = 8.0f * scale;
+
+    // Right border handle (adjusts width)
+    ImGui::SetCursorScreenPos(ImVec2(pos.x + size.x - handleThickness * 0.5f, pos.y));
+    ImGui::InvisibleButton("##LeftHubResizeWidth", ImVec2(handleThickness, size.y));
+    if (ImGui::IsItemActive()) {
+        float newW = size.x + io.MouseDelta.x;
+        m_LeftHubCustomWidth = newW;
+    }
+
+    // Bottom border handle (adjusts height)
+    ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + size.y - handleThickness * 0.5f));
+    ImGui::InvisibleButton("##LeftHubResizeHeight", ImVec2(size.x, handleThickness));
+    if (ImGui::IsItemActive()) {
+        float newH = size.y + io.MouseDelta.y;
+        m_LeftHubCustomHeight = newH;
+    }
+
+    // Visual resize indicator at bottom-right corner of Left Hub
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 corner(pos.x + size.x - 3.0f * scale, pos.y + size.y - 3.0f * scale);
+    ImU32 gripCol = IM_COL32(0, 180, 216, 120);
+    dl->AddLine(ImVec2(corner.x - 8.0f * scale, corner.y), ImVec2(corner.x, corner.y - 8.0f * scale), gripCol, 1.5f * scale);
+    dl->AddLine(ImVec2(corner.x - 4.0f * scale, corner.y), ImVec2(corner.x, corner.y - 4.0f * scale), gripCol, 1.5f * scale);
 }
 
 void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float scale) {
@@ -557,6 +622,33 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
 
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
+
+    // Interactive resize handles for Right Hub (anchored at top-right, resize width leftwards & height downwards)
+    ImGuiIO& io = ImGui::GetIO();
+    float handleThickness = 8.0f * scale;
+
+    // Left border handle (adjusts width - dragging left increases width)
+    ImGui::SetCursorScreenPos(ImVec2(pos.x - handleThickness * 0.5f, pos.y));
+    ImGui::InvisibleButton("##RightHubResizeWidth", ImVec2(handleThickness, size.y));
+    if (ImGui::IsItemActive()) {
+        float newW = size.x - io.MouseDelta.x;
+        m_RightHubCustomWidth = newW;
+    }
+
+    // Bottom border handle (adjusts height)
+    ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + size.y - handleThickness * 0.5f));
+    ImGui::InvisibleButton("##RightHubResizeHeight", ImVec2(size.x, handleThickness));
+    if (ImGui::IsItemActive()) {
+        float newH = size.y + io.MouseDelta.y;
+        m_RightHubCustomHeight = newH;
+    }
+
+    // Visual resize indicator at bottom-left corner of Right Hub
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 corner(pos.x + 3.0f * scale, pos.y + size.y - 3.0f * scale);
+    ImU32 gripCol = IM_COL32(0, 180, 216, 120);
+    dl->AddLine(ImVec2(corner.x + 8.0f * scale, corner.y), ImVec2(corner.x, corner.y - 8.0f * scale), gripCol, 1.5f * scale);
+    dl->AddLine(ImVec2(corner.x + 4.0f * scale, corner.y), ImVec2(corner.x, corner.y - 4.0f * scale), gripCol, 1.5f * scale);
 }
 
 void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, float scale) {
@@ -572,52 +664,327 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
         int vpW = static_cast<int>(contentSize.x);
         int vpH = static_cast<int>(contentSize.y);
 
-        if (vpW > 4 && vpH > 4) {
-            UpdateViewportTexture(vpW, vpH);
+        if (m_WorkspaceMode == WorkspaceMode::Mode2D || m_WorkspaceMode == WorkspaceMode::Mode3D) {
+            // Mode 2D and Mode 3D: render engine software viewport
+            if (vpW > 4 && vpH > 4) {
+                UpdateViewportTexture(vpW, vpH);
 
-            // Render Engine's own 2D or 3D view
-            if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
-                RenderEngineScene3D(vpW, vpH);
+                if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
+                    RenderEngineScene3D(vpW, vpH);
+                } else {
+                    RenderEngineScene2D(vpW, vpH);
+                }
+
+                if (m_ViewportTextureID != 0) {
+                    ImGui::Image(m_ViewportTextureID, contentSize);
+                }
+            }
+
+            // Viewport Overlay Indicator (shows current engine mode: 2D / 3D)
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            ImVec2 tagPos(pos.x + 10.0f * scale, pos.y + 10.0f * scale);
+            const char* modeText = (m_WorkspaceMode == WorkspaceMode::Mode3D) ? "Sharp 3D View" : "Sharp 2D View";
+            ImVec2 txtSz = ImGui::CalcTextSize(modeText);
+            ImVec2 tagPad(8.0f * scale, 4.0f * scale);
+
+            dl->AddRectFilled(
+                tagPos,
+                ImVec2(tagPos.x + txtSz.x + tagPad.x * 2.0f, tagPos.y + txtSz.y + tagPad.y * 2.0f),
+                IM_COL32(22, 27, 34, 210),
+                4.0f * scale
+            );
+            dl->AddRect(
+                tagPos,
+                ImVec2(tagPos.x + txtSz.x + tagPad.x * 2.0f, tagPos.y + txtSz.y + tagPad.y * 2.0f),
+                IM_COL32(0, 180, 216, 255),
+                4.0f * scale,
+                0,
+                1.0f
+            );
+            dl->AddText(
+                ImVec2(tagPos.x + tagPad.x, tagPos.y + tagPad.y),
+                IM_COL32(255, 255, 255, 240),
+                modeText
+            );
+        } else if (m_WorkspaceMode == WorkspaceMode::Scripts) {
+            // Workspace Mode: Scripts
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * scale, 10.0f * scale));
+            ImGui::BeginChild("##ScriptsWorkspaceView", contentSize, false);
+
+            ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Editor de Scripts Sharp");
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            auto scripts = m_Functions.GetProjectScripts();
+            if (scripts.empty()) {
+                ImGui::TextDisabled("Nenhum script encontrado no projeto.");
+                if (ImGui::Button("Criar Novo Script (Main.sharp)")) {
+                    m_Functions.CreateScriptFile("Scripts/Main.sharp");
+                    m_CurrentEditingScript = "Scripts/Main.sharp";
+                    m_Functions.LoadScriptFile(m_CurrentEditingScript, m_ScriptBuffer);
+                }
             } else {
-                RenderEngineScene2D(vpW, vpH);
+                if (m_CurrentEditingScript.empty() || std::find(scripts.begin(), scripts.end(), m_CurrentEditingScript) == scripts.end()) {
+                    m_CurrentEditingScript = scripts.front();
+                    m_Functions.LoadScriptFile(m_CurrentEditingScript, m_ScriptBuffer);
+                }
+
+                // Script Selection Tabs
+                ImGui::Text("Scripts:");
+                ImGui::SameLine();
+                for (const auto& s : scripts) {
+                    bool isSelected = (s == m_CurrentEditingScript);
+                    if (isSelected) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
+                    }
+                    if (ImGui::SmallButton(s.c_str())) {
+                        m_CurrentEditingScript = s;
+                        m_Functions.LoadScriptFile(m_CurrentEditingScript, m_ScriptBuffer);
+                    }
+                    if (isSelected) {
+                        ImGui::PopStyleColor(2);
+                    }
+                    ImGui::SameLine();
+                }
+                ImGui::NewLine();
+                ImGui::Separator();
+
+                // Code Editor Preview Area
+                ImGui::Text("Arquivo: %s", m_CurrentEditingScript.c_str());
+                static char editBuffer[4096] = {0};
+                if (std::strlen(editBuffer) == 0 && !m_ScriptBuffer.empty()) {
+                    std::strncpy(editBuffer, m_ScriptBuffer.c_str(), sizeof(editBuffer) - 1);
+                }
+
+                float codeEditorH = std::max(60.0f * scale, contentSize.y - 120.0f * scale);
+                ImGui::InputTextMultiline("##CodeEditorText", editBuffer, sizeof(editBuffer),
+                                          ImVec2(-1.0f, codeEditorH), ImGuiInputTextFlags_AllowTabInput);
+
+                if (ImGui::Button("Salvar Script")) {
+                    m_Functions.SaveScriptFile(m_CurrentEditingScript, editBuffer);
+                    m_ScriptBuffer = editBuffer;
+                    SetModified(true);
+                }
             }
 
-            if (m_ViewportTextureID != 0) {
-                ImGui::Image(m_ViewportTextureID, contentSize);
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+        } else if (m_WorkspaceMode == WorkspaceMode::Plugins) {
+            // Workspace Mode: Plugins
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * scale, 12.0f * scale));
+            ImGui::BeginChild("##PluginsWorkspaceView", contentSize, false);
+
+            ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Gerenciador de Plugins & Extensões");
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            struct PluginCard {
+                const char* name;
+                const char* version;
+                const char* desc;
+                bool installed;
+            };
+            static PluginCard plugins[] = {
+                { "Sharp 2D Tilemap Editor", "v1.2.0", "Ferramentas completas de edição de tilemaps e autotiles 2D.", true },
+                { "Sharp 3D Material PBR", "v1.0.4", "Shaders e iluminação baseada em física (PBR) para o renderizador 3D.", true },
+                { "Sharp Audio Synthesis", "v0.9.1", "Sintetizador procedural de áudio para efeitos sonoros em jogos.", false },
+                { "Sharp Network Multiplayer", "v0.8.0", "Pacote de sincronização multiplayer via WebSockets / UDP.", false }
+            };
+
+            for (int i = 0; i < 4; ++i) {
+                ImGui::PushID(i);
+                ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.92f, 1.0f), "%s (%s)", plugins[i].name, plugins[i].version);
+                ImGui::TextDisabled("%s", plugins[i].desc);
+
+                if (plugins[i].installed) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.15f, 0.50f, 0.25f, 1.0f));
+                    ImGui::Button("Instalado");
+                    ImGui::PopStyleColor();
+                } else {
+                    if (ImGui::Button("Instalar")) {
+                        plugins[i].installed = true;
+                    }
+                }
+                ImGui::Separator();
+                ImGui::PopID();
             }
+
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+        } else if (m_WorkspaceMode == WorkspaceMode::AIAssistant) {
+            // Workspace Mode: AIAssistant
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * scale, 10.0f * scale));
+            ImGui::BeginChild("##AIAssistantWorkspaceView", contentSize, false);
+
+            ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Assistente AI Sharp Engine");
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            // Chat history region
+            float chatH = std::max(60.0f * scale, contentSize.y - 90.0f * scale);
+            if (ImGui::BeginChild("##AIChatHistory", ImVec2(0.0f, chatH), true)) {
+                for (const auto& msg : m_AIChatMessages) {
+                    if (msg.first == "Você") {
+                        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "[Você]: %s", msg.second.c_str());
+                    } else {
+                        ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "[Sharp AI]: %s", msg.second.c_str());
+                    }
+                    ImGui::Spacing();
+                }
+            }
+            ImGui::EndChild();
+
+            ImGui::Spacing();
+
+            // Prompt Input and Send Button
+            float sendBtnW = 80.0f * scale;
+            ImGui::PushItemWidth(contentSize.x - sendBtnW - 24.0f * scale);
+            bool enterPressed = ImGui::InputTextWithHint("##AIPrompt", "Digite sua pergunta ou pedido para a IA...", m_AIPromptBuffer, sizeof(m_AIPromptBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::PopItemWidth();
+            ImGui::SameLine();
+
+            if (ImGui::Button("Enviar", ImVec2(sendBtnW, 0)) || enterPressed) {
+                if (std::strlen(m_AIPromptBuffer) > 0) {
+                    m_AIChatMessages.push_back({"Você", m_AIPromptBuffer});
+                    std::string promptStr(m_AIPromptBuffer);
+                    std::string aiResponse;
+                    if (promptStr.find("script") != std::string::npos || promptStr.find("código") != std::string::npos) {
+                        aiResponse = "Criei um exemplo de script em 'Scripts/' para sua cena com suporte a física e controle do jogador.";
+                    } else if (promptStr.find("cena") != std::string::npos || promptStr.find("nó") != std::string::npos) {
+                        aiResponse = "Analisei sua árvore de nós. Recomendo adicionar um Sprite2D com Collider2D para interações físicas.";
+                    } else {
+                        aiResponse = "Comando processado com sucesso pelo Assistente AI!";
+                    }
+                    m_AIChatMessages.push_back({"Sharp AI", aiResponse});
+                    m_AIPromptBuffer[0] = '\0';
+                }
+            }
+
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
         }
-
-        // Viewport Overlay Indicator (shows current engine mode: 2D / 3D)
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 tagPos(pos.x + 10.0f * scale, pos.y + 10.0f * scale);
-        const char* modeText = (m_WorkspaceMode == WorkspaceMode::Mode3D) ? "Sharp 3D View" : "Sharp 2D View";
-        ImVec2 txtSz = ImGui::CalcTextSize(modeText);
-        ImVec2 tagPad(8.0f * scale, 4.0f * scale);
-
-        dl->AddRectFilled(
-            tagPos,
-            ImVec2(tagPos.x + txtSz.x + tagPad.x * 2.0f, tagPos.y + txtSz.y + tagPad.y * 2.0f),
-            IM_COL32(22, 27, 34, 210),
-            4.0f * scale
-        );
-        dl->AddRect(
-            tagPos,
-            ImVec2(tagPos.x + txtSz.x + tagPad.x * 2.0f, tagPos.y + txtSz.y + tagPad.y * 2.0f),
-            IM_COL32(0, 180, 216, 255),
-            4.0f * scale,
-            0,
-            1.0f
-        );
-        dl->AddText(
-            ImVec2(tagPos.x + tagPad.x, tagPos.y + tagPad.y),
-            IM_COL32(255, 255, 255, 240),
-            modeText
-        );
     }
     ImGui::EndChild();
 
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
+}
+
+void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float scale) {
+    ImGui::SetCursorScreenPos(pos);
+
+    // Style the glued bottom hub panel
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 6.0f * scale));
+
+    if (ImGui::BeginChild("##GluedBottomHubPanel", size, true, ImGuiWindowFlags_None)) {
+        // Hub Header with title and close button
+        const char* title = "Painel Inferior";
+        if (m_ActiveBottomTab == BottomBarTab::FileManagement) title = "Gerenciador de Arquivos";
+        else if (m_ActiveBottomTab == BottomBarTab::Options) title = "Opções do Projeto";
+        else if (m_ActiveBottomTab == BottomBarTab::Console) title = "Console & Logs";
+        else if (m_ActiveBottomTab == BottomBarTab::Animation) title = "Editor de Animação";
+
+        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", title);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 22.0f * scale);
+        if (ImGui::SmallButton("X")) {
+            m_ActiveBottomTab = BottomBarTab::None;
+        }
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // Single shared panel with switching UI depending on active tab
+        if (m_ActiveBottomTab == BottomBarTab::FileManagement) {
+            // Subfolder navigation bar
+            const char* folders[] = { "Assets", "Assets/3D", "Assets/Images", "Assets/Audio", "Assets/Fonts", "Assets/Videos", "Scripts" };
+            ImGui::Text("Pasta:");
+            ImGui::SameLine();
+            for (const char* f : folders) {
+                bool isCurrent = (m_CurrentAssetFolder == f);
+                if (isCurrent) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
+                }
+                const char* shortName = strrchr(f, '/');
+                const char* displayName = shortName ? shortName + 1 : f;
+                if (ImGui::SmallButton(displayName)) {
+                    m_CurrentAssetFolder = f;
+                }
+                if (isCurrent) {
+                    ImGui::PopStyleColor(2);
+                }
+                ImGui::SameLine();
+            }
+            ImGui::NewLine();
+            ImGui::Separator();
+
+            // List files in current asset folder
+            std::vector<std::string> files;
+            if (m_CurrentAssetFolder == "Scripts") {
+                files = m_Functions.GetProjectScripts();
+            } else {
+                files = m_Functions.GetAssetFiles(m_CurrentAssetFolder);
+            }
+
+            if (files.empty()) {
+                ImGui::TextDisabled("Nenhum arquivo encontrado em %s", m_CurrentAssetFolder.c_str());
+            } else {
+                for (const auto& file : files) {
+                    ImGui::BulletText("%s", file.c_str());
+                }
+            }
+        } else if (m_ActiveBottomTab == BottomBarTab::Console) {
+            const auto& logs = m_Functions.GetLogs();
+            if (logs.empty()) {
+                ImGui::TextDisabled("Nenhuma mensagem de log.");
+            } else {
+                for (const auto& log : logs) {
+                    if (log.find("[ERRO]") != std::string::npos || log.find("[ERROR]") != std::string::npos) {
+                        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", log.c_str());
+                    } else if (log.find("[WARN]") != std::string::npos) {
+                        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", log.c_str());
+                    } else {
+                        ImGui::TextUnformatted(log.c_str());
+                    }
+                }
+            }
+        } else if (m_ActiveBottomTab == BottomBarTab::Options) {
+            ImGui::Text("Configurações Gerais do Editor e Projeto:");
+            static bool vsync = true;
+            static bool showFps = true;
+            ImGui::Checkbox("Sincronização Vertical (V-Sync)", &vsync);
+            ImGui::Checkbox("Exibir Contador de FPS", &showFps);
+        } else if (m_ActiveBottomTab == BottomBarTab::Animation) {
+            ImGui::Text("Linha do Tempo de Animações");
+            ImGui::TextDisabled("Nenhum nó de animação selecionado na cena.");
+            static float currentFrame = 0.0f;
+            ImGui::SliderFloat("Frame", &currentFrame, 0.0f, 60.0f, "%.0f");
+        }
+    }
+    ImGui::EndChild();
+
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+
+    // Interactive resize handle at the TOP border of the glued bottom hub
+    // Dragging UP increases height, dragging DOWN decreases height
+    ImGuiIO& io = ImGui::GetIO();
+    float handleThickness = 8.0f * scale;
+    ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y - handleThickness * 0.5f));
+    ImGui::InvisibleButton("##BottomHubResizeHeight", ImVec2(size.x, handleThickness));
+    if (ImGui::IsItemActive()) {
+        m_BottomHubHeight = size.y - io.MouseDelta.y;
+    }
+
+    // Visual resize indicator at top-center of Bottom Hub
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float handleMidX = pos.x + size.x * 0.5f;
+    float handleY = pos.y + 2.0f * scale;
+    ImU32 gripCol = IM_COL32(0, 180, 216, 160);
+    dl->AddLine(ImVec2(handleMidX - 16.0f * scale, handleY), ImVec2(handleMidX + 16.0f * scale, handleY), gripCol, 2.0f * scale);
 }
 
 void EditorView::RenderBottomBar(const ImVec2& pos, const ImVec2& size, float scale) {
@@ -636,27 +1003,45 @@ void EditorView::RenderBottomBar(const ImVec2& pos, const ImVec2& size, float sc
 
     if (ImGui::BeginChild("##EditorBottomBar", size, false, ImGuiWindowFlags_NoScrollbar)) {
         float btnH = std::max(24.0f * scale, size.y - 8.0f * scale);
-        ImVec2 optBtnSize(std::min(90.0f * scale, size.x * 0.22f), btnH);
 
-        // Future options slots
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.75f, 0.78f, 0.82f, 1.0f));
+        // 4 options on the bottom bar: Gerenciar Arquivos, Opções, Console, Animação
+        struct BottomTabInfo {
+            BottomBarTab tab;
+            const char* label;
+        };
+        const BottomTabInfo tabs[] = {
+            { BottomBarTab::FileManagement, "Gerenciar Arquivos" },
+            { BottomBarTab::Options, "Opções" },
+            { BottomBarTab::Console, "Console" },
+            { BottomBarTab::Animation, "Animação" }
+        };
 
-        if (ImGui::Button("Opções", optBtnSize)) {
-            // Placeholder para configurações futuras
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Console", optBtnSize)) {
-            // Placeholder para console futuro
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Animação", optBtnSize)) {
-            // Placeholder para timeline de animação
-        }
+        for (int i = 0; i < 4; ++i) {
+            bool isActive = (m_ActiveBottomTab == tabs[i].tab);
+            float btnW = std::max(ImGui::CalcTextSize(tabs[i].label).x + 16.0f * scale, 70.0f * scale);
+            ImVec2 optBtnSize(btnW, btnH);
 
-        ImGui::PopStyleColor(4);
+            if (isActive) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.78f, 0.91f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
+            } else {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.75f, 0.78f, 0.82f, 1.0f));
+            }
+
+            if (ImGui::Button(tabs[i].label, optBtnSize)) {
+                ToggleBottomBarTab(tabs[i].tab);
+            }
+
+            ImGui::PopStyleColor(4);
+            if (i < 3) {
+                ImGui::SameLine();
+            }
+        }
     }
     ImGui::EndChild();
 

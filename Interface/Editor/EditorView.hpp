@@ -24,6 +24,14 @@ enum class WorkspaceMode {
     AssetLib = Plugins
 };
 
+enum class BottomBarTab {
+    None,
+    FileManagement,
+    Options,
+    Console,
+    Animation
+};
+
 class EditorView {
 public:
     EditorView();
@@ -84,6 +92,18 @@ public:
     // Project path
     [[nodiscard]] const std::string& GetCurrentProjectPath() const noexcept { return m_CurrentProjectPath; }
 
+    // Bottom Bar Hub controls
+    [[nodiscard]] BottomBarTab GetActiveBottomBarTab() const noexcept { return m_ActiveBottomTab; }
+    void SetActiveBottomBarTab(BottomBarTab tab) noexcept { m_ActiveBottomTab = tab; }
+    [[nodiscard]] bool IsBottomHubOpen() const noexcept { return m_ActiveBottomTab != BottomBarTab::None; }
+    void ToggleBottomBarTab(BottomBarTab tab) noexcept {
+        m_ActiveBottomTab = (m_ActiveBottomTab == tab) ? BottomBarTab::None : tab;
+    }
+    [[nodiscard]] float GetBottomHubHeight() const noexcept { return m_BottomHubHeight; }
+    void SetBottomHubHeight(float height) noexcept { m_BottomHubHeight = height; }
+    [[nodiscard]] ImVec2 GetBottomHubPos() const noexcept { return m_BottomHubPos; }
+    [[nodiscard]] ImVec2 GetBottomHubSize() const noexcept { return m_BottomHubSize; }
+
     // Viewport and UI Layout Accessors (useful for tests and automation)
     [[nodiscard]] ImVec2 GetLeftHubPos() const noexcept { return m_LeftHubPos; }
     [[nodiscard]] ImVec2 GetLeftHubSize() const noexcept { return m_LeftHubSize; }
@@ -93,6 +113,16 @@ public:
     [[nodiscard]] ImVec2 GetCentralViewportSize() const noexcept { return m_CentralViewportSize; }
     [[nodiscard]] ImVec2 GetBottomBarPos() const noexcept { return m_BottomBarPos; }
     [[nodiscard]] ImVec2 GetBottomBarSize() const noexcept { return m_BottomBarSize; }
+
+    // Hub size customization methods (resize in place)
+    void SetLeftHubSize(float width, float height) noexcept {
+        m_LeftHubCustomWidth = width;
+        m_LeftHubCustomHeight = height;
+    }
+    void SetRightHubSize(float width, float height) noexcept {
+        m_RightHubCustomWidth = width;
+        m_RightHubCustomHeight = height;
+    }
 
 private:
     void RenderTopBar(float scale, float& outTopBarH);
@@ -107,6 +137,7 @@ private:
     void RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scale);
     void RenderRightHub(const ImVec2& pos, const ImVec2& size, float scale);
     void RenderCentralViewport(const ImVec2& pos, const ImVec2& size, float scale);
+    void RenderBottomHub(const ImVec2& pos, const ImVec2& size, float scale);
     void RenderBottomBar(const ImVec2& pos, const ImVec2& size, float scale);
 
     void UpdateViewportTexture(int width, int height);
@@ -147,6 +178,27 @@ private:
     ImVec2 m_CentralViewportSize{0, 0};
     ImVec2 m_BottomBarPos{0, 0};
     ImVec2 m_BottomBarSize{0, 0};
+    ImVec2 m_BottomHubPos{0, 0};
+    ImVec2 m_BottomHubSize{0, 0};
+
+    // Hub interactive sizing state
+    float m_LeftHubCustomWidth = 0.0f;
+    float m_LeftHubCustomHeight = 0.0f;
+    float m_RightHubCustomWidth = 0.0f;
+    float m_RightHubCustomHeight = 0.0f;
+    bool m_ResizingLeftHub = false;
+    bool m_ResizingRightHub = false;
+
+    // Bottom Bar Hub state
+    BottomBarTab m_ActiveBottomTab = BottomBarTab::None;
+    float m_BottomHubHeight = 0.0f; // 0 means default computed height when opened
+    std::string m_CurrentAssetFolder = "Assets";
+
+    // Viewport workspace UI states
+    std::string m_CurrentEditingScript;
+    std::string m_ScriptBuffer;
+    std::vector<std::pair<std::string, std::string>> m_AIChatMessages;
+    char m_AIPromptBuffer[256] = {0};
 };
 
 } // namespace Sharp::Interface
