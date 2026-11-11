@@ -53,7 +53,7 @@ public:
 
     // Floating Hubs / Modals state
     [[nodiscard]] bool IsHamburgerMenuOpen() const noexcept { return m_ShowHamburgerMenu; }
-    void SetHamburgerMenuOpen(bool open) noexcept { m_ShowHamburgerMenu = open; }
+    void SetHamburgerMenuOpen(bool open) noexcept;
 
     [[nodiscard]] bool IsProjectHubOpen() const noexcept { return m_ShowProjectHub; }
     void SetProjectHubOpen(bool open) noexcept { m_ShowProjectHub = open; }
@@ -95,6 +95,7 @@ private:
 
     // UI state
     bool m_ShowHamburgerMenu = false;
+    bool m_OpenHamburgerMenuRequested = false;
     bool m_ShowProjectHub = false;
     bool m_ShowExportHub = false;
     bool m_ShowRestartConfirmModal = false;
