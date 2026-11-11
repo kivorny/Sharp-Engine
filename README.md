@@ -44,19 +44,34 @@ Tudo pode ser incluído de uma vez com `#include "Engine/2D/Engine2D.hpp"`.
 
 Header agregador: `Engine/3D/Engine3D.hpp`.
 
-### Editor / Interface (`Interface`)
-- **Splash Screen** (`SplashView`) com o logo da engine e transição animada.
-- **Project Hub** (`MainView`) — listar, buscar, criar (template 2D ou 3D), importar, abrir, rodar e remover projetos, com animação de entrada (header, spinner de pontos orbitando, cards em cascata) e layout adaptável para telas compactas.
+Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`, `DepthBuffer`, `SoftwareRenderer2D/3D` e `Camera2D/3D`.
+
+### Interface (`Interface`)
+- **Splash Screen** (`SplashView`) com o logo da engine e transição animada para o Hub.
+- **Project Hub** (`MainView`) — listar, buscar, criar, importar, abrir, rodar e remover projetos, com animação de entrada (header, spinner de pontos orbitando, cards em cascata) e layout adaptável para telas compactas.
+- **Editor** (`EditorView`) — aberto ao escolher um projeto no Hub:
+  - **Modos de workspace:** 2D, 3D, Scripts, Plugins e Assistente de IA.
+  - **Layout:** barra superior, Hub esquerdo e direito redimensionáveis, viewport central e barra inferior.
+  - **Viewport central** renderizada pelos `SoftwareRenderer2D` / `SoftwareRenderer3D` (com `DepthBuffer`) e enviada para uma textura ImGui.
+  - **Barra inferior:** Gerenciador de arquivos (com ícones de pasta/arquivo), Opções, Console e Animação.
+  - **Menu hambúrguer** com Project Hub, Export Hub, reiniciar editor e sair — com confirmação e lista de arquivos não salvos.
+  - **Play / Pause / Restart** da cena.
 - **Dear ImGui** renderizado por um renderizador por software próprio (`ImGuiSoftwareRenderer`) no Desktop; no Android usa os backends OpenGL ES 3 + Android do ImGui.
+- **Fontes e ícones embutidos** (`Interface/Fonts` — DejaVu Sans; `Interface/Icons`), sem arquivos externos.
 
 ### Funções (`Functions`)
-- `MainFunctions` / `SplashFunctions` — lógica separada da UI (criar/importar/remover projetos etc.).
-- `ProjectInfo` — metadados do projeto salvos em `project.sharp` (formato `chave=valor`: nome, caminho, template, versão da engine, data de modificação, descrição).
-- Lista de projetos persistida em `Saves/projects.cfg`.
+- `MainFunctions` / `SplashFunctions` — lógica separada da UI (criar/importar/remover/escanear projetos, validação de nome).
+- `EditorFunctions` — carregar/salvar projeto, árvore de cena (adicionar, remover, renomear, duplicar e selecionar nós), estado de play, scripts em disco, navegação de assets e console.
+- `SceneNode` (`EditorProject.hpp`) — nó de cena com transform 2D/3D, visibilidade, cor, textura/mesh, colisão e física (Static/Dynamic/Kinematic, massa, atrito, quique, forma Box/Circle/Capsule) e script associado.
+- **Projetos unificados** (como na Godot): todo projeto suporta 2D e 3D ao mesmo tempo, sem escolha de template. Estrutura criada: `Assets/`, `Scenes/`, `Scripts/` + `project.sharp`.
+- `project.sharp` — metadados do projeto (`chave=valor`: nome, caminho, versão da engine, data de modificação, descrição).
+- `scene.sharp` — cena salva em formato texto (`NODE`, `TRANSFORM`, `PROPERTIES`, `PHYSICS`, `VISUAL`, `SCRIPT`).
+- **Alterações não salvas** ficam em memória até salvar; o editor avisa sobre arquivos novos/modificados.
+- Pasta padrão de projetos: `Documents/Sharp Projects` (Desktop: `$HOME/Documents/Sharp Projects`; Android: `/storage/emulated/0/Documents/Sharp Projects`). Ela é escaneada automaticamente e a lista fica em `Saves/projects.cfg`.
 
 ### Plataformas
 - **Linux** — janela via X11 (detectada automaticamente pelo CMake); sem X11, roda em modo **headless**.
-- **Android** — `NativeActivity` 100% C++ (sem Java/Kotlin), OpenGL ES 3, orientação paisagem, ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, minSdk 21 / targetSdk 34.
+- **Android** — núcleo em C++ via `NativeActivity` (`AndroidWindow`, biblioteca `sharp_engine`), com uma pequena `SharpActivity` em Java que mantém tela cheia imersiva, tela sempre ligada, suporte a notch, pede permissões (armazenamento, acesso a todos os arquivos no Android 11+, vibração) e cria a pasta `Documents/Sharp Projects`. OpenGL ES 3, orientação paisagem (`sensorLandscape`), ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, minSdk 21 / targetSdk 34.
 
 ---
 
@@ -69,20 +84,25 @@ Sharp-Engine/
 ├── Engine/
 │   ├── 2D/              — Core, Math, Collision, Physics, Input, Animation, Renderer
 │   ├── 3D/              — Math, Geometry, Camera, Renderer (software + depth buffer)
+│   ├── EngineAliases.hpp — Atalhos de nomes em Sharp::Engine
 │   ├── Platform/        — AndroidAssetManager
 │   └── Vendor/          — stb_image, stb_image_write
 ├── Export/              — Exportação para plataformas (reservado)
-├── Functions/           — Lógica do Splash e do Project Hub, ProjectData
+├── Functions/           — Lógica do Splash, Project Hub (ProjectData) e Editor (EditorFunctions, SceneNode)
 ├── Interface/
+│   ├── Assets/          — Ícones SVG (pasta, arquivo)
+│   ├── Editor/          — Editor (EditorView)
+│   ├── Fonts/           — Fonte DejaVu Sans embutida
+│   ├── Icons/           — Ícones embutidos
 │   ├── Main/            — Project Hub (MainView)
 │   ├── Splash/          — Splash Screen (SplashView)
 │   ├── Renderer/        — ImGuiSoftwareRenderer
 │   └── ThirdParty/imgui — Dear ImGui + backends Android/OpenGL3
 ├── Logo/                — logo.png (usado no splash e empacotado no APK)
-├── Platform/Android/    — Manifest, AndroidWindow, build.gradle, ícones
+├── Platform/Android/    — Manifest, AndroidWindow, SharpActivity (Java), build.gradle, ícones, keystore
 ├── Saves/               — Projetos salvos (empacotado no APK)
 ├── examples/            — sandbox2d, project_hub, sharp_engine_app
-├── tests/               — Testes 2D, 3D, Hub e Splash/transições
+├── tests/               — Testes 2D, 3D, Hub, Splash/transições e Editor
 ├── CMakeLists.txt       — Build Desktop e Android
 └── build.gradle / settings.gradle / gradlew
 ```
@@ -103,7 +123,7 @@ Executáveis gerados:
 
 | Alvo | Descrição |
 |---|---|
-| `SharpEngineApp` | App completo: Splash → Project Hub |
+| `SharpEngineApp` | App completo: Splash → Project Hub → Editor |
 | `SharpEngineProjectHub` | Apenas o Project Hub |
 | `SharpEngineSandbox2D` | Sandbox de testes da engine 2D |
 
@@ -142,6 +162,7 @@ cd build && ctest --output-on-failure
 | `Engine3DTests` | Vetores, matrizes, quaternions, mesh, renderer 3D |
 | `MainHubTests` | Project Hub: criar, importar, remover, buscar, animação de entrada |
 | `SplashAndTransitionsTests` | Splash Screen e transição para o Hub |
+| `EditorTests` | Editor: abrir/fechar projeto, cena e nós, modos, barra inferior, arquivos não salvos |
 | `AllTests` | 2D + 3D combinados |
 
 ---
@@ -169,11 +190,14 @@ cd build && ctest --output-on-failure
 - [x] Física e colisão 2D
 - [x] Base 3D (matemática, mesh, câmera, renderer com depth buffer)
 - [x] Splash Screen e Project Hub
+- [x] Editor com árvore de cena, viewport 2D/3D, console e gerenciador de arquivos
+- [x] Projetos unificados 2D + 3D em `Documents/Sharp Projects`
 - [x] Sistema de saves de projetos
 - [x] Build Android automatizado (CI)
 - [ ] Suporte a Windows (Win32)
 - [ ] Renderização acelerada por GPU (OpenGL/Vulkan) no Desktop
-- [ ] Editor de cenas e hierarquia de objetos
+- [ ] Editor de scripts completo e linguagem própria integrada ao editor
+- [ ] Export Hub funcional
 - [ ] Mini assistente integrado (versão básica)
 - [ ] Exportação de jogos para Android/Desktop
 - [ ] Linguagem de scripting própria
@@ -196,6 +220,6 @@ Desenvolvida por um desenvolvedor solo (**CEO e diretor técnico**) com apoio de
 
 ## 📌 Status
 
-**Alpha (`0.1.0-alpha`)** — núcleo 2D funcional, base 3D, Splash e Project Hub prontos, build Android automatizado. Próximo foco: editor de cenas.
+**Alpha (`0.1.0-alpha`)** — núcleo 2D funcional, base 3D, Splash, Project Hub e primeira versão do Editor prontos, build Android automatizado. Próximo foco: scripting, exportação e assistente integrado.
 
 A Sharp Engine substitui o projeto anterior **ZHE Engine** (Zone Hero Engine), com escopo expandido para múltiplas plataformas e qualquer tipo de jogo.
