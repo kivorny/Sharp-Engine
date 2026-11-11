@@ -125,6 +125,13 @@ EditorView::EditorView() {
 EditorView::~EditorView() {
 }
 
+void EditorView::SetHamburgerMenuOpen(bool open) noexcept {
+    m_ShowHamburgerMenu = open;
+    if (open) {
+        m_OpenHamburgerMenuRequested = true;
+    }
+}
+
 void EditorView::SetWorkspaceMode(WorkspaceMode mode) {
     m_WorkspaceMode = mode;
     if (mode == WorkspaceMode::Mode2D) {
@@ -139,6 +146,7 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     m_CurrentProjectPath = projectPath;
     m_IsModified = false;
     m_ShowHamburgerMenu = false;
+    m_OpenHamburgerMenuRequested = false;
     m_ShowProjectHub = false;
     m_ShowExportHub = false;
     m_ShowRestartConfirmModal = false;
@@ -166,6 +174,7 @@ void EditorView::CloseProject(bool saveModifications) {
     m_CurrentProjectPath.clear();
     m_IsModified = false;
     m_ShowHamburgerMenu = false;
+    m_OpenHamburgerMenuRequested = false;
     m_ShowProjectHub = false;
     m_ShowExportHub = false;
     m_ShowRestartConfirmModal = false;
@@ -200,6 +209,7 @@ void EditorView::RestartEditor(bool saveModifications) {
     m_ShowRestartConfirmModal = false;
     m_ShowExitConfirmModal = false;
     m_ShowHamburgerMenu = false;
+    m_OpenHamburgerMenuRequested = false;
     m_ShowProjectHub = false;
     m_ShowExportHub = false;
 
@@ -326,7 +336,7 @@ void EditorView::RenderTopBar(float scale) {
     float hamburgerSize = btnH;
     ImGui::SetCursorScreenPos(ImVec2(curX, curY));
     if (HamburgerButton("##HamburgerBtn", ImVec2(hamburgerSize, hamburgerSize))) {
-        m_ShowHamburgerMenu = !m_ShowHamburgerMenu;
+        SetHamburgerMenuOpen(!m_ShowHamburgerMenu);
     }
 
     // --- RIGHT: Play and Restart buttons ---
@@ -423,7 +433,22 @@ void EditorView::RenderTopBar(float scale) {
 }
 
 void EditorView::RenderHamburgerMenuModal(float scale) {
-    if (!m_ShowHamburgerMenu) return;
+    constexpr const char* popupId = "##HamburgerMenuPopup";
+
+    // Request opening the popup if requested via UI or API
+    if (m_OpenHamburgerMenuRequested) {
+        ImGui::OpenPopup(popupId);
+        m_OpenHamburgerMenuRequested = false;
+    }
+
+    // Programmatic close if menu was externally closed while popup was open
+    if (!m_ShowHamburgerMenu && ImGui::IsPopupOpen(popupId)) {
+        if (ImGui::BeginPopup(popupId)) {
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        return;
+    }
 
     ImGuiIO& io = ImGui::GetIO();
     float topBarH = std::max(52.0f * scale, ImGui::GetFrameHeight() * 1.75f);
@@ -434,28 +459,32 @@ void EditorView::RenderHamburgerMenuModal(float scale) {
     ImGui::SetNextWindowPos(ImVec2(posX, posY), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(menuW, 0.0f));
 
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
+                             ImGuiWindowFlags_NoTitleBar |
                              ImGuiWindowFlags_NoResize |
                              ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoSavedSettings;
 
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * scale, 10.0f * scale));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * scale, 8.0f * scale));
 
-    if (ImGui::Begin("##HamburgerMenuPopup", &m_ShowHamburgerMenu, flags)) {
+    if (ImGui::BeginPopup(popupId, flags)) {
+        m_ShowHamburgerMenu = true;
         float itemH = std::max(38.0f * scale, ImGui::GetFrameHeight() * 1.35f);
         ImVec2 btnSize(-1, itemH);
 
         // Option 1: Projeto
         if (ImGui::Button("Projeto", btnSize)) {
+            ImGui::CloseCurrentPopup();
             TriggerMenuOption("Projeto");
         }
 
         // Option 2: Export
         if (ImGui::Button("Export", btnSize)) {
+            ImGui::CloseCurrentPopup();
             TriggerMenuOption("Export");
         }
 
@@ -463,27 +492,23 @@ void EditorView::RenderHamburgerMenuModal(float scale) {
 
         // Option 3: Reiniciar Editor
         if (ImGui::Button("Reiniciar Editor", btnSize)) {
+            ImGui::CloseCurrentPopup();
             TriggerMenuOption("Reiniciar Editor");
         }
 
         // Option 4: Sair
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.20f, 0.22f, 1.0f));
         if (ImGui::Button("Sair", btnSize)) {
+            ImGui::CloseCurrentPopup();
             TriggerMenuOption("Sair");
         }
         ImGui::PopStyleColor();
 
-        // Close on clicking outside
-        if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) &&
-            ImGui::IsMouseClicked(0)) {
-            // Check if not clicking on hamburger button
-            ImVec2 mousePos = io.MousePos;
-            if (mousePos.y > posY || mousePos.x > posX + menuW) {
-                m_ShowHamburgerMenu = false;
-            }
-        }
+        ImGui::EndPopup();
+    } else {
+        // Naturally closed (e.g. by clicking outside or pressing Escape)
+        m_ShowHamburgerMenu = false;
     }
-    ImGui::End();
 
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor(2);

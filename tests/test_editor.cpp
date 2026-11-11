@@ -11,6 +11,7 @@
 #if defined(SHARP_TEST_FULL_EDITOR)
 #include "Interface/Editor/EditorView.hpp"
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
+#include "Engine/2D/Input/Input.hpp"
 #endif
 
 namespace fs = std::filesystem;
@@ -420,38 +421,138 @@ void TestEditorViewUIAndHubFlow() {
     assert(!editorView.IsPlaying());
     assert(editorView.GetFunctions().GetPlayState() == Functions::EditorPlayState::Stopped);
 
-    // 3. Test Hamburger Menu & Floating Hubs
+    // 3. Test Hamburger Menu Native Popup & Button Interactions
     assert(!editorView.IsHamburgerMenuOpen());
+
+    // 3a. Open hamburger menu via SetHamburgerMenuOpen(true)
     editorView.SetHamburgerMenuOpen(true);
     assert(editorView.IsHamburgerMenuOpen());
 
-    // Option: Projeto -> opens Project Hub
-    editorView.TriggerMenuOption("Projeto");
-    assert(!editorView.IsHamburgerMenuOpen());
-    assert(editorView.IsProjectHubOpen());
+    // Render frame so the popup is submitted and visible
+    Input::Input::NewFrame();
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    assert(editorView.IsHamburgerMenuOpen());
 
-    // Render frame with Project Hub open
+    // 3b. Test dismissing the popup by clicking outside
+    Input::Input::SetMousePosition(Math::Vector2{700.0f, 500.0f});
+    Input::Input::SetMouseButtonState(Input::MouseButton::Left, true);
+    Input::Input::NewFrame();
     Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
     editorView.UpdateAndRender();
     ImGui::Render();
     fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
     Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
 
+    Input::Input::SetMouseButtonState(Input::MouseButton::Left, false);
+    Input::Input::NewFrame();
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    assert(!editorView.IsHamburgerMenuOpen());
+
+    // 3c. Test programmatic dismissal (simulating Android Back button)
+    editorView.SetHamburgerMenuOpen(true);
+    Input::Input::NewFrame();
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    assert(editorView.IsHamburgerMenuOpen());
+
+    editorView.SetHamburgerMenuOpen(false);
+    Input::Input::NewFrame();
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    assert(!editorView.IsHamburgerMenuOpen());
+
+    // 3d. Test clicking "Projeto" button inside hamburger popup with MouseDown -> MouseUp
+    editorView.SetHamburgerMenuOpen(true);
+    for (int frame = 0; frame < 2; ++frame) {
+        Input::Input::NewFrame();
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+        editorView.UpdateAndRender();
+        ImGui::Render();
+        fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    }
+    assert(editorView.IsHamburgerMenuOpen());
+
+    // Option 1 "Projeto" button is located at (50, 80)
+    Input::Input::SetMousePosition(Math::Vector2{50.0f, 80.0f});
+    Input::Input::SetMouseButtonState(Input::MouseButton::Left, true);
+    Input::Input::NewFrame();
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    Input::Input::SetMouseButtonState(Input::MouseButton::Left, false);
+    Input::Input::NewFrame();
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    assert(!editorView.IsHamburgerMenuOpen());
+    assert(editorView.IsProjectHubOpen());
     editorView.SetProjectHubOpen(false);
     assert(!editorView.IsProjectHubOpen());
 
-    // Option: Export -> opens Export Hub
-    editorView.TriggerMenuOption("Export");
-    assert(editorView.IsExportHubOpen());
+    // 3e. Test clicking "Export" button inside hamburger popup
+    editorView.SetHamburgerMenuOpen(true);
+    for (int frame = 0; frame < 2; ++frame) {
+        Input::Input::NewFrame();
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+        editorView.UpdateAndRender();
+        ImGui::Render();
+        fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    }
+    assert(editorView.IsHamburgerMenuOpen());
 
+    // Option 2 "Export" button is located at (50, 126)
+    Input::Input::SetMousePosition(Math::Vector2{50.0f, 126.0f});
+    Input::Input::SetMouseButtonState(Input::MouseButton::Left, true);
+    Input::Input::NewFrame();
     Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
     editorView.UpdateAndRender();
     ImGui::Render();
     fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
     Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
 
+    Input::Input::SetMouseButtonState(Input::MouseButton::Left, false);
+    Input::Input::NewFrame();
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    assert(!editorView.IsHamburgerMenuOpen());
+    assert(editorView.IsExportHubOpen());
     editorView.SetExportHubOpen(false);
     assert(!editorView.IsExportHubOpen());
+
+    // Option: TriggerMenuOption direct test
+    editorView.TriggerMenuOption("Projeto");
+    assert(editorView.IsProjectHubOpen());
+    editorView.SetProjectHubOpen(false);
+
+    editorView.TriggerMenuOption("Export");
+    assert(editorView.IsExportHubOpen());
+    editorView.SetExportHubOpen(false);
 
     // 4. Test Reiniciar Editor without modifications
     editorView.SetModified(false);
