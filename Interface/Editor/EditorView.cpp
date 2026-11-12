@@ -121,6 +121,54 @@ bool RestartIconButton(const char* strId, const ImVec2& size) {
     return clicked;
 }
 
+void UpdateVirtualJoystick(const ImVec2& center,
+                           float outerRadius,
+                           float knobRadius,
+                           Math::Vector2& value,
+                           bool& active,
+                           const ImVec2& pointer,
+                           bool pointerPressed,
+                           bool pointerDown,
+                           bool canActivate) {
+    const float dx = pointer.x - center.x;
+    const float dy = pointer.y - center.y;
+    const float travelRadius = std::max(outerRadius - knobRadius, 1.0f);
+    if (pointerPressed && canActivate && !active &&
+        dx * dx + dy * dy <= outerRadius * outerRadius) {
+        active = true;
+    }
+
+    if (active) {
+        if (pointerDown) {
+            float stickX = dx / travelRadius;
+            float stickY = -dy / travelRadius;
+            const float length = std::sqrt(stickX * stickX + stickY * stickY);
+            if (length > 1.0f) {
+                stickX /= length;
+                stickY /= length;
+            }
+            value = Math::Vector2(stickX, stickY);
+        } else {
+            value = Math::Vector2(0.0f, 0.0f);
+            active = false;
+        }
+    }
+}
+
+void DrawVirtualJoystick(ImDrawList* drawList,
+                         const ImVec2& center,
+                         float outerRadius,
+                         float knobRadius,
+                         const Math::Vector2& value) {
+    const float travelRadius = std::max(outerRadius - knobRadius, 1.0f);
+    const ImVec2 knobCenter(center.x + value.x * travelRadius,
+                            center.y - value.y * travelRadius);
+    drawList->AddCircleFilled(center, outerRadius, IM_COL32(0, 0, 0, 80), 32);
+    drawList->AddCircle(center, outerRadius, IM_COL32(255, 255, 255, 180), 32, 2.0f);
+    drawList->AddCircleFilled(knobCenter, knobRadius, IM_COL32(0, 180, 216, 210), 32);
+    drawList->AddCircle(knobCenter, knobRadius, IM_COL32(255, 255, 255, 230), 32, 2.0f);
+}
+
 } // namespace
 
 EditorView::EditorView() {
@@ -301,7 +349,8 @@ void EditorView::TriggerMenuOption(const std::string& option) {
     }
 }
 
-void EditorView::Update(float /*deltaTime*/) {
+void EditorView::Update(float deltaTime) {
+    m_FrameDeltaTime = std::isfinite(deltaTime) ? std::max(deltaTime, 0.0f) : 0.0f;
 }
 
 void EditorView::UpdateAndRender() {
@@ -317,19 +366,16 @@ void EditorView::UpdateViewportTexture(int width, int height) {
         m_ViewportHeight = height;
 
         m_ViewportFramebuffer = std::make_shared<Renderer::Framebuffer>(
-            width, height, Renderer::Color(0.08f, 0.10f, 0.14f, 1.0f)
+            width, height, Renderer::Color::Black
         );
         m_ViewportDepthBuffer = std::make_shared<Renderer::DepthBuffer>(width, height);
         m_SoftwareRenderer2D = std::make_unique<Renderer::SoftwareRenderer2D>(m_ViewportFramebuffer);
         m_SoftwareRenderer3D = std::make_unique<Renderer::SoftwareRenderer3D>(m_ViewportFramebuffer, m_ViewportDepthBuffer);
 
-        // Initialize texture with dark viewport background (#12171f) instead of blank white (255)
+        // Initialize texture with an opaque black background.
         std::vector<uint8_t> initialPixels(static_cast<size_t>(width * height * 4), 0);
         for (size_t i = 0; i < static_cast<size_t>(width * height); ++i) {
-            initialPixels[i * 4 + 0] = 18;  // R
-            initialPixels[i * 4 + 1] = 23;  // G
-            initialPixels[i * 4 + 2] = 31;  // B
-            initialPixels[i * 4 + 3] = 255; // A
+            initialPixels[i * 4 + 3] = 255;
         }
         m_ViewportTexture = std::make_shared<Renderer::Texture2D>(width, height, std::move(initialPixels));
 
@@ -403,39 +449,46 @@ void EditorView::RenderEngineScene2D(int width, int height) {
 void EditorView::RenderEngineScene3D(int width, int height) {
     if (!m_SoftwareRenderer3D || !m_ViewportFramebuffer || width <= 0 || height <= 0) return;
 
-    // Viewport background: 3D space theme
-    m_SoftwareRenderer3D->Clear(Renderer::Color(0.06f, 0.08f, 0.11f, 1.0f), 1.0f);
+    constexpr float movementSpeed = 5.0f;
+    constexpr float rotationSpeed = 2.0f;
+    constexpr float maxPitch = 1.55334306f;
+    const float deltaTime = m_FrameDeltaTime;
+
+    m_CameraYaw += m_RightStick.x * rotationSpeed * deltaTime;
+    m_CameraPitch = std::clamp(
+        m_CameraPitch + m_RightStick.y * rotationSpeed * deltaTime,
+        -maxPitch,
+        maxPitch
+    );
+
+    const float cosYaw = std::cos(m_CameraYaw);
+    const float sinYaw = std::sin(m_CameraYaw);
+    float moveX = cosYaw * m_LeftStick.x + sinYaw * m_LeftStick.y;
+    float moveZ = sinYaw * m_LeftStick.x - cosYaw * m_LeftStick.y;
+    const float moveLength = std::sqrt(moveX * moveX + moveZ * moveZ);
+    if (moveLength > 1.0f) {
+        moveX /= moveLength;
+        moveZ /= moveLength;
+    }
+    m_CameraPos.x += moveX * movementSpeed * deltaTime;
+    m_CameraPos.z += moveZ * movementSpeed * deltaTime;
+
+    m_SoftwareRenderer3D->Clear(Renderer::Color::Black, 1.0f);
 
     Camera3D camera;
-    camera.position = Math::Vector3{0.0f, 2.0f, 4.5f};
-    camera.target = Math::Vector3{0.0f, 0.0f, 0.0f};
+    camera.position = m_CameraPos;
+    const float cosPitch = std::cos(m_CameraPitch);
+    const Math::Vector3 cameraDirection(
+        sinYaw * cosPitch,
+        std::sin(m_CameraPitch),
+        -cosYaw * cosPitch
+    );
+    camera.target = m_CameraPos + cameraDirection;
     camera.up = Math::Vector3{0.0f, 1.0f, 0.0f};
     camera.aspectRatio = static_cast<float>(width) / static_cast<float>(height > 0 ? height : 1);
     camera.fov = 1.04719755f; // ~60 degrees in radians
 
-    // Draw 3D Ground Plane Mesh
-    auto planeMesh = Geometry::Mesh3D::CreatePlane(6.0f, 6.0f);
-    Math::Matrix4x4 groundModel = Math::Matrix4x4::Translation(0.0f, -0.6f, 0.0f);
-    m_SoftwareRenderer3D->DrawMesh(planeMesh, groundModel, camera, Renderer::Color(0.18f, 0.22f, 0.28f, 1.0f));
-
-    // Draw 3D scene nodes from project (MeshInstance3D, etc.)
-    auto root = m_Functions.GetRootNode();
-    if (root) {
-        for (const auto& child : root->children) {
-            if (child->type == "MeshInstance3D" || child->type == "Node3D") {
-                Math::Transform3D nodeTransform(
-                    Math::Vector3(child->position[0], child->position[1], child->position[2]),
-                    Math::Quaternion::FromEuler(child->rotation[0], child->rotation[1], child->rotation[2]),
-                    Math::Vector3(child->scale[0], child->scale[1], child->scale[2])
-                );
-                if (child->type == "MeshInstance3D") {
-                    auto mesh = Geometry::Mesh3D::CreateCube(1.0f);
-                    Renderer::Color nodeColor(child->color[0], child->color[1], child->color[2], child->color[3]);
-                    m_SoftwareRenderer3D->DrawMesh(mesh, nodeTransform, camera, nodeColor);
-                }
-            }
-        }
-    }
+    m_SoftwareRenderer3D->DrawGrid(camera, 1.0f, Renderer::Color(1.0f, 1.0f, 1.0f, 0.25f));
 
     // Copy rendered Framebuffer to Texture2D and upload it to the GPU for ImGui display
     PresentViewportToTexture(width, height);
@@ -753,6 +806,13 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
 }
 
 void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, float scale) {
+    if (m_WorkspaceMode != WorkspaceMode::Mode3D) {
+        m_LeftStick = Math::Vector2(0.0f, 0.0f);
+        m_RightStick = Math::Vector2(0.0f, 0.0f);
+        m_LeftStickActive = false;
+        m_RightStickActive = false;
+    }
+
     ImGui::SetCursorScreenPos(pos);
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.067f, 0.082f, 0.106f, 1.0f));
@@ -762,8 +822,30 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
 
     if (ImGui::BeginChild("##CentralEngineViewport", size, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ImVec2 contentSize = ImGui::GetContentRegionAvail();
+        ImVec2 viewportPos = ImGui::GetCursorScreenPos();
         int vpW = static_cast<int>(contentSize.x);
         int vpH = static_cast<int>(contentSize.y);
+        const bool has3DViewport = m_WorkspaceMode == WorkspaceMode::Mode3D && vpW > 4 && vpH > 4;
+        const float joystickOuterRadius = 50.0f * scale;
+        const float joystickKnobRadius = 20.0f * scale;
+        const float joystickMargin = 12.0f * scale;
+        const float joystickCenterY = viewportPos.y + contentSize.y - joystickMargin - joystickOuterRadius;
+        const ImVec2 leftJoystickCenter(viewportPos.x + joystickMargin + joystickOuterRadius, joystickCenterY);
+        const ImVec2 rightJoystickCenter(viewportPos.x + contentSize.x - joystickMargin - joystickOuterRadius, joystickCenterY);
+        if (has3DViewport) {
+            const ImVec2 pointer = ImGui::GetMousePos();
+            const bool pointerPressed = ImGui::IsMouseClicked(0);
+            const bool pointerDown = ImGui::IsMouseDown(0);
+            const bool canActivate = ImGui::IsWindowHovered();
+            UpdateVirtualJoystick(leftJoystickCenter, joystickOuterRadius, joystickKnobRadius,
+                                  m_LeftStick, m_LeftStickActive, pointer,
+                                  pointerPressed, pointerDown,
+                                  canActivate && !m_RightStickActive);
+            UpdateVirtualJoystick(rightJoystickCenter, joystickOuterRadius, joystickKnobRadius,
+                                  m_RightStick, m_RightStickActive, pointer,
+                                  pointerPressed, pointerDown,
+                                  canActivate && !m_LeftStickActive);
+        }
 
         if (m_WorkspaceMode == WorkspaceMode::Mode2D || m_WorkspaceMode == WorkspaceMode::Mode3D) {
             // Mode 2D and Mode 3D: render engine software viewport
@@ -807,6 +889,13 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 IM_COL32(255, 255, 255, 240),
                 modeText
             );
+
+            if (has3DViewport) {
+                DrawVirtualJoystick(dl, leftJoystickCenter, joystickOuterRadius,
+                                    joystickKnobRadius, m_LeftStick);
+                DrawVirtualJoystick(dl, rightJoystickCenter, joystickOuterRadius,
+                                    joystickKnobRadius, m_RightStick);
+            }
         } else if (m_WorkspaceMode == WorkspaceMode::Scripts) {
             // Workspace Mode: Scripts
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * scale, 10.0f * scale));

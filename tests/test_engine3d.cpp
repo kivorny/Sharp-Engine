@@ -380,6 +380,48 @@ void TestSoftwareRenderer3D() {
     std::cout << "  ✓ SoftwareRenderer3D rasterization & depth buffering passed!" << std::endl;
 }
 
+void TestSoftwareRenderer3DGrid() {
+    std::cout << "[Test] 3D SoftwareRenderer3D infinite grid..." << std::endl;
+
+    constexpr int32_t size = 96;
+    auto framebuffer = std::make_shared<Renderer::Framebuffer>(size, size, Renderer::Color::Black);
+    auto depthBuffer = std::make_shared<Renderer::DepthBuffer>(size, size, 1.0f);
+    Renderer::SoftwareRenderer3D renderer(framebuffer, depthBuffer);
+
+    Renderer::Camera3D camera;
+    camera.position = Math::Vector3(0.0f, 3.0f, 5.0f);
+    camera.target = Math::Vector3(0.0f, 0.0f, 0.0f);
+    camera.aspectRatio = 1.0f;
+    camera.farPlane = 30.0f;
+
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    renderer.DrawGrid(camera);
+
+    size_t gridPixels = 0;
+    for (const uint32_t pixel : framebuffer->GetBuffer()) {
+        if (pixel != Renderer::Color::Black.ToRGBA8()) {
+            ++gridPixels;
+            const Renderer::Color color = Renderer::Color::FromRGBA8(pixel);
+            assert(std::abs(color.r - 63.0f / 255.0f) < 1e-5f);
+            assert(std::abs(color.g - 63.0f / 255.0f) < 1e-5f);
+            assert(std::abs(color.b - 63.0f / 255.0f) < 1e-5f);
+            assert(color.a == 1.0f);
+        }
+    }
+    assert(gridPixels > 0);
+
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    camera.position = Math::Vector3(0.0f, 5.0f, 0.0f);
+    camera.target = Math::Vector3(0.0f, 6.0f, 0.0f);
+    camera.up = Math::Vector3(0.0f, 0.0f, 1.0f);
+    renderer.DrawGrid(camera);
+    for (const uint32_t pixel : framebuffer->GetBuffer()) {
+        assert(pixel == Renderer::Color::Black.ToRGBA8());
+    }
+
+    std::cout << "  ✓ SoftwareRenderer3D infinite grid passed!" << std::endl;
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
@@ -388,6 +430,7 @@ void RunEngine3DTests() {
     TestMesh3D();
     TestDepthBuffer();
     TestSoftwareRenderer3D();
+    TestSoftwareRenderer3DGrid();
     std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
 }
 

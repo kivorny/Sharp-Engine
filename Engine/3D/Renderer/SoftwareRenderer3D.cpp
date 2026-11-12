@@ -1,8 +1,53 @@
 #include "Engine/3D/Renderer/SoftwareRenderer3D.hpp"
 #include <cmath>
 #include <algorithm>
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <vector>
 
 namespace Sharp::Renderer {
+
+namespace {
+
+bool IsFinite(const Math::Vector4& value) {
+    return std::isfinite(value.x) && std::isfinite(value.y) &&
+           std::isfinite(value.z) && std::isfinite(value.w);
+}
+
+bool ClipLineToFrustum(Math::Vector4& start, Math::Vector4& end) {
+    const auto planeDistance = [](const Math::Vector4& point, size_t plane) {
+        switch (plane) {
+            case 0: return point.w + point.x;
+            case 1: return point.w - point.x;
+            case 2: return point.w + point.y;
+            case 3: return point.w - point.y;
+            case 4: return point.w + point.z;
+            default: return point.w - point.z;
+        }
+    };
+
+    for (size_t plane = 0; plane < 6; ++plane) {
+        const float startDistance = planeDistance(start, plane);
+        const float endDistance = planeDistance(end, plane);
+        if (startDistance < 0.0f && endDistance < 0.0f) {
+            return false;
+        }
+        if (startDistance < 0.0f || endDistance < 0.0f) {
+            const float t = startDistance / (startDistance - endDistance);
+            const Math::Vector4 intersection = start + (end - start) * t;
+            if (startDistance < 0.0f) {
+                start = intersection;
+            } else {
+                end = intersection;
+            }
+        }
+    }
+
+    return start.w > 1e-6f && end.w > 1e-6f;
+}
+
+} // namespace
 
 SoftwareRenderer3D::SoftwareRenderer3D(std::shared_ptr<Framebuffer> framebuffer, std::shared_ptr<DepthBuffer> depthBuffer)
     : m_Framebuffer(std::move(framebuffer)), m_DepthBuffer(std::move(depthBuffer)) {
@@ -56,6 +101,132 @@ void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matr
         if (i0 < vertices.size() && i1 < vertices.size() && i2 < vertices.size()) {
             DrawTriangle(vertices[i0], vertices[i1], vertices[i2], modelMatrix, camera, tint);
         }
+    }
+}
+
+void SoftwareRenderer3D::DrawGrid(const Camera3D& camera, float spacing, const Color& color) {
+    if (!m_Framebuffer || !m_DepthBuffer || !m_Framebuffer->IsValid() || !m_DepthBuffer->IsValid() ||
+        !std::isfinite(spacing) || spacing <= 0.0f) {
+        return;
+    }
+
+    const Math::Matrix4x4 viewProjection = camera.GetViewProjectionMatrix();
+    const Math::Matrix4x4 inverseViewProjection = viewProjection.Inversed();
+    std::array<Math::Vector3, 8> frustumCorners;
+    for (size_t i = 0; i < frustumCorners.size(); ++i) {
+        const float x = (i & 4u) ? 1.0f : -1.0f;
+        const float y = (i & 2u) ? 1.0f : -1.0f;
+        const float z = (i & 1u) ? 1.0f : -1.0f;
+        const Math::Vector4 corner = inverseViewProjection * Math::Vector4(x, y, z, 1.0f);
+        if (!IsFinite(corner) || std::abs(corner.w) <= 1e-6f) {
+            return;
+        }
+        frustumCorners[i] = Math::Vector3(corner.x / corner.w, corner.y / corner.w, corner.z / corner.w);
+        if (!std::isfinite(frustumCorners[i].x) || !std::isfinite(frustumCorners[i].y) ||
+            !std::isfinite(frustumCorners[i].z)) {
+            return;
+        }
+    }
+
+    float minX = std::numeric_limits<float>::max();
+    float maxX = std::numeric_limits<float>::lowest();
+    float minZ = std::numeric_limits<float>::max();
+    float maxZ = std::numeric_limits<float>::lowest();
+    bool intersectsGround = false;
+    const auto includeIntersection = [&](const Math::Vector3& point) {
+        minX = std::min(minX, point.x);
+        maxX = std::max(maxX, point.x);
+        minZ = std::min(minZ, point.z);
+        maxZ = std::max(maxZ, point.z);
+        intersectsGround = true;
+    };
+
+    for (size_t i = 0; i < frustumCorners.size(); ++i) {
+        for (size_t axis = 0; axis < 3; ++axis) {
+            const size_t other = i ^ (1u << axis);
+            if (other <= i) {
+                continue;
+            }
+
+            const Math::Vector3& a = frustumCorners[i];
+            const Math::Vector3& b = frustumCorners[other];
+            if (std::abs(a.y) <= 1e-6f) {
+                includeIntersection(a);
+            }
+            if (std::abs(b.y) <= 1e-6f) {
+                includeIntersection(b);
+            }
+            if ((a.y < 0.0f && b.y > 0.0f) || (a.y > 0.0f && b.y < 0.0f)) {
+                const float t = a.y / (a.y - b.y);
+                includeIntersection(a + (b - a) * t);
+            }
+        }
+    }
+    if (!intersectsGround) {
+        return;
+    }
+
+    std::vector<uint8_t> gridPixelDrawn(m_Framebuffer->GetPixelCount(), 0);
+    const auto drawClippedLine = [&](const Math::Vector3& worldStart, const Math::Vector3& worldEnd) {
+        Math::Vector4 clipStart = viewProjection * Math::Vector4(worldStart, 1.0f);
+        Math::Vector4 clipEnd = viewProjection * Math::Vector4(worldEnd, 1.0f);
+        if (!IsFinite(clipStart) || !IsFinite(clipEnd) || !ClipLineToFrustum(clipStart, clipEnd)) {
+            return;
+        }
+
+        const float invW0 = 1.0f / clipStart.w;
+        const float invW1 = 1.0f / clipEnd.w;
+        const float width = static_cast<float>(m_Framebuffer->GetWidth() - 1);
+        const float height = static_cast<float>(m_Framebuffer->GetHeight() - 1);
+        const float x0 = (clipStart.x * invW0 + 1.0f) * 0.5f * width;
+        const float y0 = (1.0f - clipStart.y * invW0) * 0.5f * height;
+        const float z0 = (clipStart.z * invW0 + 1.0f) * 0.5f;
+        const float x1 = (clipEnd.x * invW1 + 1.0f) * 0.5f * width;
+        const float y1 = (1.0f - clipEnd.y * invW1) * 0.5f * height;
+        const float z1 = (clipEnd.z * invW1 + 1.0f) * 0.5f;
+        const int32_t steps = static_cast<int32_t>(std::ceil(std::max(std::abs(x1 - x0), std::abs(y1 - y0))));
+        const int32_t safeSteps = std::max(steps, 1);
+        const uint32_t lineColor = color.ToRGBA8();
+
+        for (int32_t step = 0; step <= safeSteps; ++step) {
+            const float t = static_cast<float>(step) / static_cast<float>(safeSteps);
+            const int32_t x = static_cast<int32_t>(std::lround(x0 + (x1 - x0) * t));
+            const int32_t y = static_cast<int32_t>(std::lround(y0 + (y1 - y0) * t));
+            const float depth = z0 + (z1 - z0) * t;
+            if (m_DepthBuffer->TestAndSet(x, y, depth)) {
+                const size_t pixelIndex = static_cast<size_t>(y * m_Framebuffer->GetWidth() + x);
+                if (!gridPixelDrawn[pixelIndex]) {
+                    m_Framebuffer->SetPixelBlend(x, y, lineColor);
+                    gridPixelDrawn[pixelIndex] = 1;
+                }
+            }
+        }
+    };
+
+    const double firstGridX = std::ceil(static_cast<double>(minX) / spacing);
+    const double lastGridX = std::floor(static_cast<double>(maxX) / spacing);
+    const double firstGridZ = std::ceil(static_cast<double>(minZ) / spacing);
+    const double lastGridZ = std::floor(static_cast<double>(maxZ) / spacing);
+    const double maxIndex = static_cast<double>(std::numeric_limits<int64_t>::max());
+    const double minIndex = static_cast<double>(std::numeric_limits<int64_t>::min());
+    if (firstGridX < minIndex || firstGridX >= maxIndex || lastGridX < minIndex || lastGridX >= maxIndex ||
+        firstGridZ < minIndex || firstGridZ >= maxIndex || lastGridZ < minIndex || lastGridZ >= maxIndex) {
+        return;
+    }
+
+    const int64_t firstX = static_cast<int64_t>(firstGridX);
+    const int64_t lastX = static_cast<int64_t>(lastGridX);
+    for (int64_t index = firstX; index <= lastX; ++index) {
+        const float x = static_cast<float>(static_cast<double>(index) * spacing);
+        drawClippedLine(Math::Vector3(x, 0.0f, minZ), Math::Vector3(x, 0.0f, maxZ));
+        if (index == lastX) break;
+    }
+    const int64_t firstZ = static_cast<int64_t>(firstGridZ);
+    const int64_t lastZ = static_cast<int64_t>(lastGridZ);
+    for (int64_t index = firstZ; index <= lastZ; ++index) {
+        const float z = static_cast<float>(static_cast<double>(index) * spacing);
+        drawClippedLine(Math::Vector3(minX, 0.0f, z), Math::Vector3(maxX, 0.0f, z));
+        if (index == lastZ) break;
     }
 }
 

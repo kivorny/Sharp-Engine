@@ -47,6 +47,7 @@ public:
 
     void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matrix4x4& modelMatrix, const Camera3D& camera, const Color& tint = Color::White);
     void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Transform3D& transform, const Camera3D& camera, const Color& tint = Color::White);
+    void DrawGrid(const Camera3D& camera, float spacing = 1.0f, const Color& color = Color(1.0f, 1.0f, 1.0f, 0.25f));
 
     void DrawTriangle(const Geometry::Vertex3D& v0,
                       const Geometry::Vertex3D& v1,

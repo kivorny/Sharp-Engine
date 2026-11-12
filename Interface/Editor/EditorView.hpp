@@ -4,6 +4,8 @@
 #include "Engine/2D/Renderer/Framebuffer.hpp"
 #include "Engine/2D/Renderer/Texture2D.hpp"
 #include "Engine/2D/Renderer/SoftwareRenderer2D.hpp"
+#include "Engine/2D/Math/Vector2.hpp"
+#include "Engine/3D/Math/Vector3.hpp"
 #include "Engine/3D/Renderer/SoftwareRenderer3D.hpp"
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
@@ -177,6 +179,14 @@ private:
     std::shared_ptr<Renderer::Texture2D> m_ViewportTexture;
     std::unique_ptr<Renderer::SoftwareRenderer2D> m_SoftwareRenderer2D;
     std::unique_ptr<Renderer::SoftwareRenderer3D> m_SoftwareRenderer3D;
+    Math::Vector2 m_LeftStick{0.0f, 0.0f};
+    Math::Vector2 m_RightStick{0.0f, 0.0f};
+    bool m_LeftStickActive = false;
+    bool m_RightStickActive = false;
+    Math::Vector3 m_CameraPos{0.0f, 2.0f, 4.5f};
+    float m_CameraYaw = 0.0f;
+    float m_CameraPitch = -0.41822433f;
+    float m_FrameDeltaTime = 0.0f;
     ImTextureID m_ViewportTextureID = 0;
     int m_ViewportWidth = 0;
     int m_ViewportHeight = 0;
