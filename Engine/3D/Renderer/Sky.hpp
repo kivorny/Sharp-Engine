@@ -1,0 +1,101 @@
+#pragma once
+
+#include "Engine/2D/Renderer/Color.hpp"
+#include "Engine/2D/Renderer/Framebuffer.hpp"
+#include "Engine/3D/Camera/Camera3D.hpp"
+#include "Engine/3D/Math/Vector3.hpp"
+
+#include <vector>
+
+namespace Sharp::Renderer {
+
+// Physically-inspired atmospheric sky configuration.
+// All colours are linear RGB; the renderer applies exposure, ACES tone mapping
+// and gamma correction when the sky is drawn into an 8-bit framebuffer.
+struct SkySettings {
+    // Direction pointing from the viewer toward the sun (does not need to be normalized).
+    Math::Vector3 sunDirection{0.35f, 0.62f, 0.42f};
+
+    // Atmosphere
+    float turbidity = 2.4f;
+    float rayleigh = 1.8f;
+    float mie = 0.0045f;
+    float mieDirectionalG = 0.82f;
+
+    // Exposure / display
+    float exposure = 0.55f;
+    float sunIntensity = 3.0f;
+    float sunDiscIntensity = 3.5f;
+    float ambientIntensity = 0.10f;
+    bool enableSunDisc = true;
+
+    // Clouds
+    bool enableClouds = true;
+    float cloudCoverage = 0.46f;
+    float cloudSharpness = 1.15f;
+    float cloudAltitude = 1200.0f;
+    float cloudScale = 0.00042f;
+    float cloudSpeed = 0.0045f;
+    float cloudTime = 0.0f;
+    float cloudOpacity = 0.92f;
+
+    // Night / extras
+    bool enableStars = true;
+    float starIntensity = 0.0f;
+
+    // Fallback colours (also used below the horizon)
+    Color zenithColor{0.06f, 0.22f, 0.72f, 1.0f};
+    Color horizonColor{0.66f, 0.80f, 0.94f, 1.0f};
+    Color groundColor{0.10f, 0.13f, 0.09f, 1.0f};
+};
+
+// CPU sky renderer.  The expensive procedural part is cached in a small
+// equirectangular lookup table and refreshed only when the sun/clouds change;
+// per-pixel work is a bilinear lookup plus a cheap sun disc.
+class SkyRenderer {
+public:
+    // Render the sky into every pixel of the framebuffer.  The depth buffer is
+    // intentionally untouched so geometry can be drawn afterwards.
+    void Render(const Camera3D& camera, Framebuffer& framebuffer, const SkySettings& settings) const;
+
+    // Sample the cached sky in a world-space direction.
+    [[nodiscard]] Color Sample(const Math::Vector3& direction, const SkySettings& settings) const;
+
+    // Invalidate the cached lookup table (e.g. after changing many settings).
+    void Invalidate() noexcept { m_LutValid = false; }
+
+    // Drop the cache to free memory.
+    void Reset() noexcept {
+        m_Lut.clear();
+        m_LutValid = false;
+        m_LutTime = -1.0f;
+    }
+
+private:
+    void UpdateLut(const SkySettings& settings) const;
+    [[nodiscard]] bool LutNeedsUpdate(const SkySettings& settings) const;
+
+    mutable std::vector<Color> m_Lut;
+    mutable int m_LutWidth = 320;
+    mutable int m_LutHeight = 160;
+    mutable bool m_LutValid = false;
+    mutable float m_LutTime = -1.0f;
+    mutable Math::Vector3 m_LutSunDirection{0.0f, 0.0f, 0.0f};
+    mutable SkySettings m_LutSettings;
+};
+
+// Evaluate the procedural sky directly (no caching).  Useful for tests and for
+// generating cubemaps / thumbnails.
+[[nodiscard]] Color SampleSky(const Math::Vector3& direction, const SkySettings& settings);
+
+// Convert a linear colour to an 8-bit framebuffer colour with ACES tone mapping
+// and sRGB-ish gamma correction.
+[[nodiscard]] Color TonemapColor(const Color& linear, float exposure, bool enableGamma = true);
+
+} // namespace Sharp::Renderer
+
+namespace Sharp {
+    using Renderer::SkyRenderer;
+    using Renderer::SkySettings;
+    using Renderer::SampleSky;
+}

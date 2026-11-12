@@ -1062,6 +1062,64 @@ void TestEditorViewportTextureUpdates() {
     std::cout << "  ✓ Editor Viewport Texture Updates passed!" << std::endl;
 }
 
+void TestEditorJoystickDirection() {
+    std::cout << "[Test] Editor 3D joystick direction and deadzone..." << std::endl;
+
+    const std::string testDir = "tests/temp_editor_joystick";
+    CleanTestDir(testDir);
+    std::string err;
+    assert(Functions::MainFunctions::CreateNewProject("JoystickProject", testDir, &err));
+    fs::path projPath = fs::path(testDir) / "JoystickProject";
+
+    const int w = 320;
+    const int h = 200;
+    Interface::ImGuiSoftwareRenderer::Init(w, h);
+    Interface::EditorView editorView;
+    assert(editorView.OpenProject(projPath.string()));
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode3D);
+
+    auto renderFrame = [&]() {
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+        editorView.UpdateAndRender();
+        ImGui::Render();
+    };
+
+    renderFrame();
+    const Math::Vector3 startPos = editorView.GetCameraPosition();
+    const float startYaw = editorView.GetCameraYaw();
+
+    // Right stick / left stick: pushing right must increase the camera's screen-right axis.
+    editorView.SetJoystickInput(Math::Vector2(1.0f, 0.0f), Math::Vector2(0.0f, 0.0f));
+    renderFrame();
+    const Math::Vector3 rightPos = editorView.GetCameraPosition();
+    assert(rightPos.x > startPos.x + 0.01f);
+    assert(std::abs(rightPos.z - startPos.z) < 0.25f);
+
+    editorView.SetJoystickInput(Math::Vector2(-1.0f, 0.0f), Math::Vector2(0.0f, 0.0f));
+    renderFrame();
+    const Math::Vector3 leftPos = editorView.GetCameraPosition();
+    assert(leftPos.x < rightPos.x);
+
+    // Pushing the look stick right must turn the view right (yaw decreases in this basis).
+    editorView.SetJoystickInput(Math::Vector2(0.0f, 0.0f), Math::Vector2(1.0f, 0.0f));
+    renderFrame();
+    assert(editorView.GetCameraYaw() < startYaw);
+
+    // Small deflections inside the deadzone must not move the camera.
+    editorView.SetJoystickInput(Math::Vector2(0.1f, 0.0f), Math::Vector2(0.0f, 0.0f));
+    const Math::Vector3 beforeDeadzone = editorView.GetCameraPosition();
+    renderFrame();
+    const Math::Vector3 afterDeadzone = editorView.GetCameraPosition();
+    assert(std::abs(afterDeadzone.x - beforeDeadzone.x) < 1e-4f);
+    assert(std::abs(afterDeadzone.z - beforeDeadzone.z) < 1e-4f);
+
+    editorView.ClearJoystickOverride();
+    Interface::ImGuiSoftwareRenderer::Shutdown();
+    CleanTestDir(testDir);
+
+    std::cout << "  ✓ Editor 3D joystick direction and deadzone passed!" << std::endl;
+}
+
 #endif // SHARP_TEST_FULL_EDITOR
 
 int main() {
@@ -1074,6 +1132,7 @@ int main() {
 #if defined(SHARP_TEST_FULL_EDITOR)
     TestEditorViewUIAndHubFlow();
     TestEditorViewportTextureUpdates();
+    TestEditorJoystickDirection();
 #endif
     std::cout << "All Sharp Engine Editor tests completed successfully!" << std::endl;
     return 0;

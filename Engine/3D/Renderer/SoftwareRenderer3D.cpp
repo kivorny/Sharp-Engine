@@ -10,6 +10,37 @@ namespace Sharp::Renderer {
 
 namespace {
 
+Color LerpColor(const Color& a, const Color& b, float t) {
+    return Color(a.r + (b.r - a.r) * t,
+                 a.g + (b.g - a.g) * t,
+                 a.b + (b.b - a.b) * t,
+                 a.a + (b.a - a.a) * t);
+}
+
+Color ApplyOutputTransform(const Color& color,
+                           bool toneMapping,
+                           float exposure,
+                           bool gammaCorrection,
+                           float gamma) {
+    Color result = color;
+    if (toneMapping) {
+        const auto aces = [](float value) {
+            const float x = std::max(0.0f, value);
+            return std::clamp((x * (2.51f * x + 0.03f)) /
+                              (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f);
+        };
+        result = Color(aces(result.r * exposure),
+                       aces(result.g * exposure),
+                       aces(result.b * exposure),
+                       std::clamp(result.a, 0.0f, 1.0f));
+    } else if (gammaCorrection) {
+        result.r = std::pow(std::max(0.0f, result.r), 1.0f / gamma);
+        result.g = std::pow(std::max(0.0f, result.g), 1.0f / gamma);
+        result.b = std::pow(std::max(0.0f, result.b), 1.0f / gamma);
+    }
+    return result;
+}
+
 bool IsFinite(const Math::Vector4& value) {
     return std::isfinite(value.x) && std::isfinite(value.y) &&
            std::isfinite(value.z) && std::isfinite(value.w);
@@ -153,11 +184,33 @@ void SoftwareRenderer3D::ClearDepth(float depth) {
     }
 }
 
+void SoftwareRenderer3D::SetSky(const SkySettings& settings) {
+    m_SkySettings = settings;
+    m_SkyEnabled = true;
+}
+
+void SoftwareRenderer3D::DrawSky(const Camera3D& camera) {
+    if (!m_SkyEnabled || !m_Framebuffer || !m_Framebuffer->IsValid()) {
+        return;
+    }
+    m_SkyRenderer.Render(camera, *m_Framebuffer, m_SkySettings);
+}
+
 void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Transform3D& transform, const Camera3D& camera, const Color& tint) {
     DrawMesh(mesh, transform.GetWorldMatrix(), camera, tint);
 }
 
+void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Transform3D& transform, const Camera3D& camera, const Material3D& material) {
+    DrawMesh(mesh, transform.GetWorldMatrix(), camera, material);
+}
+
 void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matrix4x4& modelMatrix, const Camera3D& camera, const Color& tint) {
+    Material3D material;
+    material.albedo = tint;
+    DrawMesh(mesh, modelMatrix, camera, material);
+}
+
+void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matrix4x4& modelMatrix, const Camera3D& camera, const Material3D& material) {
     if (!m_Framebuffer || !m_DepthBuffer || !m_Framebuffer->IsValid() || !m_DepthBuffer->IsValid()) {
         return;
     }
@@ -176,7 +229,7 @@ void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matr
 
         if (i0 < vertices.size() && i1 < vertices.size() && i2 < vertices.size()) {
             DrawTriangleInternal(vertices[i0], vertices[i1], vertices[i2], modelMatrix,
-                                 modelViewProjection, normalMatrix, camera, tint);
+                                 modelViewProjection, normalMatrix, camera, material);
         }
     }
 }
@@ -336,19 +389,70 @@ void SoftwareRenderer3D::DrawGrid(const Camera3D& camera, float spacing, const C
     }
 }
 
+void SoftwareRenderer3D::DrawLine3D(const Math::Vector3& start,
+                                    const Math::Vector3& end,
+                                    const Camera3D& camera,
+                                    const Color& color) {
+    if (!m_Framebuffer || !m_DepthBuffer || !m_Framebuffer->IsValid() || !m_DepthBuffer->IsValid()) {
+        return;
+    }
+
+    const Math::Matrix4x4 viewProjection = camera.GetViewProjectionMatrix();
+    Math::Vector4 clipStart = viewProjection * Math::Vector4(start, 1.0f);
+    Math::Vector4 clipEnd = viewProjection * Math::Vector4(end, 1.0f);
+    if (!IsFinite(clipStart) || !IsFinite(clipEnd) || !ClipLineToFrustum(clipStart, clipEnd)) {
+        return;
+    }
+
+    const float invW0 = 1.0f / clipStart.w;
+    const float invW1 = 1.0f / clipEnd.w;
+    const float width = static_cast<float>(m_Framebuffer->GetWidth() - 1);
+    const float height = static_cast<float>(m_Framebuffer->GetHeight() - 1);
+    const float x0 = (clipStart.x * invW0 + 1.0f) * 0.5f * width;
+    const float y0 = (1.0f - clipStart.y * invW0) * 0.5f * height;
+    const float z0 = (clipStart.z * invW0 + 1.0f) * 0.5f;
+    const float x1 = (clipEnd.x * invW1 + 1.0f) * 0.5f * width;
+    const float y1 = (1.0f - clipEnd.y * invW1) * 0.5f * height;
+    const float z1 = (clipEnd.z * invW1 + 1.0f) * 0.5f;
+
+    const int32_t steps = std::max(1, static_cast<int32_t>(std::ceil(
+        std::max(std::abs(x1 - x0), std::abs(y1 - y0)))));
+    const uint32_t pixel = color.ToRGBA8();
+    for (int32_t step = 0; step <= steps; ++step) {
+        const float t = static_cast<float>(step) / static_cast<float>(steps);
+        const int32_t x = static_cast<int32_t>(std::lround(x0 + (x1 - x0) * t));
+        const int32_t y = static_cast<int32_t>(std::lround(y0 + (y1 - y0) * t));
+        const float depth = z0 + (z1 - z0) * t;
+        if (m_DepthBuffer->TestAndSet(x, y, depth)) {
+            m_Framebuffer->SetPixelBlend(x, y, pixel);
+        }
+    }
+}
+
 void SoftwareRenderer3D::DrawTriangle(const Geometry::Vertex3D& v0,
                                       const Geometry::Vertex3D& v1,
                                       const Geometry::Vertex3D& v2,
                                       const Math::Matrix4x4& modelMatrix,
                                       const Camera3D& camera,
                                       const Color& tint) {
+    Material3D material;
+    material.albedo = tint;
+    DrawTriangle(v0, v1, v2, modelMatrix, camera, material);
+}
+
+void SoftwareRenderer3D::DrawTriangle(const Geometry::Vertex3D& v0,
+                                      const Geometry::Vertex3D& v1,
+                                      const Geometry::Vertex3D& v2,
+                                      const Math::Matrix4x4& modelMatrix,
+                                      const Camera3D& camera,
+                                      const Material3D& material) {
     if (!m_Framebuffer || !m_DepthBuffer || !m_Framebuffer->IsValid() || !m_DepthBuffer->IsValid()) {
         return;
     }
 
     const Math::Matrix4x4 viewProjection = camera.GetViewProjectionMatrix();
     DrawTriangleInternal(v0, v1, v2, modelMatrix, viewProjection * modelMatrix,
-                         modelMatrix.Inversed().Transposed(), camera, tint);
+                         modelMatrix.Inversed().Transposed(), camera, material);
 }
 
 void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
@@ -358,7 +462,7 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                                               const Math::Matrix4x4& modelViewProjection,
                                               const Math::Matrix4x4& normalMatrix,
                                               const Camera3D& camera,
-                                              const Color& tint) {
+                                              const Material3D& material) {
     if (!m_Framebuffer || !m_DepthBuffer || !m_Framebuffer->IsValid() || !m_DepthBuffer->IsValid()) {
         return;
     }
@@ -383,8 +487,8 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                           worldPosition.y * inverseWorldW,
                           worldPosition.z * inverseWorldW),
             normal,
-            Color(sourceColor.r * tint.r, sourceColor.g * tint.g,
-                  sourceColor.b * tint.b, sourceColor.a * tint.a)
+            Color(sourceColor.r * material.albedo.r, sourceColor.g * material.albedo.g,
+                  sourceColor.b * material.albedo.b, sourceColor.a * material.albedo.a)
         };
     };
 
@@ -497,18 +601,42 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                         m_AmbientIntensity + m_DiffuseStrength * diffuse, 0.0f, 1.0f);
                     const Math::Vector3 viewDirection = (camera.position - worldPosition).Normalized();
                     const Math::Vector3 halfDirection = (lightDirection + viewDirection).Normalized();
-                    const float specular = diffuse > 0.0f
-                        ? m_SpecularStrength * std::pow(
+                    float specular = 0.0f;
+                    if (m_SpecularStrength > 0.0f && material.specular > 0.0f && diffuse > 0.0f) {
+                        specular = m_SpecularStrength * material.specular * std::pow(
                             std::max(0.0f, Math::Vector3::Dot(normal, halfDirection)),
-                            std::max(m_Shininess, 1.0f))
-                        : 0.0f;
-                    const Color litColor(
-                        baseColor.r * diffuseLighting + specular,
-                        baseColor.g * diffuseLighting + specular,
-                        baseColor.b * diffuseLighting + specular,
+                            std::max(m_Shininess, 1.0f));
+                    }
+                    const float fresnel = std::pow(
+                        1.0f - std::max(0.0f, Math::Vector3::Dot(normal, viewDirection)), 4.0f);
+                    const float rim = fresnel * material.metallic * 0.22f;
+                    Color litColor(
+                        baseColor.r * diffuseLighting * m_LightColor.r + specular * m_LightColor.r +
+                            baseColor.r * material.emissive + rim,
+                        baseColor.g * diffuseLighting * m_LightColor.g + specular * m_LightColor.g +
+                            baseColor.g * material.emissive + rim,
+                        baseColor.b * diffuseLighting * m_LightColor.b + specular * m_LightColor.b +
+                            baseColor.b * material.emissive + rim,
                         baseColor.a
                     );
-                    m_Framebuffer->SetPixelUnchecked(x, y, litColor.ToRGBA8());
+
+                    if (m_Fog.enabled) {
+                        const float distance = (camera.position - worldPosition).Length();
+                        float fogFactor = 1.0f - std::exp(
+                            -m_Fog.density * std::max(0.0f, distance - m_Fog.start));
+                        fogFactor = std::clamp(fogFactor, 0.0f, 1.0f);
+                        litColor = LerpColor(litColor, m_Fog.color, fogFactor);
+                    }
+
+                    const Color outputColor = ApplyOutputTransform(
+                        litColor, m_ToneMappingEnabled, m_Exposure,
+                        m_GammaCorrectionEnabled, m_Gamma);
+                    const uint32_t pixel = outputColor.ToRGBA8();
+                    if (baseColor.a < 0.999f) {
+                        m_Framebuffer->SetPixelBlend(x, y, pixel);
+                    } else {
+                        m_Framebuffer->SetPixelUnchecked(x, y, pixel);
+                    }
                 }
             }
         }

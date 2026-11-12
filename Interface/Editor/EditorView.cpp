@@ -2,6 +2,7 @@
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
 #include "Interface/Icons/EmbeddedIcons.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
+#include "Engine/2D/Input/Input.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -121,27 +122,32 @@ bool RestartIconButton(const char* strId, const ImVec2& size) {
     return clicked;
 }
 
-void UpdateVirtualJoystick(const ImVec2& center,
-                           float outerRadius,
-                           float knobRadius,
-                           Math::Vector2& value,
-                           const ImVec2& pointer,
-                           bool pointerDown) {
+void SetJoystickFromPointer(const ImVec2& center,
+                            float outerRadius,
+                            float knobRadius,
+                            Math::Vector2& value,
+                            const ImVec2& pointer) {
     const float dx = pointer.x - center.x;
     const float dy = pointer.y - center.y;
     const float travelRadius = std::max(outerRadius - knobRadius, 1.0f);
-    if (pointerDown) {
-        float stickX = dx / travelRadius;
-        float stickY = -dy / travelRadius;
-        const float length = std::sqrt(stickX * stickX + stickY * stickY);
-        if (length > 1.0f) {
-            stickX /= length;
-            stickY /= length;
-        }
-        value = Math::Vector2(stickX, stickY);
-    } else {
-        value = Math::Vector2(0.0f, 0.0f);
+    float stickX = dx / travelRadius;
+    float stickY = -dy / travelRadius;
+    const float length = std::sqrt(stickX * stickX + stickY * stickY);
+    if (length > 1.0f) {
+        stickX /= length;
+        stickY /= length;
     }
+    value = Math::Vector2(stickX, stickY);
+}
+
+void ApplyJoystickDeadzone(Math::Vector2& value, float deadzone = 0.16f) {
+    const float length = value.Length();
+    if (length <= deadzone || length < 1e-5f) {
+        value = Math::Vector2(0.0f, 0.0f);
+        return;
+    }
+    const float scaled = (length - deadzone) / (1.0f - deadzone);
+    value = value * (scaled / length);
 }
 
 void DrawVirtualJoystick(ImDrawList* drawList,
@@ -400,6 +406,15 @@ void EditorView::RenderEngineScene2D(int width, int height) {
 
     // Render Scene Nodes from Project (e.g. Sprite2D or custom colored nodes)
     auto root = m_Functions.GetRootNode();
+    const bool hasSceneChildren = root && !root->children.empty();
+    if (!hasSceneChildren) {
+        // Empty scene placeholder: a cyan node so the viewport never looks broken.
+        const Renderer::Color demoColor(0.0f, 0.706f, 0.847f, 0.9f);
+        m_SoftwareRenderer2D->DrawQuad(Math::Vector2{static_cast<float>(centerX), static_cast<float>(centerY)},
+                                       Math::Vector2{96.0f, 96.0f}, demoColor);
+        m_SoftwareRenderer2D->DrawWireRect(centerX - 48, centerY - 48, 96, 96,
+                                           Renderer::Color(1.0f, 1.0f, 1.0f, 0.7f));
+    }
     if (root) {
         for (const auto& child : root->children) {
             float posX = static_cast<float>(centerX) + child->position[0];
@@ -435,15 +450,24 @@ void EditorView::RenderEngineScene2D(int width, int height) {
     PresentViewportToTexture(width, height);
 }
 
-void EditorView::RenderEngineScene3D(int width, int height) {
-    if (!m_SoftwareRenderer3D || !m_ViewportFramebuffer || width <= 0 || height <= 0) return;
+Math::Vector3 EditorView::ComputeCameraForward() const {
+    const float cosPitch = std::cos(m_CameraPitch);
+    const float sinPitch = std::sin(m_CameraPitch);
+    return Math::Vector3(cosPitch * std::sin(m_CameraYaw),
+                         sinPitch,
+                         cosPitch * std::cos(m_CameraYaw));
+}
 
-    constexpr float movementSpeed = 5.0f;
-    constexpr float rotationSpeed = 2.0f;
+void EditorView::UpdateCamera(float deltaTime) {
+    constexpr float rotationSpeed = 2.2f;
+    constexpr float movementSpeed = 6.0f;
     constexpr float maxPitch = 1.55334306f;
-    const float deltaTime = m_FrameDeltaTime;
 
-    m_CameraYaw += m_RightStick.x * rotationSpeed * deltaTime;
+    // IMPORTANT: the camera basis is right-handed with forward = (sin(yaw), 0, cos(yaw)).
+    // Its screen-right vector is cross(forward, up) = (-cos(yaw), 0, sin(yaw)).
+    // Both the look and the movement axes therefore use the negative yaw convention;
+    // using +yaw here is what made the old joysticks feel horizontally inverted.
+    m_CameraYaw -= m_RightStick.x * rotationSpeed * deltaTime;
     m_CameraPitch = std::clamp(
         m_CameraPitch + m_RightStick.y * rotationSpeed * deltaTime,
         -maxPitch,
@@ -453,47 +477,292 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     const float cosYaw = std::cos(m_CameraYaw);
     const float sinYaw = std::sin(m_CameraYaw);
     const float cosPitch = std::cos(m_CameraPitch);
-    const Math::Vector3 forward(
-        cosPitch * sinYaw,
-        std::sin(m_CameraPitch),
-        cosPitch * cosYaw
-    );
-    const Math::Vector3 right(cosYaw, 0.0f, -sinYaw);
+    const float sinPitch = std::sin(m_CameraPitch);
+    const Math::Vector3 forward(cosPitch * sinYaw, sinPitch, cosPitch * cosYaw);
+    const Math::Vector3 right(-cosYaw, 0.0f, sinYaw);
+
     Math::Vector3 movement = right * m_LeftStick.x + forward * m_LeftStick.y;
-    const float movementLength = movement.Length();
-    if (movementLength > 1.0f) {
-        movement /= movementLength;
+    if (movement.LengthSquared() > 1.0f) {
+        movement = movement.Normalized();
     }
     m_CameraPos += movement * (movementSpeed * deltaTime);
 
-    const Renderer::Color topColor(0.10f, 0.13f, 0.20f, 1.0f);
-    const Renderer::Color bottomColor(0.04f, 0.05f, 0.08f, 1.0f);
-    const float gradientDenominator = static_cast<float>(std::max(height - 1, 1));
-    for (int y = 0; y < height; ++y) {
-        const float t = static_cast<float>(y) / gradientDenominator;
-        const Renderer::Color rowColor(
-            topColor.r + (bottomColor.r - topColor.r) * t,
-            topColor.g + (bottomColor.g - topColor.g) * t,
-            topColor.b + (bottomColor.b - topColor.b) * t,
-            topColor.a + (bottomColor.a - topColor.a) * t
-        );
-        for (int x = 0; x < width; ++x) {
-            m_ViewportFramebuffer->SetPixel(x, y, rowColor);
+    // Optional desktop keyboard fallback (WASD / arrow keys).
+    const bool keyLeft = Input::Input::IsKeyDown(Input::KeyCode::A) || Input::Input::IsKeyDown(Input::KeyCode::Left);
+    const bool keyRight = Input::Input::IsKeyDown(Input::KeyCode::D) || Input::Input::IsKeyDown(Input::KeyCode::Right);
+    const bool keyForward = Input::Input::IsKeyDown(Input::KeyCode::W) || Input::Input::IsKeyDown(Input::KeyCode::Up);
+    const bool keyBack = Input::Input::IsKeyDown(Input::KeyCode::S) || Input::Input::IsKeyDown(Input::KeyCode::Down);
+    const float keyboardX = (keyRight ? 1.0f : 0.0f) - (keyLeft ? 1.0f : 0.0f);
+    const float keyboardY = (keyForward ? 1.0f : 0.0f) - (keyBack ? 1.0f : 0.0f);
+    if (std::abs(keyboardX) > 0.0f || std::abs(keyboardY) > 0.0f) {
+        Math::Vector3 keyboardMovement = right * keyboardX + forward * keyboardY;
+        if (keyboardMovement.LengthSquared() > 1.0f) {
+            keyboardMovement = keyboardMovement.Normalized();
+        }
+        m_CameraPos += keyboardMovement * (movementSpeed * deltaTime);
+    }
+}
+
+void EditorView::UpdateVirtualJoysticks(const ImVec2& viewportPos,
+                                        const ImVec2& contentSize,
+                                        float scale,
+                                        bool enabled) {
+    if (!enabled) {
+        m_LeftStick = Math::Vector2(0.0f, 0.0f);
+        m_RightStick = Math::Vector2(0.0f, 0.0f);
+        m_LeftTouchId = -1;
+        m_RightTouchId = -1;
+        return;
+    }
+
+    if (m_JoystickOverride) {
+        ApplyJoystickDeadzone(m_LeftStick);
+        ApplyJoystickDeadzone(m_RightStick);
+        return;
+    }
+
+    const float joystickOuterRadius = 50.0f * scale;
+    const float joystickKnobRadius = 20.0f * scale;
+    const float joystickMargin = 12.0f * scale;
+    const float joystickCenterY = viewportPos.y + contentSize.y - joystickMargin - joystickOuterRadius;
+    const ImVec2 leftJoystickCenter(viewportPos.x + joystickMargin + joystickOuterRadius, joystickCenterY);
+    const ImVec2 rightJoystickCenter(viewportPos.x + contentSize.x - joystickMargin - joystickOuterRadius, joystickCenterY);
+    const float viewportMidpoint = viewportPos.x + contentSize.x * 0.5f;
+
+    Math::Vector2 leftValue(0.0f, 0.0f);
+    Math::Vector2 rightValue(0.0f, 0.0f);
+    bool leftSeen = false;
+    bool rightSeen = false;
+
+    const size_t touchCount = Input::Input::GetTouchCount();
+    for (size_t i = 0; i < touchCount; ++i) {
+        const Input::TouchPoint& touch = Input::Input::GetTouch(i);
+        if (touch.phase == Input::TouchPhase::Ended || touch.phase == Input::TouchPhase::Canceled) {
+            continue;
+        }
+        const ImVec2 pointer(touch.position.x, touch.position.y);
+        const bool insideViewport = pointer.x >= viewportPos.x && pointer.x < viewportPos.x + contentSize.x &&
+                                    pointer.y >= viewportPos.y && pointer.y < viewportPos.y + contentSize.y;
+        if (!insideViewport) {
+            continue;
+        }
+
+        bool isLeft = (touch.id == m_LeftTouchId);
+        bool isRight = (touch.id == m_RightTouchId);
+        if (!isLeft && !isRight) {
+            if (m_LeftTouchId < 0 && pointer.x < viewportMidpoint) {
+                m_LeftTouchId = touch.id;
+                isLeft = true;
+            } else if (m_RightTouchId < 0) {
+                m_RightTouchId = touch.id;
+                isRight = true;
+            }
+        }
+
+        if (isLeft) {
+            SetJoystickFromPointer(leftJoystickCenter, joystickOuterRadius, joystickKnobRadius,
+                                   leftValue, pointer);
+            leftSeen = true;
+        } else if (isRight) {
+            SetJoystickFromPointer(rightJoystickCenter, joystickOuterRadius, joystickKnobRadius,
+                                   rightValue, pointer);
+            rightSeen = true;
+        }
+    }
+    if (!leftSeen) m_LeftTouchId = -1;
+    if (!rightSeen) m_RightTouchId = -1;
+
+    // Desktop / single-pointer fallback.  ImGui only exposes one mouse position,
+    // so two-finger touch must go through the engine Input state above.
+    if (touchCount == 0) {
+        const ImGuiIO& io = ImGui::GetIO();
+        const ImVec2 pointer = io.MousePos;
+        const bool insideViewport = pointer.x >= viewportPos.x && pointer.x < viewportPos.x + contentSize.x &&
+                                    pointer.y >= viewportPos.y && pointer.y < viewportPos.y + contentSize.y;
+        if (io.MouseDown[0] && insideViewport) {
+            if (pointer.x < viewportMidpoint) {
+                SetJoystickFromPointer(leftJoystickCenter, joystickOuterRadius, joystickKnobRadius,
+                                       leftValue, pointer);
+            } else {
+                SetJoystickFromPointer(rightJoystickCenter, joystickOuterRadius, joystickKnobRadius,
+                                       rightValue, pointer);
+            }
         }
     }
 
-    m_SoftwareRenderer3D->ClearDepth(1.0f);
+    ApplyJoystickDeadzone(leftValue);
+    ApplyJoystickDeadzone(rightValue);
+    m_LeftStick = leftValue;
+    m_RightStick = rightValue;
+}
 
+void EditorView::EnsureEditorMeshes() {
+    if (m_EditorMeshesInitialized) {
+        return;
+    }
+    m_GroundMesh = Geometry::Mesh3D::CreateCheckerboard(
+        1600.0f, 1600.0f, 80, 80,
+        Renderer::Color(0.20f, 0.31f, 0.16f, 1.0f),
+        Renderer::Color(0.14f, 0.24f, 0.12f, 1.0f)
+    );
+    m_CubeMesh = Geometry::Mesh3D::CreateCube(1.0f);
+    m_SphereMesh = Geometry::Mesh3D::CreateSphere(0.55f, 28, 18);
+    m_CylinderMesh = Geometry::Mesh3D::CreateCylinder(0.45f, 1.2f, 28);
+    m_ConeMesh = Geometry::Mesh3D::CreateCone(0.55f, 1.1f, 28);
+    m_TorusMesh = Geometry::Mesh3D::CreateTorus(0.55f, 0.18f, 36, 18);
+    m_ShadowDiscMesh = Geometry::Mesh3D::CreateDisc(1.0f, 28);
+    m_EditorMeshesInitialized = true;
+}
+
+void EditorView::RenderEngineScene3D(int width, int height) {
+    if (!m_SoftwareRenderer3D || !m_ViewportFramebuffer || width <= 0 || height <= 0) return;
+
+    EnsureEditorMeshes();
+
+    const float deltaTime = m_FrameDeltaTime;
+    m_SkyTime += deltaTime;
+    m_ViewportDemoCubeAngle += deltaTime * 1.2f;
+    UpdateCamera(deltaTime);
+
+    Renderer::SkySettings sky;
+    sky.sunDirection = Math::Vector3(0.42f, 0.66f, 0.36f);
+    sky.cloudTime = m_SkyTime;
+    sky.cloudCoverage = 0.44f;
+    sky.cloudSharpness = 1.25f;
+    sky.exposure = 0.55f;
+    sky.ambientIntensity = 0.12f;
+    sky.zenithColor = Renderer::Color(0.06f, 0.22f, 0.72f, 1.0f);
+    sky.horizonColor = Renderer::Color(0.66f, 0.80f, 0.94f, 1.0f);
+    sky.groundColor = Renderer::Color(0.10f, 0.13f, 0.09f, 1.0f);
+
+    Renderer::SoftwareRenderer3D* renderer = m_SoftwareRenderer3D.get();
+    renderer->SetLightDirection(-sky.sunDirection);
+    renderer->SetLightColor(Renderer::Color(1.0f, 0.95f, 0.86f, 1.0f));
+    renderer->SetAmbientIntensity(0.26f);
+    renderer->SetDiffuseStrength(0.88f);
+    renderer->SetSpecularStrength(0.35f);
+    renderer->SetShininess(56.0f);
+    renderer->SetToneMappingEnabled(true);
+    renderer->SetExposure(1.0f);
+    renderer->SetGammaCorrectionEnabled(true);
+    renderer->SetGamma(2.2f);
+    Renderer::FogSettings fog;
+    fog.enabled = true;
+    fog.color = sky.horizonColor;
+    fog.density = 0.0042f;
+    fog.start = 30.0f;
+    fog.end = 520.0f;
+    renderer->SetFog(fog);
+    renderer->SetSky(sky);
+
+    const Math::Vector3 forward = ComputeCameraForward();
     Camera3D camera;
     camera.position = m_CameraPos;
     camera.target = m_CameraPos + forward;
     camera.up = Math::Vector3{0.0f, 1.0f, 0.0f};
-    camera.aspectRatio = static_cast<float>(width) / static_cast<float>(height > 0 ? height : 1);
-    camera.fov = 1.04719755f; // ~60 degrees in radians
+    camera.aspectRatio = static_cast<float>(width) / static_cast<float>(std::max(height, 1));
+    camera.fov = 1.04719755f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 1500.0f;
 
-    m_SoftwareRenderer3D->DrawGrid(camera, 1.0f, Renderer::Color(1.0f, 1.0f, 1.0f, 0.25f));
+    renderer->DrawSky(camera);
+    renderer->ClearDepth(1.0f);
 
-    // Copy rendered Framebuffer to Texture2D and upload it to the GPU for ImGui display
+    // Ground: a large checkerboard gives the eye motion parallax without textures.
+    Renderer::Material3D groundMaterial;
+    groundMaterial.albedo = Renderer::Color::White;
+    groundMaterial.roughness = 0.95f;
+    groundMaterial.specular = 0.05f;
+    renderer->DrawMesh(m_GroundMesh, Math::Matrix4x4::Translation(0.0f, -0.02f, 0.0f), camera, groundMaterial);
+
+    renderer->DrawGrid(camera, 1.0f, Renderer::Color(1.0f, 1.0f, 1.0f, 0.16f));
+
+    const auto drawContactShadow = [&](float x, float z, float radius) {
+        Renderer::Material3D shadowMaterial;
+        shadowMaterial.albedo = Renderer::Color(0.0f, 0.0f, 0.0f, 0.30f);
+        shadowMaterial.specular = 0.0f;
+        const Math::Transform3D shadowTransform(
+            Math::Vector3(x, 0.005f, z),
+            Math::Quaternion::Identity(),
+            Math::Vector3(radius, 1.0f, radius)
+        );
+        renderer->DrawMesh(m_ShadowDiscMesh, shadowTransform, camera, shadowMaterial);
+    };
+
+    const auto drawPrimitive = [&](const Geometry::Mesh3D& mesh,
+                                   const Math::Vector3& position,
+                                   const Math::Vector3& scale,
+                                   const Renderer::Color& color,
+                                   float metallic,
+                                   float roughness,
+                                   float specular) {
+        Renderer::Material3D material;
+        material.albedo = color;
+        material.metallic = metallic;
+        material.roughness = roughness;
+        material.specular = specular;
+        const Math::Transform3D transform(position, Math::Quaternion::Identity(), scale);
+        renderer->DrawMesh(mesh, transform, camera, material);
+    };
+
+    // Hero demo cube (also used by the viewport rotation test).
+    Math::Transform3D cubeTransform(
+        Math::Vector3(0.0f, 0.75f, 0.0f),
+        Math::Quaternion::FromEuler(0.0f, m_ViewportDemoCubeAngle, 0.0f),
+        Math::Vector3(1.35f, 1.35f, 1.35f)
+    );
+    Renderer::Material3D cubeMaterial;
+    cubeMaterial.albedo = Renderer::Color(0.95f, 0.42f, 0.12f, 1.0f);
+    cubeMaterial.metallic = 0.15f;
+    cubeMaterial.roughness = 0.35f;
+    cubeMaterial.specular = 0.65f;
+    renderer->DrawMesh(m_CubeMesh, cubeTransform, camera, cubeMaterial);
+    drawContactShadow(0.0f, 0.0f, 0.95f);
+
+    // A small showcase of the new procedural primitives.
+    drawPrimitive(m_SphereMesh,
+                  Math::Vector3(-2.8f, 0.62f, 0.8f), Math::Vector3::One,
+                  Renderer::Color(0.15f, 0.55f, 0.95f, 1.0f), 0.25f, 0.25f, 0.70f);
+    drawContactShadow(-2.8f, 0.8f, 0.62f);
+
+    drawPrimitive(m_CylinderMesh,
+                  Math::Vector3(2.7f, 0.68f, 0.4f), Math::Vector3::One,
+                  Renderer::Color(0.85f, 0.78f, 0.20f, 1.0f), 0.10f, 0.50f, 0.40f);
+    drawContactShadow(2.7f, 0.4f, 0.55f);
+
+    drawPrimitive(m_ConeMesh,
+                  Math::Vector3(0.0f, 0.62f, -2.6f), Math::Vector3::One,
+                  Renderer::Color(0.20f, 0.80f, 0.40f, 1.0f), 0.00f, 0.60f, 0.30f);
+    drawContactShadow(0.0f, -2.6f, 0.62f);
+
+    drawPrimitive(m_TorusMesh,
+                  Math::Vector3(-2.6f, 0.72f, -2.2f), Math::Vector3::One,
+                  Renderer::Color(0.90f, 0.30f, 0.55f, 1.0f), 0.30f, 0.30f, 0.70f);
+    drawContactShadow(-2.6f, -2.2f, 0.62f);
+
+    // Scene nodes authored in the project.
+    auto root = m_Functions.GetRootNode();
+    if (root) {
+        for (const auto& child : root->children) {
+            if (child->type != "MeshInstance3D" && child->type != "Node3D") {
+                continue;
+            }
+            const Math::Transform3D nodeTransform(
+                Math::Vector3(child->position[0], child->position[1], child->position[2]),
+                Math::Quaternion::FromEuler(child->rotation[0], child->rotation[1], child->rotation[2]),
+                Math::Vector3(child->scale[0], child->scale[1], child->scale[2])
+            );
+            if (child->type == "MeshInstance3D") {
+                Renderer::Material3D nodeMaterial;
+                nodeMaterial.albedo = Renderer::Color(child->color[0], child->color[1],
+                                                      child->color[2], child->color[3]);
+                nodeMaterial.roughness = 0.55f;
+                nodeMaterial.specular = 0.35f;
+                renderer->DrawMesh(m_CubeMesh, nodeTransform, camera, nodeMaterial);
+            }
+        }
+    }
+
     PresentViewportToTexture(width, height);
 }
 
@@ -812,7 +1081,8 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
     if (m_WorkspaceMode != WorkspaceMode::Mode3D) {
         m_LeftStick = Math::Vector2(0.0f, 0.0f);
         m_RightStick = Math::Vector2(0.0f, 0.0f);
-        m_ActiveJoystickSide = -1;
+        m_LeftTouchId = -1;
+        m_RightTouchId = -1;
     }
 
     ImGui::SetCursorScreenPos(pos);
@@ -834,26 +1104,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
         const float joystickCenterY = viewportPos.y + contentSize.y - joystickMargin - joystickOuterRadius;
         const ImVec2 leftJoystickCenter(viewportPos.x + joystickMargin + joystickOuterRadius, joystickCenterY);
         const ImVec2 rightJoystickCenter(viewportPos.x + contentSize.x - joystickMargin - joystickOuterRadius, joystickCenterY);
-        if (has3DViewport) {
-            const ImGuiIO& io = ImGui::GetIO();
-            const ImVec2 pointer = io.MousePos;
-            const bool pointerDown = io.MouseDown[0];
-            const float viewportMidpoint = viewportPos.x + contentSize.x * 0.5f;
-            const bool pointerInViewport = ImGui::IsWindowHovered() &&
-                pointer.x >= viewportPos.x && pointer.x < viewportPos.x + contentSize.x &&
-                pointer.y >= viewportPos.y && pointer.y < viewportPos.y + contentSize.y;
-
-            if (!pointerDown) {
-                m_ActiveJoystickSide = -1;
-            } else if (m_ActiveJoystickSide < 0 && pointerInViewport) {
-                m_ActiveJoystickSide = pointer.x < viewportMidpoint ? 0 : 1;
-            }
-
-            UpdateVirtualJoystick(leftJoystickCenter, joystickOuterRadius, joystickKnobRadius,
-                                  m_LeftStick, pointer, pointerDown && m_ActiveJoystickSide == 0);
-            UpdateVirtualJoystick(rightJoystickCenter, joystickOuterRadius, joystickKnobRadius,
-                                  m_RightStick, pointer, pointerDown && m_ActiveJoystickSide == 1);
-        }
+        UpdateVirtualJoysticks(viewportPos, contentSize, scale, has3DViewport);
 
         if (m_WorkspaceMode == WorkspaceMode::Mode2D || m_WorkspaceMode == WorkspaceMode::Mode3D) {
             // Mode 2D and Mode 3D: render engine software viewport

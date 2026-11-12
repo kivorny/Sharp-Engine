@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/3D/Geometry/Vertex3D.hpp"
+#include "Engine/2D/Renderer/Color.hpp"
 #include <vector>
 #include <cstdint>
 #include <memory>
@@ -27,6 +28,17 @@ public:
 
     static Mesh3D CreateCube(float size = 1.0f);
     static Mesh3D CreatePlane(float width = 10.0f, float depth = 10.0f);
+    static Mesh3D CreateSphere(float radius = 0.5f, int segments = 24, int rings = 16);
+    static Mesh3D CreateCylinder(float radius = 0.5f, float height = 1.0f, int segments = 24);
+    static Mesh3D CreateCone(float radius = 0.5f, float height = 1.0f, int segments = 24);
+    static Mesh3D CreateCapsule(float radius = 0.35f, float height = 1.0f, int segments = 20, int rings = 10);
+    static Mesh3D CreateTorus(float majorRadius = 0.6f, float minorRadius = 0.2f,
+                              int majorSegments = 32, int minorSegments = 16);
+    static Mesh3D CreateDisc(float radius = 0.5f, int segments = 32);
+    static Mesh3D CreateCheckerboard(float width = 10.0f, float depth = 10.0f,
+                                     int cellsX = 10, int cellsZ = 10,
+                                     const Renderer::Color& colorA = Renderer::Color(0.22f, 0.30f, 0.18f, 1.0f),
+                                     const Renderer::Color& colorB = Renderer::Color(0.16f, 0.23f, 0.13f, 1.0f));
 };
 
 } // namespace Sharp::Geometry

@@ -1,6 +1,18 @@
 #include "Engine/3D/Geometry/Mesh3D.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 namespace Sharp::Geometry {
+
+namespace {
+constexpr float Pi = 3.14159265358979323846f;
+constexpr float TwoPi = 6.28318530717958647692f;
+
+int ClampSegments(int segments) {
+    return std::max(3, segments);
+}
+} // namespace
 
 Mesh3D Mesh3D::CreateCube(float size) {
     float h = size * 0.5f;
@@ -75,6 +87,248 @@ Mesh3D Mesh3D::CreatePlane(float width, float depth) {
         0, 3, 2
     };
 
+    return Mesh3D(std::move(verts), std::move(inds));
+}
+
+Mesh3D Mesh3D::CreateSphere(float radius, int segments, int rings) {
+    segments = ClampSegments(segments);
+    rings = std::max(2, rings);
+
+    std::vector<Vertex3D> verts;
+    verts.reserve(static_cast<size_t>(segments + 1) * static_cast<size_t>(rings + 1));
+
+    for (int y = 0; y <= rings; ++y) {
+        const float v = static_cast<float>(y) / static_cast<float>(rings);
+        const float phi = v * Pi;
+        const float sinPhi = std::sin(phi);
+        const float cosPhi = std::cos(phi);
+        for (int x = 0; x <= segments; ++x) {
+            const float u = static_cast<float>(x) / static_cast<float>(segments);
+            const float theta = u * TwoPi;
+            const Math::Vector3 normal(sinPhi * std::cos(theta), cosPhi, sinPhi * std::sin(theta));
+            verts.emplace_back(normal * radius, normal, Math::Vector2(u, 1.0f - v));
+        }
+    }
+
+    std::vector<uint32_t> inds;
+    inds.reserve(static_cast<size_t>(segments) * static_cast<size_t>(rings) * 6u);
+    for (int y = 0; y < rings; ++y) {
+        for (int x = 0; x < segments; ++x) {
+            const uint32_t i0 = static_cast<uint32_t>(y * (segments + 1) + x);
+            const uint32_t i1 = i0 + 1u;
+            const uint32_t i2 = i0 + static_cast<uint32_t>(segments + 1);
+            const uint32_t i3 = i2 + 1u;
+            inds.push_back(i0); inds.push_back(i1); inds.push_back(i2);
+            inds.push_back(i1); inds.push_back(i3); inds.push_back(i2);
+        }
+    }
+    return Mesh3D(std::move(verts), std::move(inds));
+}
+
+Mesh3D Mesh3D::CreateCylinder(float radius, float height, int segments) {
+    segments = ClampSegments(segments);
+    const float halfHeight = height * 0.5f;
+
+    std::vector<Vertex3D> verts;
+    verts.reserve(static_cast<size_t>(segments) * 2u + 2u);
+    for (int i = 0; i < segments; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(segments);
+        const float theta = u * TwoPi;
+        const Math::Vector3 normal(std::cos(theta), 0.0f, std::sin(theta));
+        verts.emplace_back(Math::Vector3(normal.x * radius, -halfHeight, normal.z * radius),
+                           normal, Math::Vector2(u, 0.0f));
+        verts.emplace_back(Math::Vector3(normal.x * radius, halfHeight, normal.z * radius),
+                           normal, Math::Vector2(u, 1.0f));
+    }
+
+    const uint32_t topCenter = static_cast<uint32_t>(verts.size());
+    verts.emplace_back(Math::Vector3(0.0f, halfHeight, 0.0f), Math::Vector3::Up,
+                       Math::Vector2(0.5f, 0.5f));
+    const uint32_t bottomCenter = static_cast<uint32_t>(verts.size());
+    verts.emplace_back(Math::Vector3(0.0f, -halfHeight, 0.0f), Math::Vector3::Down,
+                       Math::Vector2(0.5f, 0.5f));
+
+    std::vector<uint32_t> inds;
+    inds.reserve(static_cast<size_t>(segments) * 12u);
+    for (int i = 0; i < segments; ++i) {
+        const uint32_t bottom0 = static_cast<uint32_t>(i * 2);
+        const uint32_t top0 = bottom0 + 1u;
+        const uint32_t next = static_cast<uint32_t>(((i + 1) % segments) * 2);
+        const uint32_t bottom1 = next;
+        const uint32_t top1 = next + 1u;
+
+        inds.push_back(bottom0); inds.push_back(top0); inds.push_back(bottom1);
+        inds.push_back(bottom1); inds.push_back(top0); inds.push_back(top1);
+
+        inds.push_back(topCenter); inds.push_back(top1); inds.push_back(top0);
+        inds.push_back(bottomCenter); inds.push_back(bottom0); inds.push_back(bottom1);
+    }
+
+    return Mesh3D(std::move(verts), std::move(inds));
+}
+
+Mesh3D Mesh3D::CreateCone(float radius, float height, int segments) {
+    segments = ClampSegments(segments);
+    const float halfHeight = height * 0.5f;
+
+    std::vector<Vertex3D> verts;
+    verts.reserve(static_cast<size_t>(segments) + 2u);
+    for (int i = 0; i < segments; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(segments);
+        const float theta = u * TwoPi;
+        const Math::Vector3 normal(std::cos(theta) * height, radius, std::sin(theta) * height);
+        verts.emplace_back(Math::Vector3(std::cos(theta) * radius, -halfHeight, std::sin(theta) * radius),
+                           normal.Normalized(), Math::Vector2(u, 0.0f));
+    }
+    const uint32_t apex = static_cast<uint32_t>(verts.size());
+    verts.emplace_back(Math::Vector3(0.0f, halfHeight, 0.0f), Math::Vector3::Up,
+                       Math::Vector2(0.5f, 1.0f));
+    const uint32_t baseCenter = static_cast<uint32_t>(verts.size());
+    verts.emplace_back(Math::Vector3(0.0f, -halfHeight, 0.0f), Math::Vector3::Down,
+                       Math::Vector2(0.5f, 0.5f));
+
+    std::vector<uint32_t> inds;
+    inds.reserve(static_cast<size_t>(segments) * 6u);
+    for (int i = 0; i < segments; ++i) {
+        const uint32_t current = static_cast<uint32_t>(i);
+        const uint32_t next = static_cast<uint32_t>((i + 1) % segments);
+        inds.push_back(current); inds.push_back(apex); inds.push_back(next);
+        inds.push_back(baseCenter); inds.push_back(current); inds.push_back(next);
+    }
+
+    return Mesh3D(std::move(verts), std::move(inds));
+}
+
+Mesh3D Mesh3D::CreateCapsule(float radius, float height, int segments, int rings) {
+    segments = ClampSegments(segments);
+    rings = std::max(4, rings);
+    const float halfHeight = std::max(0.0f, height * 0.5f);
+
+    std::vector<Vertex3D> verts;
+    verts.reserve(static_cast<size_t>(segments + 1) * static_cast<size_t>(rings + 1));
+    for (int y = 0; y <= rings; ++y) {
+        const float v = static_cast<float>(y) / static_cast<float>(rings);
+        const float phi = v * Pi;
+        const float sinPhi = std::sin(phi);
+        const float cosPhi = std::cos(phi);
+        const float offset = cosPhi >= 0.0f ? halfHeight : -halfHeight;
+        for (int x = 0; x <= segments; ++x) {
+            const float u = static_cast<float>(x) / static_cast<float>(segments);
+            const float theta = u * TwoPi;
+            const Math::Vector3 normal(sinPhi * std::cos(theta), cosPhi, sinPhi * std::sin(theta));
+            verts.emplace_back(Math::Vector3(normal.x * radius, normal.y * radius + offset, normal.z * radius),
+                               normal, Math::Vector2(u, 1.0f - v));
+        }
+    }
+
+    std::vector<uint32_t> inds;
+    inds.reserve(static_cast<size_t>(segments) * static_cast<size_t>(rings) * 6u);
+    for (int y = 0; y < rings; ++y) {
+        for (int x = 0; x < segments; ++x) {
+            const uint32_t i0 = static_cast<uint32_t>(y * (segments + 1) + x);
+            const uint32_t i1 = i0 + 1u;
+            const uint32_t i2 = i0 + static_cast<uint32_t>(segments + 1);
+            const uint32_t i3 = i2 + 1u;
+            inds.push_back(i0); inds.push_back(i1); inds.push_back(i2);
+            inds.push_back(i1); inds.push_back(i3); inds.push_back(i2);
+        }
+    }
+    return Mesh3D(std::move(verts), std::move(inds));
+}
+
+Mesh3D Mesh3D::CreateTorus(float majorRadius, float minorRadius,
+                           int majorSegments, int minorSegments) {
+    majorSegments = ClampSegments(majorSegments);
+    minorSegments = ClampSegments(minorSegments);
+
+    std::vector<Vertex3D> verts;
+    verts.reserve(static_cast<size_t>(majorSegments + 1) * static_cast<size_t>(minorSegments + 1));
+    for (int i = 0; i <= majorSegments; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(majorSegments);
+        const float theta = u * TwoPi;
+        const float cosT = std::cos(theta);
+        const float sinT = std::sin(theta);
+        for (int j = 0; j <= minorSegments; ++j) {
+            const float v = static_cast<float>(j) / static_cast<float>(minorSegments);
+            const float phi = v * TwoPi;
+            const float cosP = std::cos(phi);
+            const float sinP = std::sin(phi);
+            const Math::Vector3 normal(cosP * cosT, sinP, cosP * sinT);
+            const Math::Vector3 position((majorRadius + minorRadius * cosP) * cosT,
+                                         minorRadius * sinP,
+                                         (majorRadius + minorRadius * cosP) * sinT);
+            verts.emplace_back(position, normal, Math::Vector2(u, v));
+        }
+    }
+
+    std::vector<uint32_t> inds;
+    inds.reserve(static_cast<size_t>(majorSegments) * static_cast<size_t>(minorSegments) * 6u);
+    for (int i = 0; i < majorSegments; ++i) {
+        for (int j = 0; j < minorSegments; ++j) {
+            const uint32_t i0 = static_cast<uint32_t>(i * (minorSegments + 1) + j);
+            const uint32_t i1 = i0 + static_cast<uint32_t>(minorSegments + 1);
+            const uint32_t i2 = i0 + 1u;
+            const uint32_t i3 = i1 + 1u;
+            inds.push_back(i0); inds.push_back(i2); inds.push_back(i1);
+            inds.push_back(i2); inds.push_back(i3); inds.push_back(i1);
+        }
+    }
+    return Mesh3D(std::move(verts), std::move(inds));
+}
+
+Mesh3D Mesh3D::CreateDisc(float radius, int segments) {
+    segments = ClampSegments(segments);
+    std::vector<Vertex3D> verts;
+    verts.reserve(static_cast<size_t>(segments) + 1u);
+    verts.emplace_back(Math::Vector3(0.0f, 0.0f, 0.0f), Math::Vector3::Up,
+                       Math::Vector2(0.5f, 0.5f));
+    for (int i = 0; i < segments; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(segments);
+        const float theta = u * TwoPi;
+        verts.emplace_back(Math::Vector3(std::cos(theta) * radius, 0.0f, std::sin(theta) * radius),
+                           Math::Vector3::Up, Math::Vector2(u, 0.0f));
+    }
+
+    std::vector<uint32_t> inds;
+    inds.reserve(static_cast<size_t>(segments) * 3u);
+    for (int i = 0; i < segments; ++i) {
+        const uint32_t current = static_cast<uint32_t>(i + 1);
+        const uint32_t next = static_cast<uint32_t>((i + 1) % segments + 1);
+        inds.push_back(0u); inds.push_back(next); inds.push_back(current);
+    }
+    return Mesh3D(std::move(verts), std::move(inds));
+}
+
+Mesh3D Mesh3D::CreateCheckerboard(float width, float depth,
+                                  int cellsX, int cellsZ,
+                                  const Renderer::Color& colorA,
+                                  const Renderer::Color& colorB) {
+    cellsX = std::max(1, cellsX);
+    cellsZ = std::max(1, cellsZ);
+    const float cellW = width / static_cast<float>(cellsX);
+    const float cellD = depth / static_cast<float>(cellsZ);
+
+    std::vector<Vertex3D> verts;
+    std::vector<uint32_t> inds;
+    verts.reserve(static_cast<size_t>(cellsX) * static_cast<size_t>(cellsZ) * 4u);
+    inds.reserve(static_cast<size_t>(cellsX) * static_cast<size_t>(cellsZ) * 6u);
+
+    for (int z = 0; z < cellsZ; ++z) {
+        for (int x = 0; x < cellsX; ++x) {
+            const float x0 = -width * 0.5f + static_cast<float>(x) * cellW;
+            const float x1 = x0 + cellW;
+            const float z0 = -depth * 0.5f + static_cast<float>(z) * cellD;
+            const float z1 = z0 + cellD;
+            const Renderer::Color& color = ((x + z) & 1) ? colorA : colorB;
+            const uint32_t base = static_cast<uint32_t>(verts.size());
+            verts.emplace_back(Math::Vector3(x0, 0.0f, z0), Math::Vector3::Up, Math::Vector2(0.0f, 0.0f), color.ToRGBA8());
+            verts.emplace_back(Math::Vector3(x1, 0.0f, z0), Math::Vector3::Up, Math::Vector2(1.0f, 0.0f), color.ToRGBA8());
+            verts.emplace_back(Math::Vector3(x1, 0.0f, z1), Math::Vector3::Up, Math::Vector2(1.0f, 1.0f), color.ToRGBA8());
+            verts.emplace_back(Math::Vector3(x0, 0.0f, z1), Math::Vector3::Up, Math::Vector2(0.0f, 1.0f), color.ToRGBA8());
+            inds.push_back(base + 0u); inds.push_back(base + 2u); inds.push_back(base + 1u);
+            inds.push_back(base + 0u); inds.push_back(base + 3u); inds.push_back(base + 2u);
+        }
+    }
     return Mesh3D(std::move(verts), std::move(inds));
 }
 

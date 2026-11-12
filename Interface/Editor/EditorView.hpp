@@ -125,6 +125,21 @@ public:
     // Viewport render target accessors (read-only, useful for tests and automation)
     [[nodiscard]] ImTextureID GetViewportTextureID() const noexcept { return m_ViewportTextureID; }
     [[nodiscard]] std::shared_ptr<const Renderer::Texture2D> GetViewportTexture() const noexcept { return m_ViewportTexture; }
+    [[nodiscard]] float GetViewportDemoCubeAngle() const noexcept { return m_ViewportDemoCubeAngle; }
+    [[nodiscard]] Math::Vector3 GetCameraPosition() const noexcept { return m_CameraPos; }
+    [[nodiscard]] Math::Vector3 GetCameraForward() const noexcept { return ComputeCameraForward(); }
+    [[nodiscard]] float GetCameraYaw() const noexcept { return m_CameraYaw; }
+    [[nodiscard]] float GetCameraPitch() const noexcept { return m_CameraPitch; }
+    [[nodiscard]] Math::Vector2 GetLeftStick() const noexcept { return m_LeftStick; }
+    [[nodiscard]] Math::Vector2 GetRightStick() const noexcept { return m_RightStick; }
+
+    // Test / automation hook: directly drive the virtual joysticks without touch events.
+    void SetJoystickInput(const Math::Vector2& left, const Math::Vector2& right) {
+        m_LeftStick = left;
+        m_RightStick = right;
+        m_JoystickOverride = true;
+    }
+    void ClearJoystickOverride() noexcept { m_JoystickOverride = false; }
 
     // Hub size customization methods (resize in place)
     void SetLeftHubSize(float width, float height) noexcept {
@@ -155,6 +170,10 @@ private:
     void UpdateViewportTexture(int width, int height);
     void RenderEngineScene2D(int width, int height);
     void RenderEngineScene3D(int width, int height);
+    void EnsureEditorMeshes();
+    void UpdateCamera(float deltaTime);
+    void UpdateVirtualJoysticks(const ImVec2& viewportPos, const ImVec2& contentSize, float scale, bool enabled);
+    [[nodiscard]] Math::Vector3 ComputeCameraForward() const;
     // Copies the CPU framebuffer into the viewport texture and pushes it to the GPU (glTexSubImage2D on Android)
     void PresentViewportToTexture(int width, int height);
 
@@ -179,13 +198,27 @@ private:
     std::shared_ptr<Renderer::Texture2D> m_ViewportTexture;
     std::unique_ptr<Renderer::SoftwareRenderer2D> m_SoftwareRenderer2D;
     std::unique_ptr<Renderer::SoftwareRenderer3D> m_SoftwareRenderer3D;
+
+    // Cached editor meshes (rebuilt only if the viewport is recreated).
+    Geometry::Mesh3D m_GroundMesh;
+    Geometry::Mesh3D m_CubeMesh;
+    Geometry::Mesh3D m_SphereMesh;
+    Geometry::Mesh3D m_CylinderMesh;
+    Geometry::Mesh3D m_ConeMesh;
+    Geometry::Mesh3D m_TorusMesh;
+    Geometry::Mesh3D m_ShadowDiscMesh;
+    bool m_EditorMeshesInitialized = false;
     Math::Vector2 m_LeftStick{0.0f, 0.0f};
     Math::Vector2 m_RightStick{0.0f, 0.0f};
-    int m_ActiveJoystickSide = -1;
-    Math::Vector3 m_CameraPos{0.0f, 2.0f, 4.5f};
-    float m_CameraYaw = 0.0f;
-    float m_CameraPitch = -0.41822433f;
+    Math::Vector3 m_CameraPos{0.0f, 2.4f, 7.0f};
+    float m_CameraYaw = 3.14159265f;
+    float m_CameraPitch = -0.16f;
     float m_FrameDeltaTime = 0.0f;
+    float m_ViewportDemoCubeAngle = 0.0f;
+    float m_SkyTime = 0.0f;
+    int m_LeftTouchId = -1;
+    int m_RightTouchId = -1;
+    bool m_JoystickOverride = false;
     ImTextureID m_ViewportTextureID = 0;
     int m_ViewportWidth = 0;
     int m_ViewportHeight = 0;
