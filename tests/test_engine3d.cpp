@@ -422,6 +422,63 @@ void TestSoftwareRenderer3DGrid() {
     std::cout << "  ✓ SoftwareRenderer3D infinite grid passed!" << std::endl;
 }
 
+void TestSoftwareRenderer3DLightingAndNearClipping() {
+    std::cout << "[Test] 3D SoftwareRenderer3D lighting and near-plane clipping..." << std::endl;
+
+    constexpr int32_t size = 128;
+    auto framebuffer = std::make_shared<Renderer::Framebuffer>(size, size, Renderer::Color::Black);
+    auto depthBuffer = std::make_shared<Renderer::DepthBuffer>(size, size, 1.0f);
+    Renderer::SoftwareRenderer3D renderer;
+    renderer.SetFramebuffer(framebuffer);
+    renderer.SetDepthBuffer(depthBuffer);
+    renderer.SetCullMode(Renderer::CullMode::None);
+
+    Renderer::Camera3D camera;
+    camera.position = Math::Vector3(0.0f, 0.0f, 0.0f);
+    camera.target = Math::Vector3(0.0f, 0.0f, -1.0f);
+    camera.aspectRatio = 1.0f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 10.0f;
+
+    const Math::Vector3 litNormal(0.0f, 1.0f, 0.0f);
+    const Geometry::Vertex3D a(Math::Vector3(-0.6f, -0.6f, -1.0f), litNormal);
+    const Geometry::Vertex3D b(Math::Vector3(0.6f, -0.6f, -1.0f), litNormal);
+    const Geometry::Vertex3D c(Math::Vector3(0.0f, 0.6f, -1.0f), litNormal);
+    renderer.DrawTriangle(a, b, c, Math::Matrix4x4::Identity(), camera);
+
+    const Renderer::Color center = framebuffer->GetPixelColor(size / 2, size / 2);
+    const float expectedIntensity = 0.2f + 0.8f / std::sqrt(1.5f);
+    assert(std::abs(center.r - expectedIntensity) < 0.01f);
+    assert(std::abs(center.g - expectedIntensity) < 0.01f);
+    assert(std::abs(center.b - expectedIntensity) < 0.01f);
+    assert(std::abs(renderer.GetAmbientIntensity() - 0.2f) < 1e-5f);
+
+    const auto countRenderedPixels = [&]() {
+        size_t count = 0;
+        for (const uint32_t pixel : framebuffer->GetBuffer()) {
+            if (pixel != Renderer::Color::Black.ToRGBA8()) {
+                ++count;
+            }
+        }
+        return count;
+    };
+
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    const Geometry::Vertex3D behind(Math::Vector3(-0.5f, -0.5f, -0.05f), litNormal);
+    const Geometry::Vertex3D lower(Math::Vector3(0.5f, -0.5f, -1.0f), litNormal);
+    const Geometry::Vertex3D upper(Math::Vector3(0.0f, 0.5f, -1.0f), litNormal);
+    renderer.DrawTriangle(behind, lower, upper, Math::Matrix4x4::Identity(), camera);
+    assert(countRenderedPixels() > 0);
+
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    const Geometry::Vertex3D behindLeft(Math::Vector3(-0.5f, -0.5f, -0.05f), litNormal);
+    const Geometry::Vertex3D behindRight(Math::Vector3(0.5f, -0.5f, -0.05f), litNormal);
+    renderer.DrawTriangle(behindLeft, behindRight, upper, Math::Matrix4x4::Identity(), camera);
+    assert(countRenderedPixels() > 0);
+
+    std::cout << "  ✓ SoftwareRenderer3D lighting and near-plane clipping passed!" << std::endl;
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
@@ -431,6 +488,7 @@ void RunEngine3DTests() {
     TestDepthBuffer();
     TestSoftwareRenderer3D();
     TestSoftwareRenderer3DGrid();
+    TestSoftwareRenderer3DLightingAndNearClipping();
     std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
 }
 

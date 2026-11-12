@@ -61,8 +61,9 @@ private:
     std::shared_ptr<DepthBuffer> m_DepthBuffer;
 
     CullMode m_CullMode = CullMode::Back;
-    Math::Vector3 m_LightDirection{0.5f, 1.0f, 0.5f};
-    float m_AmbientIntensity = 0.25f;
+    Math::Vector3 m_LightDirection{0.40824829f, -0.81649658f, 0.40824829f};
+    float m_AmbientIntensity = 0.2f;
+    float m_DiffuseStrength = 0.8f;
 };
 
 } // namespace Sharp::Renderer
