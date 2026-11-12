@@ -551,17 +551,206 @@ void TestSoftwareRenderer3DPerspectiveColorAndFrustumClipping() {
     std::cout << "  ✓ Perspective color interpolation and frustum clipping passed!" << std::endl;
 }
 
+void TestSkyRenderer() {
+    std::cout << "[Test] Atmospheric sky renderer..." << std::endl;
+
+    constexpr int32_t width = 256;
+    constexpr int32_t height = 144;
+    auto framebuffer = std::make_shared<Renderer::Framebuffer>(width, height, Renderer::Color::Black);
+
+    Renderer::Camera3D camera;
+    camera.position = Math::Vector3(0.0f, 2.0f, 7.0f);
+    camera.target = Math::Vector3(0.0f, 1.6f, 0.0f);
+    camera.up = Math::Vector3(0.0f, 1.0f, 0.0f);
+    camera.fov = 1.04719755f;
+    camera.aspectRatio = static_cast<float>(width) / static_cast<float>(height);
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 1500.0f;
+
+    Renderer::SkySettings sky;
+    sky.sunDirection = Math::Vector3(0.42f, 0.66f, 0.36f);
+    sky.cloudTime = 1.0f;
+    sky.exposure = 0.62f;
+
+    Renderer::SkyRenderer renderer;
+    renderer.Render(camera, *framebuffer, sky);
+
+    const Renderer::Color zenith = framebuffer->GetPixelColor(width / 2, 8);
+    assert(zenith.b > zenith.r);
+    assert(zenith.b > 0.2f);
+    assert(zenith.r < 0.85f);
+
+    const Renderer::Color horizon = framebuffer->GetPixelColor(width / 2, height / 2 - 12);
+    assert(horizon.b > 0.2f);
+    assert(horizon.r > 0.15f);
+
+    const Renderer::Color ground = framebuffer->GetPixelColor(width / 2, height - 8);
+    assert(ground.r < 0.6f && ground.g < 0.6f && ground.b < 0.6f);
+
+    bool hasVariation = false;
+    const Renderer::Color first = framebuffer->GetPixelColor(0, 0);
+    for (const uint32_t pixel : framebuffer->GetBuffer()) {
+        const Renderer::Color color = Renderer::Color::FromRGBA8(pixel);
+        if (std::abs(color.r - first.r) > 0.02f ||
+            std::abs(color.g - first.g) > 0.02f ||
+            std::abs(color.b - first.b) > 0.02f) {
+            hasVariation = true;
+            break;
+        }
+    }
+    assert(hasVariation);
+
+    // Point the camera straight at the sun: the centre must contain the sun disc.
+    camera.position = Math::Vector3(0.0f, 0.0f, 0.0f);
+    camera.target = sky.sunDirection.Normalized() * 10.0f;
+    renderer.Render(camera, *framebuffer, sky);
+    const Renderer::Color sun = framebuffer->GetPixelColor(width / 2, height / 2);
+    assert(sun.r > 0.85f && sun.g > 0.70f && sun.b > 0.45f);
+
+    const Renderer::Color sampled = Renderer::SampleSky(Math::Vector3(0.0f, 1.0f, 0.0f), sky);
+    assert(std::isfinite(sampled.r) && std::isfinite(sampled.g) && std::isfinite(sampled.b));
+
+    std::cout << "  ✓ Atmospheric sky renderer passed!" << std::endl;
+}
+
+void TestMeshPrimitives() {
+    std::cout << "[Test] Procedural mesh primitives..." << std::endl;
+
+    const auto sphere = Geometry::Mesh3D::CreateSphere(1.0f, 24, 16);
+    assert(sphere.GetVertexCount() == 25u * 17u);
+    assert(sphere.GetTriangleCount() == 24u * 16u * 2u);
+    for (const auto& vertex : sphere.vertices) {
+        assert(std::abs(vertex.normal.Length() - 1.0f) < 1e-3f);
+        assert(std::abs(vertex.position.Length() - 1.0f) < 1e-3f);
+    }
+
+    const auto cylinder = Geometry::Mesh3D::CreateCylinder(0.5f, 1.5f, 24);
+    assert(cylinder.GetVertexCount() == 24u * 2u + 2u);
+    assert(cylinder.GetTriangleCount() == 24u * 4u);
+
+    const auto cone = Geometry::Mesh3D::CreateCone(0.5f, 1.0f, 24);
+    assert(cone.GetVertexCount() == 24u + 2u);
+    assert(cone.GetTriangleCount() == 24u * 2u);
+
+    const auto torus = Geometry::Mesh3D::CreateTorus(0.6f, 0.2f, 32, 16);
+    assert(torus.GetVertexCount() == 33u * 17u);
+    assert(torus.GetTriangleCount() == 32u * 16u * 2u);
+
+    const auto disc = Geometry::Mesh3D::CreateDisc(0.5f, 32);
+    assert(disc.GetVertexCount() == 33u);
+    assert(disc.GetTriangleCount() == 32u);
+
+    const auto checker = Geometry::Mesh3D::CreateCheckerboard(10.0f, 10.0f, 5, 5);
+    assert(checker.GetVertexCount() == 25u * 4u);
+    assert(checker.GetTriangleCount() == 25u * 2u);
+
+    const auto visiblePixels = [](const Geometry::Mesh3D& mesh) {
+        auto framebuffer = std::make_shared<Renderer::Framebuffer>(96, 96, Renderer::Color::Black);
+        auto depthBuffer = std::make_shared<Renderer::DepthBuffer>(96, 96, 1.0f);
+        Renderer::SoftwareRenderer3D renderer(framebuffer, depthBuffer);
+        renderer.SetCullMode(Renderer::CullMode::Back);
+        renderer.SetAmbientIntensity(1.0f);
+        renderer.SetDiffuseStrength(0.0f);
+        renderer.SetSpecularStrength(0.0f);
+
+        Renderer::Camera3D camera;
+        camera.position = Math::Vector3(0.0f, 1.5f, 4.0f);
+        camera.target = Math::Vector3(0.0f, 0.3f, 0.0f);
+        camera.aspectRatio = 1.0f;
+        camera.fov = 1.04719755f;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 100.0f;
+
+        renderer.Clear(Renderer::Color::Black, 1.0f);
+        renderer.DrawMesh(mesh, Math::Matrix4x4::Identity(), camera, Renderer::Color::White);
+
+        size_t count = 0;
+        for (const uint32_t pixel : framebuffer->GetBuffer()) {
+            if (pixel != Renderer::Color::Black.ToRGBA8()) {
+                ++count;
+            }
+        }
+        return count;
+    };
+
+    assert(visiblePixels(sphere) > 200);
+    assert(visiblePixels(cylinder) > 100);
+    assert(visiblePixels(cone) > 50);
+    assert(visiblePixels(torus) > 100);
+    assert(visiblePixels(disc) > 50);
+
+    std::cout << "  ✓ Procedural mesh primitives passed!" << std::endl;
+}
+
+void TestMaterialFogAndTonemap() {
+    std::cout << "[Test] Materials, fog and output transform..." << std::endl;
+
+    auto framebuffer = std::make_shared<Renderer::Framebuffer>(64, 64, Renderer::Color::Black);
+    auto depthBuffer = std::make_shared<Renderer::DepthBuffer>(64, 64, 1.0f);
+    Renderer::SoftwareRenderer3D renderer(framebuffer, depthBuffer);
+    renderer.SetCullMode(Renderer::CullMode::None);
+    renderer.SetAmbientIntensity(1.0f);
+    renderer.SetDiffuseStrength(0.0f);
+    renderer.SetSpecularStrength(0.0f);
+
+    Renderer::Camera3D camera;
+    camera.position = Math::Vector3(0.0f, 0.0f, 0.0f);
+    camera.target = Math::Vector3(0.0f, 0.0f, -1.0f);
+    camera.aspectRatio = 1.0f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 10.0f;
+
+    const Geometry::Vertex3D a(Math::Vector3(-1.0f, -1.0f, -2.0f));
+    const Geometry::Vertex3D b(Math::Vector3(1.0f, -1.0f, -2.0f));
+    const Geometry::Vertex3D c(Math::Vector3(0.0f, 1.0f, -2.0f));
+
+    Renderer::Material3D redMaterial;
+    redMaterial.albedo = Renderer::Color::Red;
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    renderer.DrawTriangle(a, b, c, Math::Matrix4x4::Identity(), camera, redMaterial);
+    Renderer::Color center = framebuffer->GetPixelColor(32, 32);
+    assert(center.r > 0.8f && center.g < 0.2f && center.b < 0.2f);
+
+    Renderer::FogSettings fog;
+    fog.enabled = true;
+    fog.color = Renderer::Color::Blue;
+    fog.density = 1.0f;
+    fog.start = 0.0f;
+    fog.end = 100.0f;
+    renderer.SetFog(fog);
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    renderer.DrawTriangle(a, b, c, Math::Matrix4x4::Identity(), camera, redMaterial);
+    center = framebuffer->GetPixelColor(32, 32);
+    assert(center.b > center.r);
+
+    renderer.SetFogEnabled(false);
+    renderer.SetToneMappingEnabled(true);
+    renderer.SetExposure(1.0f);
+    renderer.SetGammaCorrectionEnabled(true);
+    Renderer::Material3D whiteMaterial;
+    whiteMaterial.albedo = Renderer::Color::White;
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    renderer.DrawTriangle(a, b, c, Math::Matrix4x4::Identity(), camera, whiteMaterial);
+    center = framebuffer->GetPixelColor(32, 32);
+    assert(center.r > 0.5f && center.r < 0.99f);
+
+    std::cout << "  ✓ Materials, fog and output transform passed!" << std::endl;
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
     TestMatrix4x4();
     TestTransform3D();
     TestMesh3D();
+    TestMeshPrimitives();
     TestDepthBuffer();
     TestSoftwareRenderer3D();
     TestSoftwareRenderer3DGrid();
     TestSoftwareRenderer3DLightingAndNearClipping();
     TestSoftwareRenderer3DPerspectiveColorAndFrustumClipping();
+    TestMaterialFogAndTonemap();
+    TestSkyRenderer();
     std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
 }
 

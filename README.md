@@ -34,13 +34,14 @@ A maioria das engines tem tudo que você precisa — mas você passa mais tempo 
 
 Tudo pode ser incluído de uma vez com `#include "Engine/2D/Engine2D.hpp"`.
 
-### Engine 3D (`Engine/3D`) — inicial
+### Engine 3D (`Engine/3D`)
 | Módulo | Conteúdo |
 |---|---|
 | **Math** | `Vector3`, `Vector4`, `Matrix4x4`, `Quaternion`, `Transform3D` |
-| **Geometry** | `Vertex3D`, `Mesh3D` |
-| **Camera** | `Camera3D` |
-| **Renderer** | `SoftwareRenderer3D` com `DepthBuffer` |
+| **Geometry** | `Vertex3D`, `Mesh3D` e primitivas: `CreateCube`, `CreatePlane`, `CreateSphere`, `CreateCylinder`, `CreateCone`, `CreateCapsule`, `CreateTorus`, `CreateDisc`, `CreateCheckerboard` |
+| **Camera** | `Camera3D` com órbita por mouse/toque e conversões `ScreenToRay` / `WorldToScreen` |
+| **Sky** | `SkyRenderer` / `SkySettings`: LUT equiretangular em cache, espalhamento Rayleigh/Mie, disco solar + brilho, nuvens procedurais fBm, estrelas e névoa no horizonte |
+| **Renderer** | `SoftwareRenderer3D` com interpolação perspectiva, near-plane clipping, iluminação Lambert/Blinn-Phong por pixel, materiais (`Material3D`), fog por distância, tone mapping ACES, correção gamma, alpha blending e `DepthBuffer` |
 
 Header agregador: `Engine/3D/Engine3D.hpp`.
 
@@ -53,6 +54,7 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
   - **Modos de workspace:** 2D, 3D, Scripts, Plugins e Assistente de IA.
   - **Layout:** barra superior, Hub esquerdo e direito redimensionáveis, viewport central e barra inferior.
   - **Viewport central** renderizada pelos `SoftwareRenderer2D` / `SoftwareRenderer3D` (com `DepthBuffer`) e enviada para uma textura ImGui.
+  - **Cena 3D:** céu atmosférico realista, chão xadrez com fog, sombras de contato, cubo demo girando, primitivas de vitrine e nós do projeto. Os joysticks virtuais usam mapeamento correto (direita → direita), deadzone radial e suporte a multitoque (dois dedos) com fallback de mouse no desktop.
   - **Barra inferior:** Gerenciador de arquivos (com ícones de pasta/arquivo), Opções, Console e Animação.
   - **Menu hambúrguer** com Project Hub, Export Hub, reiniciar editor e sair — com confirmação e lista de arquivos não salvos.
   - **Play / Pause / Restart** da cena.

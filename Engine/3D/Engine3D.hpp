@@ -17,5 +17,7 @@
 #include "Engine/3D/Geometry/Mesh3D.hpp"
 
 // 3D Renderer & Rasterizer
+#include "Engine/3D/Renderer/Material3D.hpp"
+#include "Engine/3D/Renderer/Sky.hpp"
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Engine/3D/Renderer/SoftwareRenderer3D.hpp"

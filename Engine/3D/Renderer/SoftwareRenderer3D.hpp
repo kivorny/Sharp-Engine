@@ -3,6 +3,8 @@
 #include "Engine/2D/Renderer/Framebuffer.hpp"
 #include "Engine/2D/Renderer/Color.hpp"
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
+#include "Engine/3D/Renderer/Material3D.hpp"
+#include "Engine/3D/Renderer/Sky.hpp"
 #include "Engine/3D/Math/Vector3.hpp"
 #include "Engine/3D/Math/Matrix4x4.hpp"
 #include "Engine/3D/Math/Transform3D.hpp"
@@ -43,6 +45,8 @@ public:
 
     void SetLightDirection(const Math::Vector3& dir) noexcept { m_LightDirection = dir.Normalized(); }
     [[nodiscard]] Math::Vector3 GetLightDirection() const noexcept { return m_LightDirection; }
+    void SetLightColor(const Color& color) noexcept { m_LightColor = color; }
+    [[nodiscard]] Color GetLightColor() const noexcept { return m_LightColor; }
 
     void SetAmbientIntensity(float ambient) noexcept {
         if (std::isfinite(ambient)) m_AmbientIntensity = std::clamp(ambient, 0.0f, 1.0f);
@@ -61,9 +65,45 @@ public:
     }
     [[nodiscard]] float GetShininess() const noexcept { return m_Shininess; }
 
+    // Fog (distance haze).  Disabled by default so existing callers are unaffected.
+    void SetFog(const FogSettings& fog) noexcept { m_Fog = fog; }
+    [[nodiscard]] const FogSettings& GetFog() const noexcept { return m_Fog; }
+    void SetFogEnabled(bool enabled) noexcept { m_Fog.enabled = enabled; }
+    void SetFogColor(const Color& color) noexcept { m_Fog.color = color; }
+    void SetFogRange(float start, float end) noexcept {
+        if (std::isfinite(start)) m_Fog.start = std::max(0.0f, start);
+        if (std::isfinite(end)) m_Fog.end = std::max(m_Fog.start + 0.01f, end);
+    }
+
+    // Output transform.  Disabled by default; the editor enables ACES + sRGB.
+    void SetToneMappingEnabled(bool enabled) noexcept { m_ToneMappingEnabled = enabled; }
+    [[nodiscard]] bool IsToneMappingEnabled() const noexcept { return m_ToneMappingEnabled; }
+    void SetExposure(float exposure) noexcept {
+        if (std::isfinite(exposure)) m_Exposure = std::clamp(exposure, 0.01f, 16.0f);
+    }
+    [[nodiscard]] float GetExposure() const noexcept { return m_Exposure; }
+    void SetGammaCorrectionEnabled(bool enabled) noexcept { m_GammaCorrectionEnabled = enabled; }
+    [[nodiscard]] bool IsGammaCorrectionEnabled() const noexcept { return m_GammaCorrectionEnabled; }
+    void SetGamma(float gamma) noexcept {
+        if (std::isfinite(gamma)) m_Gamma = std::clamp(gamma, 1.0f, 3.0f);
+    }
+    [[nodiscard]] float GetGamma() const noexcept { return m_Gamma; }
+
+    // Procedural atmospheric sky.  DrawSky fills the whole colour buffer and
+    // leaves the depth buffer untouched, so call it before DrawMesh.
+    void SetSky(const SkySettings& settings);
+    void ClearSky() noexcept { m_SkyEnabled = false; m_SkyRenderer.Reset(); }
+    [[nodiscard]] bool HasSky() const noexcept { return m_SkyEnabled; }
+    [[nodiscard]] const SkySettings& GetSkySettings() const noexcept { return m_SkySettings; }
+    void DrawSky(const Camera3D& camera);
+
+    // Geometry
     void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matrix4x4& modelMatrix, const Camera3D& camera, const Color& tint = Color::White);
     void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Transform3D& transform, const Camera3D& camera, const Color& tint = Color::White);
+    void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matrix4x4& modelMatrix, const Camera3D& camera, const Material3D& material);
+    void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Transform3D& transform, const Camera3D& camera, const Material3D& material);
     void DrawGrid(const Camera3D& camera, float spacing = 1.0f, const Color& color = Color(1.0f, 1.0f, 1.0f, 0.25f));
+    void DrawLine3D(const Math::Vector3& start, const Math::Vector3& end, const Camera3D& camera, const Color& color);
 
     void DrawTriangle(const Geometry::Vertex3D& v0,
                       const Geometry::Vertex3D& v1,
@@ -71,6 +111,12 @@ public:
                       const Math::Matrix4x4& modelMatrix,
                       const Camera3D& camera,
                       const Color& tint = Color::White);
+    void DrawTriangle(const Geometry::Vertex3D& v0,
+                      const Geometry::Vertex3D& v1,
+                      const Geometry::Vertex3D& v2,
+                      const Math::Matrix4x4& modelMatrix,
+                      const Camera3D& camera,
+                      const Material3D& material);
 
 private:
     void DrawTriangleInternal(const Geometry::Vertex3D& v0,
@@ -80,17 +126,28 @@ private:
                               const Math::Matrix4x4& modelViewProjection,
                               const Math::Matrix4x4& normalMatrix,
                               const Camera3D& camera,
-                              const Color& tint);
+                              const Material3D& material);
 
     std::shared_ptr<Framebuffer> m_Framebuffer;
     std::shared_ptr<DepthBuffer> m_DepthBuffer;
 
     CullMode m_CullMode = CullMode::Back;
     Math::Vector3 m_LightDirection{0.40824829f, -0.81649658f, 0.40824829f};
+    Color m_LightColor{1.0f, 1.0f, 1.0f, 1.0f};
     float m_AmbientIntensity = 0.2f;
     float m_DiffuseStrength = 0.8f;
     float m_SpecularStrength = 0.12f;
     float m_Shininess = 32.0f;
+
+    FogSettings m_Fog;
+    bool m_ToneMappingEnabled = false;
+    float m_Exposure = 1.0f;
+    bool m_GammaCorrectionEnabled = false;
+    float m_Gamma = 2.2f;
+
+    bool m_SkyEnabled = false;
+    SkySettings m_SkySettings;
+    SkyRenderer m_SkyRenderer;
 };
 
 } // namespace Sharp::Renderer

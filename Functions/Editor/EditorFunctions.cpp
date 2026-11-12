@@ -19,6 +19,27 @@ void EditorFunctions::CreateDefaultScene() {
     m_RootNode = std::make_shared<SceneNode>(m_NextNodeId++, "SceneRoot", "Node2D");
     m_SelectedNode = m_RootNode;
     m_SelectedNodeId = m_RootNode->id;
+
+    auto sprite = std::make_shared<SceneNode>(m_NextNodeId++, "Sprite2D", "Sprite2D");
+    sprite->position[0] = 0.0f;
+    sprite->position[1] = 0.0f;
+    sprite->position[2] = 0.0f;
+    sprite->color[0] = 0.0f;
+    sprite->color[1] = 0.706f;
+    sprite->color[2] = 0.847f;
+    sprite->color[3] = 1.0f;
+
+    auto mesh = std::make_shared<SceneNode>(m_NextNodeId++, "MeshInstance3D", "MeshInstance3D");
+    mesh->position[0] = 2.0f;
+    mesh->position[1] = 0.5f;
+    mesh->position[2] = 0.0f;
+    mesh->color[0] = 0.0f;
+    mesh->color[1] = 0.706f;
+    mesh->color[2] = 0.847f;
+    mesh->color[3] = 1.0f;
+
+    m_RootNode->AddChild(sprite);
+    m_RootNode->AddChild(mesh);
 }
 
 namespace {
