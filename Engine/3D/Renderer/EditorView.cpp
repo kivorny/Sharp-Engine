@@ -4,6 +4,7 @@
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include "Engine/2D/Input/Input.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -183,6 +184,10 @@ EditorView::~EditorView() {
         ImGuiSoftwareRenderer::UnregisterTexture(m_FileIconID);
         m_FileIconID = 0;
     }
+    if (m_Model3DIconID != 0) {
+        ImGuiSoftwareRenderer::UnregisterTexture(m_Model3DIconID);
+        m_Model3DIconID = 0;
+    }
 }
 
 void EditorView::EnsureFileManagerIcons() {
@@ -198,6 +203,29 @@ void EditorView::EnsureFileManagerIcons() {
             m_FileIconID = ImGuiSoftwareRenderer::RegisterTexture(m_FileIconTexture);
         }
     }
+    if (m_Model3DIconID == 0 && s_Modelo3DIconPngSize > 0) {
+        m_Model3DIconTexture = Renderer::Texture2D::LoadFromMemory(s_Modelo3DIconPngData, s_Modelo3DIconPngSize);
+        if (m_Model3DIconTexture && m_Model3DIconTexture->IsValid()) {
+            m_Model3DIconID = ImGuiSoftwareRenderer::RegisterTexture(m_Model3DIconTexture);
+        }
+    }
+}
+
+bool EditorView::IsModel3DFile(const std::string& fileName) {
+    static const char* const kExtensions[] = {
+        ".obj", ".fbx", ".gltf", ".glb", ".stl", ".dae", ".3ds", ".blend",
+        ".ply", ".usd", ".usda", ".usdc", ".usdz", ".x3d", ".mesh3d", ".sharp3d"
+    };
+    const size_t dot = fileName.find_last_of('.');
+    if (dot == std::string::npos) return false;
+    std::string ext = fileName.substr(dot);
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    for (const char* known : kExtensions) {
+        if (ext == known) return true;
+    }
+    return false;
 }
 
 void EditorView::SetHamburgerMenuOpen(bool open) noexcept {
@@ -1413,7 +1441,8 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 dl->AddRect(cardScreenPos, ImVec2(cardScreenPos.x + cardWidth, cardScreenPos.y + cardHeight), borderCol, 6.0f * scale, 0, isSelected ? 1.5f * scale : 1.0f * scale);
 
                 // Render SVG/PNG Icon
-                ImTextureID iconID = entry.isDirectory ? m_FolderIconID : m_FileIconID;
+                ImTextureID iconID = entry.isDirectory ? m_FolderIconID
+                    : ((IsModel3DFile(entry.name) && m_Model3DIconID != 0) ? m_Model3DIconID : m_FileIconID);
                 float iconX = cardScreenPos.x + (cardWidth - iconSize) * 0.5f;
                 float iconY = cardScreenPos.y + 6.0f * scale;
 
