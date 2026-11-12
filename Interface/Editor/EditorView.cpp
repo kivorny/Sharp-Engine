@@ -125,33 +125,22 @@ void UpdateVirtualJoystick(const ImVec2& center,
                            float outerRadius,
                            float knobRadius,
                            Math::Vector2& value,
-                           bool& active,
                            const ImVec2& pointer,
-                           bool pointerPressed,
-                           bool pointerDown,
-                           bool canActivate) {
+                           bool pointerDown) {
     const float dx = pointer.x - center.x;
     const float dy = pointer.y - center.y;
     const float travelRadius = std::max(outerRadius - knobRadius, 1.0f);
-    if (pointerPressed && canActivate && !active &&
-        dx * dx + dy * dy <= outerRadius * outerRadius) {
-        active = true;
-    }
-
-    if (active) {
-        if (pointerDown) {
-            float stickX = dx / travelRadius;
-            float stickY = -dy / travelRadius;
-            const float length = std::sqrt(stickX * stickX + stickY * stickY);
-            if (length > 1.0f) {
-                stickX /= length;
-                stickY /= length;
-            }
-            value = Math::Vector2(stickX, stickY);
-        } else {
-            value = Math::Vector2(0.0f, 0.0f);
-            active = false;
+    if (pointerDown) {
+        float stickX = dx / travelRadius;
+        float stickY = -dy / travelRadius;
+        const float length = std::sqrt(stickX * stickX + stickY * stickY);
+        if (length > 1.0f) {
+            stickX /= length;
+            stickY /= length;
         }
+        value = Math::Vector2(stickX, stickY);
+    } else {
+        value = Math::Vector2(0.0f, 0.0f);
     }
 }
 
@@ -472,8 +461,27 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     }
     m_CameraPos.x += moveX * movementSpeed * deltaTime;
     m_CameraPos.z += moveZ * movementSpeed * deltaTime;
+    m_CameraPos.y += (static_cast<float>(m_CameraRiseRequested) -
+                      static_cast<float>(m_CameraDescendRequested)) * movementSpeed * deltaTime;
 
-    m_SoftwareRenderer3D->Clear(Renderer::Color::Black, 1.0f);
+    m_SoftwareRenderer3D->ClearDepth(1.0f);
+
+    const Renderer::Color topColor(0.10f, 0.13f, 0.20f, 1.0f);
+    const Renderer::Color bottomColor(0.04f, 0.05f, 0.08f, 1.0f);
+    const float gradientDenominator = static_cast<float>(std::max(height - 1, 1));
+    for (int y = 0; y < height; ++y) {
+        const float t = static_cast<float>(y) / gradientDenominator;
+        const Renderer::Color rowColor(
+            topColor.r + (bottomColor.r - topColor.r) * t,
+            topColor.g + (bottomColor.g - topColor.g) * t,
+            topColor.b + (bottomColor.b - topColor.b) * t,
+            topColor.a + (bottomColor.a - topColor.a) * t
+        );
+        const uint32_t pixel = rowColor.ToRGBA8();
+        for (int x = 0; x < width; ++x) {
+            m_ViewportFramebuffer->SetPixelUnchecked(x, y, pixel);
+        }
+    }
 
     Camera3D camera;
     camera.position = m_CameraPos;
@@ -809,8 +817,9 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
     if (m_WorkspaceMode != WorkspaceMode::Mode3D) {
         m_LeftStick = Math::Vector2(0.0f, 0.0f);
         m_RightStick = Math::Vector2(0.0f, 0.0f);
-        m_LeftStickActive = false;
-        m_RightStickActive = false;
+        m_ActiveJoystickSide = -1;
+        m_CameraRiseRequested = false;
+        m_CameraDescendRequested = false;
     }
 
     ImGui::SetCursorScreenPos(pos);
@@ -833,18 +842,37 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
         const ImVec2 leftJoystickCenter(viewportPos.x + joystickMargin + joystickOuterRadius, joystickCenterY);
         const ImVec2 rightJoystickCenter(viewportPos.x + contentSize.x - joystickMargin - joystickOuterRadius, joystickCenterY);
         if (has3DViewport) {
-            const ImVec2 pointer = ImGui::GetMousePos();
-            const bool pointerPressed = ImGui::IsMouseClicked(0);
-            const bool pointerDown = ImGui::IsMouseDown(0);
-            const bool canActivate = ImGui::IsWindowHovered();
+            const ImGuiIO& io = ImGui::GetIO();
+            const ImVec2 pointer = io.MousePos;
+            const bool pointerDown = io.MouseDown[0];
+            const float viewportMidpoint = viewportPos.x + contentSize.x * 0.5f;
+            const float verticalButtonRadius = 16.0f * scale;
+            const ImVec2 upButtonCenter(leftJoystickCenter.x,
+                                        leftJoystickCenter.y - joystickOuterRadius - verticalButtonRadius - 5.0f * scale);
+            const ImVec2 downButtonCenter(upButtonCenter.x,
+                                          upButtonCenter.y - 2.0f * verticalButtonRadius - 4.0f * scale);
+            const auto isWithinButton = [&](const ImVec2& center) {
+                const float dx = pointer.x - center.x;
+                const float dy = pointer.y - center.y;
+                return dx * dx + dy * dy <= verticalButtonRadius * verticalButtonRadius;
+            };
+            const bool pointerInViewport = ImGui::IsWindowHovered() &&
+                pointer.x >= viewportPos.x && pointer.x < viewportPos.x + contentSize.x &&
+                pointer.y >= viewportPos.y && pointer.y < viewportPos.y + contentSize.y;
+            const bool overVerticalButton = isWithinButton(upButtonCenter) || isWithinButton(downButtonCenter);
+            m_CameraRiseRequested = pointerDown && pointerInViewport && isWithinButton(upButtonCenter);
+            m_CameraDescendRequested = pointerDown && pointerInViewport && isWithinButton(downButtonCenter);
+
+            if (!pointerDown) {
+                m_ActiveJoystickSide = -1;
+            } else if (m_ActiveJoystickSide < 0 && pointerInViewport && !overVerticalButton) {
+                m_ActiveJoystickSide = pointer.x < viewportMidpoint ? 0 : 1;
+            }
+
             UpdateVirtualJoystick(leftJoystickCenter, joystickOuterRadius, joystickKnobRadius,
-                                  m_LeftStick, m_LeftStickActive, pointer,
-                                  pointerPressed, pointerDown,
-                                  canActivate && !m_RightStickActive);
+                                  m_LeftStick, pointer, pointerDown && m_ActiveJoystickSide == 0);
             UpdateVirtualJoystick(rightJoystickCenter, joystickOuterRadius, joystickKnobRadius,
-                                  m_RightStick, m_RightStickActive, pointer,
-                                  pointerPressed, pointerDown,
-                                  canActivate && !m_LeftStickActive);
+                                  m_RightStick, pointer, pointerDown && m_ActiveJoystickSide == 1);
         }
 
         if (m_WorkspaceMode == WorkspaceMode::Mode2D || m_WorkspaceMode == WorkspaceMode::Mode3D) {
@@ -895,6 +923,21 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                                     joystickKnobRadius, m_LeftStick);
                 DrawVirtualJoystick(dl, rightJoystickCenter, joystickOuterRadius,
                                     joystickKnobRadius, m_RightStick);
+
+                const float buttonRadius = 16.0f * scale;
+                const float upButtonY = leftJoystickCenter.y - joystickOuterRadius - buttonRadius - 5.0f * scale;
+                const ImVec2 upButtonCenter(leftJoystickCenter.x, upButtonY);
+                const ImVec2 downButtonCenter(upButtonCenter.x, upButtonY - 2.0f * buttonRadius - 4.0f * scale);
+                const ImU32 buttonColor = IM_COL32(0, 0, 0, 100);
+                const ImU32 buttonBorder = IM_COL32(255, 255, 255, 190);
+                dl->AddCircleFilled(upButtonCenter, buttonRadius, m_CameraRiseRequested ? IM_COL32(0, 180, 216, 220) : buttonColor, 24);
+                dl->AddCircle(upButtonCenter, buttonRadius, buttonBorder, 24, 2.0f * scale);
+                dl->AddText(ImVec2(upButtonCenter.x - 6.0f * scale, upButtonCenter.y - 9.0f * scale),
+                            IM_COL32(255, 255, 255, 240), "▲");
+                dl->AddCircleFilled(downButtonCenter, buttonRadius, m_CameraDescendRequested ? IM_COL32(0, 180, 216, 220) : buttonColor, 24);
+                dl->AddCircle(downButtonCenter, buttonRadius, buttonBorder, 24, 2.0f * scale);
+                dl->AddText(ImVec2(downButtonCenter.x - 6.0f * scale, downButtonCenter.y - 9.0f * scale),
+                            IM_COL32(255, 255, 255, 240), "▼");
             }
         } else if (m_WorkspaceMode == WorkspaceMode::Scripts) {
             // Workspace Mode: Scripts

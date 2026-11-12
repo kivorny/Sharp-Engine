@@ -181,8 +181,9 @@ private:
     std::unique_ptr<Renderer::SoftwareRenderer3D> m_SoftwareRenderer3D;
     Math::Vector2 m_LeftStick{0.0f, 0.0f};
     Math::Vector2 m_RightStick{0.0f, 0.0f};
-    bool m_LeftStickActive = false;
-    bool m_RightStickActive = false;
+    int m_ActiveJoystickSide = -1;
+    bool m_CameraRiseRequested = false;
+    bool m_CameraDescendRequested = false;
     Math::Vector3 m_CameraPos{0.0f, 2.0f, 4.5f};
     float m_CameraYaw = 0.0f;
     float m_CameraPitch = -0.41822433f;
