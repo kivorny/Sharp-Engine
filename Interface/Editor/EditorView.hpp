@@ -255,8 +255,16 @@ private:
     std::shared_ptr<Renderer::Texture2D> m_FileIconTexture;
     ImTextureID m_FolderIconID = 0;
     ImTextureID m_FileIconID = 0;
+    std::shared_ptr<Renderer::Texture2D> m_Model3DIconTexture;
+    ImTextureID m_Model3DIconID = 0;
 
     void EnsureFileManagerIcons();
+
+public:
+    // True when the file name has a 3D model extension (.obj, .fbx, .gltf, .glb, .mesh3d, .sharp3d, ...)
+    static bool IsModel3DFile(const std::string& fileName);
+    [[nodiscard]] ImTextureID GetModel3DIconID() const noexcept { return m_Model3DIconID; }
+private:
 
     // Viewport workspace UI states
     std::string m_CurrentEditingScript;
