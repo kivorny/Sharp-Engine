@@ -452,19 +452,19 @@ void EditorView::RenderEngineScene3D(int width, int height) {
 
     const float cosYaw = std::cos(m_CameraYaw);
     const float sinYaw = std::sin(m_CameraYaw);
-    float moveX = cosYaw * m_LeftStick.x + sinYaw * m_LeftStick.y;
-    float moveZ = sinYaw * m_LeftStick.x - cosYaw * m_LeftStick.y;
-    const float moveLength = std::sqrt(moveX * moveX + moveZ * moveZ);
-    if (moveLength > 1.0f) {
-        moveX /= moveLength;
-        moveZ /= moveLength;
+    const float cosPitch = std::cos(m_CameraPitch);
+    const Math::Vector3 forward(
+        cosPitch * sinYaw,
+        std::sin(m_CameraPitch),
+        cosPitch * cosYaw
+    );
+    const Math::Vector3 right(cosYaw, 0.0f, -sinYaw);
+    Math::Vector3 movement = right * m_LeftStick.x + forward * m_LeftStick.y;
+    const float movementLength = movement.Length();
+    if (movementLength > 1.0f) {
+        movement /= movementLength;
     }
-    m_CameraPos.x += moveX * movementSpeed * deltaTime;
-    m_CameraPos.z += moveZ * movementSpeed * deltaTime;
-    m_CameraPos.y += (static_cast<float>(m_CameraRiseRequested) -
-                      static_cast<float>(m_CameraDescendRequested)) * movementSpeed * deltaTime;
-
-    m_SoftwareRenderer3D->ClearDepth(1.0f);
+    m_CameraPos += movement * (movementSpeed * deltaTime);
 
     const Renderer::Color topColor(0.10f, 0.13f, 0.20f, 1.0f);
     const Renderer::Color bottomColor(0.04f, 0.05f, 0.08f, 1.0f);
@@ -477,21 +477,16 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             topColor.b + (bottomColor.b - topColor.b) * t,
             topColor.a + (bottomColor.a - topColor.a) * t
         );
-        const uint32_t pixel = rowColor.ToRGBA8();
         for (int x = 0; x < width; ++x) {
-            m_ViewportFramebuffer->SetPixelUnchecked(x, y, pixel);
+            m_ViewportFramebuffer->SetPixel(x, y, rowColor);
         }
     }
 
+    m_SoftwareRenderer3D->ClearDepth(1.0f);
+
     Camera3D camera;
     camera.position = m_CameraPos;
-    const float cosPitch = std::cos(m_CameraPitch);
-    const Math::Vector3 cameraDirection(
-        sinYaw * cosPitch,
-        std::sin(m_CameraPitch),
-        -cosYaw * cosPitch
-    );
-    camera.target = m_CameraPos + cameraDirection;
+    camera.target = m_CameraPos + forward;
     camera.up = Math::Vector3{0.0f, 1.0f, 0.0f};
     camera.aspectRatio = static_cast<float>(width) / static_cast<float>(height > 0 ? height : 1);
     camera.fov = 1.04719755f; // ~60 degrees in radians
@@ -818,8 +813,6 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
         m_LeftStick = Math::Vector2(0.0f, 0.0f);
         m_RightStick = Math::Vector2(0.0f, 0.0f);
         m_ActiveJoystickSide = -1;
-        m_CameraRiseRequested = false;
-        m_CameraDescendRequested = false;
     }
 
     ImGui::SetCursorScreenPos(pos);
@@ -846,26 +839,13 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             const ImVec2 pointer = io.MousePos;
             const bool pointerDown = io.MouseDown[0];
             const float viewportMidpoint = viewportPos.x + contentSize.x * 0.5f;
-            const float verticalButtonRadius = 16.0f * scale;
-            const ImVec2 upButtonCenter(leftJoystickCenter.x,
-                                        leftJoystickCenter.y - joystickOuterRadius - verticalButtonRadius - 5.0f * scale);
-            const ImVec2 downButtonCenter(upButtonCenter.x,
-                                          upButtonCenter.y - 2.0f * verticalButtonRadius - 4.0f * scale);
-            const auto isWithinButton = [&](const ImVec2& center) {
-                const float dx = pointer.x - center.x;
-                const float dy = pointer.y - center.y;
-                return dx * dx + dy * dy <= verticalButtonRadius * verticalButtonRadius;
-            };
             const bool pointerInViewport = ImGui::IsWindowHovered() &&
                 pointer.x >= viewportPos.x && pointer.x < viewportPos.x + contentSize.x &&
                 pointer.y >= viewportPos.y && pointer.y < viewportPos.y + contentSize.y;
-            const bool overVerticalButton = isWithinButton(upButtonCenter) || isWithinButton(downButtonCenter);
-            m_CameraRiseRequested = pointerDown && pointerInViewport && isWithinButton(upButtonCenter);
-            m_CameraDescendRequested = pointerDown && pointerInViewport && isWithinButton(downButtonCenter);
 
             if (!pointerDown) {
                 m_ActiveJoystickSide = -1;
-            } else if (m_ActiveJoystickSide < 0 && pointerInViewport && !overVerticalButton) {
+            } else if (m_ActiveJoystickSide < 0 && pointerInViewport) {
                 m_ActiveJoystickSide = pointer.x < viewportMidpoint ? 0 : 1;
             }
 
@@ -887,6 +867,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 }
 
                 if (m_ViewportTextureID != 0) {
+                    ImGui::SetCursorScreenPos(viewportPos);
                     ImGui::Image(m_ViewportTextureID, contentSize);
                 }
             }
@@ -923,21 +904,6 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                                     joystickKnobRadius, m_LeftStick);
                 DrawVirtualJoystick(dl, rightJoystickCenter, joystickOuterRadius,
                                     joystickKnobRadius, m_RightStick);
-
-                const float buttonRadius = 16.0f * scale;
-                const float upButtonY = leftJoystickCenter.y - joystickOuterRadius - buttonRadius - 5.0f * scale;
-                const ImVec2 upButtonCenter(leftJoystickCenter.x, upButtonY);
-                const ImVec2 downButtonCenter(upButtonCenter.x, upButtonY - 2.0f * buttonRadius - 4.0f * scale);
-                const ImU32 buttonColor = IM_COL32(0, 0, 0, 100);
-                const ImU32 buttonBorder = IM_COL32(255, 255, 255, 190);
-                dl->AddCircleFilled(upButtonCenter, buttonRadius, m_CameraRiseRequested ? IM_COL32(0, 180, 216, 220) : buttonColor, 24);
-                dl->AddCircle(upButtonCenter, buttonRadius, buttonBorder, 24, 2.0f * scale);
-                dl->AddText(ImVec2(upButtonCenter.x - 6.0f * scale, upButtonCenter.y - 9.0f * scale),
-                            IM_COL32(255, 255, 255, 240), "▲");
-                dl->AddCircleFilled(downButtonCenter, buttonRadius, m_CameraDescendRequested ? IM_COL32(0, 180, 216, 220) : buttonColor, 24);
-                dl->AddCircle(downButtonCenter, buttonRadius, buttonBorder, 24, 2.0f * scale);
-                dl->AddText(ImVec2(downButtonCenter.x - 6.0f * scale, downButtonCenter.y - 9.0f * scale),
-                            IM_COL32(255, 255, 255, 240), "▼");
             }
         } else if (m_WorkspaceMode == WorkspaceMode::Scripts) {
             // Workspace Mode: Scripts
