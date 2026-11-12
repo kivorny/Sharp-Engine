@@ -398,17 +398,20 @@ void TestSoftwareRenderer3DGrid() {
     renderer.DrawGrid(camera);
 
     size_t gridPixels = 0;
+    bool hasXAxisColor = false;
+    bool hasZAxisColor = false;
     for (const uint32_t pixel : framebuffer->GetBuffer()) {
         if (pixel != Renderer::Color::Black.ToRGBA8()) {
             ++gridPixels;
             const Renderer::Color color = Renderer::Color::FromRGBA8(pixel);
-            assert(std::abs(color.r - 63.0f / 255.0f) < 1e-5f);
-            assert(std::abs(color.g - 63.0f / 255.0f) < 1e-5f);
-            assert(std::abs(color.b - 63.0f / 255.0f) < 1e-5f);
             assert(color.a == 1.0f);
+            hasXAxisColor = hasXAxisColor || color.r > color.b * 2.0f;
+            hasZAxisColor = hasZAxisColor || color.b > color.r * 2.0f;
         }
     }
     assert(gridPixels > 0);
+    assert(hasXAxisColor);
+    assert(hasZAxisColor);
 
     renderer.Clear(Renderer::Color::Black, 1.0f);
     camera.position = Math::Vector3(0.0f, 5.0f, 0.0f);
@@ -479,6 +482,75 @@ void TestSoftwareRenderer3DLightingAndNearClipping() {
     std::cout << "  ✓ SoftwareRenderer3D lighting and near-plane clipping passed!" << std::endl;
 }
 
+void TestSoftwareRenderer3DPerspectiveColorAndFrustumClipping() {
+    std::cout << "[Test] 3D SoftwareRenderer3D perspective color and frustum clipping..." << std::endl;
+
+    constexpr int32_t size = 128;
+    auto framebuffer = std::make_shared<Renderer::Framebuffer>(size, size, Renderer::Color::Black);
+    auto depthBuffer = std::make_shared<Renderer::DepthBuffer>(size, size, 1.0f);
+    Renderer::SoftwareRenderer3D renderer(framebuffer, depthBuffer);
+    renderer.SetCullMode(Renderer::CullMode::None);
+    renderer.SetAmbientIntensity(1.0f);
+    renderer.SetDiffuseStrength(0.0f);
+    renderer.SetSpecularStrength(0.0f);
+
+    Renderer::Camera3D camera;
+    camera.position = Math::Vector3(0.0f, 0.0f, 0.0f);
+    camera.target = Math::Vector3(0.0f, 0.0f, -1.0f);
+    camera.aspectRatio = 1.0f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 10.0f;
+
+    const Geometry::Vertex3D red(
+        Math::Vector3(-1.0f, -1.0f, -2.0f), Math::Vector3::Up,
+        Math::Vector2(0.0f, 0.0f), Renderer::Color::Red.ToRGBA8());
+    const Geometry::Vertex3D green(
+        Math::Vector3(1.0f, -1.0f, -2.0f), Math::Vector3::Up,
+        Math::Vector2(1.0f, 0.0f), Renderer::Color::Green.ToRGBA8());
+    const Geometry::Vertex3D blue(
+        Math::Vector3(0.0f, 1.0f, -2.0f), Math::Vector3::Up,
+        Math::Vector2(0.5f, 1.0f), Renderer::Color::Blue.ToRGBA8());
+
+    renderer.DrawTriangle(red, green, blue, Math::Matrix4x4::Identity(), camera);
+    const Renderer::Color interpolated = framebuffer->GetPixelColor(size / 2, size / 2);
+    assert(interpolated.r > 0.1f);
+    assert(interpolated.g > 0.1f);
+    assert(interpolated.b > 0.1f);
+
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    const Geometry::Vertex3D leftA(Math::Vector3(-0.5f, -0.5f, -2.0f), Math::Vector3::Up);
+    const Geometry::Vertex3D leftB(Math::Vector3(0.5f, -0.5f, -2.0f), Math::Vector3::Up);
+    const Geometry::Vertex3D outsideRight(Math::Vector3(30.0f, 0.0f, -2.0f), Math::Vector3::Up);
+    renderer.DrawTriangle(leftA, leftB, outsideRight, Math::Matrix4x4::Identity(), camera);
+    size_t clippedPixelCount = 0;
+    for (const uint32_t pixel : framebuffer->GetBuffer()) {
+        if (pixel != Renderer::Color::Black.ToRGBA8()) {
+            ++clippedPixelCount;
+        }
+    }
+    assert(clippedPixelCount > 0);
+
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    const Geometry::Vertex3D outsideA(Math::Vector3(20.0f, -0.5f, -2.0f), Math::Vector3::Up);
+    const Geometry::Vertex3D outsideB(Math::Vector3(21.0f, 0.5f, -2.0f), Math::Vector3::Up);
+    const Geometry::Vertex3D outsideC(Math::Vector3(22.0f, -0.5f, -2.0f), Math::Vector3::Up);
+    renderer.DrawTriangle(outsideA, outsideB, outsideC, Math::Matrix4x4::Identity(), camera);
+    for (const uint32_t pixel : framebuffer->GetBuffer()) {
+        assert(pixel == Renderer::Color::Black.ToRGBA8());
+    }
+
+    camera.farPlane = 5.0f;
+    const Geometry::Vertex3D farA(Math::Vector3(-1.0f, -1.0f, -10.0f), Math::Vector3::Up);
+    const Geometry::Vertex3D farB(Math::Vector3(1.0f, -1.0f, -10.0f), Math::Vector3::Up);
+    const Geometry::Vertex3D farC(Math::Vector3(0.0f, 1.0f, -10.0f), Math::Vector3::Up);
+    renderer.DrawTriangle(farA, farB, farC, Math::Matrix4x4::Identity(), camera);
+    for (const uint32_t pixel : framebuffer->GetBuffer()) {
+        assert(pixel == Renderer::Color::Black.ToRGBA8());
+    }
+
+    std::cout << "  ✓ Perspective color interpolation and frustum clipping passed!" << std::endl;
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
@@ -489,6 +561,7 @@ void RunEngine3DTests() {
     TestSoftwareRenderer3D();
     TestSoftwareRenderer3DGrid();
     TestSoftwareRenderer3DLightingAndNearClipping();
+    TestSoftwareRenderer3DPerspectiveColorAndFrustumClipping();
     std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
 }
 

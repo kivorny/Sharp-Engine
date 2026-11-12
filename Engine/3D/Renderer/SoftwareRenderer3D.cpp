@@ -47,6 +47,79 @@ bool ClipLineToFrustum(Math::Vector4& start, Math::Vector4& end) {
     return start.w > 1e-6f && end.w > 1e-6f;
 }
 
+struct ClipVertex {
+    Math::Vector4 clipPosition;
+    Math::Vector3 worldPosition;
+    Math::Vector3 worldNormal;
+    Color color;
+};
+
+constexpr size_t MaxClippedTriangleVertices = 9;
+
+float ClipDistance(const Math::Vector4& position, size_t plane) {
+    switch (plane) {
+        case 0: return position.w + position.x;
+        case 1: return position.w - position.x;
+        case 2: return position.w + position.y;
+        case 3: return position.w - position.y;
+        case 4: return position.w + position.z;
+        default: return position.w - position.z;
+    }
+}
+
+ClipVertex Interpolate(const ClipVertex& a, const ClipVertex& b, float t) {
+    return {
+        a.clipPosition + (b.clipPosition - a.clipPosition) * t,
+        a.worldPosition + (b.worldPosition - a.worldPosition) * t,
+        a.worldNormal + (b.worldNormal - a.worldNormal) * t,
+        Color(
+            a.color.r + (b.color.r - a.color.r) * t,
+            a.color.g + (b.color.g - a.color.g) * t,
+            a.color.b + (b.color.b - a.color.b) * t,
+            a.color.a + (b.color.a - a.color.a) * t
+        )
+    };
+}
+
+size_t ClipTriangleToFrustum(const std::array<ClipVertex, 3>& triangle,
+                             std::array<ClipVertex, MaxClippedTriangleVertices>& output) {
+    std::array<ClipVertex, MaxClippedTriangleVertices> polygon;
+    std::copy(triangle.begin(), triangle.end(), polygon.begin());
+    size_t polygonSize = triangle.size();
+    std::array<ClipVertex, MaxClippedTriangleVertices> clipped;
+
+    for (size_t plane = 0; plane < 6 && polygonSize > 0; ++plane) {
+        size_t clippedSize = 0;
+        ClipVertex previous = polygon[polygonSize - 1];
+        float previousDistance = ClipDistance(previous.clipPosition, plane);
+        bool previousInside = previousDistance >= 0.0f;
+
+        for (size_t i = 0; i < polygonSize; ++i) {
+            const ClipVertex& current = polygon[i];
+            const float currentDistance = ClipDistance(current.clipPosition, plane);
+            const bool currentInside = currentDistance >= 0.0f;
+            if (previousInside != currentInside) {
+                const float denominator = previousDistance - currentDistance;
+                if (std::abs(denominator) > 1e-8f) {
+                    const float t = std::clamp(previousDistance / denominator, 0.0f, 1.0f);
+                    clipped[clippedSize++] = Interpolate(previous, current, t);
+                }
+            }
+            if (currentInside) {
+                clipped[clippedSize++] = current;
+            }
+            previous = current;
+            previousDistance = currentDistance;
+            previousInside = currentInside;
+        }
+        polygon.swap(clipped);
+        polygonSize = clippedSize;
+    }
+
+    std::copy_n(polygon.begin(), polygonSize, output.begin());
+    return polygonSize;
+}
+
 } // namespace
 
 SoftwareRenderer3D::SoftwareRenderer3D(std::shared_ptr<Framebuffer> framebuffer, std::shared_ptr<DepthBuffer> depthBuffer)
@@ -91,15 +164,19 @@ void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matr
 
     const auto& vertices = mesh.vertices;
     const auto& indices = mesh.indices;
-    size_t indexCount = indices.size();
+    const Math::Matrix4x4 viewProjection = camera.GetViewProjectionMatrix();
+    const Math::Matrix4x4 modelViewProjection = viewProjection * modelMatrix;
+    const Math::Matrix4x4 normalMatrix = modelMatrix.Inversed().Transposed();
+    const size_t indexCount = indices.size();
 
     for (size_t i = 0; i + 2 < indexCount; i += 3) {
-        uint32_t i0 = indices[i];
-        uint32_t i1 = indices[i + 1];
-        uint32_t i2 = indices[i + 2];
+        const uint32_t i0 = indices[i];
+        const uint32_t i1 = indices[i + 1];
+        const uint32_t i2 = indices[i + 2];
 
         if (i0 < vertices.size() && i1 < vertices.size() && i2 < vertices.size()) {
-            DrawTriangle(vertices[i0], vertices[i1], vertices[i2], modelMatrix, camera, tint);
+            DrawTriangleInternal(vertices[i0], vertices[i1], vertices[i2], modelMatrix,
+                                 modelViewProjection, normalMatrix, camera, tint);
         }
     }
 }
@@ -167,7 +244,9 @@ void SoftwareRenderer3D::DrawGrid(const Camera3D& camera, float spacing, const C
     }
 
     std::vector<uint8_t> gridPixelDrawn(m_Framebuffer->GetPixelCount(), 0);
-    const auto drawClippedLine = [&](const Math::Vector3& worldStart, const Math::Vector3& worldEnd) {
+    const auto drawClippedLine = [&](const Math::Vector3& worldStart,
+                                     const Math::Vector3& worldEnd,
+                                     const Color& lineColor) {
         Math::Vector4 clipStart = viewProjection * Math::Vector4(worldStart, 1.0f);
         Math::Vector4 clipEnd = viewProjection * Math::Vector4(worldEnd, 1.0f);
         if (!IsFinite(clipStart) || !IsFinite(clipEnd) || !ClipLineToFrustum(clipStart, clipEnd)) {
@@ -186,7 +265,7 @@ void SoftwareRenderer3D::DrawGrid(const Camera3D& camera, float spacing, const C
         const float z1 = (clipEnd.z * invW1 + 1.0f) * 0.5f;
         const int32_t steps = static_cast<int32_t>(std::ceil(std::max(std::abs(x1 - x0), std::abs(y1 - y0))));
         const int32_t safeSteps = std::max(steps, 1);
-        const uint32_t lineColor = color.ToRGBA8();
+        const uint32_t lineColorRGBA = lineColor.ToRGBA8();
 
         for (int32_t step = 0; step <= safeSteps; ++step) {
             const float t = static_cast<float>(step) / static_cast<float>(safeSteps);
@@ -196,7 +275,7 @@ void SoftwareRenderer3D::DrawGrid(const Camera3D& camera, float spacing, const C
             if (m_DepthBuffer->TestAndSet(x, y, depth)) {
                 const size_t pixelIndex = static_cast<size_t>(y * m_Framebuffer->GetWidth() + x);
                 if (!gridPixelDrawn[pixelIndex]) {
-                    m_Framebuffer->SetPixelBlend(x, y, lineColor);
+                    m_Framebuffer->SetPixelBlend(x, y, lineColorRGBA);
                     gridPixelDrawn[pixelIndex] = 1;
                 }
             }
@@ -216,16 +295,43 @@ void SoftwareRenderer3D::DrawGrid(const Camera3D& camera, float spacing, const C
 
     const int64_t firstX = static_cast<int64_t>(firstGridX);
     const int64_t lastX = static_cast<int64_t>(lastGridX);
-    for (int64_t index = firstX; index <= lastX; ++index) {
-        const float x = static_cast<float>(static_cast<double>(index) * spacing);
-        drawClippedLine(Math::Vector3(x, 0.0f, minZ), Math::Vector3(x, 0.0f, maxZ));
-        if (index == lastX) break;
-    }
     const int64_t firstZ = static_cast<int64_t>(firstGridZ);
     const int64_t lastZ = static_cast<int64_t>(lastGridZ);
+    const float xAxisFade = 1.0f / (1.0f + std::abs(camera.position.x) * 0.035f);
+    const float zAxisFade = 1.0f / (1.0f + std::abs(camera.position.z) * 0.035f);
+    if (firstX <= 0 && lastX >= 0) {
+        drawClippedLine(Math::Vector3(0.0f, 0.0f, minZ), Math::Vector3(0.0f, 0.0f, maxZ),
+                        Color(1.0f, 0.28f, 0.22f, std::clamp(color.a * 3.0f * xAxisFade, 0.0f, 0.9f)));
+    }
+    if (firstZ <= 0 && lastZ >= 0) {
+        drawClippedLine(Math::Vector3(minX, 0.0f, 0.0f), Math::Vector3(maxX, 0.0f, 0.0f),
+                        Color(0.20f, 0.68f, 1.0f, std::clamp(color.a * 3.0f * zAxisFade, 0.0f, 0.9f)));
+    }
+
+    for (int64_t index = firstX; index <= lastX; ++index) {
+        if (index == 0) {
+            if (index == lastX) break;
+            continue;
+        }
+        const float x = static_cast<float>(static_cast<double>(index) * spacing);
+        const float distanceFade = 1.0f / (1.0f + std::abs(x - camera.position.x) * 0.035f);
+        const float lineStrength = index % 5 == 0 ? 1.6f : 0.65f;
+        const float alpha = std::clamp(color.a * lineStrength * distanceFade, 0.0f, 0.75f);
+        drawClippedLine(Math::Vector3(x, 0.0f, minZ), Math::Vector3(x, 0.0f, maxZ),
+                        Color(color.r, color.g, color.b, alpha));
+        if (index == lastX) break;
+    }
     for (int64_t index = firstZ; index <= lastZ; ++index) {
+        if (index == 0) {
+            if (index == lastZ) break;
+            continue;
+        }
         const float z = static_cast<float>(static_cast<double>(index) * spacing);
-        drawClippedLine(Math::Vector3(minX, 0.0f, z), Math::Vector3(maxX, 0.0f, z));
+        const float distanceFade = 1.0f / (1.0f + std::abs(z - camera.position.z) * 0.035f);
+        const float lineStrength = index % 5 == 0 ? 1.6f : 0.65f;
+        const float alpha = std::clamp(color.a * lineStrength * distanceFade, 0.0f, 0.75f);
+        drawClippedLine(Math::Vector3(minX, 0.0f, z), Math::Vector3(maxX, 0.0f, z),
+                        Color(color.r, color.g, color.b, alpha));
         if (index == lastZ) break;
     }
 }
@@ -240,65 +346,70 @@ void SoftwareRenderer3D::DrawTriangle(const Geometry::Vertex3D& v0,
         return;
     }
 
-    int32_t width = m_Framebuffer->GetWidth();
-    int32_t height = m_Framebuffer->GetHeight();
+    const Math::Matrix4x4 viewProjection = camera.GetViewProjectionMatrix();
+    DrawTriangleInternal(v0, v1, v2, modelMatrix, viewProjection * modelMatrix,
+                         modelMatrix.Inversed().Transposed(), camera, tint);
+}
 
-    // 1. MVP Matrix
-    Math::Matrix4x4 viewProj = camera.GetViewProjectionMatrix();
-    Math::Matrix4x4 mvp = viewProj * modelMatrix;
-
-    const std::array<Math::Vector4, 3> inputClipVertices{
-        mvp * Math::Vector4(v0.position, 1.0f),
-        mvp * Math::Vector4(v1.position, 1.0f),
-        mvp * Math::Vector4(v2.position, 1.0f)
-    };
-
-    std::vector<Math::Vector4> clippedVertices;
-    clippedVertices.reserve(4);
-    const float nearPlane = camera.nearPlane;
-    Math::Vector4 previous = inputClipVertices.back();
-    bool previousInside = previous.w >= nearPlane;
-    for (const Math::Vector4& current : inputClipVertices) {
-        const bool currentInside = current.w >= nearPlane;
-        if (previousInside != currentInside) {
-            const float t = (nearPlane - previous.w) / (current.w - previous.w);
-            clippedVertices.push_back(previous + (current - previous) * t);
-        }
-        if (currentInside) {
-            clippedVertices.push_back(current);
-        }
-        previous = current;
-        previousInside = currentInside;
-    }
-
-    if (clippedVertices.size() < 3) {
+void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
+                                              const Geometry::Vertex3D& v1,
+                                              const Geometry::Vertex3D& v2,
+                                              const Math::Matrix4x4& modelMatrix,
+                                              const Math::Matrix4x4& modelViewProjection,
+                                              const Math::Matrix4x4& normalMatrix,
+                                              const Camera3D& camera,
+                                              const Color& tint) {
+    if (!m_Framebuffer || !m_DepthBuffer || !m_Framebuffer->IsValid() || !m_DepthBuffer->IsValid()) {
         return;
     }
 
-    Math::Vector3 averageNormal = (v0.normal + v1.normal + v2.normal).Normalized();
-    if (averageNormal.LengthSquared() <= 1e-4f) {
-        averageNormal = Math::Vector3::Cross(v1.position - v0.position, v2.position - v0.position).Normalized();
+    const int32_t width = m_Framebuffer->GetWidth();
+    const int32_t height = m_Framebuffer->GetHeight();
+    const Math::Vector3 geometricNormal =
+        Math::Vector3::Cross(v1.position - v0.position, v2.position - v0.position).Normalized();
+
+    const auto makeVertex = [&](const Geometry::Vertex3D& vertex) {
+        const Math::Vector4 worldPosition = modelMatrix * Math::Vector4(vertex.position, 1.0f);
+        const float inverseWorldW = std::abs(worldPosition.w) > 1e-6f ? 1.0f / worldPosition.w : 1.0f;
+        Math::Vector3 normal = vertex.normal;
+        if (normal.LengthSquared() <= 1e-8f) {
+            normal = geometricNormal;
+        }
+        normal = normalMatrix.MultiplyDirection(normal).Normalized();
+        const Color sourceColor = Color::FromRGBA8(vertex.color);
+        return ClipVertex{
+            modelViewProjection * Math::Vector4(vertex.position, 1.0f),
+            Math::Vector3(worldPosition.x * inverseWorldW,
+                          worldPosition.y * inverseWorldW,
+                          worldPosition.z * inverseWorldW),
+            normal,
+            Color(sourceColor.r * tint.r, sourceColor.g * tint.g,
+                  sourceColor.b * tint.b, sourceColor.a * tint.a)
+        };
+    };
+
+    const std::array<ClipVertex, 3> inputVertices{makeVertex(v0), makeVertex(v1), makeVertex(v2)};
+    for (const ClipVertex& vertex : inputVertices) {
+        if (!IsFinite(vertex.clipPosition) ||
+            !std::isfinite(vertex.worldPosition.x) || !std::isfinite(vertex.worldPosition.y) ||
+            !std::isfinite(vertex.worldPosition.z)) {
+            return;
+        }
     }
-    const Math::Matrix4x4 normalMatrix = modelMatrix.Inversed().Transposed();
-    const Math::Vector3 normalWorld = normalMatrix.MultiplyDirection(averageNormal).Normalized();
-    const float diffuse = std::max(0.0f, Math::Vector3::Dot(normalWorld, -m_LightDirection));
-    const float lightIntensity = std::clamp(
-        m_AmbientIntensity + m_DiffuseStrength * diffuse,
-        0.0f,
-        1.0f
-    );
 
-    const Color vertexColor = Color::FromRGBA8(v0.color);
-    const uint32_t finalPixel = Color(
-        vertexColor.r * tint.r * lightIntensity,
-        vertexColor.g * tint.g * lightIntensity,
-        vertexColor.b * tint.b * lightIntensity,
-        vertexColor.a * tint.a
-    ).ToRGBA8();
+    std::array<ClipVertex, MaxClippedTriangleVertices> clippedPolygon;
+    const size_t clippedVertexCount = ClipTriangleToFrustum(inputVertices, clippedPolygon);
+    if (clippedVertexCount < 3) {
+        return;
+    }
 
-    const auto rasterizeTriangle = [&](const Math::Vector4& clip0,
-                                       const Math::Vector4& clip1,
-                                       const Math::Vector4& clip2) {
+    const Math::Vector3 lightDirection = (-m_LightDirection).Normalized();
+    const auto rasterizeTriangle = [&](const ClipVertex& vertex0,
+                                       const ClipVertex& vertex1,
+                                       const ClipVertex& vertex2) {
+        const Math::Vector4& clip0 = vertex0.clipPosition;
+        const Math::Vector4& clip1 = vertex1.clipPosition;
+        const Math::Vector4& clip2 = vertex2.clipPosition;
         if (!IsFinite(clip0) || !IsFinite(clip1) || !IsFinite(clip2) ||
             clip0.w <= 1e-6f || clip1.w <= 1e-6f || clip2.w <= 1e-6f) {
             return;
@@ -336,10 +447,10 @@ void SoftwareRenderer3D::DrawTriangle(const Geometry::Vertex3D& v0,
         }
         const float invScreenArea = 1.0f / screenArea;
 
-        const int minX = std::max(0, static_cast<int>(std::floor(std::min({sx0, sx1, sx2}))));
-        const int maxX = std::min(width - 1, static_cast<int>(std::ceil(std::max({sx0, sx1, sx2}))));
-        const int minY = std::max(0, static_cast<int>(std::floor(std::min({sy0, sy1, sy2}))));
-        const int maxY = std::min(height - 1, static_cast<int>(std::ceil(std::max({sy0, sy1, sy2}))));
+        const int minX = static_cast<int>(std::floor(std::clamp(std::min({sx0, sx1, sx2}), 0.0f, fW - 1.0f)));
+        const int maxX = static_cast<int>(std::ceil(std::clamp(std::max({sx0, sx1, sx2}), 0.0f, fW - 1.0f)));
+        const int minY = static_cast<int>(std::floor(std::clamp(std::min({sy0, sy1, sy2}), 0.0f, fH - 1.0f)));
+        const int maxY = static_cast<int>(std::ceil(std::clamp(std::max({sy0, sy1, sy2}), 0.0f, fH - 1.0f)));
 
         for (int y = minY; y <= maxY; ++y) {
             const float py = static_cast<float>(y) + 0.5f;
@@ -354,16 +465,57 @@ void SoftwareRenderer3D::DrawTriangle(const Geometry::Vertex3D& v0,
 
                 if (w0 >= -1e-5f && w1 >= -1e-5f && w2 >= -1e-5f) {
                     const float depth = w0 * sz0 + w1 * sz1 + w2 * sz2;
-                    if (m_DepthBuffer->TestAndSet(x, y, depth)) {
-                        m_Framebuffer->SetPixelUnchecked(x, y, finalPixel);
+                    const float perspectiveWeight = w0 * invW0 + w1 * invW1 + w2 * invW2;
+                    if (perspectiveWeight <= 1e-8f || !std::isfinite(perspectiveWeight)) {
+                        continue;
                     }
+
+                    const float p0 = w0 * invW0 / perspectiveWeight;
+                    const float p1 = w1 * invW1 / perspectiveWeight;
+                    const float p2 = w2 * invW2 / perspectiveWeight;
+                    if (!m_DepthBuffer->TestAndSet(x, y, depth)) {
+                        continue;
+                    }
+
+                    const Math::Vector3 worldPosition =
+                        vertex0.worldPosition * p0 + vertex1.worldPosition * p1 + vertex2.worldPosition * p2;
+                    Math::Vector3 normal =
+                        vertex0.worldNormal * p0 + vertex1.worldNormal * p1 + vertex2.worldNormal * p2;
+                    normal = normal.Normalized();
+                    if (normal.LengthSquared() <= 1e-8f) {
+                        normal = normalMatrix.MultiplyDirection(geometricNormal).Normalized();
+                    }
+
+                    const Color baseColor(
+                        vertex0.color.r * p0 + vertex1.color.r * p1 + vertex2.color.r * p2,
+                        vertex0.color.g * p0 + vertex1.color.g * p1 + vertex2.color.g * p2,
+                        vertex0.color.b * p0 + vertex1.color.b * p1 + vertex2.color.b * p2,
+                        vertex0.color.a * p0 + vertex1.color.a * p1 + vertex2.color.a * p2
+                    );
+                    const float diffuse = std::max(0.0f, Math::Vector3::Dot(normal, lightDirection));
+                    const float diffuseLighting = std::clamp(
+                        m_AmbientIntensity + m_DiffuseStrength * diffuse, 0.0f, 1.0f);
+                    const Math::Vector3 viewDirection = (camera.position - worldPosition).Normalized();
+                    const Math::Vector3 halfDirection = (lightDirection + viewDirection).Normalized();
+                    const float specular = diffuse > 0.0f
+                        ? m_SpecularStrength * std::pow(
+                            std::max(0.0f, Math::Vector3::Dot(normal, halfDirection)),
+                            std::max(m_Shininess, 1.0f))
+                        : 0.0f;
+                    const Color litColor(
+                        baseColor.r * diffuseLighting + specular,
+                        baseColor.g * diffuseLighting + specular,
+                        baseColor.b * diffuseLighting + specular,
+                        baseColor.a
+                    );
+                    m_Framebuffer->SetPixelUnchecked(x, y, litColor.ToRGBA8());
                 }
             }
         }
     };
 
-    for (size_t i = 1; i + 1 < clippedVertices.size(); ++i) {
-        rasterizeTriangle(clippedVertices[0], clippedVertices[i], clippedVertices[i + 1]);
+    for (size_t i = 1; i + 1 < clippedVertexCount; ++i) {
+        rasterizeTriangle(clippedPolygon[0], clippedPolygon[i], clippedPolygon[i + 1]);
     }
 }
 
