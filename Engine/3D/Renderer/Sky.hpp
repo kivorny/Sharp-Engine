@@ -76,8 +76,8 @@ private:
     [[nodiscard]] bool LutNeedsUpdate(const SkySettings& settings) const;
 
     mutable std::vector<Color> m_Lut;
-    mutable int m_LutWidth = 320;
-    mutable int m_LutHeight = 160;
+    mutable int m_LutWidth = 128;   // reduzido de 320 para economizar CPU no celular
+    mutable int m_LutHeight = 64;   // reduzido de 160
     mutable bool m_LutValid = false;
     mutable float m_LutTime = -1.0f;
     mutable Math::Vector3 m_LutSunDirection{0.0f, 0.0f, 0.0f};
