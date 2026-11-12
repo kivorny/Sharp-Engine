@@ -32,7 +32,7 @@ private:
     Functions::SplashFunctions m_Functions;
     std::shared_ptr<Renderer::Texture2D> m_LogoTexture;
     ImTextureID m_LogoTextureID = 0;
-    float m_BaseLogoSize = 220.0f; // Balanced logo size with generous mobile breathing room
+    float m_BaseLogoSize = 320.0f; // Aumentado para mobile
 };
 
 } // namespace Sharp::Interface

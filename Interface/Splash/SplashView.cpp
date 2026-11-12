@@ -128,7 +128,7 @@ void SplashView::UpdateAndRender(float deltaTime) {
 
     // ---------------------------------------------------------------- Logo block
     // Provide generous breathing room on mobile by keeping dynamicBase balanced
-    const float dynamicBase = std::clamp(minDim * (portrait ? 0.32f : 0.24f), 100.0f, m_BaseLogoSize);
+    const float dynamicBase = std::clamp(minDim * (portrait ? 0.46f : 0.36f), 100.0f, m_BaseLogoSize);
     const float logoSize = dynamicBase * scale;
     const ImVec2 logoCenter(center.x, center.y - size.y * (portrait ? 0.09f : 0.08f));
 
