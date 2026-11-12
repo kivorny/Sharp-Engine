@@ -620,17 +620,18 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     EnsureEditorMeshes();
 
     const float deltaTime = m_FrameDeltaTime;
-    m_SkyTime += deltaTime;
-    m_ViewportDemoCubeAngle += deltaTime * 1.2f;
+    // Sky time frozen: nuvens animadas recalculam o LUT todo frame e travam celular
+    // m_SkyTime += deltaTime;
     UpdateCamera(deltaTime);
 
     Renderer::SkySettings sky;
     sky.sunDirection = Math::Vector3(0.42f, 0.66f, 0.36f);
-    sky.cloudTime = m_SkyTime;
+    sky.cloudTime = 0.0f;         // tempo fixo = LUT nunca reconstrói
     sky.cloudCoverage = 0.44f;
     sky.cloudSharpness = 1.25f;
     sky.exposure = 0.55f;
     sky.ambientIntensity = 0.12f;
+    sky.enableClouds = false;     // desativa nuvens: maior ganho de performance
     sky.zenithColor = Renderer::Color(0.06f, 0.22f, 0.72f, 1.0f);
     sky.horizonColor = Renderer::Color(0.66f, 0.80f, 0.94f, 1.0f);
     sky.groundColor = Renderer::Color(0.10f, 0.13f, 0.09f, 1.0f);
@@ -647,7 +648,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->SetGammaCorrectionEnabled(true);
     renderer->SetGamma(2.2f);
     Renderer::FogSettings fog;
-    fog.enabled = true;
+    fog.enabled = false;          // fog desativada: economiza cálculo por pixel
     fog.color = sky.horizonColor;
     fog.density = 0.0042f;
     fog.start = 30.0f;
