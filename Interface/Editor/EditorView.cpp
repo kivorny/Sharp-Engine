@@ -529,12 +529,28 @@ void EditorView::UpdateVirtualJoysticks(const ImVec2& viewportPos,
     const float joystickCenterY = viewportPos.y + contentSize.y - joystickMargin - joystickOuterRadius;
     const ImVec2 leftJoystickCenter(viewportPos.x + joystickMargin + joystickOuterRadius, joystickCenterY);
     const ImVec2 rightJoystickCenter(viewportPos.x + contentSize.x - joystickMargin - joystickOuterRadius, joystickCenterY);
-    const float viewportMidpoint = viewportPos.x + contentSize.x * 0.5f;
 
     Math::Vector2 leftValue(0.0f, 0.0f);
     Math::Vector2 rightValue(0.0f, 0.0f);
     bool leftSeen = false;
     bool rightSeen = false;
+
+    // A finger only grabs a joystick when it STARTS on top of that joystick
+    // (inside its ring plus a small margin). Touches that begin anywhere else
+    // (toolbar buttons, side panels, the rest of the viewport) are ignored.
+    // Once grabbed, the finger keeps controlling the joystick even if it slides
+    // off the ring or out of the viewport, until it is lifted.
+    const float grabRadius = joystickOuterRadius * 1.35f;
+    auto insideStick = [&](const ImVec2& p, const ImVec2& c) {
+        const float dx = p.x - c.x;
+        const float dy = p.y - c.y;
+        return dx * dx + dy * dy <= grabRadius * grabRadius;
+    };
+
+    // Remember which fingers were already down last frame, so a finger is
+    // only allowed to grab a joystick on the first frame it appears.
+    static std::vector<int> s_PrevTouchIds;
+    std::vector<int> currentTouchIds;
 
     const size_t touchCount = Input::Input::GetTouchCount();
     for (size_t i = 0; i < touchCount; ++i) {
@@ -543,19 +559,17 @@ void EditorView::UpdateVirtualJoysticks(const ImVec2& viewportPos,
             continue;
         }
         const ImVec2 pointer(touch.position.x, touch.position.y);
-        const bool insideViewport = pointer.x >= viewportPos.x && pointer.x < viewportPos.x + contentSize.x &&
-                                    pointer.y >= viewportPos.y && pointer.y < viewportPos.y + contentSize.y;
-        if (!insideViewport) {
-            continue;
-        }
+        currentTouchIds.push_back(static_cast<int>(touch.id));
+        const bool isNewTouch = touch.phase == Input::TouchPhase::Began ||
+            std::find(s_PrevTouchIds.begin(), s_PrevTouchIds.end(), static_cast<int>(touch.id)) == s_PrevTouchIds.end();
 
         bool isLeft = (touch.id == m_LeftTouchId);
         bool isRight = (touch.id == m_RightTouchId);
-        if (!isLeft && !isRight) {
-            if (m_LeftTouchId < 0 && pointer.x < viewportMidpoint) {
+        if (!isLeft && !isRight && isNewTouch) {
+            if (m_LeftTouchId < 0 && insideStick(pointer, leftJoystickCenter)) {
                 m_LeftTouchId = touch.id;
                 isLeft = true;
-            } else if (m_RightTouchId < 0) {
+            } else if (m_RightTouchId < 0 && insideStick(pointer, rightJoystickCenter)) {
                 m_RightTouchId = touch.id;
                 isRight = true;
             }
@@ -571,25 +585,31 @@ void EditorView::UpdateVirtualJoysticks(const ImVec2& viewportPos,
             rightSeen = true;
         }
     }
+    s_PrevTouchIds = std::move(currentTouchIds);
     if (!leftSeen) m_LeftTouchId = -1;
     if (!rightSeen) m_RightTouchId = -1;
 
-    // Desktop / single-pointer fallback.  ImGui only exposes one mouse position,
-    // so two-finger touch must go through the engine Input state above.
+    // Desktop / single-pointer fallback. Same rule: the press must start on a
+    // joystick, and the drag keeps working until the button is released.
+    static int s_MouseStick = 0; // 0 = none, 1 = left, 2 = right
     if (touchCount == 0) {
         const ImGuiIO& io = ImGui::GetIO();
         const ImVec2 pointer = io.MousePos;
-        const bool insideViewport = pointer.x >= viewportPos.x && pointer.x < viewportPos.x + contentSize.x &&
-                                    pointer.y >= viewportPos.y && pointer.y < viewportPos.y + contentSize.y;
-        if (io.MouseDown[0] && insideViewport) {
-            if (pointer.x < viewportMidpoint) {
-                SetJoystickFromPointer(leftJoystickCenter, joystickOuterRadius, joystickKnobRadius,
-                                       leftValue, pointer);
-            } else {
-                SetJoystickFromPointer(rightJoystickCenter, joystickOuterRadius, joystickKnobRadius,
-                                       rightValue, pointer);
-            }
+        if (!io.MouseDown[0]) {
+            s_MouseStick = 0;
+        } else if (s_MouseStick == 0 && io.MouseClicked[0]) {
+            if (insideStick(pointer, leftJoystickCenter)) s_MouseStick = 1;
+            else if (insideStick(pointer, rightJoystickCenter)) s_MouseStick = 2;
         }
+        if (s_MouseStick == 1) {
+            SetJoystickFromPointer(leftJoystickCenter, joystickOuterRadius, joystickKnobRadius,
+                                   leftValue, pointer);
+        } else if (s_MouseStick == 2) {
+            SetJoystickFromPointer(rightJoystickCenter, joystickOuterRadius, joystickKnobRadius,
+                                   rightValue, pointer);
+        }
+    } else {
+        s_MouseStick = 0;
     }
 
     ApplyJoystickDeadzone(leftValue);
