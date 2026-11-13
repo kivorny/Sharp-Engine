@@ -46,6 +46,71 @@ void EditorFunctions::CreateDefaultScene() {
     m_RootNode->AddChild(cena3D);
 }
 
+void EditorFunctions::CreateNewScene2D(const std::string& sceneName) {
+    m_NextNodeId = 1;
+    m_RootNode = std::make_shared<SceneNode>(m_NextNodeId++, "SceneRoot", "Node2D");
+    m_SelectedNode = m_RootNode;
+    m_SelectedNodeId = m_RootNode->id;
+
+    auto sprite = std::make_shared<SceneNode>(m_NextNodeId++, "Sprite2D", "Sprite2D");
+    sprite->position[0] = 0.0f;
+    sprite->position[1] = 0.0f;
+    sprite->position[2] = 0.0f;
+    sprite->color[0] = 0.0f;
+    sprite->color[1] = 0.706f;
+    sprite->color[2] = 0.847f;
+    sprite->color[3] = 1.0f;
+    m_RootNode->AddChild(sprite);
+
+    m_CurrentScenePath = "Scenes/" + sceneName;
+    m_IsCurrentSceneUnsaved = true;
+    StageFile(m_CurrentScenePath, SerializeScene());
+    AddLog("[INFO] Cena 2D criada em memória: " + m_CurrentScenePath);
+}
+
+void EditorFunctions::CreateNewScene3D(const std::string& sceneName) {
+    m_NextNodeId = 1;
+    m_RootNode = EditorTools::CreateCena3DScene(m_NextNodeId);
+    m_SelectedNode = m_RootNode;
+    m_SelectedNodeId = m_RootNode->id;
+
+    m_CurrentScenePath = "Scenes/" + sceneName;
+    m_IsCurrentSceneUnsaved = true;
+    StageFile(m_CurrentScenePath, SerializeScene());
+    AddLog("[INFO] Cena 3D criada em memória: " + m_CurrentScenePath);
+}
+
+const std::string& EditorFunctions::GetCurrentScenePath() const noexcept {
+    return m_CurrentScenePath;
+}
+
+bool EditorFunctions::IsCurrentSceneUnsaved() const noexcept {
+    return m_IsCurrentSceneUnsaved;
+}
+
+bool EditorFunctions::SaveCurrentScene() {
+    if (!m_IsProjectLoaded || m_ProjectPath.empty() || m_CurrentScenePath.empty() || !m_RootNode) {
+        return false;
+    }
+
+    std::error_code ec;
+    fs::path scenesDir = fs::path(m_ProjectPath) / "Scenes";
+    fs::create_directories(scenesDir, ec);
+
+    fs::path fullPath = fs::path(m_ProjectPath) / m_CurrentScenePath;
+    std::ofstream os(fullPath, std::ios::trunc | std::ios::binary);
+    if (!os.is_open()) {
+        AddLog("[ERROR] Falha ao salvar cena: " + m_CurrentScenePath);
+        return false;
+    }
+    os << SerializeScene();
+
+    m_PendingFiles.erase(m_CurrentScenePath);
+    m_IsCurrentSceneUnsaved = false;
+    AddLog("[INFO] Cena salva: " + m_CurrentScenePath);
+    return true;
+}
+
 namespace {
 void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uint32_t parentId) {
     if (!node) return;
@@ -392,6 +457,8 @@ bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
 }
 
 bool EditorFunctions::LoadProject(const std::string& projectPath) {
+    m_CurrentScenePath.clear();
+    m_IsCurrentSceneUnsaved = false;
     std::error_code ec;
     fs::path targetPath(projectPath);
 
@@ -453,6 +520,8 @@ void EditorFunctions::CloseProject() {
     m_PlayState = EditorPlayState::Stopped;
     m_SelectedNode.reset();
     m_SelectedNodeId = 0;
+    m_CurrentScenePath.clear();
+    m_IsCurrentSceneUnsaved = false;
     CreateDefaultScene();
     AddLog("[INFO] Projeto fechado.");
 }
@@ -481,6 +550,8 @@ bool EditorFunctions::SaveProject() {
         AddLog("[ERROR] Falha ao salvar scene.sharp.");
         success = false;
     }
+
+    if (success) m_IsCurrentSceneUnsaved = false;
 
     return success;
 }

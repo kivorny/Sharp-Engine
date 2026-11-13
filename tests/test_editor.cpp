@@ -352,6 +352,98 @@ void TestEditorScriptManagement() {
     std::cout << "  ✓ Editor Script Management tests passed!" << std::endl;
 }
 
+void TestEditorNewScenesInMemory() {
+    std::cout << "[Test] Editor New Scenes in Memory (.shcn, Scenes/)..." << std::endl;
+
+    const std::string testDir = "tests/temp_new_scenes";
+    CleanTestDir(testDir);
+
+    std::string err;
+    assert(Functions::MainFunctions::CreateNewProject("NewScenesGame", testDir, &err));
+    fs::path projPath = fs::path(testDir) / "NewScenesGame";
+
+    Functions::EditorFunctions editor;
+    assert(editor.LoadProject(projPath.string()));
+    assert(editor.IsProjectLoaded());
+
+    // --- Cena 2D criada apenas na memória ---
+    editor.CreateNewScene2D("Cena2D.shcn");
+    assert(editor.IsCurrentSceneUnsaved());
+    assert(editor.GetCurrentScenePath() == "Scenes/Cena2D.shcn");
+    // Nenhum arquivo físico gravado no disco antes do salvamento
+    assert(!fs::exists(projPath / "Scenes/Cena2D.shcn"));
+
+    // Arquivo listado como não salvo (novo)
+    auto newFiles = editor.GetNewUnsavedFiles();
+    bool foundCena2D = false;
+    for (const auto& f : newFiles) {
+        if (f == "Scenes/Cena2D.shcn") {
+            foundCena2D = true;
+            break;
+        }
+    }
+    assert(foundCena2D);
+
+    // Salvando a cena cria a pasta Scenes/, grava o .shcn e limpa o estado
+    assert(editor.SaveCurrentScene());
+    assert(fs::exists(projPath / "Scenes"));
+    assert(fs::exists(projPath / "Scenes/Cena2D.shcn"));
+    assert(!editor.IsCurrentSceneUnsaved());
+
+    newFiles = editor.GetNewUnsavedFiles();
+    for (const auto& f : newFiles) {
+        assert(f != "Scenes/Cena2D.shcn");
+    }
+
+    // Conteúdo serializado: raiz Node2D com filho Sprite2D
+    {
+        std::ifstream sceneFile(projPath / "Scenes/Cena2D.shcn");
+        assert(sceneFile.is_open());
+        std::stringstream ss;
+        ss << sceneFile.rdbuf();
+        std::string sceneContent = ss.str();
+        assert(sceneContent.find("# SHARP SCENE FILE") != std::string::npos);
+        assert(sceneContent.find("Node2D") != std::string::npos);
+        assert(sceneContent.find("Sprite2D") != std::string::npos);
+    }
+
+    // --- Cena 3D criada apenas na memória ---
+    editor.CreateNewScene3D("Cena3D.shcn");
+    assert(editor.IsCurrentSceneUnsaved());
+    assert(editor.GetCurrentScenePath() == "Scenes/Cena3D.shcn");
+    assert(!fs::exists(projPath / "Scenes/Cena3D.shcn"));
+
+    newFiles = editor.GetNewUnsavedFiles();
+    bool foundCena3D = false;
+    for (const auto& f : newFiles) {
+        if (f == "Scenes/Cena3D.shcn") {
+            foundCena3D = true;
+            break;
+        }
+    }
+    assert(foundCena3D);
+
+    // SaveProject grava o .shcn, cria a pasta Scenes/ e limpa o estado de não salvo
+    assert(editor.SaveProject());
+    assert(fs::exists(projPath / "Scenes/Cena3D.shcn"));
+    assert(!editor.IsCurrentSceneUnsaved());
+
+    // Conteúdo serializado: raiz Cena3D com filho Sky3D
+    {
+        std::ifstream sceneFile(projPath / "Scenes/Cena3D.shcn");
+        assert(sceneFile.is_open());
+        std::stringstream ss;
+        ss << sceneFile.rdbuf();
+        std::string sceneContent = ss.str();
+        assert(sceneContent.find("Cena3D") != std::string::npos);
+        assert(sceneContent.find("Sky3D") != std::string::npos);
+    }
+
+    editor.CloseProject();
+    CleanTestDir(testDir);
+    std::cout << "  ✓ Editor New Scenes in Memory tests passed!" << std::endl;
+}
+
 void TestEditorModesAndPlayState() {
     std::cout << "[Test] Editor View Modes (2D / 3D) & Play State..." << std::endl;
 
@@ -1128,6 +1220,7 @@ int main() {
     TestEditorSceneHierarchyAndNodes();
     TestEditorScenePersistence();
     TestEditorScriptManagement();
+    TestEditorNewScenesInMemory();
     TestEditorModesAndPlayState();
 #if defined(SHARP_TEST_FULL_EDITOR)
     TestEditorViewUIAndHubFlow();

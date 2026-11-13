@@ -940,7 +940,15 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
     if (ImGui::BeginChild("##LeftEditorHub", size, true, ImGuiWindowFlags_None)) {
         // Hub Header
-        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Cena & Nós");
+        std::string sceneTitle = "Cena & Nós";
+        const std::string& scenePath = m_Functions.GetCurrentScenePath();
+        if (!scenePath.empty()) {
+            sceneTitle = scenePath;
+            if (m_Functions.IsCurrentSceneUnsaved() || m_IsModified) {
+                sceneTitle += " (*)";
+            }
+        }
+        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", sceneTitle.c_str());
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -991,11 +999,10 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
             if (ImGui::Button("Cena 2D", ImVec2(btnW, btnH))) {
-                // Create 2D scene node (Sprite2D)
-                if (root) {
-                    m_Functions.AddNode(root, "Sprite2D", "Sprite2D");
-                }
+                // Create 2D scene in memory (Node2D + Sprite2D), not saved to disk yet
+                m_Functions.CreateNewScene2D();
                 SetWorkspaceMode(WorkspaceMode::Mode2D);
+                SetModified(true);
             }
             ImGui::PopStyleColor(4);
             ImGui::Spacing();
@@ -1006,11 +1013,10 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
             if (ImGui::Button("Cena 3D", ImVec2(btnW, btnH))) {
-                // Create 3D scene (Cena3D) with configurable sky3D child
-                if (root) {
-                    m_Functions.CreateCena3D();
-                }
+                // Create 3D scene in memory (Cena3D + Sky3D), not saved to disk yet
+                m_Functions.CreateNewScene3D();
                 SetWorkspaceMode(WorkspaceMode::Mode3D);
+                SetModified(true);
             }
             ImGui::PopStyleColor(4);
             ImGui::Spacing();
@@ -1210,10 +1216,20 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 }
             }
 
-            // Viewport Overlay Indicator (shows current engine mode: 2D / 3D)
+            // Viewport Overlay Indicator (shows current scene and engine mode: 2D / 3D)
             ImDrawList* dl = ImGui::GetWindowDrawList();
             ImVec2 tagPos(pos.x + 10.0f * scale, pos.y + 10.0f * scale);
-            const char* modeText = (m_WorkspaceMode == WorkspaceMode::Mode3D) ? "Sharp 3D View" : "Sharp 2D View";
+            std::string overlayText;
+            const std::string& scenePath = m_Functions.GetCurrentScenePath();
+            if (!scenePath.empty()) {
+                overlayText = scenePath;
+                if (m_Functions.IsCurrentSceneUnsaved() || m_IsModified) {
+                    overlayText += " (*)";
+                }
+            } else {
+                overlayText = (m_WorkspaceMode == WorkspaceMode::Mode3D) ? "Sharp 3D View" : "Sharp 2D View";
+            }
+            const char* modeText = overlayText.c_str();
             ImVec2 txtSz = ImGui::CalcTextSize(modeText);
             ImVec2 tagPad(8.0f * scale, 4.0f * scale);
 
