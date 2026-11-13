@@ -1,0 +1,129 @@
+#include "Functions/Editor/Tools/SceneTools.hpp"
+#include <functional>
+
+namespace Sharp::Functions::EditorTools {
+
+Renderer::SkySettings DefaultSkySettings() {
+    Renderer::SkySettings sky;
+    sky.sunDirection = Math::Vector3(0.42f, 0.66f, 0.36f);
+    sky.cloudCoverage = 0.44f;
+    sky.cloudSharpness = 1.25f;
+    sky.exposure = 0.55f;
+    sky.ambientIntensity = 0.12f;
+    sky.zenithColor = Renderer::Color(0.06f, 0.22f, 0.72f, 1.0f);
+    sky.horizonColor = Renderer::Color(0.66f, 0.80f, 0.94f, 1.0f);
+    sky.groundColor = Renderer::Color(0.10f, 0.13f, 0.09f, 1.0f);
+    return sky;
+}
+
+void ApplySkySettingsToNode(SceneNode& node, const Renderer::SkySettings& settings) {
+    node.hasSkySettings = true;
+    node.skyEnabled = true;
+    node.skySunDirection[0] = settings.sunDirection.x;
+    node.skySunDirection[1] = settings.sunDirection.y;
+    node.skySunDirection[2] = settings.sunDirection.z;
+    node.skyTurbidity = settings.turbidity;
+    node.skyRayleigh = settings.rayleigh;
+    node.skyMie = settings.mie;
+    node.skyMieDirectionalG = settings.mieDirectionalG;
+    node.skyExposure = settings.exposure;
+    node.skySunIntensity = settings.sunIntensity;
+    node.skySunDiscIntensity = settings.sunDiscIntensity;
+    node.skyAmbientIntensity = settings.ambientIntensity;
+    node.skyEnableSunDisc = settings.enableSunDisc;
+    node.skyEnableClouds = settings.enableClouds;
+    node.skyCloudCoverage = settings.cloudCoverage;
+    node.skyCloudSharpness = settings.cloudSharpness;
+    node.skyCloudAltitude = settings.cloudAltitude;
+    node.skyCloudScale = settings.cloudScale;
+    node.skyCloudSpeed = settings.cloudSpeed;
+    node.skyCloudOpacity = settings.cloudOpacity;
+    node.skyEnableStars = settings.enableStars;
+    node.skyStarIntensity = settings.starIntensity;
+    node.skyZenithColor[0] = settings.zenithColor.r; node.skyZenithColor[1] = settings.zenithColor.g; node.skyZenithColor[2] = settings.zenithColor.b; node.skyZenithColor[3] = settings.zenithColor.a;
+    node.skyHorizonColor[0] = settings.horizonColor.r; node.skyHorizonColor[1] = settings.horizonColor.g; node.skyHorizonColor[2] = settings.horizonColor.b; node.skyHorizonColor[3] = settings.horizonColor.a;
+    node.skyGroundColor[0] = settings.groundColor.r; node.skyGroundColor[1] = settings.groundColor.g; node.skyGroundColor[2] = settings.groundColor.b; node.skyGroundColor[3] = settings.groundColor.a;
+}
+
+Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
+    Renderer::SkySettings settings = DefaultSkySettings();
+    settings.sunDirection = Math::Vector3(node.skySunDirection[0], node.skySunDirection[1], node.skySunDirection[2]);
+    settings.turbidity = node.skyTurbidity;
+    settings.rayleigh = node.skyRayleigh;
+    settings.mie = node.skyMie;
+    settings.mieDirectionalG = node.skyMieDirectionalG;
+    settings.exposure = node.skyExposure;
+    settings.sunIntensity = node.skySunIntensity;
+    settings.sunDiscIntensity = node.skySunDiscIntensity;
+    settings.ambientIntensity = node.skyAmbientIntensity;
+    settings.enableSunDisc = node.skyEnableSunDisc;
+    settings.enableClouds = node.skyEnableClouds;
+    settings.cloudCoverage = node.skyCloudCoverage;
+    settings.cloudSharpness = node.skyCloudSharpness;
+    settings.cloudAltitude = node.skyCloudAltitude;
+    settings.cloudScale = node.skyCloudScale;
+    settings.cloudSpeed = node.skyCloudSpeed;
+    settings.cloudOpacity = node.skyCloudOpacity;
+    settings.enableStars = node.skyEnableStars;
+    settings.starIntensity = node.skyStarIntensity;
+    settings.zenithColor = Renderer::Color(node.skyZenithColor[0], node.skyZenithColor[1], node.skyZenithColor[2], node.skyZenithColor[3]);
+    settings.horizonColor = Renderer::Color(node.skyHorizonColor[0], node.skyHorizonColor[1], node.skyHorizonColor[2], node.skyHorizonColor[3]);
+    settings.groundColor = Renderer::Color(node.skyGroundColor[0], node.skyGroundColor[1], node.skyGroundColor[2], node.skyGroundColor[3]);
+    return settings;
+}
+
+std::shared_ptr<SceneNode> FindNodeByType(const std::shared_ptr<SceneNode>& node, const std::string& type) {
+    if (!node) return nullptr;
+    if (node->type == type) return node;
+    for (const auto& child : node->children) {
+        if (auto found = FindNodeByType(child, type)) return found;
+    }
+    return nullptr;
+}
+
+std::shared_ptr<SceneNode> FindCena3DNode(const std::shared_ptr<SceneNode>& root) {
+    return FindNodeByType(root, kCena3DType);
+}
+
+std::shared_ptr<SceneNode> EnsureSky3DChild(const std::shared_ptr<SceneNode>& cena3D, uint32_t& nextNodeId) {
+    if (!cena3D) return nullptr;
+    for (const auto& child : cena3D->children) {
+        if (child && (child->type == kSky3DType || child->name == kSky3DName)) {
+            if (!child->hasSkySettings) ApplySkySettingsToNode(*child, DefaultSkySettings());
+            return child;
+        }
+    }
+    auto sky = std::make_shared<SceneNode>(nextNodeId++, kSky3DName, kSky3DType);
+    ApplySkySettingsToNode(*sky, DefaultSkySettings());
+    cena3D->AddChild(sky);
+    return sky;
+}
+
+std::shared_ptr<SceneNode> FindSky3DNode(const std::shared_ptr<SceneNode>& root) {
+    if (!root) return nullptr;
+    auto cena = FindNodeByType(root, kCena3DType);
+    if (cena) {
+        for (const auto& child : cena->children) {
+            if (child && (child->type == kSky3DType || child->name == kSky3DName)) return child;
+        }
+        return nullptr;
+    }
+    std::function<std::shared_ptr<SceneNode>(const std::shared_ptr<SceneNode>&)> visit;
+    visit = [&](const std::shared_ptr<SceneNode>& n) -> std::shared_ptr<SceneNode> {
+        if (!n) return nullptr;
+        if (n->type == kSky3DType || n->name == kSky3DName) return n;
+        for (const auto& c : n->children) if (auto f = visit(c)) return f;
+        return nullptr;
+    };
+    return visit(root);
+}
+
+std::shared_ptr<SceneNode> CreateCena3DScene(uint32_t& nextNodeId) {
+    auto cena = std::make_shared<SceneNode>(nextNodeId++, "Cena3D", kCena3DType);
+    auto sky = std::make_shared<SceneNode>(nextNodeId++, kSky3DName, kSky3DType);
+    ApplySkySettingsToNode(*sky, DefaultSkySettings());
+    cena->AddChild(sky);
+    return cena;
+}
+
+} // namespace Sharp::Functions::EditorTools
