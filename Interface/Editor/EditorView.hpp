@@ -229,6 +229,7 @@ private:
     int m_RightTouchId = -1;
     bool m_JoystickOverride = false;
     ImTextureID m_ViewportTextureID = 0;
+    bool m_ViewportTextureIsGLES = false;
     int m_ViewportWidth = 0;
     int m_ViewportHeight = 0;
 

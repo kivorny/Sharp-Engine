@@ -399,6 +399,12 @@ void EditorView::UpdateViewportTexture(int width, int height) {
 #endif
 
     if (!m_ViewportFramebuffer || m_ViewportWidth != width || m_ViewportHeight != height) {
+#if defined(ANDROID) || defined(__ANDROID__)
+        if (m_ViewportTextureID != 0 && !m_ViewportTextureIsGLES)
+            ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportTextureID);
+        m_ViewportTextureID = 0;
+        m_ViewportTextureIsGLES = false;
+#endif
         m_ViewportWidth = width;
         m_ViewportHeight = height;
 
@@ -417,14 +423,34 @@ void EditorView::UpdateViewportTexture(int width, int height) {
         m_ViewportTexture = std::make_shared<Renderer::Texture2D>(width, height, std::move(initialPixels));
 
 #if defined(ANDROID) || defined(__ANDROID__)
-        m_ViewportTextureID = m_GLES3Renderer3D
-            ? (ImTextureID)(intptr_t)m_GLES3Renderer3D->GetColorTexture()
-            : ImGuiSoftwareRenderer::RegisterTexture(m_ViewportTexture);
+        // The displayed source depends on the active renderer. The GLES FBO is
+        // only the 3D target; 2D and software fallback render into this CPU texture.
+        m_ViewportTextureID = 0;
 #else
         if (m_ViewportTextureID != 0) ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportTextureID);
         m_ViewportTextureID = ImGuiSoftwareRenderer::RegisterTexture(m_ViewportTexture);
 #endif
     }
+
+#if defined(ANDROID) || defined(__ANDROID__)
+    const bool useGLESViewport = m_WorkspaceMode == WorkspaceMode::Mode3D &&
+        m_GLES3Renderer3D && m_GLES3Renderer3D->IsInitialized() &&
+        m_GLES3Renderer3D->GetColorTexture() != 0;
+    if (useGLESViewport) {
+        const ImTextureID glesTextureID = (ImTextureID)(intptr_t)m_GLES3Renderer3D->GetColorTexture();
+        if (m_ViewportTextureID != glesTextureID) {
+            if (m_ViewportTextureID != 0 && !m_ViewportTextureIsGLES)
+                ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportTextureID);
+            m_ViewportTextureID = glesTextureID;
+        }
+        m_ViewportTextureIsGLES = true;
+    } else {
+        if (m_ViewportTextureIsGLES || m_ViewportTextureID == 0) {
+            m_ViewportTextureID = ImGuiSoftwareRenderer::RegisterTexture(m_ViewportTexture);
+        }
+        m_ViewportTextureIsGLES = false;
+    }
+#endif
 }
 
 void EditorView::RenderEngineScene2D(int width, int height) {
