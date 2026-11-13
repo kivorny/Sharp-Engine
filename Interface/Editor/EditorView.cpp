@@ -976,7 +976,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
     if (ImGui::BeginChild("##LeftEditorHub", size, true, ImGuiWindowFlags_None)) {
         // Hub Header
-        std::string sceneTitle = "Cena & Nós";
+        std::string sceneTitle = "Cena & N\u00f3s";
         const std::string& scenePath = m_Functions.GetCurrentScenePath();
         if (!scenePath.empty()) {
             sceneTitle = scenePath;
@@ -985,6 +985,50 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
             }
         }
         ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", sceneTitle.c_str());
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // Always show 3 quick action buttons at the top
+        float btnH = std::max(34.0f * scale, ImGui::GetFrameHeight() * 1.3f);
+        float btnW = size.x - 16.0f * scale;
+
+        // Button 1: Cena 2D
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+        if (ImGui::Button("Cena 2D", ImVec2(btnW, btnH))) {
+            m_Functions.CreateNewScene2D("Cena2D.shcn");
+            SetWorkspaceMode(WorkspaceMode::Mode2D);
+            SetModified(true);
+        }
+        ImGui::PopStyleColor(4);
+        ImGui::Spacing();
+
+        // Button 2: Cena 3D
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+        if (ImGui::Button("Cena 3D", ImVec2(btnW, btnH))) {
+            m_Functions.CreateNewScene3D("Cena3D.shcn");
+            SetWorkspaceMode(WorkspaceMode::Mode3D);
+            SetModified(true);
+        }
+        ImGui::PopStyleColor(4);
+        ImGui::Spacing();
+
+        // Button 3: Assistente AI
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+        if (ImGui::Button("Assistente AI", ImVec2(btnW, btnH))) {
+            SetWorkspaceMode(WorkspaceMode::AIAssistant);
+        }
+        ImGui::PopStyleColor(4);
+
+        ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -1020,52 +1064,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 SetWorkspaceMode(WorkspaceMode::Mode3D);
             }
         } else {
-            // Empty scene: show 3 buttons to create scene type
-            ImGui::TextDisabled("Nenhuma cena aberta");
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-
-            float btnH = std::max(36.0f * scale, ImGui::GetFrameHeight() * 1.3f);
-            float btnW = size.x - 16.0f * scale;
-
-            // Button 1: Cena 2D
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
-            if (ImGui::Button("Cena 2D", ImVec2(btnW, btnH))) {
-                // Create 2D scene in memory (Node2D + Sprite2D), not saved to disk yet
-                m_Functions.CreateNewScene2D();
-                SetWorkspaceMode(WorkspaceMode::Mode2D);
-                SetModified(true);
-            }
-            ImGui::PopStyleColor(4);
-            ImGui::Spacing();
-
-            // Button 2: Cena 3D
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
-            if (ImGui::Button("Cena 3D", ImVec2(btnW, btnH))) {
-                // Create 3D scene in memory (Cena3D + Sky3D), not saved to disk yet
-                m_Functions.CreateNewScene3D();
-                SetWorkspaceMode(WorkspaceMode::Mode3D);
-                SetModified(true);
-            }
-            ImGui::PopStyleColor(4);
-            ImGui::Spacing();
-
-            // Button 3: Pedir para IA
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
-            if (ImGui::Button("Pedir para IA", ImVec2(btnW, btnH))) {
-                SetWorkspaceMode(WorkspaceMode::AIAssistant);
-            }
-            ImGui::PopStyleColor(4);
+            ImGui::TextDisabled("Cena vazia");
         }
     }
     ImGui::EndChild();
@@ -2209,13 +2208,13 @@ void EditorView::RenderSelectMainSceneModal(float scale) {
     }
 
     ImGuiIO& io = ImGui::GetIO();
-    float modalW = std::min(520.0f * scale, io.DisplaySize.x * 0.92f);
-    float modalH = std::min(560.0f * scale, io.DisplaySize.y * 0.85f);
     ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
 
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(modalW, modalH), ImGuiCond_Appearing);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, io.DisplaySize.y * 0.85f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f * scale, 0.0f), ImVec2(io.DisplaySize.x * 0.92f, io.DisplaySize.y * 0.85f));
+
+    // Safe flags for Android: AlwaysAutoResize + NoMove
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
 
     // Sharp Engine dark theme: #0d1117 background, #21262d borders, #00b4d8 accents.
     ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.051f, 0.067f, 0.090f, 0.99f));
@@ -2223,7 +2222,7 @@ void EditorView::RenderSelectMainSceneModal(float scale) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * scale, 16.0f * scale));
 
-    if (ImGui::BeginPopupModal(kPopupId, &m_ShowSelectMainSceneModal, ImGuiWindowFlags_NoResize)) {
+    if (ImGui::BeginPopupModal(kPopupId, &m_ShowSelectMainSceneModal, flags)) {
         ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Selecionar Cena Principal");
         ImGui::Spacing();
         ImGui::TextWrapped("Selecione qual cena será executada como a cena inicial do projeto.");
@@ -2236,7 +2235,42 @@ void EditorView::RenderSelectMainSceneModal(float scale) {
         const bool currentUnsaved = m_Functions.IsCurrentSceneUnsaved();
 
         if (scenes.empty()) {
-            ImGui::TextDisabled("Nenhuma cena .shcn encontrada. Crie uma cena primeiro.");
+            ImGui::TextDisabled("Nenhuma cena .shcn criada ainda.");
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            float btnH = std::max(42.0f * scale, ImGui::GetFrameHeight() * 1.45f);
+            float spacingX = ImGui::GetStyle().ItemSpacing.x;
+            float btnW = (ImGui::GetContentRegionAvail().x - spacingX) * 0.5f;
+
+            // Quick create: Cena 2D
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+            if (ImGui::Button("Criar Cena 2D", ImVec2(btnW, btnH))) {
+                m_Functions.CreateNewScene2D();
+                SetWorkspaceMode(WorkspaceMode::Mode2D);
+                SetModified(true);
+                // The new scene will now be available in GetAvailableScenes()
+            }
+            ImGui::PopStyleColor(4);
+
+            ImGui::SameLine();
+
+            // Quick create: Cena 3D
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+            if (ImGui::Button("Criar Cena 3D", ImVec2(btnW, btnH))) {
+                m_Functions.CreateNewScene3D();
+                SetWorkspaceMode(WorkspaceMode::Mode3D);
+                SetModified(true);
+                // The new scene will now be available in GetAvailableScenes()
+            }
+            ImGui::PopStyleColor(4);
         } else {
             ImGui::BeginChild("##MainSceneCards", ImVec2(0.0f, 0.0f), false,
                               ImGuiWindowFlags_AlwaysVerticalScrollbar);
