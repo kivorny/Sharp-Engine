@@ -1,10 +1,12 @@
 #include "Functions/Editor/EditorFunctions.hpp"
+#include "Functions/Editor/Tools/SceneTools.hpp"
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <iostream>
 #include <chrono>
 #include <unordered_map>
+#include <functional>
 
 namespace fs = std::filesystem;
 
@@ -29,6 +31,7 @@ void EditorFunctions::CreateDefaultScene() {
     sprite->color[2] = 0.847f;
     sprite->color[3] = 1.0f;
 
+    auto cena3D = EditorTools::CreateCena3DScene(m_NextNodeId);
     auto mesh = std::make_shared<SceneNode>(m_NextNodeId++, "MeshInstance3D", "MeshInstance3D");
     mesh->position[0] = 2.0f;
     mesh->position[1] = 0.5f;
@@ -37,9 +40,10 @@ void EditorFunctions::CreateDefaultScene() {
     mesh->color[1] = 0.706f;
     mesh->color[2] = 0.847f;
     mesh->color[3] = 1.0f;
+    cena3D->AddChild(mesh);
 
     m_RootNode->AddChild(sprite);
-    m_RootNode->AddChild(mesh);
+    m_RootNode->AddChild(cena3D);
 }
 
 namespace {
@@ -65,6 +69,21 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
        << (node->texturePath.empty() ? "-" : node->texturePath) << " "
        << (node->meshPath.empty() ? "-" : node->meshPath) << "\n";
     os << "SCRIPT " << (node->scriptPath.empty() ? "-" : node->scriptPath) << "\n";
+    if (node->hasSkySettings || node->type == EditorTools::kSky3DType) {
+        os << "SKY "
+           << (node->skyEnabled ? 1 : 0) << " "
+           << node->skySunDirection[0] << " " << node->skySunDirection[1] << " " << node->skySunDirection[2] << " "
+           << node->skyTurbidity << " " << node->skyRayleigh << " " << node->skyMie << " " << node->skyMieDirectionalG << " "
+           << node->skyExposure << " " << node->skySunIntensity << " " << node->skySunDiscIntensity << " " << node->skyAmbientIntensity << " "
+           << (node->skyEnableSunDisc ? 1 : 0) << " " << (node->skyEnableClouds ? 1 : 0) << " "
+           << node->skyCloudCoverage << " " << node->skyCloudSharpness << " " << node->skyCloudAltitude << " "
+           << node->skyCloudScale << " " << node->skyCloudSpeed << " " << node->skyCloudOpacity << " "
+           << (node->skyEnableStars ? 1 : 0) << " " << node->skyStarIntensity << " "
+           << node->skyZenithColor[0] << " " << node->skyZenithColor[1] << " " << node->skyZenithColor[2] << " " << node->skyZenithColor[3] << " "
+           << node->skyHorizonColor[0] << " " << node->skyHorizonColor[1] << " " << node->skyHorizonColor[2] << " " << node->skyHorizonColor[3] << " "
+           << node->skyGroundColor[0] << " " << node->skyGroundColor[1] << " " << node->skyGroundColor[2] << " " << node->skyGroundColor[3]
+           << "\n";
+    }
 
     for (const auto& child : node->children) {
         SerializeNode(os, child, node->id);
@@ -180,7 +199,7 @@ bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
     if (!is.is_open()) return false;
 
     std::string line;
-    struct NodeData {
+        struct NodeData {
         uint32_t id = 0;
         uint32_t parentId = 0;
         std::string type;
@@ -200,6 +219,17 @@ bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
         std::string texturePath;
         std::string meshPath;
         std::string script;
+        bool hasSky = false;
+        bool skyEnabled = true;
+        float skySunDirection[3]{0.42f, 0.66f, 0.36f};
+        float skyTurbidity = 2.4f, skyRayleigh = 1.8f, skyMie = 0.0045f, skyMieDirectionalG = 0.82f;
+        float skyExposure = 0.55f, skySunIntensity = 3.0f, skySunDiscIntensity = 3.5f, skyAmbientIntensity = 0.12f;
+        bool skyEnableSunDisc = true, skyEnableClouds = true, skyEnableStars = true;
+        float skyCloudCoverage = 0.44f, skyCloudSharpness = 1.25f, skyCloudAltitude = 1200.0f;
+        float skyCloudScale = 0.00042f, skyCloudSpeed = 0.0045f, skyCloudOpacity = 0.92f, skyStarIntensity = 0.0f;
+        float skyZenithColor[4]{0.06f, 0.22f, 0.72f, 1.0f};
+        float skyHorizonColor[4]{0.66f, 0.80f, 0.94f, 1.0f};
+        float skyGroundColor[4]{0.10f, 0.13f, 0.09f, 1.0f};
     };
 
     std::vector<NodeData> rawNodes;
@@ -255,6 +285,25 @@ bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
             if (sc != "-") {
                 nd.script = sc;
             }
+        } else if (tag == "SKY" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            int en = 1, sunDisc = 1, clouds = 1, stars = 1;
+            iss >> en
+                >> nd.skySunDirection[0] >> nd.skySunDirection[1] >> nd.skySunDirection[2]
+                >> nd.skyTurbidity >> nd.skyRayleigh >> nd.skyMie >> nd.skyMieDirectionalG
+                >> nd.skyExposure >> nd.skySunIntensity >> nd.skySunDiscIntensity >> nd.skyAmbientIntensity
+                >> sunDisc >> clouds
+                >> nd.skyCloudCoverage >> nd.skyCloudSharpness >> nd.skyCloudAltitude
+                >> nd.skyCloudScale >> nd.skyCloudSpeed >> nd.skyCloudOpacity
+                >> stars >> nd.skyStarIntensity
+                >> nd.skyZenithColor[0] >> nd.skyZenithColor[1] >> nd.skyZenithColor[2] >> nd.skyZenithColor[3]
+                >> nd.skyHorizonColor[0] >> nd.skyHorizonColor[1] >> nd.skyHorizonColor[2] >> nd.skyHorizonColor[3]
+                >> nd.skyGroundColor[0] >> nd.skyGroundColor[1] >> nd.skyGroundColor[2] >> nd.skyGroundColor[3];
+            nd.hasSky = true;
+            nd.skyEnabled = (en != 0);
+            nd.skyEnableSunDisc = (sunDisc != 0);
+            nd.skyEnableClouds = (clouds != 0);
+            nd.skyEnableStars = (stars != 0);
         }
     }
 
@@ -280,6 +329,36 @@ bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
         node->texturePath = nd.texturePath;
         node->meshPath = nd.meshPath;
         node->scriptPath = nd.script;
+        if (nd.hasSky) {
+            node->hasSkySettings = true;
+            node->skyEnabled = nd.skyEnabled;
+            for (int i = 0; i < 3; ++i) node->skySunDirection[i] = nd.skySunDirection[i];
+            node->skyTurbidity = nd.skyTurbidity;
+            node->skyRayleigh = nd.skyRayleigh;
+            node->skyMie = nd.skyMie;
+            node->skyMieDirectionalG = nd.skyMieDirectionalG;
+            node->skyExposure = nd.skyExposure;
+            node->skySunIntensity = nd.skySunIntensity;
+            node->skySunDiscIntensity = nd.skySunDiscIntensity;
+            node->skyAmbientIntensity = nd.skyAmbientIntensity;
+            node->skyEnableSunDisc = nd.skyEnableSunDisc;
+            node->skyEnableClouds = nd.skyEnableClouds;
+            node->skyCloudCoverage = nd.skyCloudCoverage;
+            node->skyCloudSharpness = nd.skyCloudSharpness;
+            node->skyCloudAltitude = nd.skyCloudAltitude;
+            node->skyCloudScale = nd.skyCloudScale;
+            node->skyCloudSpeed = nd.skyCloudSpeed;
+            node->skyCloudOpacity = nd.skyCloudOpacity;
+            node->skyEnableStars = nd.skyEnableStars;
+            node->skyStarIntensity = nd.skyStarIntensity;
+            for (int i = 0; i < 4; ++i) {
+                node->skyZenithColor[i] = nd.skyZenithColor[i];
+                node->skyHorizonColor[i] = nd.skyHorizonColor[i];
+                node->skyGroundColor[i] = nd.skyGroundColor[i];
+            }
+        } else if (nd.type == EditorTools::kSky3DType) {
+            EditorTools::ApplySkySettingsToNode(*node, EditorTools::DefaultSkySettings());
+        }
 
         nodeMap[nd.id] = node;
         if (nd.parentId == 0 && !newRoot) {
@@ -303,6 +382,12 @@ bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
     m_NextNodeId = maxId + 1;
     m_SelectedNode = m_RootNode;
     m_SelectedNodeId = m_RootNode->id;
+
+    // Ensure a Cena3D has a sky3D child so sky is configurable from nodes
+    if (auto cena = EditorTools::FindCena3DNode(m_RootNode)) {
+        EditorTools::EnsureSky3DChild(cena, m_NextNodeId);
+    }
+
     return true;
 }
 
@@ -408,8 +493,20 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
     auto parent = parentNode ? parentNode : m_RootNode;
     if (!parent) return nullptr;
 
+    if (type == "Cena3D" || type == EditorTools::kCena3DType) {
+        auto cena = CreateCena3D();
+        AddLog("[INFO] Cena 3D criada com sky3D configurável.");
+        return cena;
+    }
+
     auto newNode = std::make_shared<SceneNode>(m_NextNodeId++, name, type);
+    if (type == EditorTools::kSky3DType) {
+        EditorTools::ApplySkySettingsToNode(*newNode, EditorTools::DefaultSkySettings());
+    }
     parent->AddChild(newNode);
+    if (type == EditorTools::kCena3DType) {
+        EditorTools::EnsureSky3DChild(newNode, m_NextNodeId);
+    }
     SelectNode(newNode->id);
 
     AddLog("[INFO] Nó adicionado: " + name + " (" + type + ")");
@@ -661,6 +758,49 @@ void EditorFunctions::AddLog(const std::string& message) {
     if (m_ConsoleLogs.size() > 200) {
         m_ConsoleLogs.erase(m_ConsoleLogs.begin());
     }
+}
+
+
+std::shared_ptr<SceneNode> EditorFunctions::CreateCena3D() {
+    if (!m_RootNode) return nullptr;
+    if (auto existing = EditorTools::FindCena3DNode(m_RootNode)) {
+        EditorTools::EnsureSky3DChild(existing, m_NextNodeId);
+        SelectNode(existing->id);
+        return existing;
+    }
+    auto cena = EditorTools::CreateCena3DScene(m_NextNodeId);
+    m_RootNode->AddChild(cena);
+    SelectNode(cena->id);
+    return cena;
+}
+
+std::shared_ptr<SceneNode> EditorFunctions::EnsureCena3DSkyNode() {
+    if (!m_RootNode) return nullptr;
+    auto cena = EditorTools::FindCena3DNode(m_RootNode);
+    if (!cena) cena = CreateCena3D();
+    return EditorTools::EnsureSky3DChild(cena, m_NextNodeId);
+}
+
+std::shared_ptr<SceneNode> EditorFunctions::GetSky3DNode() const {
+    return EditorTools::FindSky3DNode(m_RootNode);
+}
+
+bool EditorFunctions::HasCena3D() const noexcept {
+    return static_cast<bool>(EditorTools::FindCena3DNode(m_RootNode));
+}
+
+void EditorFunctions::UpdateSky3DSettings(const Renderer::SkySettings& settings) {
+    auto sky = EnsureCena3DSkyNode();
+    if (sky) {
+        EditorTools::ApplySkySettingsToNode(*sky, settings);
+    }
+}
+
+Renderer::SkySettings EditorFunctions::GetSky3DSettings() const {
+    if (auto sky = GetSky3DNode()) {
+        return EditorTools::SkySettingsFromNode(*sky);
+    }
+    return EditorTools::DefaultSkySettings();
 }
 
 } // namespace Sharp::Functions

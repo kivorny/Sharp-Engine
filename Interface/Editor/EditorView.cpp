@@ -3,10 +3,11 @@
 #include "Interface/Icons/EmbeddedIcons.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include "Engine/2D/Input/Input.hpp"
+#include "Functions/Editor/Tools/SceneTools.hpp"
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <vector>
 
 namespace Sharp::Interface {
@@ -184,10 +185,6 @@ EditorView::~EditorView() {
         ImGuiSoftwareRenderer::UnregisterTexture(m_FileIconID);
         m_FileIconID = 0;
     }
-    if (m_Model3DIconID != 0) {
-        ImGuiSoftwareRenderer::UnregisterTexture(m_Model3DIconID);
-        m_Model3DIconID = 0;
-    }
 }
 
 void EditorView::EnsureFileManagerIcons() {
@@ -203,29 +200,6 @@ void EditorView::EnsureFileManagerIcons() {
             m_FileIconID = ImGuiSoftwareRenderer::RegisterTexture(m_FileIconTexture);
         }
     }
-    if (m_Model3DIconID == 0 && s_Modelo3DIconPngSize > 0) {
-        m_Model3DIconTexture = Renderer::Texture2D::LoadFromMemory(s_Modelo3DIconPngData, s_Modelo3DIconPngSize);
-        if (m_Model3DIconTexture && m_Model3DIconTexture->IsValid()) {
-            m_Model3DIconID = ImGuiSoftwareRenderer::RegisterTexture(m_Model3DIconTexture);
-        }
-    }
-}
-
-bool EditorView::IsModel3DFile(const std::string& fileName) {
-    static const char* const kExtensions[] = {
-        ".obj", ".fbx", ".gltf", ".glb", ".stl", ".dae", ".3ds", ".blend",
-        ".ply", ".usd", ".usda", ".usdc", ".usdz", ".x3d", ".mesh3d", ".sharp3d"
-    };
-    const size_t dot = fileName.find_last_of('.');
-    if (dot == std::string::npos) return false;
-    std::string ext = fileName.substr(dot);
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    for (const char* known : kExtensions) {
-        if (ext == known) return true;
-    }
-    return false;
 }
 
 void EditorView::SetHamburgerMenuOpen(bool open) noexcept {
@@ -648,23 +622,19 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     EnsureEditorMeshes();
 
     const float deltaTime = m_FrameDeltaTime;
-    // Sky time frozen: nuvens animadas recalculam o LUT todo frame e travam celular
-    // m_SkyTime += deltaTime;
+    m_SkyTime += deltaTime;
+    m_ViewportDemoCubeAngle += deltaTime * 1.2f;
     UpdateCamera(deltaTime);
 
-    Renderer::SkySettings sky;
-    sky.sunDirection = Math::Vector3(0.42f, 0.66f, 0.36f);
-    sky.cloudTime = 0.0f;         // tempo fixo = LUT nunca reconstrói
-    sky.cloudCoverage = 0.44f;
-    sky.cloudSharpness = 1.25f;
-    sky.exposure = 0.55f;
-    sky.ambientIntensity = 0.12f;
-    sky.enableClouds = false;     // desativa nuvens: maior ganho de performance
-    sky.zenithColor = Renderer::Color(0.06f, 0.22f, 0.72f, 1.0f);
-    sky.horizonColor = Renderer::Color(0.66f, 0.80f, 0.94f, 1.0f);
-    sky.groundColor = Renderer::Color(0.10f, 0.13f, 0.09f, 1.0f);
+    Renderer::SkySettings sky = m_Functions.GetSky3DSettings();
+    sky.cloudTime = m_SkyTime;
 
     Renderer::SoftwareRenderer3D* renderer = m_SoftwareRenderer3D.get();
+    if (auto skyNode = m_Functions.GetSky3DNode(); skyNode && !skyNode->skyEnabled) {
+        renderer->ClearSky();
+    } else {
+        renderer->SetSky(sky);
+    }
     renderer->SetLightDirection(-sky.sunDirection);
     renderer->SetLightColor(Renderer::Color(1.0f, 0.95f, 0.86f, 1.0f));
     renderer->SetAmbientIntensity(0.26f);
@@ -676,13 +646,12 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->SetGammaCorrectionEnabled(true);
     renderer->SetGamma(2.2f);
     Renderer::FogSettings fog;
-    fog.enabled = false;          // fog desativada: economiza cálculo por pixel
+    fog.enabled = true;
     fog.color = sky.horizonColor;
     fog.density = 0.0042f;
     fog.start = 30.0f;
     fog.end = 520.0f;
     renderer->SetFog(fog);
-    renderer->SetSky(sky);
 
     const Math::Vector3 forward = ComputeCameraForward();
     Camera3D camera;
@@ -697,28 +666,105 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->DrawSky(camera);
     renderer->ClearDepth(1.0f);
 
+    // Ground: a large checkerboard gives the eye motion parallax without textures.
+    Renderer::Material3D groundMaterial;
+    groundMaterial.albedo = Renderer::Color::White;
+    groundMaterial.roughness = 0.95f;
+    groundMaterial.specular = 0.05f;
+    renderer->DrawMesh(m_GroundMesh, Math::Matrix4x4::Translation(0.0f, -0.02f, 0.0f), camera, groundMaterial);
+
     renderer->DrawGrid(camera, 1.0f, Renderer::Color(1.0f, 1.0f, 1.0f, 0.16f));
+
+    const auto drawContactShadow = [&](float x, float z, float radius) {
+        Renderer::Material3D shadowMaterial;
+        shadowMaterial.albedo = Renderer::Color(0.0f, 0.0f, 0.0f, 0.30f);
+        shadowMaterial.specular = 0.0f;
+        const Math::Transform3D shadowTransform(
+            Math::Vector3(x, 0.005f, z),
+            Math::Quaternion::Identity(),
+            Math::Vector3(radius, 1.0f, radius)
+        );
+        renderer->DrawMesh(m_ShadowDiscMesh, shadowTransform, camera, shadowMaterial);
+    };
+
+    const auto drawPrimitive = [&](const Geometry::Mesh3D& mesh,
+                                   const Math::Vector3& position,
+                                   const Math::Vector3& scale,
+                                   const Renderer::Color& color,
+                                   float metallic,
+                                   float roughness,
+                                   float specular) {
+        Renderer::Material3D material;
+        material.albedo = color;
+        material.metallic = metallic;
+        material.roughness = roughness;
+        material.specular = specular;
+        const Math::Transform3D transform(position, Math::Quaternion::Identity(), scale);
+        renderer->DrawMesh(mesh, transform, camera, material);
+    };
+
+    // Hero demo cube (also used by the viewport rotation test).
+    Math::Transform3D cubeTransform(
+        Math::Vector3(0.0f, 0.75f, 0.0f),
+        Math::Quaternion::FromEuler(0.0f, m_ViewportDemoCubeAngle, 0.0f),
+        Math::Vector3(1.35f, 1.35f, 1.35f)
+    );
+    Renderer::Material3D cubeMaterial;
+    cubeMaterial.albedo = Renderer::Color(0.95f, 0.42f, 0.12f, 1.0f);
+    cubeMaterial.metallic = 0.15f;
+    cubeMaterial.roughness = 0.35f;
+    cubeMaterial.specular = 0.65f;
+    renderer->DrawMesh(m_CubeMesh, cubeTransform, camera, cubeMaterial);
+    drawContactShadow(0.0f, 0.0f, 0.95f);
+
+    // A small showcase of the new procedural primitives.
+    drawPrimitive(m_SphereMesh,
+                  Math::Vector3(-2.8f, 0.62f, 0.8f), Math::Vector3::One,
+                  Renderer::Color(0.15f, 0.55f, 0.95f, 1.0f), 0.25f, 0.25f, 0.70f);
+    drawContactShadow(-2.8f, 0.8f, 0.62f);
+
+    drawPrimitive(m_CylinderMesh,
+                  Math::Vector3(2.7f, 0.68f, 0.4f), Math::Vector3::One,
+                  Renderer::Color(0.85f, 0.78f, 0.20f, 1.0f), 0.10f, 0.50f, 0.40f);
+    drawContactShadow(2.7f, 0.4f, 0.55f);
+
+    drawPrimitive(m_ConeMesh,
+                  Math::Vector3(0.0f, 0.62f, -2.6f), Math::Vector3::One,
+                  Renderer::Color(0.20f, 0.80f, 0.40f, 1.0f), 0.00f, 0.60f, 0.30f);
+    drawContactShadow(0.0f, -2.6f, 0.62f);
+
+    drawPrimitive(m_TorusMesh,
+                  Math::Vector3(-2.6f, 0.72f, -2.2f), Math::Vector3::One,
+                  Renderer::Color(0.90f, 0.30f, 0.55f, 1.0f), 0.30f, 0.30f, 0.70f);
+    drawContactShadow(-2.6f, -2.2f, 0.62f);
 
     // Scene nodes authored in the project.
     auto root = m_Functions.GetRootNode();
     if (root) {
+        std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawSceneNode;
+        drawSceneNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
+            if (!node) return;
+            if (node->type == "MeshInstance3D" || node->type == "Node3D") {
+                const Math::Transform3D nodeTransform(
+                    Math::Vector3(node->position[0], node->position[1], node->position[2]),
+                    Math::Quaternion::FromEuler(node->rotation[0], node->rotation[1], node->rotation[2]),
+                    Math::Vector3(node->scale[0], node->scale[1], node->scale[2])
+                );
+                if (node->type == "MeshInstance3D") {
+                    Renderer::Material3D nodeMaterial;
+                    nodeMaterial.albedo = Renderer::Color(node->color[0], node->color[1],
+                                                          node->color[2], node->color[3]);
+                    nodeMaterial.roughness = 0.55f;
+                    nodeMaterial.specular = 0.35f;
+                    renderer->DrawMesh(m_CubeMesh, nodeTransform, camera, nodeMaterial);
+                }
+            }
+            for (const auto& child : node->children) {
+                drawSceneNode(child);
+            }
+        };
         for (const auto& child : root->children) {
-            if (child->type != "MeshInstance3D" && child->type != "Node3D") {
-                continue;
-            }
-            const Math::Transform3D nodeTransform(
-                Math::Vector3(child->position[0], child->position[1], child->position[2]),
-                Math::Quaternion::FromEuler(child->rotation[0], child->rotation[1], child->rotation[2]),
-                Math::Vector3(child->scale[0], child->scale[1], child->scale[2])
-            );
-            if (child->type == "MeshInstance3D") {
-                Renderer::Material3D nodeMaterial;
-                nodeMaterial.albedo = Renderer::Color(child->color[0], child->color[1],
-                                                      child->color[2], child->color[3]);
-                nodeMaterial.roughness = 0.55f;
-                nodeMaterial.specular = 0.35f;
-                renderer->DrawMesh(m_CubeMesh, nodeTransform, camera, nodeMaterial);
-            }
+            drawSceneNode(child);
         }
     }
 
@@ -884,12 +930,30 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
         if (hasChildren) {
             uint32_t selectedId = m_Functions.GetSelectedNodeId();
-            for (const auto& child : root->children) {
-                bool isSelected = (child->id == selectedId);
-                std::string label = child->name + " (" + child->type + ")";
-                if (ImGui::Selectable(label.c_str(), isSelected)) {
-                    m_Functions.SelectNode(child->id);
+            std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawNode;
+            drawNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
+                if (!node) return;
+                ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen;
+                if (node->children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+                if (node->id == selectedId) flags |= ImGuiTreeNodeFlags_Selected;
+                std::string label = node->name + " (" + node->type + ")##node" + std::to_string(node->id);
+                bool opened = ImGui::TreeNodeEx(label.c_str(), flags);
+                if (ImGui::IsItemClicked()) {
+                    m_Functions.SelectNode(node->id);
                 }
+                if (opened && !node->children.empty()) {
+                    for (const auto& child : node->children) drawNode(child);
+                    ImGui::TreePop();
+                }
+            };
+            for (const auto& child : root->children) {
+                drawNode(child);
+            }
+            ImGui::Spacing();
+            ImGui::Separator();
+            if (ImGui::Button("+ Cena 3D", ImVec2(-1, 0))) {
+                m_Functions.CreateCena3D();
+                SetWorkspaceMode(WorkspaceMode::Mode3D);
             }
         } else {
             // Empty scene: show 3 buttons to create scene type
@@ -922,9 +986,9 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
             if (ImGui::Button("Cena 3D", ImVec2(btnW, btnH))) {
-                // Create 3D scene node (MeshInstance3D)
+                // Create 3D scene (Cena3D) with configurable sky3D child
                 if (root) {
-                    m_Functions.AddNode(root, "MeshInstance3D", "MeshInstance3D");
+                    m_Functions.CreateCena3D();
                 }
                 SetWorkspaceMode(WorkspaceMode::Mode3D);
             }
@@ -995,10 +1059,54 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
             ImGui::Text("Tipo: %s", selected->type.c_str());
             ImGui::Spacing();
             ImGui::Separator();
-            ImGui::Text("Transform:");
-            ImGui::Text("  Pos: (%.1f, %.1f, %.1f)", selected->position[0], selected->position[1], selected->position[2]);
-            ImGui::Text("  Rot: (%.1f, %.1f, %.1f)", selected->rotation[0], selected->rotation[1], selected->rotation[2]);
-            ImGui::Text("  Esc: (%.1f, %.1f, %.1f)", selected->scale[0], selected->scale[1], selected->scale[2]);
+            ImGui::Text("Transform");
+            ImGui::DragFloat3("Pos", selected->position, 0.05f);
+            ImGui::DragFloat3("Rot", selected->rotation, 0.5f);
+            ImGui::DragFloat3("Esc", selected->scale, 0.05f);
+
+            if (selected->type == "Sky3D" || selected->name == "sky3D") {
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Sky3D (Cena3D)");
+                selected->hasSkySettings = true;
+                ImGui::Checkbox("Ativo", &selected->skyEnabled);
+                ImGui::DragFloat3("Dir. Sol", selected->skySunDirection, 0.01f, -1.0f, 1.0f);
+                ImGui::DragFloat("Turbidez", &selected->skyTurbidity, 0.01f, 1.0f, 10.0f);
+                ImGui::DragFloat("Rayleigh", &selected->skyRayleigh, 0.01f, 0.0f, 10.0f);
+                ImGui::DragFloat("Mie", &selected->skyMie, 0.0001f, 0.0f, 0.1f, "%.5f");
+                ImGui::DragFloat("Mie G", &selected->skyMieDirectionalG, 0.01f, 0.0f, 0.999f);
+                ImGui::DragFloat("Exposição", &selected->skyExposure, 0.01f, 0.01f, 8.0f);
+                ImGui::DragFloat("Int. Sol", &selected->skySunIntensity, 0.01f, 0.0f, 20.0f);
+                ImGui::DragFloat("Disco Sol", &selected->skySunDiscIntensity, 0.01f, 0.0f, 20.0f);
+                ImGui::DragFloat("Ambiente", &selected->skyAmbientIntensity, 0.01f, 0.0f, 2.0f);
+                ImGui::Checkbox("Disco Solar", &selected->skyEnableSunDisc);
+
+                ImGui::Spacing();
+                ImGui::Text("Nuvens");
+                ImGui::Checkbox("Nuvens##en", &selected->skyEnableClouds);
+                ImGui::DragFloat("Cobertura", &selected->skyCloudCoverage, 0.01f, 0.0f, 1.0f);
+                ImGui::DragFloat("Nitidez", &selected->skyCloudSharpness, 0.01f, 0.1f, 4.0f);
+                ImGui::DragFloat("Altitude", &selected->skyCloudAltitude, 10.0f, 100.0f, 10000.0f);
+                ImGui::DragFloat("Escala", &selected->skyCloudScale, 0.00001f, 0.00001f, 0.01f, "%.5f");
+                ImGui::DragFloat("Velocidade", &selected->skyCloudSpeed, 0.0001f, 0.0f, 0.1f, "%.4f");
+                ImGui::DragFloat("Opacidade", &selected->skyCloudOpacity, 0.01f, 0.0f, 1.0f);
+
+                ImGui::Spacing();
+                ImGui::Text("Estrelas");
+                ImGui::Checkbox("Estrelas##en", &selected->skyEnableStars);
+                ImGui::DragFloat("Int. Estrelas", &selected->skyStarIntensity, 0.01f, 0.0f, 5.0f);
+
+                ImGui::Spacing();
+                ImGui::Text("Cores");
+                ImGui::ColorEdit4("Zênite", selected->skyZenithColor);
+                ImGui::ColorEdit4("Horizonte", selected->skyHorizonColor);
+                ImGui::ColorEdit4("Chão", selected->skyGroundColor);
+
+                if (ImGui::Button("Restaurar Sky3D")) {
+                    auto def = Functions::EditorTools::DefaultSkySettings();
+                    Functions::EditorTools::ApplySkySettingsToNode(*selected, def);
+                }
+            }
         } else {
             ImGui::TextDisabled("Nenhum nó selecionado");
         }
@@ -1435,8 +1543,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 dl->AddRect(cardScreenPos, ImVec2(cardScreenPos.x + cardWidth, cardScreenPos.y + cardHeight), borderCol, 6.0f * scale, 0, isSelected ? 1.5f * scale : 1.0f * scale);
 
                 // Render SVG/PNG Icon
-                ImTextureID iconID = entry.isDirectory ? m_FolderIconID
-                    : ((IsModel3DFile(entry.name) && m_Model3DIconID != 0) ? m_Model3DIconID : m_FileIconID);
+                ImTextureID iconID = entry.isDirectory ? m_FolderIconID : m_FileIconID;
                 float iconX = cardScreenPos.x + (cardWidth - iconSize) * 0.5f;
                 float iconY = cardScreenPos.y + 6.0f * scale;
 

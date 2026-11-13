@@ -54,7 +54,7 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
   - **Modos de workspace:** 2D, 3D, Scripts, Plugins e Assistente de IA.
   - **Layout:** barra superior, Hub esquerdo e direito redimensionáveis, viewport central e barra inferior.
   - **Viewport central** renderizada pelos `SoftwareRenderer2D` / `SoftwareRenderer3D` (com `DepthBuffer`) e enviada para uma textura ImGui.
-  - **Cena 3D:** céu atmosférico realista, chão xadrez com fog, sombras de contato, cubo demo girando, primitivas de vitrine e nós do projeto. Os joysticks virtuais usam mapeamento correto (direita → direita), deadzone radial e suporte a multitoque (dois dedos) com fallback de mouse no desktop.
+  - **Cena 3D:** cena `Cena3D` com nó filho `sky3D` configurável no inspetor (sol, atmosfera, nuvens, estrelas, cores), céu atmosférico, chão xadrez com fog, sombras de contato, primitivas de vitrine e nós do projeto. Joysticks virtuais com mapeamento correto, deadzone radial e multitoque (fallback mouse no desktop).
   - **Barra inferior:** Gerenciador de arquivos (com ícones de pasta/arquivo), Opções, Console e Animação.
   - **Menu hambúrguer** com Project Hub, Export Hub, reiniciar editor e sair — com confirmação e lista de arquivos não salvos.
   - **Play / Pause / Restart** da cena.

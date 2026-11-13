@@ -2,6 +2,7 @@
 
 #include "Functions/Editor/EditorProject.hpp"
 #include "Functions/Main/ProjectData.hpp"
+#include "Engine/3D/Renderer/Sky.hpp"
 #include <string>
 #include <vector>
 #include <memory>
@@ -39,6 +40,14 @@ public:
     void SelectNode(uint32_t nodeId);
     std::shared_ptr<SceneNode> GetSelectedNode() const noexcept { return m_SelectedNode; }
     [[nodiscard]] uint32_t GetSelectedNodeId() const noexcept { return m_SelectedNodeId; }
+
+    // 3D Scene helpers
+    std::shared_ptr<SceneNode> CreateCena3D();
+    std::shared_ptr<SceneNode> EnsureCena3DSkyNode();
+    std::shared_ptr<SceneNode> GetSky3DNode() const;
+    bool HasCena3D() const noexcept;
+    void UpdateSky3DSettings(const Renderer::SkySettings& settings);
+    [[nodiscard]] Renderer::SkySettings GetSky3DSettings() const;
 
     // View & Play State
     [[nodiscard]] EditorViewMode GetViewMode() const noexcept { return m_ViewMode; }

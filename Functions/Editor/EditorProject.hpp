@@ -53,6 +53,32 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     // Script binding
     std::string scriptPath;
 
+    // Sky3D configuration (used by nodes of type "Sky3D", child of "Cena3D")
+    bool hasSkySettings = false;
+    bool skyEnabled = true;
+    float skySunDirection[3] = {0.42f, 0.66f, 0.36f};
+    float skyTurbidity = 2.4f;
+    float skyRayleigh = 1.8f;
+    float skyMie = 0.0045f;
+    float skyMieDirectionalG = 0.82f;
+    float skyExposure = 0.55f;
+    float skySunIntensity = 3.0f;
+    float skySunDiscIntensity = 3.5f;
+    float skyAmbientIntensity = 0.12f;
+    bool skyEnableSunDisc = true;
+    bool skyEnableClouds = true;
+    float skyCloudCoverage = 0.44f;
+    float skyCloudSharpness = 1.25f;
+    float skyCloudAltitude = 1200.0f;
+    float skyCloudScale = 0.00042f;
+    float skyCloudSpeed = 0.0045f;
+    float skyCloudOpacity = 0.92f;
+    bool skyEnableStars = true;
+    float skyStarIntensity = 0.0f;
+    float skyZenithColor[4] = {0.06f, 0.22f, 0.72f, 1.0f};
+    float skyHorizonColor[4] = {0.66f, 0.80f, 0.94f, 1.0f};
+    float skyGroundColor[4] = {0.10f, 0.13f, 0.09f, 1.0f};
+
     // Hierarchy
     std::weak_ptr<SceneNode> parent;
     std::vector<std::shared_ptr<SceneNode>> children;
