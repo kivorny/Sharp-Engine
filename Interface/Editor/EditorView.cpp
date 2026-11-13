@@ -721,77 +721,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->DrawSky(camera);
     renderer->ClearDepth(1.0f);
 
-    // Ground: a large checkerboard gives the eye motion parallax without textures.
-    Renderer::Material3D groundMaterial;
-    groundMaterial.albedo = Renderer::Color::White;
-    groundMaterial.roughness = 0.95f;
-    groundMaterial.specular = 0.05f;
-    renderer->DrawMesh(m_GroundMesh, Math::Matrix4x4::Translation(0.0f, -0.02f, 0.0f), camera, groundMaterial);
-
     renderer->DrawGrid(camera, 1.0f, Renderer::Color(1.0f, 1.0f, 1.0f, 0.16f));
-
-    const auto drawContactShadow = [&](float x, float z, float radius) {
-        Renderer::Material3D shadowMaterial;
-        shadowMaterial.albedo = Renderer::Color(0.0f, 0.0f, 0.0f, 0.30f);
-        shadowMaterial.specular = 0.0f;
-        const Math::Transform3D shadowTransform(
-            Math::Vector3(x, 0.005f, z),
-            Math::Quaternion::Identity(),
-            Math::Vector3(radius, 1.0f, radius)
-        );
-        renderer->DrawMesh(m_ShadowDiscMesh, shadowTransform, camera, shadowMaterial);
-    };
-
-    const auto drawPrimitive = [&](const Geometry::Mesh3D& mesh,
-                                   const Math::Vector3& position,
-                                   const Math::Vector3& scale,
-                                   const Renderer::Color& color,
-                                   float metallic,
-                                   float roughness,
-                                   float specular) {
-        Renderer::Material3D material;
-        material.albedo = color;
-        material.metallic = metallic;
-        material.roughness = roughness;
-        material.specular = specular;
-        const Math::Transform3D transform(position, Math::Quaternion::Identity(), scale);
-        renderer->DrawMesh(mesh, transform, camera, material);
-    };
-
-    // Hero demo cube (also used by the viewport rotation test).
-    Math::Transform3D cubeTransform(
-        Math::Vector3(0.0f, 0.75f, 0.0f),
-        Math::Quaternion::FromEuler(0.0f, m_ViewportDemoCubeAngle, 0.0f),
-        Math::Vector3(1.35f, 1.35f, 1.35f)
-    );
-    Renderer::Material3D cubeMaterial;
-    cubeMaterial.albedo = Renderer::Color(0.95f, 0.42f, 0.12f, 1.0f);
-    cubeMaterial.metallic = 0.15f;
-    cubeMaterial.roughness = 0.35f;
-    cubeMaterial.specular = 0.65f;
-    renderer->DrawMesh(m_CubeMesh, cubeTransform, camera, cubeMaterial);
-    drawContactShadow(0.0f, 0.0f, 0.95f);
-
-    // A small showcase of the new procedural primitives.
-    drawPrimitive(m_SphereMesh,
-                  Math::Vector3(-2.8f, 0.62f, 0.8f), Math::Vector3::One,
-                  Renderer::Color(0.15f, 0.55f, 0.95f, 1.0f), 0.25f, 0.25f, 0.70f);
-    drawContactShadow(-2.8f, 0.8f, 0.62f);
-
-    drawPrimitive(m_CylinderMesh,
-                  Math::Vector3(2.7f, 0.68f, 0.4f), Math::Vector3::One,
-                  Renderer::Color(0.85f, 0.78f, 0.20f, 1.0f), 0.10f, 0.50f, 0.40f);
-    drawContactShadow(2.7f, 0.4f, 0.55f);
-
-    drawPrimitive(m_ConeMesh,
-                  Math::Vector3(0.0f, 0.62f, -2.6f), Math::Vector3::One,
-                  Renderer::Color(0.20f, 0.80f, 0.40f, 1.0f), 0.00f, 0.60f, 0.30f);
-    drawContactShadow(0.0f, -2.6f, 0.62f);
-
-    drawPrimitive(m_TorusMesh,
-                  Math::Vector3(-2.6f, 0.72f, -2.2f), Math::Vector3::One,
-                  Renderer::Color(0.90f, 0.30f, 0.55f, 1.0f), 0.30f, 0.30f, 0.70f);
-    drawContactShadow(-2.6f, -2.2f, 0.62f);
 
     // Scene nodes authored in the project.
     auto root = m_Functions.GetRootNode();
