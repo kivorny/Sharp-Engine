@@ -83,6 +83,11 @@ public:
     [[nodiscard]] bool IsExitConfirmModalOpen() const noexcept { return m_ShowExitConfirmModal; }
     void SetExitConfirmModalOpen(bool open) noexcept { m_ShowExitConfirmModal = open; }
 
+    [[nodiscard]] bool IsSelectMainSceneModalOpen() const noexcept { return m_ShowSelectMainSceneModal; }
+    void SetSelectMainSceneModalOpen(bool open) noexcept { m_ShowSelectMainSceneModal = open; }
+    // Persists the chosen scene as mainScene in project.sharp and starts playing.
+    void SelectMainScene(const std::string& sceneRelativePath);
+
     // Menu Actions
     void TriggerMenuOption(const std::string& option);
 
@@ -158,6 +163,7 @@ private:
     void RenderExportHub(float scale);
     void RenderRestartConfirmModal(float scale);
     void RenderExitConfirmModal(float scale);
+    void RenderSelectMainSceneModal(float scale);
     void RenderUnsavedFilesList(float scale);
 
     // New layout components: Left Hub, Right Hub, Central Viewport, Bottom Bar
@@ -190,6 +196,7 @@ private:
     bool m_ShowExportHub = false;
     bool m_ShowRestartConfirmModal = false;
     bool m_ShowExitConfirmModal = false;
+    bool m_ShowSelectMainSceneModal = false;
     std::string m_SaveError;
 
     // Viewport Rendering State

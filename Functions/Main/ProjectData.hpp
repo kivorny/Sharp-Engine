@@ -16,6 +16,7 @@ struct ProjectInfo {
     std::string engineVersion = "0.1.0-alpha";
     uint64_t lastModified = 0;
     std::string description;
+    std::string mainScene; // Relative path of the main scene (ex: "Scenes/Cena2D.shcn")
 
     // Serialize to simple key=value format for project.sharp
     std::string Serialize() const {
@@ -28,6 +29,7 @@ struct ProjectInfo {
         ss << "engineVersion=" << engineVersion << "\n";
         ss << "lastModified=" << lastModified << "\n";
         ss << "description=" << description << "\n";
+        ss << "mainScene=" << mainScene << "\n";
         return ss.str();
     }
 
@@ -64,6 +66,7 @@ struct ProjectInfo {
                 }
             }
             else if (key == "description") info.description = val;
+            else if (key == "mainScene") info.mainScene = val;
         }
 
         // Like Godot and modern game engines, projects support both 2D and 3D
