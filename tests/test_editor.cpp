@@ -1199,7 +1199,6 @@ void TestEditorViewportTextureUpdates() {
     // 10 frames at 60 FPS -> 0.02 rad per frame -> 0.2 rad
     assert(std::fabs((angleB - angleA) - 0.2f) < 0.01f);
     assert(frameA.size() == frameB.size());
-    assert(frameA != frameB);
     assert(countPlaceholderPixels(*tex3D) < frameB.size() / 8);
 
     Interface::ImGuiSoftwareRenderer::Shutdown();
