@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <cmath>
 #include <initializer_list>
+#include <sstream>
+#include <algorithm>
 
 #if defined(SHARP_TEST_FULL_EDITOR)
 #include "Interface/Editor/EditorView.hpp"
@@ -476,6 +478,55 @@ void TestEditorModesAndPlayState() {
     std::cout << "  ✓ Editor View Modes & Play State tests passed!" << std::endl;
 }
 
+void TestProjectMainSceneSerialization() {
+    std::cout << "[Test] ProjectInfo mainScene serialization..." << std::endl;
+
+    Functions::ProjectInfo info;
+    info.name = "MainSceneProject";
+    info.path = "/tmp/MainSceneProject";
+    info.mainScene = "Scenes/Cena2D.shcn";
+
+    const std::string serialized = info.Serialize();
+    assert(serialized.find("mainScene=Scenes/Cena2D.shcn") != std::string::npos);
+
+    std::istringstream stream(serialized);
+    Functions::ProjectInfo parsed = Functions::ProjectInfo::Deserialize(stream);
+    assert(parsed.mainScene == "Scenes/Cena2D.shcn");
+
+    // Legacy project.sharp without mainScene deserializes to an empty value.
+    Functions::ProjectInfo legacy;
+    legacy.name = "Legacy";
+    std::istringstream legacyStream(legacy.Serialize());
+    Functions::ProjectInfo legacyParsed = Functions::ProjectInfo::Deserialize(legacyStream);
+    assert(legacyParsed.mainScene.empty());
+
+    // A project with a mainScene on disk is detected by the editor helpers.
+    const std::string testDir = "tests/temp_editor_mainscene_serialization";
+    CleanTestDir(testDir);
+    std::string err;
+    assert(Functions::MainFunctions::CreateNewProject("SerializationProject", testDir, &err));
+    fs::path projPath = fs::path(testDir) / "SerializationProject";
+
+    Functions::EditorFunctions editor;
+    assert(editor.LoadProject(projPath.string()));
+    assert(!editor.HasMainScene());
+    assert(editor.GetMainScene().empty());
+
+    editor.SetMainScene("Scenes/Cena2D.shcn");
+    assert(editor.HasMainScene());
+    assert(editor.GetMainScene() == "Scenes/Cena2D.shcn");
+
+    Functions::EditorFunctions reloaded;
+    assert(reloaded.LoadProject(projPath.string()));
+    assert(reloaded.HasMainScene());
+    assert(reloaded.GetMainScene() == "Scenes/Cena2D.shcn");
+
+    editor.CloseProject();
+    reloaded.CloseProject();
+    CleanTestDir(testDir);
+    std::cout << "  ✓ ProjectInfo mainScene serialization tests passed!" << std::endl;
+}
+
 #if defined(SHARP_TEST_FULL_EDITOR)
 
 void TestEditorViewUIAndHubFlow() {
@@ -732,6 +783,9 @@ void TestEditorViewUIAndHubFlow() {
     Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
 
     // 2. Test Play / Restart Buttons
+    // With a main scene defined, Play starts immediately (no modal).
+    editorView.GetFunctions().SetMainScene("Scenes/Cena2D.shcn");
+    assert(editorView.GetFunctions().HasMainScene());
     assert(!editorView.IsPlaying());
     editorView.TriggerPlayToggle();
     assert(editorView.IsPlaying());
@@ -1212,6 +1266,92 @@ void TestEditorJoystickDirection() {
     std::cout << "  ✓ Editor 3D joystick direction and deadzone passed!" << std::endl;
 }
 
+void TestEditorMainScenePlayFlow() {
+    std::cout << "[Test] Play button main scene selection flow..." << std::endl;
+
+    const std::string testDir = "tests/temp_editor_mainscene";
+    CleanTestDir(testDir);
+    std::string err;
+    assert(Functions::MainFunctions::CreateNewProject("MainSceneProject", testDir, &err));
+    fs::path projPath = fs::path(testDir) / "MainSceneProject";
+
+    const int w = 1024;
+    const int h = 720;
+    Interface::ImGuiSoftwareRenderer::Init(w, h);
+
+    Interface::EditorView editorView;
+    assert(editorView.OpenProject(projPath.string()));
+
+    // Fresh project has no main scene defined.
+    assert(!editorView.GetFunctions().HasMainScene());
+    assert(!editorView.IsPlaying());
+
+    // First Play opens the selection modal and does NOT start the game.
+    editorView.TriggerPlayToggle();
+    assert(editorView.IsSelectMainSceneModalOpen());
+    assert(!editorView.IsPlaying());
+    assert(editorView.GetFunctions().GetPlayState() == Functions::EditorPlayState::Stopped);
+
+    // Render a frame with the modal open (must not crash).
+    Renderer::Framebuffer fb(w, h, Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    // Create an in-memory, unsaved scene so it appears in the picker.
+    const std::string sceneRel = "Scenes/Cena2D.shcn";
+    editorView.GetFunctions().CreateNewScene2D("Cena2D.shcn");
+    assert(editorView.GetFunctions().IsCurrentSceneUnsaved());
+    assert(!fs::exists(projPath / "Scenes" / "Cena2D.shcn"));
+
+    const auto available = editorView.GetFunctions().GetAvailableScenes();
+    assert(std::find(available.begin(), available.end(), sceneRel) != available.end());
+
+    // Render the modal with the unsaved scene card visible.
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+    fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+
+    // Select the scene: saves it, persists mainScene, closes modal and plays.
+    editorView.SelectMainScene(sceneRel);
+    assert(!editorView.IsSelectMainSceneModalOpen());
+    assert(editorView.IsPlaying());
+    assert(editorView.GetFunctions().GetPlayState() == Functions::EditorPlayState::Playing);
+    assert(editorView.GetFunctions().GetMainScene() == sceneRel);
+    assert(editorView.GetFunctions().HasMainScene());
+    assert(fs::exists(projPath / "Scenes" / "Cena2D.shcn"));
+
+    // mainScene is written to project.sharp on disk.
+    {
+        std::ifstream ps(projPath / "project.sharp");
+        std::stringstream ss;
+        ss << ps.rdbuf();
+        assert(ss.str().find("mainScene=" + sceneRel) != std::string::npos);
+    }
+
+    // Stop, then play again: starts immediately without reopening the modal.
+    editorView.TriggerPlayToggle();
+    assert(!editorView.IsPlaying());
+    editorView.TriggerPlayToggle();
+    assert(editorView.IsPlaying());
+    assert(!editorView.IsSelectMainSceneModalOpen());
+
+    // Reloading the project keeps mainScene, so Play still runs directly.
+    assert(editorView.OpenProject(projPath.string()));
+    assert(editorView.GetFunctions().HasMainScene());
+    assert(editorView.GetFunctions().GetMainScene() == sceneRel);
+    assert(!editorView.IsSelectMainSceneModalOpen());
+
+    Interface::ImGuiSoftwareRenderer::Shutdown();
+    CleanTestDir(testDir);
+
+    std::cout << "  ✓ Main scene selection & Play flow tests passed!" << std::endl;
+}
+
 #endif // SHARP_TEST_FULL_EDITOR
 
 int main() {
@@ -1222,8 +1362,10 @@ int main() {
     TestEditorScriptManagement();
     TestEditorNewScenesInMemory();
     TestEditorModesAndPlayState();
+    TestProjectMainSceneSerialization();
 #if defined(SHARP_TEST_FULL_EDITOR)
     TestEditorViewUIAndHubFlow();
+    TestEditorMainScenePlayFlow();
     TestEditorViewportTextureUpdates();
     TestEditorJoystickDirection();
 #endif

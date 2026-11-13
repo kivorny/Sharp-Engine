@@ -56,6 +56,14 @@ public:
     [[nodiscard]] bool IsCurrentSceneUnsaved() const noexcept;
     bool SaveCurrentScene();
 
+    // Main scene selection (persisted in project.sharp)
+    [[nodiscard]] std::string GetMainScene() const;
+    void SetMainScene(const std::string& sceneRelativePath);
+    [[nodiscard]] bool HasMainScene() const;
+    // Lists every .shcn scene available in the Scenes/ folder plus the current
+    // in-memory scene (even when not saved to disk yet).
+    [[nodiscard]] std::vector<std::string> GetAvailableScenes() const;
+
     // View & Play State
     [[nodiscard]] EditorViewMode GetViewMode() const noexcept { return m_ViewMode; }
     void SetViewMode(EditorViewMode mode) noexcept { m_ViewMode = mode; }
@@ -109,6 +117,7 @@ private:
     [[nodiscard]] bool IsSceneModified() const;
     [[nodiscard]] bool FileExistsOnDisk(const std::string& relativePath) const;
     bool WritePendingFiles();
+    bool WriteProjectFile();
 
     void CreateDefaultScene();
     bool SaveSceneToFile(const std::string& filePath) const;

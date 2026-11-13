@@ -14,6 +14,13 @@ namespace Sharp::Interface {
 
 namespace {
 
+std::string NormalizeScenePath(std::string path) {
+    for (char& c : path) {
+        if (c == '\\') c = '/';
+    }
+    return path;
+}
+
 // Helper to render procedural 3-line hamburger icon inside a button
 bool HamburgerButton(const char* strId, const ImVec2& size) {
     ImGuiIO& io = ImGui::GetIO();
@@ -228,6 +235,7 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     m_ShowExportHub = false;
     m_ShowRestartConfirmModal = false;
     m_ShowExitConfirmModal = false;
+    m_ShowSelectMainSceneModal = false;
     m_SaveError.clear();
     m_CurrentFileBrowserPath.clear();
     m_SelectedBrowserItem.clear();
@@ -258,6 +266,7 @@ void EditorView::CloseProject(bool saveModifications) {
     m_ShowExportHub = false;
     m_ShowRestartConfirmModal = false;
     m_ShowExitConfirmModal = false;
+    m_ShowSelectMainSceneModal = false;
 }
 
 void EditorView::RestartEditor(bool saveModifications) {
@@ -287,6 +296,7 @@ void EditorView::RestartEditor(bool saveModifications) {
     m_IsModified = false;
     m_ShowRestartConfirmModal = false;
     m_ShowExitConfirmModal = false;
+    m_ShowSelectMainSceneModal = false;
     m_ShowHamburgerMenu = false;
     m_OpenHamburgerMenuRequested = false;
     m_ShowProjectHub = false;
@@ -310,9 +320,34 @@ bool EditorView::IsPlaying() const noexcept {
 void EditorView::TriggerPlayToggle() {
     if (IsPlaying()) {
         m_Functions.SetPlayState(Functions::EditorPlayState::Stopped);
-    } else {
-        m_Functions.SetPlayState(Functions::EditorPlayState::Playing);
+        return;
     }
+
+    if (m_Functions.HasMainScene()) {
+        m_Functions.SetPlayState(Functions::EditorPlayState::Playing);
+        return;
+    }
+
+    // No main scene defined yet: ask the user which scene should start the game.
+    m_ShowSelectMainSceneModal = true;
+}
+
+void EditorView::SelectMainScene(const std::string& sceneRelativePath) {
+    if (sceneRelativePath.empty()) return;
+
+    const std::string chosenScene = NormalizeScenePath(sceneRelativePath);
+
+    // If the chosen scene is the one currently open in memory and it has not
+    // been written to disk yet, save it now so it becomes a real .shcn file.
+    if (m_Functions.IsCurrentSceneUnsaved()) {
+        if (NormalizeScenePath(m_Functions.GetCurrentScenePath()) == chosenScene) {
+            m_Functions.SaveCurrentScene();
+        }
+    }
+
+    m_Functions.SetMainScene(chosenScene);
+    m_ShowSelectMainSceneModal = false;
+    m_Functions.SetPlayState(Functions::EditorPlayState::Playing);
 }
 
 void EditorView::TriggerRestartPlay() {
@@ -923,6 +958,7 @@ void EditorView::UpdateAndRender(float deltaTime) {
     RenderExportHub(scale);
     RenderRestartConfirmModal(scale);
     RenderExitConfirmModal(scale);
+    RenderSelectMainSceneModal(scale);
 
     ImGui::End();
 
@@ -2155,6 +2191,175 @@ void EditorView::RenderExitConfirmModal(float scale) {
         ImGui::SameLine();
         if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
             m_ShowExitConfirmModal = false;
+            ImGui::CloseCurrentPopup();
+        }
+
+        ImGui::EndPopup();
+    }
+
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+void EditorView::RenderSelectMainSceneModal(float scale) {
+    constexpr const char* kPopupId = "Selecionar Cena Principal";
+
+    if (m_ShowSelectMainSceneModal) {
+        ImGui::OpenPopup(kPopupId);
+    }
+
+    ImGuiIO& io = ImGui::GetIO();
+    float modalW = std::min(520.0f * scale, io.DisplaySize.x * 0.92f);
+    float modalH = std::min(560.0f * scale, io.DisplaySize.y * 0.85f);
+    ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
+
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(modalW, modalH), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, io.DisplaySize.y * 0.85f));
+
+    // Sharp Engine dark theme: #0d1117 background, #21262d borders, #00b4d8 accents.
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.051f, 0.067f, 0.090f, 0.99f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * scale, 16.0f * scale));
+
+    if (ImGui::BeginPopupModal(kPopupId, &m_ShowSelectMainSceneModal, ImGuiWindowFlags_NoResize)) {
+        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Selecionar Cena Principal");
+        ImGui::Spacing();
+        ImGui::TextWrapped("Selecione qual cena será executada como a cena inicial do projeto.");
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        const std::vector<std::string> scenes = m_Functions.GetAvailableScenes();
+        const std::string currentScene = NormalizeScenePath(m_Functions.GetCurrentScenePath());
+        const bool currentUnsaved = m_Functions.IsCurrentSceneUnsaved();
+
+        if (scenes.empty()) {
+            ImGui::TextDisabled("Nenhuma cena .shcn encontrada. Crie uma cena primeiro.");
+        } else {
+            ImGui::BeginChild("##MainSceneCards", ImVec2(0.0f, 0.0f), false,
+                              ImGuiWindowFlags_AlwaysVerticalScrollbar);
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            float cardH = std::max(56.0f * scale, ImGui::GetFrameHeight() * 2.0f);
+
+            int index = 0;
+            for (const auto& scene : scenes) {
+                std::string normalizedScene = NormalizeScenePath(scene);
+                bool isCurrentScene = (normalizedScene == currentScene);
+                bool showMemoryTag = isCurrentScene && currentUnsaved;
+
+                // File name for the card title
+                std::string fileName = normalizedScene;
+                size_t slashPos = fileName.find_last_of('/');
+                if (slashPos != std::string::npos) {
+                    fileName = fileName.substr(slashPos + 1);
+                }
+
+                ImGui::PushID(index++);
+                ImVec2 cardPos = ImGui::GetCursorScreenPos();
+                float cardW = ImGui::GetContentRegionAvail().x;
+                ImVec2 cardMin = cardPos;
+                ImVec2 cardMax(cardPos.x + cardW, cardPos.y + cardH);
+
+                bool clicked = ImGui::InvisibleButton("##MainSceneCard", ImVec2(cardW, cardH));
+                bool hovered = ImGui::IsItemHovered();
+                bool active = ImGui::IsItemActive();
+                bool highlighted = hovered || active;
+
+                ImU32 bgCol = active ? IM_COL32(30, 41, 55, 255)
+                                     : (hovered ? IM_COL32(26, 35, 47, 255)
+                                                : IM_COL32(18, 22, 28, 255));
+                ImU32 borderCol = highlighted ? IM_COL32(0, 180, 216, 255)
+                                              : IM_COL32(33, 38, 45, 255);
+                dl->AddRectFilled(cardMin, cardMax, bgCol, 8.0f * scale);
+                dl->AddRect(cardMin, cardMax, borderCol, 8.0f * scale, 0,
+                            highlighted ? 1.6f * scale : 1.0f * scale);
+
+                // Scene icon on the left
+                float iconSize = 32.0f * scale;
+                float iconX = cardPos.x + 14.0f * scale;
+                float iconY = cardPos.y + (cardH - iconSize) * 0.5f;
+                dl->AddRectFilled(ImVec2(iconX, iconY),
+                                  ImVec2(iconX + iconSize, iconY + iconSize),
+                                  IM_COL32(0, 55, 72, 255), 6.0f * scale);
+                dl->AddTriangleFilled(
+                    ImVec2(iconX + iconSize * 0.36f, iconY + iconSize * 0.28f),
+                    ImVec2(iconX + iconSize * 0.36f, iconY + iconSize * 0.72f),
+                    ImVec2(iconX + iconSize * 0.72f, iconY + iconSize * 0.50f),
+                    IM_COL32(0, 180, 216, 255)
+                );
+
+                // Tag width reserved on the right side
+                float tagReserveW = 0.0f;
+                const char* memoryTag = "[Em Memória]";
+                ImVec2 tagSize = ImGui::CalcTextSize(memoryTag);
+                if (showMemoryTag) {
+                    tagReserveW = tagSize.x + 24.0f * scale;
+                }
+
+                float textX = iconX + iconSize + 12.0f * scale;
+                float textMaxX = cardMax.x - 12.0f * scale - tagReserveW;
+                float availableTextW = std::max(20.0f * scale, textMaxX - textX);
+
+                // Title (truncated when needed)
+                std::string displayTitle = fileName;
+                if (ImGui::CalcTextSize(displayTitle.c_str()).x > availableTextW) {
+                    while (displayTitle.size() > 3 &&
+                           ImGui::CalcTextSize(displayTitle.c_str()).x > availableTextW) {
+                        displayTitle.pop_back();
+                    }
+                    displayTitle += "..";
+                }
+                ImVec2 nameSize = ImGui::CalcTextSize(displayTitle.c_str());
+                float titleY = cardPos.y + (cardH - (nameSize.y + 4.0f * scale)) * 0.5f;
+                dl->AddText(ImVec2(textX, titleY), IM_COL32(230, 235, 240, 255),
+                            displayTitle.c_str());
+
+                // Relative path below the title
+                dl->AddText(ImVec2(textX, titleY + nameSize.y + 2.0f * scale),
+                            IM_COL32(140, 150, 165, 255), normalizedScene.c_str());
+
+                if (showMemoryTag) {
+                    float tagPadX = 8.0f * scale;
+                    float tagPadY = 3.0f * scale;
+                    float tagW = tagSize.x + tagPadX * 2.0f;
+                    float tagH = tagSize.y + tagPadY * 2.0f;
+                    float tagX = cardMax.x - tagW - 12.0f * scale;
+                    float tagY = cardPos.y + (cardH - tagH) * 0.5f;
+                    dl->AddRectFilled(ImVec2(tagX, tagY),
+                                      ImVec2(tagX + tagW, tagY + tagH),
+                                      IM_COL32(0, 90, 110, 190), 6.0f * scale);
+                    dl->AddText(ImVec2(tagX + tagPadX, tagY + tagPadY),
+                                IM_COL32(0, 200, 230, 255), memoryTag);
+                }
+
+                ImGui::PopID();
+
+                if (clicked) {
+                    SelectMainScene(normalizedScene);
+                    ImGui::CloseCurrentPopup();
+                    ImGui::EndChild();
+                    ImGui::EndPopup();
+                    ImGui::PopStyleVar(2);
+                    ImGui::PopStyleColor(2);
+                    return;
+                }
+
+                ImGui::Spacing();
+            }
+
+            ImGui::EndChild();
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        float btnH = std::max(42.0f * scale, ImGui::GetFrameHeight() * 1.45f);
+        if (ImGui::Button("Cancelar", ImVec2(-1.0f, btnH))) {
+            m_ShowSelectMainSceneModal = false;
             ImGui::CloseCurrentPopup();
         }
 

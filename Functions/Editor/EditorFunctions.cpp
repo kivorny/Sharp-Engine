@@ -7,6 +7,8 @@
 #include <chrono>
 #include <unordered_map>
 #include <functional>
+#include <algorithm>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -109,6 +111,81 @@ bool EditorFunctions::SaveCurrentScene() {
     m_IsCurrentSceneUnsaved = false;
     AddLog("[INFO] Cena salva: " + m_CurrentScenePath);
     return true;
+}
+
+namespace {
+std::string NormalizeRelativePath(std::string path) {
+    std::replace(path.begin(), path.end(), '\\', '/');
+    return path;
+}
+
+bool HasScnExtension(const std::string& path) {
+    if (path.size() < 5) return false;
+    return path.compare(path.size() - 5, 5, ".shcn") == 0;
+}
+} // namespace
+
+bool EditorFunctions::WriteProjectFile() {
+    if (m_ProjectPath.empty()) return false;
+
+    fs::path pSharp = fs::path(m_ProjectPath) / "project.sharp";
+    std::ofstream file(pSharp, std::ios::trunc);
+    if (!file.is_open()) {
+        AddLog("[ERROR] Falha ao gravar project.sharp.");
+        return false;
+    }
+    file << m_CurrentProject.Serialize();
+    file.close();
+    AddLog("[INFO] project.sharp atualizado com mainScene: " + m_CurrentProject.mainScene);
+    return true;
+}
+
+std::string EditorFunctions::GetMainScene() const {
+    return m_CurrentProject.mainScene;
+}
+
+bool EditorFunctions::HasMainScene() const {
+    return !m_CurrentProject.mainScene.empty();
+}
+
+void EditorFunctions::SetMainScene(const std::string& sceneRelativePath) {
+    m_CurrentProject.mainScene = NormalizeRelativePath(sceneRelativePath);
+    WriteProjectFile();
+}
+
+std::vector<std::string> EditorFunctions::GetAvailableScenes() const {
+    std::vector<std::string> scenes;
+    std::vector<std::string> seen;
+
+    auto addScene = [&scenes, &seen](const std::string& relativePath) {
+        std::string normalized = NormalizeRelativePath(relativePath);
+        if (!HasScnExtension(normalized)) return;
+        if (std::find(seen.begin(), seen.end(), normalized) != seen.end()) return;
+        seen.push_back(normalized);
+        scenes.push_back(std::move(normalized));
+    };
+
+    if (!m_ProjectPath.empty()) {
+        std::error_code ec;
+        fs::path scenesDir = fs::path(m_ProjectPath) / "Scenes";
+        if (fs::exists(scenesDir, ec) && fs::is_directory(scenesDir, ec)) {
+            for (const auto& entry : fs::directory_iterator(scenesDir, ec)) {
+                if (!entry.is_regular_file(ec)) continue;
+                if (entry.path().extension() != ".shcn") continue;
+                std::string rel = fs::relative(entry.path(), m_ProjectPath, ec).generic_string();
+                addScene(rel);
+            }
+        }
+    }
+
+    // Ensure the scene currently open in memory can also be selected, even
+    // when it has not been written to disk yet.
+    if (!m_CurrentScenePath.empty()) {
+        addScene(m_CurrentScenePath);
+    }
+
+    std::sort(scenes.begin(), scenes.end());
+    return scenes;
 }
 
 namespace {
