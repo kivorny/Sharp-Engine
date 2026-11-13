@@ -49,6 +49,13 @@ public:
     void UpdateSky3DSettings(const Renderer::SkySettings& settings);
     [[nodiscard]] Renderer::SkySettings GetSky3DSettings() const;
 
+    // In-memory scene creation (.shcn, pasta Scenes/) - gravado em disco apenas ao salvar
+    void CreateNewScene2D(const std::string& sceneName = "Cena2D.shcn");
+    void CreateNewScene3D(const std::string& sceneName = "Cena3D.shcn");
+    [[nodiscard]] const std::string& GetCurrentScenePath() const noexcept;
+    [[nodiscard]] bool IsCurrentSceneUnsaved() const noexcept;
+    bool SaveCurrentScene();
+
     // View & Play State
     [[nodiscard]] EditorViewMode GetViewMode() const noexcept { return m_ViewMode; }
     void SetViewMode(EditorViewMode mode) noexcept { m_ViewMode = mode; }
@@ -93,6 +100,10 @@ private:
 
     // relativePath -> content of files created/edited in memory and not yet written to disk
     std::map<std::string, std::string> m_PendingFiles;
+
+    // Current in-memory scene (.shcn, Scenes/) - not written to disk until saved
+    std::string m_CurrentScenePath;
+    bool m_IsCurrentSceneUnsaved = false;
 
     [[nodiscard]] std::string SerializeScene() const;
     [[nodiscard]] bool IsSceneModified() const;
