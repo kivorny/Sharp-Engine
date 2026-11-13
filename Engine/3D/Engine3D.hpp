@@ -21,3 +21,5 @@
 #include "Engine/3D/Renderer/Sky.hpp"
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Engine/3D/Renderer/SoftwareRenderer3D.hpp"
+
+#include "Engine/3D/Renderer/GLES3Renderer3D.hpp"

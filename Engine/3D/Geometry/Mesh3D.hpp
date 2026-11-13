@@ -12,6 +12,14 @@ class Mesh3D {
 public:
     std::vector<Vertex3D> vertices;
     std::vector<uint32_t> indices;
+    struct LODLevel { float maxDistance{50.0f}; std::vector<uint32_t> indices; };
+    std::vector<LODLevel> lodLevels;
+    void CalculateTangents();
+    void AddLOD(float maxDistance, std::vector<uint32_t> lodIndices) { lodLevels.push_back({maxDistance, std::move(lodIndices)}); }
+    bool HasLODs() const { return !lodLevels.empty(); }
+    size_t GetLODCount() const { return lodLevels.size(); }
+    const LODLevel* SelectLOD(float distance) const;
+    void GenerateAutoLODs(float lod1Distance=25.0f, float lod2Distance=50.0f);
 
     Mesh3D() = default;
     Mesh3D(std::vector<Vertex3D> verts, std::vector<uint32_t> inds)

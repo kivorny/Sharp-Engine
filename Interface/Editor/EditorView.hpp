@@ -7,6 +7,7 @@
 #include "Engine/2D/Math/Vector2.hpp"
 #include "Engine/3D/Math/Vector3.hpp"
 #include "Engine/3D/Renderer/SoftwareRenderer3D.hpp"
+#include "Engine/3D/Renderer/GLES3Renderer3D.hpp"
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 
@@ -205,6 +206,7 @@ private:
     std::shared_ptr<Renderer::Texture2D> m_ViewportTexture;
     std::unique_ptr<Renderer::SoftwareRenderer2D> m_SoftwareRenderer2D;
     std::unique_ptr<Renderer::SoftwareRenderer3D> m_SoftwareRenderer3D;
+    std::unique_ptr<Renderer::GLES3Renderer3D> m_GLES3Renderer3D;
 
     // Cached editor meshes (rebuilt only if the viewport is recreated).
     Geometry::Mesh3D m_GroundMesh;

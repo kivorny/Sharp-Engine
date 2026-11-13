@@ -392,6 +392,11 @@ void EditorView::UpdateAndRender() {
 
 void EditorView::UpdateViewportTexture(int width, int height) {
     if (width <= 0 || height <= 0) return;
+#if defined(ANDROID) || defined(__ANDROID__)
+    if (!m_GLES3Renderer3D) m_GLES3Renderer3D = std::make_unique<Renderer::GLES3Renderer3D>();
+    if (!m_GLES3Renderer3D->IsInitialized()) m_GLES3Renderer3D->Initialize();
+    m_GLES3Renderer3D->Resize(width, height);
+#endif
 
     if (!m_ViewportFramebuffer || m_ViewportWidth != width || m_ViewportHeight != height) {
         m_ViewportWidth = width;
@@ -411,10 +416,14 @@ void EditorView::UpdateViewportTexture(int width, int height) {
         }
         m_ViewportTexture = std::make_shared<Renderer::Texture2D>(width, height, std::move(initialPixels));
 
-        if (m_ViewportTextureID != 0) {
-            ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportTextureID);
-        }
+#if defined(ANDROID) || defined(__ANDROID__)
+        m_ViewportTextureID = m_GLES3Renderer3D
+            ? (ImTextureID)(intptr_t)m_GLES3Renderer3D->GetColorTexture()
+            : ImGuiSoftwareRenderer::RegisterTexture(m_ViewportTexture);
+#else
+        if (m_ViewportTextureID != 0) ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportTextureID);
         m_ViewportTextureID = ImGuiSoftwareRenderer::RegisterTexture(m_ViewportTexture);
+#endif
     }
 }
 
@@ -672,6 +681,21 @@ void EditorView::EnsureEditorMeshes() {
 }
 
 void EditorView::RenderEngineScene3D(int width, int height) {
+#if defined(ANDROID) || defined(__ANDROID__)
+    if (m_GLES3Renderer3D && m_GLES3Renderer3D->IsInitialized()) {
+        EnsureEditorMeshes();
+        const float deltaTime = m_FrameDeltaTime;
+        m_SkyTime += deltaTime; m_ViewportDemoCubeAngle += deltaTime * 1.2f; UpdateCamera(deltaTime);
+        Renderer::SkySettings sky=m_Functions.GetSky3DSettings(); sky.cloudTime=m_SkyTime;
+        m_GLES3Renderer3D->BeginFrame(); m_GLES3Renderer3D->Clear(Renderer::Color(0.04f,0.05f,0.07f,1.0f),1.0f);
+        Math::Vector3 forward=ComputeCameraForward(); Camera3D camera; camera.position=m_CameraPos; camera.target=m_CameraPos+forward; camera.up={0,1,0}; camera.aspectRatio=(float)width/(float)std::max(height,1); camera.fov=1.04719755f; camera.nearPlane=.1f; camera.farPlane=1500.0f;
+        if(auto node=m_Functions.GetSky3DNode(); node && !node->skyEnabled) m_GLES3Renderer3D->ClearSky(); else {m_GLES3Renderer3D->SetSky(sky);m_GLES3Renderer3D->DrawSky(camera);}
+        m_GLES3Renderer3D->SetLightDirection(-sky.sunDirection);m_GLES3Renderer3D->SetLightColor(Renderer::Color(1,.95f,.86f,1));m_GLES3Renderer3D->SetAmbientIntensity(.26f);m_GLES3Renderer3D->SetDiffuseStrength(.88f);m_GLES3Renderer3D->SetSpecularStrength(.35f);m_GLES3Renderer3D->SetShininess(56);m_GLES3Renderer3D->SetToneMappingEnabled(true);m_GLES3Renderer3D->SetExposure(1);m_GLES3Renderer3D->SetGammaCorrectionEnabled(true);m_GLES3Renderer3D->SetGamma(2.2f);
+        Renderer::FogSettings fog;fog.enabled=true;fog.color=sky.horizonColor;fog.density=.0042f;fog.start=30;fog.end=520;m_GLES3Renderer3D->SetFog(fog);m_GLES3Renderer3D->DrawGrid(camera,1,Renderer::Color(1,1,1,.16f));
+        auto root=m_Functions.GetRootNode(); if(root){std::function<void(const std::shared_ptr<Functions::SceneNode>&)> draw;draw=[&](const std::shared_ptr<Functions::SceneNode>&n){if(!n)return;if(n->type=="MeshInstance3D"||n->type=="Node3D"){Math::Transform3D tr(Math::Vector3(n->position[0],n->position[1],n->position[2]),Math::Quaternion::FromEuler(n->rotation[0],n->rotation[1],n->rotation[2]),Math::Vector3(n->scale[0],n->scale[1],n->scale[2]));if(n->type=="MeshInstance3D"){Renderer::Material3D mat;mat.albedo=Renderer::Color(n->color[0],n->color[1],n->color[2],n->color[3]);mat.roughness=.55f;mat.specular=.35f;m_GLES3Renderer3D->DrawMesh(m_CubeMesh,tr,camera,mat);}}for(const auto&child:n->children)draw(child);};for(const auto&child:root->children)draw(child);}
+        m_GLES3Renderer3D->EndFrame(); return;
+    }
+#endif
     if (!m_SoftwareRenderer3D || !m_ViewportFramebuffer || width <= 0 || height <= 0) return;
 
     EnsureEditorMeshes();

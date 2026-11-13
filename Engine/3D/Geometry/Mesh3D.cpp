@@ -5,6 +5,35 @@
 
 namespace Sharp::Geometry {
 
+void Mesh3D::CalculateTangents() {
+    for (auto& v : vertices) { v.tangent = {0.0f,0.0f,0.0f}; v.bitangent = {0.0f,0.0f,0.0f}; }
+    for (size_t i=0; i+2<indices.size(); i+=3) {
+        uint32_t i0=indices[i], i1=indices[i+1], i2=indices[i+2];
+        if(i0>=vertices.size()||i1>=vertices.size()||i2>=vertices.size()) continue;
+        auto& a=vertices[i0]; auto& b=vertices[i1]; auto& c=vertices[i2];
+        Math::Vector3 e1=b.position-a.position, e2=c.position-a.position;
+        Math::Vector2 d1=b.uv-a.uv, d2=c.uv-a.uv;
+        float den=d1.x*d2.y-d2.x*d1.y; if(std::abs(den)<1e-6f) continue;
+        float f=1.0f/den;
+        Math::Vector3 t=(e1*d2.y-e2*d1.y)*f, bt=(e2*d1.x-e1*d2.x)*f;
+        a.tangent=a.tangent+t; b.tangent=b.tangent+t; c.tangent=c.tangent+t;
+        a.bitangent=a.bitangent+bt; b.bitangent=b.bitangent+bt; c.bitangent=c.bitangent+bt;
+    }
+    for(auto& v:vertices){
+        Math::Vector3 n=v.normal.Normalized(), t=v.tangent-n*n.Dot(v.tangent);
+        if(t.LengthSquared()<1e-6f){Math::Vector3 axis=std::abs(n.x)<0.9f?Math::Vector3{1,0,0}:Math::Vector3{0,1,0};t=axis-n*n.Dot(axis);}
+        v.tangent=t.Normalized(); Math::Vector3 b=v.bitangent-n*n.Dot(v.bitangent)-v.tangent*v.tangent.Dot(v.bitangent);
+        if(b.LengthSquared()<1e-6f)b=Math::Vector3::Cross(n,v.tangent); v.bitangent=b.Normalized();
+    }
+}
+const Mesh3D::LODLevel* Mesh3D::SelectLOD(float distance) const { const LODLevel* out=nullptr; for(const auto& l:lodLevels) if(distance>=l.maxDistance) out=&l; return out; }
+void Mesh3D::GenerateAutoLODs(float d1,float d2){
+    lodLevels.clear(); size_t tris=indices.size()/3; if(tris<4)return;
+    std::vector<uint32_t>a,b; for(size_t t=0;t<tris;t+=2) a.insert(a.end(),{indices[t*3],indices[t*3+1],indices[t*3+2]}); AddLOD(d1,std::move(a));
+    if(tris>=8){for(size_t t=0;t<tris;t+=4)b.insert(b.end(),{indices[t*3],indices[t*3+1],indices[t*3+2]});AddLOD(d2,std::move(b));}
+}
+
+
 namespace {
 constexpr float Pi = 3.14159265358979323846f;
 constexpr float TwoPi = 6.28318530717958647692f;
@@ -66,7 +95,7 @@ Mesh3D Mesh3D::CreateCube(float size) {
         20, 21, 22,  20, 22, 23  // Left
     };
 
-    return Mesh3D(std::move(verts), std::move(inds));
+    Mesh3D mesh(std::move(verts), std::move(inds)); mesh.CalculateTangents(); return mesh;
 }
 
 Mesh3D Mesh3D::CreatePlane(float width, float depth) {
@@ -87,7 +116,7 @@ Mesh3D Mesh3D::CreatePlane(float width, float depth) {
         0, 3, 2
     };
 
-    return Mesh3D(std::move(verts), std::move(inds));
+    Mesh3D mesh(std::move(verts), std::move(inds)); mesh.CalculateTangents(); return mesh;
 }
 
 Mesh3D Mesh3D::CreateSphere(float radius, int segments, int rings) {
@@ -122,7 +151,7 @@ Mesh3D Mesh3D::CreateSphere(float radius, int segments, int rings) {
             inds.push_back(i1); inds.push_back(i3); inds.push_back(i2);
         }
     }
-    return Mesh3D(std::move(verts), std::move(inds));
+    Mesh3D mesh(std::move(verts), std::move(inds)); mesh.CalculateTangents(); return mesh;
 }
 
 Mesh3D Mesh3D::CreateCylinder(float radius, float height, int segments) {
@@ -164,7 +193,7 @@ Mesh3D Mesh3D::CreateCylinder(float radius, float height, int segments) {
         inds.push_back(bottomCenter); inds.push_back(bottom0); inds.push_back(bottom1);
     }
 
-    return Mesh3D(std::move(verts), std::move(inds));
+    Mesh3D mesh(std::move(verts), std::move(inds)); mesh.CalculateTangents(); return mesh;
 }
 
 Mesh3D Mesh3D::CreateCone(float radius, float height, int segments) {
@@ -196,7 +225,7 @@ Mesh3D Mesh3D::CreateCone(float radius, float height, int segments) {
         inds.push_back(baseCenter); inds.push_back(current); inds.push_back(next);
     }
 
-    return Mesh3D(std::move(verts), std::move(inds));
+    Mesh3D mesh(std::move(verts), std::move(inds)); mesh.CalculateTangents(); return mesh;
 }
 
 Mesh3D Mesh3D::CreateCapsule(float radius, float height, int segments, int rings) {
@@ -233,7 +262,7 @@ Mesh3D Mesh3D::CreateCapsule(float radius, float height, int segments, int rings
             inds.push_back(i1); inds.push_back(i3); inds.push_back(i2);
         }
     }
-    return Mesh3D(std::move(verts), std::move(inds));
+    Mesh3D mesh(std::move(verts), std::move(inds)); mesh.CalculateTangents(); return mesh;
 }
 
 Mesh3D Mesh3D::CreateTorus(float majorRadius, float minorRadius,
@@ -273,7 +302,7 @@ Mesh3D Mesh3D::CreateTorus(float majorRadius, float minorRadius,
             inds.push_back(i2); inds.push_back(i3); inds.push_back(i1);
         }
     }
-    return Mesh3D(std::move(verts), std::move(inds));
+    Mesh3D mesh(std::move(verts), std::move(inds)); mesh.CalculateTangents(); return mesh;
 }
 
 Mesh3D Mesh3D::CreateDisc(float radius, int segments) {
@@ -296,7 +325,7 @@ Mesh3D Mesh3D::CreateDisc(float radius, int segments) {
         const uint32_t next = static_cast<uint32_t>((i + 1) % segments + 1);
         inds.push_back(0u); inds.push_back(next); inds.push_back(current);
     }
-    return Mesh3D(std::move(verts), std::move(inds));
+    Mesh3D mesh(std::move(verts), std::move(inds)); mesh.CalculateTangents(); return mesh;
 }
 
 Mesh3D Mesh3D::CreateCheckerboard(float width, float depth,
@@ -329,7 +358,7 @@ Mesh3D Mesh3D::CreateCheckerboard(float width, float depth,
             inds.push_back(base + 0u); inds.push_back(base + 3u); inds.push_back(base + 2u);
         }
     }
-    return Mesh3D(std::move(verts), std::move(inds));
+    Mesh3D mesh(std::move(verts), std::move(inds)); mesh.CalculateTangents(); return mesh;
 }
 
 } // namespace Sharp::Geometry

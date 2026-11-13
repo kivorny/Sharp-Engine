@@ -737,6 +737,15 @@ void TestMaterialFogAndTonemap() {
     std::cout << "  ✓ Materials, fog and output transform passed!" << std::endl;
 }
 
+
+void TestMeshTangentsAndLOD() {
+ std::cout << "[Test] Tangents and LOD..." << std::endl;
+ Geometry::Mesh3D cube=Geometry::Mesh3D::CreateCube(2.0f);
+ for(const auto& v:cube.vertices){assert(std::abs(v.tangent.Length()-1.0f)<1e-3f);assert(std::abs(v.bitangent.Length()-1.0f)<1e-3f);assert(std::abs(v.normal.Dot(v.tangent))<1e-3f);}
+ cube.GenerateAutoLODs(20.0f,50.0f);assert(cube.GetLODCount()==2);assert(cube.SelectLOD(5.0f)==nullptr);assert(cube.SelectLOD(25.0f)!=nullptr);assert(cube.SelectLOD(60.0f)!=nullptr);
+ std::cout << "  ✓ Tangents and LOD passed!" << std::endl;
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
@@ -750,6 +759,7 @@ void RunEngine3DTests() {
     TestSoftwareRenderer3DLightingAndNearClipping();
     TestSoftwareRenderer3DPerspectiveColorAndFrustumClipping();
     TestMaterialFogAndTonemap();
+    TestMeshTangentsAndLOD();
     TestSkyRenderer();
     std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
 }
