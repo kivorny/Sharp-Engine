@@ -941,109 +941,128 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
     ImGui::SetCursorScreenPos(pos);
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 0.95f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
+    ImGui::PushStyleColor(ImGuiCol_Border,  ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding,  8.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,  ImVec2(0.0f, 0.0f));
 
     const bool inScene = (m_WorkspaceMode == WorkspaceMode::Mode2D ||
                           m_WorkspaceMode == WorkspaceMode::Mode3D);
 
     if (ImGui::BeginChild("##LeftEditorHub", size, true, ImGuiWindowFlags_None)) {
 
-        const float btnH = std::max(34.0f * scale, ImGui::GetFrameHeight() * 1.3f);
-        const float btnW = size.x - 16.0f * scale;
+        const float pad   = 8.0f * scale;
+        const float btnH  = std::max(38.0f * scale, ImGui::GetFrameHeight() * 1.45f);
+        const float btnW  = size.x;              // full width, sem padding lateral
+        const float dotR  = 6.0f * scale;        // raio do circulo de cor
 
-        // \u2500\u2500 Helper: styled button \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-        [[maybe_unused]] const auto styledBtn = [&](const char* label, bool accent = false) -> bool {
-            ImVec4 bg  = accent ? ImVec4(0.0f, 0.45f, 0.60f, 1.0f)
-                                : ImVec4(0.129f, 0.149f, 0.176f, 1.0f);
-            ImVec4 hov = ImVec4(0.0f, 0.706f, 0.847f, 1.0f);
-            ImVec4 act = ImVec4(0.0f, 0.60f, 0.73f, 1.0f);
-            ImGui::PushStyleColor(ImGuiCol_Button,        bg);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hov);
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  act);
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
-            bool clicked = ImGui::Button(label, ImVec2(btnW, btnH));
-            ImGui::PopStyleColor(4);
-            ImGui::Spacing();
+        // \u2500\u2500 Helper: bot\u00e3o estilo Godot (\u00edcone c\u00edrculo + texto centrado) \u2500\u2500
+        // Desenhamos manualmente para ter controle total sobre o layout.
+        const auto sceneBtn = [&](const char* id, const char* label,
+                                   ImVec4 dotColor) -> bool {
+            ImVec2 bpos = ImGui::GetCursorScreenPos();
+            bool hovered = false, held = false;
+            bool clicked = ImGui::InvisibleButton(id, ImVec2(btnW, btnH));
+            ImGui::IsItemHovered() ? hovered = true : (void)0;
+            ImGui::IsItemActive()  ? held    = true : (void)0;
+
+            ImVec4 bg = held    ? ImVec4(0.0f, 0.55f, 0.70f, 1.0f)
+                       : hovered? ImVec4(0.14f, 0.19f, 0.25f, 1.0f)
+                                : ImVec4(0.086f, 0.106f, 0.137f, 0.0f);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(bpos, ImVec2(bpos.x + btnW, bpos.y + btnH),
+                              ImGui::ColorConvertFloat4ToU32(bg), 0.0f);
+
+            // separador inferior
+            dl->AddLine(ImVec2(bpos.x + pad, bpos.y + btnH - 1),
+                        ImVec2(bpos.x + btnW - pad, bpos.y + btnH - 1),
+                        IM_COL32(255,255,255,18));
+
+            // c\u00edrculo colorido (\u00edcone) \u2014 alinhado \u00e0 esquerda com padding
+            float cy = bpos.y + btnH * 0.5f;
+            float cx = bpos.x + pad + dotR + 2.0f * scale;
+            dl->AddCircleFilled(ImVec2(cx, cy), dotR,
+                                ImGui::ColorConvertFloat4ToU32(dotColor));
+            dl->AddCircle(ImVec2(cx, cy), dotR,
+                          IM_COL32(255,255,255,60), 0, 1.5f);
+
+            // texto \u2014 deslocado para depois do \u00edcone
+            float textX = cx + dotR + pad * 0.9f;
+            float textY = cy - ImGui::GetFontSize() * 0.5f;
+            dl->AddText(ImVec2(textX, textY),
+                        IM_COL32(210,220,230,255), label);
+            return clicked;
+        };
+
+        // \u2500\u2500 Helper: bot\u00e3o simples (sem c\u00edrculo, para Assistente AI) \u2500\u2500
+        const auto plainBtn = [&](const char* id, const char* label) -> bool {
+            ImVec2 bpos = ImGui::GetCursorScreenPos();
+            bool clicked = ImGui::InvisibleButton(id, ImVec2(btnW, btnH));
+            bool hovered = ImGui::IsItemHovered();
+            bool held    = ImGui::IsItemActive();
+
+            ImVec4 bg = held    ? ImVec4(0.0f, 0.55f, 0.70f, 1.0f)
+                       : hovered? ImVec4(0.14f, 0.19f, 0.25f, 1.0f)
+                                : ImVec4(0.086f, 0.106f, 0.137f, 0.0f);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(bpos, ImVec2(bpos.x + btnW, bpos.y + btnH),
+                              ImGui::ColorConvertFloat4ToU32(bg), 0.0f);
+            dl->AddLine(ImVec2(bpos.x + pad, bpos.y + btnH - 1),
+                        ImVec2(bpos.x + btnW - pad, bpos.y + btnH - 1),
+                        IM_COL32(255,255,255,18));
+
+            // \u00edcone "AI" como dois c\u00edrculos sobrepostos (placeholder)
+            float cy = bpos.y + btnH * 0.5f;
+            float cx = bpos.x + pad + dotR + 2.0f * scale;
+            dl->AddCircleFilled(ImVec2(cx - 4*scale, cy), dotR * 0.8f, IM_COL32(130,80,220,220));
+            dl->AddCircleFilled(ImVec2(cx + 4*scale, cy), dotR * 0.8f, IM_COL32(80,160,220,200));
+
+            float textX = cx + dotR + pad * 0.9f;
+            float textY = cy - ImGui::GetFontSize() * 0.5f;
+            dl->AddText(ImVec2(textX, textY), IM_COL32(210,220,230,255), label);
             return clicked;
         };
 
         if (!inScene) {
             // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
-            //  ESTADO INICIAL \u2014 s\u00f3 os 3 bot\u00f5es
+            //  ESTADO INICIAL \u2014 estilo Godot: "Criar n\u00f3 raiz:"
             // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
-            // Estilo Godot: aba "Cena", "Criar Nó Raiz:" e linhas com ícone colorido
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            const float rowH = std::max(40.0f * scale, ImGui::GetFrameHeight() * 1.5f);
-            const float rowW = ImGui::GetContentRegionAvail().x;
 
-            // Aba "Cena"
-            {
-                ImVec2 tp = ImGui::GetCursorScreenPos();
-                ImVec2 ts = ImGui::CalcTextSize("Cena");
-                float padX = 12.0f * scale, padY = 6.0f * scale;
-                ImVec2 tEnd(tp.x + ts.x + padX * 2.0f, tp.y + ts.y + padY * 2.0f);
-                dl->AddRectFilled(tp, tEnd, IM_COL32(44, 52, 66, 255), 4.0f * scale, ImDrawFlags_RoundCornersTop);
-                dl->AddLine(ImVec2(tp.x, tp.y), ImVec2(tEnd.x, tp.y), IM_COL32(110, 140, 190, 255), 2.0f * scale);
-                dl->AddText(ImVec2(tp.x + padX, tp.y + padY), IM_COL32(225, 230, 238, 255), "Cena");
-                ImGui::Dummy(ImVec2(tEnd.x - tp.x, tEnd.y - tp.y));
-            }
-            ImGui::Spacing();
-            ImGui::Spacing();
-            ImGui::TextColored(ImVec4(0.88f, 0.90f, 0.94f, 1.0f), "Criar N\xC3\xB3 Raiz:");
+            // Cabe\u00e7alho
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + pad);
+            ImGui::SetCursorPosX(pad);
+            ImGui::TextColored(ImVec4(0.75f, 0.80f, 0.88f, 1.0f), "Criar no raiz:");
             ImGui::Spacing();
 
-            // 0 = círculo, 1 = sinal de +
-            const auto rootRow = [&](const char* id, const char* label, ImU32 iconCol, int iconKind) -> bool {
-                ImVec2 p = ImGui::GetCursorScreenPos();
-                bool clicked = ImGui::InvisibleButton(id, ImVec2(rowW, rowH));
-                bool hov = ImGui::IsItemHovered();
-                bool act = ImGui::IsItemActive();
-                ImU32 bg = act ? IM_COL32(52, 62, 80, 255) : hov ? IM_COL32(42, 50, 64, 255) : IM_COL32(30, 35, 45, 255);
-                ImVec2 e(p.x + rowW, p.y + rowH);
-                dl->AddRectFilled(p, e, bg, 3.0f * scale);
-                dl->AddRect(p, e, IM_COL32(20, 24, 31, 255), 3.0f * scale);
-                float cx = p.x + 18.0f * scale, cy = p.y + rowH * 0.5f;
-                float r = 6.5f * scale;
-                if (iconKind == 0) {
-                    dl->AddCircle(ImVec2(cx, cy), r, iconCol, 20, 2.2f * scale);
-                } else {
-                    dl->AddLine(ImVec2(cx - r, cy), ImVec2(cx + r, cy), iconCol, 2.2f * scale);
-                    dl->AddLine(ImVec2(cx, cy - r), ImVec2(cx, cy + r), iconCol, 2.2f * scale);
-                }
-                ImVec2 ls = ImGui::CalcTextSize(label);
-                dl->AddText(ImVec2(p.x + (rowW - ls.x) * 0.5f, cy - ls.y * 0.5f), IM_COL32(220, 225, 232, 255), label);
-                ImGui::Dummy(ImVec2(0.0f, 3.0f * scale));
-                return clicked;
-            };
-
-            if (rootRow("##root2d", "Cena 2D", IM_COL32(140, 150, 255, 255), 0)) {
+            // Cena 2D \u2014 c\u00edrculo azul
+            if (sceneBtn("##btn2d", "Cena 2D",
+                         ImVec4(0.27f, 0.52f, 0.95f, 1.0f))) {
                 m_Functions.CreateNewScene2D("Cena2D.shcn");
                 SetWorkspaceMode(WorkspaceMode::Mode2D);
                 SetModified(true);
             }
-            if (rootRow("##root3d", "Cena 3D", IM_COL32(252, 127, 127, 255), 0)) {
+
+            // Cena 3D \u2014 c\u00edrculo laranja/vermelho
+            if (sceneBtn("##btn3d", "Cena 3D",
+                         ImVec4(0.85f, 0.38f, 0.25f, 1.0f))) {
                 m_Functions.CreateNewScene3D("Cena3D.shcn");
                 SetWorkspaceMode(WorkspaceMode::Mode3D);
                 SetModified(true);
             }
-            if (rootRow("##rootui", "Interface", IM_COL32(142, 239, 151, 255), 0)) {
-                m_Functions.CreateNewScene2D("Interface.shcn");
-                m_Functions.AddNode(m_Functions.GetRootNode(), "Label", "Label");
-                SetWorkspaceMode(WorkspaceMode::Mode2D);
-                SetModified(true);
-            }
-            if (rootRow("##rootai", "Assistente AI", IM_COL32(220, 225, 232, 255), 1)) {
+
+            // Assistente AI \u2014 \u00edcone duplo roxo/azul
+            if (plainBtn("##btnai", "Assistente AI")) {
                 SetWorkspaceMode(WorkspaceMode::AIAssistant);
             }
 
         } else {
             // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
-            //  CENA ABERTA \u2014 nodes + Tools
+            //  CENA ABERTA \u2014 cabe\u00e7alho + \u00e1rvore + Tools
             // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
 
-            // \u2500\u2500 Cabe\u00e7alho da cena \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,   ImVec2(4*scale, 2*scale));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,  ImVec2(4*scale, 3*scale));
+
+            // \u2500\u2500 Toolbar: t\u00edtulo + bot\u00e3o fechar \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
             {
                 const std::string& scenePath = m_Functions.GetCurrentScenePath();
                 std::string title = scenePath.empty()
@@ -1051,23 +1070,26 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     : scenePath;
                 if (m_Functions.IsCurrentSceneUnsaved() || m_IsModified)
                     title += " (*)";
+
+                ImGui::SetCursorPosX(pad);
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + pad * 0.5f);
                 ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", title.c_str());
+
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(size.x - 28.0f * scale);
+                ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.18f, 0.20f, 0.24f, 0.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.15f, 0.15f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.50f, 0.08f, 0.08f, 1.0f));
+                if (ImGui::SmallButton("X##closeScene")) {
+                    SetWorkspaceMode(WorkspaceMode::Mode2D);
+                    m_Functions.CloseCurrentScene();
+                }
+                ImGui::PopStyleColor(3);
             }
 
-            // \u2500\u2500 Bot\u00e3o voltar ao hub \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(size.x - 32.0f * scale);
-            ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.18f, 0.20f, 0.24f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.80f, 0.20f, 0.20f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.60f, 0.10f, 0.10f, 1.0f));
-            if (ImGui::SmallButton("X##closeScene")) {
-                SetWorkspaceMode(WorkspaceMode::Mode2D); // volta ao hub (Mode2D sem cena aberta)
-                m_Functions.CloseCurrentScene();
-            }
-            ImGui::PopStyleColor(3);
-
+            ImGui::SetCursorPosX(0);
             ImGui::Separator();
-            ImGui::Spacing();
+            ImGui::SetCursorPosX(pad * 0.5f);
 
             // \u2500\u2500 \u00c1rvore de nodes \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
             auto root = m_Functions.GetRootNode();
@@ -1086,7 +1108,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
                     if (node->id == selectedId)
                         flags |= ImGuiTreeNodeFlags_Selected;
-                    std::string label = node->name + " (" + node->type + ")##node" + std::to_string(node->id);
+                    std::string label = node->name + "##node" + std::to_string(node->id);
                     bool opened = ImGui::TreeNodeEx(label.c_str(), flags);
                     if (ImGui::IsItemClicked())
                         m_Functions.SelectNode(node->id);
@@ -1095,52 +1117,56 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         ImGui::TreePop();
                     }
                 };
+                ImGui::SetCursorPosX(pad * 0.5f);
                 for (const auto& child : root->children) drawNode(child);
             } else {
+                ImGui::SetCursorPosX(pad);
                 ImGui::TextDisabled("Cena vazia");
             }
 
-            ImGui::Spacing();
+            ImGui::SetCursorPosX(0);
             ImGui::Separator();
-            ImGui::Spacing();
 
-            // \u2500\u2500 Pasta Tools (nodes dispon\u00edveis para adicionar) \u2500
+            // \u2500\u2500 Pasta Tools \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
             const bool is3D = (m_WorkspaceMode == WorkspaceMode::Mode3D);
+            ImGui::SetCursorPosX(pad * 0.5f);
             if (ImGui::TreeNodeEx("Tools", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth)) {
 
                 ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.10f, 0.13f, 0.17f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.55f, 0.70f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f,  0.55f, 0.70f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f,  0.40f, 0.55f, 1.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f * scale);
 
                 if (is3D) {
-                    // \u2500\u2500 Tools 3D \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-                    if (ImGui::Button("+ Node3D",          ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Node3D", "Node3D");
-                    if (ImGui::Button("+ MeshInstance3D",  ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Mesh", "MeshInstance3D");
-                    if (ImGui::Button("+ Camera3D",        ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Camera3D", "Camera3D");
-                    if (ImGui::Button("+ DirectionalLight",ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "DirectionalLight", "DirectionalLight");
-                    if (ImGui::Button("+ Sky3D",           ImVec2(-1, 0)))
+                    if (ImGui::Button("+ Node3D",           ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Node3D",          "Node3D");
+                    if (ImGui::Button("+ MeshInstance3D",   ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Mesh",            "MeshInstance3D");
+                    if (ImGui::Button("+ Camera3D",         ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Camera3D",        "Camera3D");
+                    if (ImGui::Button("+ DirectionalLight", ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "DirectionalLight","DirectionalLight");
+                    if (ImGui::Button("+ Sky3D",            ImVec2(-1, 0)))
                         m_Functions.EnsureCena3DSkyNode();
                 } else {
-                    // \u2500\u2500 Tools 2D \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-                    if (ImGui::Button("+ Node2D",          ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Node2D", "Node2D");
-                    if (ImGui::Button("+ Sprite2D",        ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Sprite2D", "Sprite2D");
-                    if (ImGui::Button("+ Camera2D",        ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Camera2D", "Camera2D");
-                    if (ImGui::Button("+ Label",           ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Label", "Label");
-                    if (ImGui::Button("+ CollisionShape",  ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "CollisionShape", "CollisionShape");
+                    if (ImGui::Button("+ Node2D",           ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Node2D",          "Node2D");
+                    if (ImGui::Button("+ Sprite2D",         ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Sprite2D",        "Sprite2D");
+                    if (ImGui::Button("+ Camera2D",         ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Camera2D",        "Camera2D");
+                    if (ImGui::Button("+ Label",            ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Label",           "Label");
+                    if (ImGui::Button("+ CollisionShape",   ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "CollisionShape",  "CollisionShape");
                 }
 
+                ImGui::PopStyleVar(1);
                 ImGui::PopStyleColor(3);
                 ImGui::TreePop();
             }
+
+            ImGui::PopStyleVar(2);
         }
     }
     ImGui::EndChild();
