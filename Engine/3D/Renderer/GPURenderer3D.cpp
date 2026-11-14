@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstddef>
 #include <unordered_map>
 
 #define LOG_TAG "GPURenderer3D"
@@ -195,7 +196,7 @@ void main() {
     }
 
     // Sun disc
-    float sunDot = dot(normalize(rayDir), normalize(-uSunDir));
+    float sunDot = dot(normalize(rayDir), normalize(uSunDir));
     float sun = smoothstep(uSunSize, uSunSize + 0.005, sunDot);
     // Sun glow halo
     float glow = pow(max(sunDot, 0.0), 8.0) * 0.4;
@@ -507,9 +508,9 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     const Math::Matrix4x4 invVP = vp.Inversed();
 
     // Sky colours from settings (use defaults if not set)
-    const Color& top     = m_SkySettings.skyColorTop;
-    const Color& horizon = m_SkySettings.skyColorHorizon;
-    const Color& bottom  = m_SkySettings.skyColorBottom;
+    const Color& top     = m_SkySettings.zenithColor;
+    const Color& horizon = m_SkySettings.horizonColor;
+    const Color& bottom  = m_SkySettings.groundColor;
 
     // Normalise sun direction
     Math::Vector3 sunDir = m_SkySettings.sunDirection;
@@ -517,8 +518,10 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     if (sdLen > 1e-6f) sunDir = sunDir * (1.0f / sdLen);
     else sunDir = Math::Vector3(0.0f, -1.0f, 0.0f);
 
-    const Color& sunColor = m_SkySettings.sunColor;
-    const float  sunSize  = std::cos(m_SkySettings.sunAngularRadius);
+    const float sunBrightness = m_SkySettings.enableSunDisc
+        ? std::max(0.0f, m_SkySettings.sunDiscIntensity) : 0.0f;
+    const Color sunColor{sunBrightness, sunBrightness, sunBrightness, 1.0f};
+    const float  sunSize  = std::cos(0.00465f);
 
     glDisable(GL_DEPTH_TEST);   // Sky behind everything
     glDisable(GL_CULL_FACE);
@@ -529,7 +532,7 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     float invVPf[16];
     for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 4; ++c)
-            invVPf[c * 4 + r] = invVP.m[r][c];
+            invVPf[c * 4 + r] = invVP(r, c);
     glUniformMatrix4fv(m_sInvVP, 1, GL_FALSE, invVPf);
 
     glUniform3f(m_sCameraPos,  camera.position.x, camera.position.y, camera.position.z);
@@ -582,7 +585,7 @@ void GPURenderer3D::UploadMeshIfNeeded(const Geometry::Mesh3D& mesh) {
     // texcoord (location 2)
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Geometry::Vertex3D),
-                          reinterpret_cast<void*>(offsetof(Geometry::Vertex3D, texCoord)));
+                          reinterpret_cast<void*>(offsetof(Geometry::Vertex3D, uv)));
     // color (location 3) — packed uint32 → normalised RGBA byte
     glEnableVertexAttribArray(3);
     glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Geometry::Vertex3D),
@@ -610,7 +613,7 @@ void GPURenderer3D::UploadMeshIfNeeded(const Geometry::Mesh3D& mesh) {
 static void MatToFloat(const Math::Matrix4x4& mat, float out[16]) {
     for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 4; ++c)
-            out[c * 4 + r] = mat.m[r][c];
+            out[c * 4 + r] = mat(r, c);
 }
 
 void GPURenderer3D::DrawMesh(const Geometry::Mesh3D& mesh,
