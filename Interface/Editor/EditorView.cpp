@@ -954,7 +954,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
         const float btnW = size.x - 16.0f * scale;
 
         // \u2500\u2500 Helper: styled button \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-        const auto styledBtn = [&](const char* label, bool accent = false) -> bool {
+        [[maybe_unused]] const auto styledBtn = [&](const char* label, bool accent = false) -> bool {
             ImVec4 bg  = accent ? ImVec4(0.0f, 0.45f, 0.60f, 1.0f)
                                 : ImVec4(0.129f, 0.149f, 0.176f, 1.0f);
             ImVec4 hov = ImVec4(0.0f, 0.706f, 0.847f, 1.0f);
@@ -973,22 +973,68 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
             // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
             //  ESTADO INICIAL \u2014 s\u00f3 os 3 bot\u00f5es
             // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
+            // Estilo Godot: aba "Cena", "Criar Nó Raiz:" e linhas com ícone colorido
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float rowH = std::max(40.0f * scale, ImGui::GetFrameHeight() * 1.5f);
+            const float rowW = ImGui::GetContentRegionAvail().x;
+
+            // Aba "Cena"
+            {
+                ImVec2 tp = ImGui::GetCursorScreenPos();
+                ImVec2 ts = ImGui::CalcTextSize("Cena");
+                float padX = 12.0f * scale, padY = 6.0f * scale;
+                ImVec2 tEnd(tp.x + ts.x + padX * 2.0f, tp.y + ts.y + padY * 2.0f);
+                dl->AddRectFilled(tp, tEnd, IM_COL32(44, 52, 66, 255), 4.0f * scale, ImDrawFlags_RoundCornersTop);
+                dl->AddLine(ImVec2(tp.x, tp.y), ImVec2(tEnd.x, tp.y), IM_COL32(110, 140, 190, 255), 2.0f * scale);
+                dl->AddText(ImVec2(tp.x + padX, tp.y + padY), IM_COL32(225, 230, 238, 255), "Cena");
+                ImGui::Dummy(ImVec2(tEnd.x - tp.x, tEnd.y - tp.y));
+            }
             ImGui::Spacing();
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(0.88f, 0.90f, 0.94f, 1.0f), "Criar N\xC3\xB3 Raiz:");
             ImGui::Spacing();
 
-            if (styledBtn("Cena 2D")) {
+            // 0 = círculo, 1 = sinal de +
+            const auto rootRow = [&](const char* id, const char* label, ImU32 iconCol, int iconKind) -> bool {
+                ImVec2 p = ImGui::GetCursorScreenPos();
+                bool clicked = ImGui::InvisibleButton(id, ImVec2(rowW, rowH));
+                bool hov = ImGui::IsItemHovered();
+                bool act = ImGui::IsItemActive();
+                ImU32 bg = act ? IM_COL32(52, 62, 80, 255) : hov ? IM_COL32(42, 50, 64, 255) : IM_COL32(30, 35, 45, 255);
+                ImVec2 e(p.x + rowW, p.y + rowH);
+                dl->AddRectFilled(p, e, bg, 3.0f * scale);
+                dl->AddRect(p, e, IM_COL32(20, 24, 31, 255), 3.0f * scale);
+                float cx = p.x + 18.0f * scale, cy = p.y + rowH * 0.5f;
+                float r = 6.5f * scale;
+                if (iconKind == 0) {
+                    dl->AddCircle(ImVec2(cx, cy), r, iconCol, 20, 2.2f * scale);
+                } else {
+                    dl->AddLine(ImVec2(cx - r, cy), ImVec2(cx + r, cy), iconCol, 2.2f * scale);
+                    dl->AddLine(ImVec2(cx, cy - r), ImVec2(cx, cy + r), iconCol, 2.2f * scale);
+                }
+                ImVec2 ls = ImGui::CalcTextSize(label);
+                dl->AddText(ImVec2(p.x + (rowW - ls.x) * 0.5f, cy - ls.y * 0.5f), IM_COL32(220, 225, 232, 255), label);
+                ImGui::Dummy(ImVec2(0.0f, 3.0f * scale));
+                return clicked;
+            };
+
+            if (rootRow("##root2d", "Cena 2D", IM_COL32(140, 150, 255, 255), 0)) {
                 m_Functions.CreateNewScene2D("Cena2D.shcn");
                 SetWorkspaceMode(WorkspaceMode::Mode2D);
                 SetModified(true);
             }
-
-            if (styledBtn("Cena 3D")) {
+            if (rootRow("##root3d", "Cena 3D", IM_COL32(252, 127, 127, 255), 0)) {
                 m_Functions.CreateNewScene3D("Cena3D.shcn");
                 SetWorkspaceMode(WorkspaceMode::Mode3D);
                 SetModified(true);
             }
-
-            if (styledBtn("Assistente AI")) {
+            if (rootRow("##rootui", "Interface", IM_COL32(142, 239, 151, 255), 0)) {
+                m_Functions.CreateNewScene2D("Interface.shcn");
+                m_Functions.AddNode(m_Functions.GetRootNode(), "Label", "Label");
+                SetWorkspaceMode(WorkspaceMode::Mode2D);
+                SetModified(true);
+            }
+            if (rootRow("##rootai", "Assistente AI", IM_COL32(220, 225, 232, 255), 1)) {
                 SetWorkspaceMode(WorkspaceMode::AIAssistant);
             }
 
