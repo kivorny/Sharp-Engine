@@ -7,7 +7,7 @@
 #include "Engine/2D/Math/Vector2.hpp"
 #include "Engine/3D/Math/Vector3.hpp"
 #include "Engine/3D/Renderer/SoftwareRenderer3D.hpp"
-#include "Engine/3D/Renderer/GLES3Renderer3D.hpp"
+#include "Engine/3D/Renderer/GPURenderer3D.hpp"
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 
@@ -68,9 +68,6 @@ public:
     [[nodiscard]] bool IsModified() const { return m_IsModified || m_Functions.HasUnsavedChanges(); }
     void SetModified(bool modified = true) noexcept { m_IsModified = modified; }
 
-    [[nodiscard]] bool HasActiveScene() const noexcept { return m_HasActiveScene; }
-    void SetHasActiveScene(bool has) noexcept { m_HasActiveScene = has; }
-
     // Floating Hubs / Modals state
     [[nodiscard]] bool IsHamburgerMenuOpen() const noexcept { return m_ShowHamburgerMenu; }
     void SetHamburgerMenuOpen(bool open) noexcept;
@@ -86,11 +83,6 @@ public:
 
     [[nodiscard]] bool IsExitConfirmModalOpen() const noexcept { return m_ShowExitConfirmModal; }
     void SetExitConfirmModalOpen(bool open) noexcept { m_ShowExitConfirmModal = open; }
-
-    [[nodiscard]] bool IsSelectMainSceneModalOpen() const noexcept { return m_ShowSelectMainSceneModal; }
-    void SetSelectMainSceneModalOpen(bool open) noexcept { m_ShowSelectMainSceneModal = open; }
-    // Persists the chosen scene as mainScene in project.sharp and starts playing.
-    void SelectMainScene(const std::string& sceneRelativePath);
 
     // Menu Actions
     void TriggerMenuOption(const std::string& option);
@@ -167,7 +159,6 @@ private:
     void RenderExportHub(float scale);
     void RenderRestartConfirmModal(float scale);
     void RenderExitConfirmModal(float scale);
-    void RenderSelectMainSceneModal(float scale);
     void RenderUnsavedFilesList(float scale);
 
     // New layout components: Left Hub, Right Hub, Central Viewport, Bottom Bar
@@ -192,7 +183,6 @@ private:
     bool m_ShouldReturnToHub = false;
     WorkspaceMode m_WorkspaceMode = WorkspaceMode::Mode2D;
     bool m_IsModified = false;
-    bool m_HasActiveScene = false;
 
     // UI state
     bool m_ShowHamburgerMenu = false;
@@ -201,7 +191,6 @@ private:
     bool m_ShowExportHub = false;
     bool m_ShowRestartConfirmModal = false;
     bool m_ShowExitConfirmModal = false;
-    bool m_ShowSelectMainSceneModal = false;
     std::string m_SaveError;
 
     // Viewport Rendering State
@@ -210,7 +199,7 @@ private:
     std::shared_ptr<Renderer::Texture2D> m_ViewportTexture;
     std::unique_ptr<Renderer::SoftwareRenderer2D> m_SoftwareRenderer2D;
     std::unique_ptr<Renderer::SoftwareRenderer3D> m_SoftwareRenderer3D;
-    std::unique_ptr<Renderer::GLES3Renderer3D> m_GLES3Renderer3D;
+    std::unique_ptr<Renderer::GPURenderer3D>      m_GPURenderer3D;
 
     // Cached editor meshes (rebuilt only if the viewport is recreated).
     Geometry::Mesh3D m_GroundMesh;
@@ -233,7 +222,6 @@ private:
     int m_RightTouchId = -1;
     bool m_JoystickOverride = false;
     ImTextureID m_ViewportTextureID = 0;
-    bool m_ViewportTextureIsGLES = false;
     int m_ViewportWidth = 0;
     int m_ViewportHeight = 0;
 
@@ -269,16 +257,8 @@ private:
     std::shared_ptr<Renderer::Texture2D> m_FileIconTexture;
     ImTextureID m_FolderIconID = 0;
     ImTextureID m_FileIconID = 0;
-    std::shared_ptr<Renderer::Texture2D> m_Model3DIconTexture;
-    ImTextureID m_Model3DIconID = 0;
 
     void EnsureFileManagerIcons();
-
-public:
-    // True when the file name has a 3D model extension (.obj, .fbx, .gltf, .glb, .mesh3d, .sharp3d, ...)
-    static bool IsModel3DFile(const std::string& fileName);
-    [[nodiscard]] ImTextureID GetModel3DIconID() const noexcept { return m_Model3DIconID; }
-private:
 
     // Viewport workspace UI states
     std::string m_CurrentEditingScript;

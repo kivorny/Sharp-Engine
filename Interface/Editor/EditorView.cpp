@@ -1,5 +1,7 @@
 #include "Interface/Editor/EditorView.hpp"
+#include "Engine/3D/Renderer/GPURenderer3D.hpp"
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
+#include <GLES3/gl3.h>
 #include "Interface/Icons/EmbeddedIcons.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include "Engine/2D/Input/Input.hpp"
@@ -207,6 +209,23 @@ void EditorView::EnsureFileManagerIcons() {
             m_FileIconID = ImGuiSoftwareRenderer::RegisterTexture(m_FileIconTexture);
         }
     }
+    if (m_Model3DIconID == 0 && s_Modelo3DIconPngSize > 0) {
+        m_Model3DIconTexture = Renderer::Texture2D::LoadFromMemory(s_Modelo3DIconPngData, s_Modelo3DIconPngSize);
+        if (m_Model3DIconTexture && m_Model3DIconTexture->IsValid()) {
+            m_Model3DIconID = ImGuiSoftwareRenderer::RegisterTexture(m_Model3DIconTexture);
+        }
+    }
+}
+
+bool EditorView::IsModel3DFile(const std::string& fileName) {
+    const std::string exts[] = { ".obj", ".fbx", ".gltf", ".glb", ".mesh3d", ".sharp3d", ".3ds", ".dae" };
+    for (const auto& ext : exts) {
+        if (fileName.size() >= ext.size() &&
+            fileName.compare(fileName.size() - ext.size(), ext.size(), ext) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void EditorView::SetHamburgerMenuOpen(bool open) noexcept {
@@ -239,14 +258,7 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     m_SaveError.clear();
     m_CurrentFileBrowserPath.clear();
     m_SelectedBrowserItem.clear();
-    bool ok = m_Functions.LoadProject(projectPath);
-    if (ok) {
-        auto root = m_Functions.GetRootNode();
-        m_HasActiveScene = (root != nullptr && !root->children.empty());
-    } else {
-        m_HasActiveScene = false;
-    }
-    return ok;
+    return m_Functions.LoadProject(projectPath);
 }
 
 void EditorView::CloseProject(bool saveModifications) {
@@ -399,19 +411,24 @@ void EditorView::UpdateAndRender() {
 
 void EditorView::UpdateViewportTexture(int width, int height) {
     if (width <= 0 || height <= 0) return;
-#if defined(ANDROID) || defined(__ANDROID__)
-    if (!m_GLES3Renderer3D) m_GLES3Renderer3D = std::make_unique<Renderer::GLES3Renderer3D>();
-    if (!m_GLES3Renderer3D->IsInitialized()) m_GLES3Renderer3D->Initialize();
-    m_GLES3Renderer3D->Resize(width, height);
-#endif
 
+    const bool is3D = (m_WorkspaceMode == WorkspaceMode::Mode3D);
+
+    if (is3D) {
+        // GPU path: GPURenderer3D manages its own FBO — no CPU framebuffer needed.
+        if (!m_GPURenderer3D) {
+            m_GPURenderer3D = std::make_unique<Renderer::GPURenderer3D>();
+        }
+        // Invalidate CPU-side objects so 2D still works after switching back.
+        if (m_ViewportWidth != width || m_ViewportHeight != height) {
+            m_ViewportWidth  = width;
+            m_ViewportHeight = height;
+        }
+        return;
+    }
+
+    // CPU / 2D path (unchanged)
     if (!m_ViewportFramebuffer || m_ViewportWidth != width || m_ViewportHeight != height) {
-#if defined(ANDROID) || defined(__ANDROID__)
-        if (m_ViewportTextureID != 0 && !m_ViewportTextureIsGLES)
-            ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportTextureID);
-        m_ViewportTextureID = 0;
-        m_ViewportTextureIsGLES = false;
-#endif
         m_ViewportWidth = width;
         m_ViewportHeight = height;
 
@@ -419,45 +436,20 @@ void EditorView::UpdateViewportTexture(int width, int height) {
             width, height, Renderer::Color::Black
         );
         m_ViewportDepthBuffer = std::make_shared<Renderer::DepthBuffer>(width, height);
-        m_SoftwareRenderer2D = std::make_unique<Renderer::SoftwareRenderer2D>(m_ViewportFramebuffer);
-        m_SoftwareRenderer3D = std::make_unique<Renderer::SoftwareRenderer3D>(m_ViewportFramebuffer, m_ViewportDepthBuffer);
+        m_SoftwareRenderer2D  = std::make_unique<Renderer::SoftwareRenderer2D>(m_ViewportFramebuffer);
+        m_SoftwareRenderer3D  = std::make_unique<Renderer::SoftwareRenderer3D>(m_ViewportFramebuffer, m_ViewportDepthBuffer);
 
-        // Initialize texture with an opaque black background.
         std::vector<uint8_t> initialPixels(static_cast<size_t>(width * height * 4), 0);
         for (size_t i = 0; i < static_cast<size_t>(width * height); ++i) {
             initialPixels[i * 4 + 3] = 255;
         }
         m_ViewportTexture = std::make_shared<Renderer::Texture2D>(width, height, std::move(initialPixels));
 
-#if defined(ANDROID) || defined(__ANDROID__)
-        // The displayed source depends on the active renderer. The GLES FBO is
-        // only the 3D target; 2D and software fallback render into this CPU texture.
-        m_ViewportTextureID = 0;
-#else
-        if (m_ViewportTextureID != 0) ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportTextureID);
+        if (m_ViewportTextureID != 0) {
+            ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportTextureID);
+        }
         m_ViewportTextureID = ImGuiSoftwareRenderer::RegisterTexture(m_ViewportTexture);
-#endif
     }
-
-#if defined(ANDROID) || defined(__ANDROID__)
-    const bool useGLESViewport = m_WorkspaceMode == WorkspaceMode::Mode3D &&
-        m_GLES3Renderer3D && m_GLES3Renderer3D->IsInitialized() &&
-        m_GLES3Renderer3D->GetColorTexture() != 0;
-    if (useGLESViewport) {
-        const ImTextureID glesTextureID = (ImTextureID)(intptr_t)m_GLES3Renderer3D->GetColorTexture();
-        if (m_ViewportTextureID != glesTextureID) {
-            if (m_ViewportTextureID != 0 && !m_ViewportTextureIsGLES)
-                ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportTextureID);
-            m_ViewportTextureID = glesTextureID;
-        }
-        m_ViewportTextureIsGLES = true;
-    } else {
-        if (m_ViewportTextureIsGLES || m_ViewportTextureID == 0) {
-            m_ViewportTextureID = ImGuiSoftwareRenderer::RegisterTexture(m_ViewportTexture);
-        }
-        m_ViewportTextureIsGLES = false;
-    }
-#endif
 }
 
 void EditorView::RenderEngineScene2D(int width, int height) {
@@ -714,22 +706,7 @@ void EditorView::EnsureEditorMeshes() {
 }
 
 void EditorView::RenderEngineScene3D(int width, int height) {
-#if defined(ANDROID) || defined(__ANDROID__)
-    if (m_GLES3Renderer3D && m_GLES3Renderer3D->IsInitialized()) {
-        EnsureEditorMeshes();
-        const float deltaTime = m_FrameDeltaTime;
-        m_SkyTime += deltaTime; m_ViewportDemoCubeAngle += deltaTime * 1.2f; UpdateCamera(deltaTime);
-        Renderer::SkySettings sky=m_Functions.GetSky3DSettings(); sky.cloudTime=m_SkyTime;
-        m_GLES3Renderer3D->BeginFrame(); m_GLES3Renderer3D->Clear(Renderer::Color(0.04f,0.05f,0.07f,1.0f),1.0f);
-        Math::Vector3 forward=ComputeCameraForward(); Camera3D camera; camera.position=m_CameraPos; camera.target=m_CameraPos+forward; camera.up={0,1,0}; camera.aspectRatio=(float)width/(float)std::max(height,1); camera.fov=1.04719755f; camera.nearPlane=.1f; camera.farPlane=1500.0f;
-        if(auto node=m_Functions.GetSky3DNode(); node && !node->skyEnabled) m_GLES3Renderer3D->ClearSky(); else {m_GLES3Renderer3D->SetSky(sky);m_GLES3Renderer3D->DrawSky(camera);}
-        m_GLES3Renderer3D->SetLightDirection(-sky.sunDirection);m_GLES3Renderer3D->SetLightColor(Renderer::Color(1,.95f,.86f,1));m_GLES3Renderer3D->SetAmbientIntensity(.26f);m_GLES3Renderer3D->SetDiffuseStrength(.88f);m_GLES3Renderer3D->SetSpecularStrength(.35f);m_GLES3Renderer3D->SetShininess(56);m_GLES3Renderer3D->SetToneMappingEnabled(true);m_GLES3Renderer3D->SetExposure(1);m_GLES3Renderer3D->SetGammaCorrectionEnabled(true);m_GLES3Renderer3D->SetGamma(2.2f);
-        Renderer::FogSettings fog;fog.enabled=true;fog.color=sky.horizonColor;fog.density=.0042f;fog.start=30;fog.end=520;m_GLES3Renderer3D->SetFog(fog);m_GLES3Renderer3D->DrawGrid(camera,1,Renderer::Color(1,1,1,.16f));
-        if (m_HasActiveScene) { auto root=m_Functions.GetRootNode(); if(root){std::function<void(const std::shared_ptr<Functions::SceneNode>&)> draw;draw=[&](const std::shared_ptr<Functions::SceneNode>&n){if(!n)return;if(n->type=="MeshInstance3D"||n->type=="Node3D"){Math::Transform3D tr(Math::Vector3(n->position[0],n->position[1],n->position[2]),Math::Quaternion::FromEuler(n->rotation[0],n->rotation[1],n->rotation[2]),Math::Vector3(n->scale[0],n->scale[1],n->scale[2]));if(n->type=="MeshInstance3D"){Renderer::Material3D mat;mat.albedo=Renderer::Color(n->color[0],n->color[1],n->color[2],n->color[3]);mat.roughness=.55f;mat.specular=.35f;m_GLES3Renderer3D->DrawMesh(m_CubeMesh,tr,camera,mat);}}for(const auto&child:n->children)draw(child);};for(const auto&child:root->children)draw(child);} }
-        m_GLES3Renderer3D->EndFrame(); return;
-    }
-#endif
-    if (!m_SoftwareRenderer3D || !m_ViewportFramebuffer || width <= 0 || height <= 0) return;
+    if (!m_GPURenderer3D || width <= 0 || height <= 0) return;
 
     EnsureEditorMeshes();
 
@@ -741,7 +718,11 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     Renderer::SkySettings sky = m_Functions.GetSky3DSettings();
     sky.cloudTime = m_SkyTime;
 
-    Renderer::SoftwareRenderer3D* renderer = m_SoftwareRenderer3D.get();
+    Renderer::GPURenderer3D* renderer = m_GPURenderer3D.get();
+
+    // Start GPU frame — creates/resizes FBO if needed
+    if (!renderer->Begin(width, height)) return;
+
     if (auto skyNode = m_Functions.GetSky3DNode(); skyNode && !skyNode->skyEnabled) {
         renderer->ClearSky();
     } else {
@@ -758,7 +739,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->SetGammaCorrectionEnabled(true);
     renderer->SetGamma(2.2f);
     Renderer::FogSettings fog;
-    fog.enabled = true;
+    fog.enabled = false;   // fog disabled for editor viewport
     fog.color = sky.horizonColor;
     fog.density = 0.0042f;
     fog.start = 30.0f;
@@ -775,15 +756,16 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     camera.nearPlane = 0.1f;
     camera.farPlane = 1500.0f;
 
+    renderer->Clear(Renderer::Color(0.07f, 0.09f, 0.12f, 1.0f));
     renderer->DrawSky(camera);
-    renderer->ClearDepth(1.0f);
 
     renderer->DrawGrid(camera, 1.0f, Renderer::Color(1.0f, 1.0f, 1.0f, 0.16f));
 
+    // No demo primitives — clean editor viewport (sky + grid only)
+
     // Scene nodes authored in the project.
-    if (m_HasActiveScene) {
-        auto root = m_Functions.GetRootNode();
-        if (root) {
+    auto root = m_Functions.GetRootNode();
+    if (root) {
         std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawSceneNode;
         drawSceneNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
             if (!node) return;
@@ -809,10 +791,10 @@ void EditorView::RenderEngineScene3D(int width, int height) {
         for (const auto& child : root->children) {
             drawSceneNode(child);
         }
-        }
     }
 
-    PresentViewportToTexture(width, height);
+    // Finalise GPU frame — unbinds FBO, restores ImGui GL state
+    renderer->End();
 }
 
 void EditorView::PresentViewportToTexture(int width, int height) {
@@ -977,88 +959,83 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (!m_HasActiveScene) {
-            // When no scene is active, ONLY show the 3 initial buttons: Cena 2D, Cena 3D, Assistente AI
-            float btnH = std::max(36.0f * scale, ImGui::GetFrameHeight() * 1.35f);
-            float btnW = size.x - 16.0f * scale;
+        // Always show 3 quick action buttons at the top
+        float btnH = std::max(34.0f * scale, ImGui::GetFrameHeight() * 1.3f);
+        float btnW = size.x - 16.0f * scale;
 
-            // Button 1: Cena 2D
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
-            if (ImGui::Button("Cena 2D", ImVec2(btnW, btnH))) {
-                m_Functions.CreateNewScene2D("Cena2D.shcn");
-                m_HasActiveScene = true;
-                SetWorkspaceMode(WorkspaceMode::Mode2D);
-                SetModified(true);
-            }
-            ImGui::PopStyleColor(4);
-            ImGui::Spacing();
+        // Button 1: Cena 2D
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+        if (ImGui::Button("Cena 2D", ImVec2(btnW, btnH))) {
+            m_Functions.CreateNewScene2D("Cena2D.shcn");
+            SetWorkspaceMode(WorkspaceMode::Mode2D);
+            SetModified(true);
+        }
+        ImGui::PopStyleColor(4);
+        ImGui::Spacing();
 
-            // Button 2: Cena 3D
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
-            if (ImGui::Button("Cena 3D", ImVec2(btnW, btnH))) {
-                m_Functions.CreateNewScene3D("Cena3D.shcn");
-                m_HasActiveScene = true;
-                SetWorkspaceMode(WorkspaceMode::Mode3D);
-                SetModified(true);
-            }
-            ImGui::PopStyleColor(4);
-            ImGui::Spacing();
+        // Button 2: Cena 3D
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+        if (ImGui::Button("Cena 3D", ImVec2(btnW, btnH))) {
+            m_Functions.CreateNewScene3D("Cena3D.shcn");
+            SetWorkspaceMode(WorkspaceMode::Mode3D);
+            SetModified(true);
+        }
+        ImGui::PopStyleColor(4);
+        ImGui::Spacing();
 
-            // Button 3: Assistente AI
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
-            if (ImGui::Button("Assistente AI", ImVec2(btnW, btnH))) {
-                SetWorkspaceMode(WorkspaceMode::AIAssistant);
-            }
-            ImGui::PopStyleColor(4);
-        } else {
-            // Scene buttons disappear! Root node for that scene appears at the top (like in Godot)
-            auto root = m_Functions.GetRootNode();
-            if (root) {
-                uint32_t selectedId = m_Functions.GetSelectedNodeId();
-                std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawNode;
-                drawNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
-                    if (!node) return;
-                    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen;
-                    if (node->children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-                    if (node->id == selectedId) flags |= ImGuiTreeNodeFlags_Selected;
-                    std::string label = node->name + " (" + node->type + ")##node" + std::to_string(node->id);
-                    bool opened = ImGui::TreeNodeEx(label.c_str(), flags);
-                    if (ImGui::IsItemClicked()) {
-                        m_Functions.SelectNode(node->id);
-                    }
-                    if (opened && !node->children.empty()) {
-                        for (const auto& child : node->children) drawNode(child);
-                        ImGui::TreePop();
-                    }
-                };
+        // Button 3: Assistente AI
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+        if (ImGui::Button("Assistente AI", ImVec2(btnW, btnH))) {
+            SetWorkspaceMode(WorkspaceMode::AIAssistant);
+        }
+        ImGui::PopStyleColor(4);
 
-                // Draw the scene root node at the top
-                drawNode(root);
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
 
-                ImGui::Spacing();
-                ImGui::Separator();
-                if (ImGui::Button("+ Adicionar Nó", ImVec2(-1, 0))) {
-                    auto parent = m_Functions.GetSelectedNode();
-                    if (!parent) parent = root;
-                    if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
-                        m_Functions.AddNode(parent, "Mesh3D", "MeshInstance3D");
-                    } else {
-                        m_Functions.AddNode(parent, "Sprite", "Sprite2D");
-                    }
-                    SetModified(true);
+        // Scene Hierarchy List
+        auto root = m_Functions.GetRootNode();
+        bool hasChildren = root && !root->children.empty();
+
+        if (hasChildren) {
+            uint32_t selectedId = m_Functions.GetSelectedNodeId();
+            std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawNode;
+            drawNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
+                if (!node) return;
+                ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen;
+                if (node->children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+                if (node->id == selectedId) flags |= ImGuiTreeNodeFlags_Selected;
+                std::string label = node->name + " (" + node->type + ")##node" + std::to_string(node->id);
+                bool opened = ImGui::TreeNodeEx(label.c_str(), flags);
+                if (ImGui::IsItemClicked()) {
+                    m_Functions.SelectNode(node->id);
                 }
-            } else {
-                m_HasActiveScene = false;
+                if (opened && !node->children.empty()) {
+                    for (const auto& child : node->children) drawNode(child);
+                    ImGui::TreePop();
+                }
+            };
+            for (const auto& child : root->children) {
+                drawNode(child);
             }
+            ImGui::Spacing();
+            ImGui::Separator();
+            if (ImGui::Button("+ Cena 3D", ImVec2(-1, 0))) {
+                m_Functions.CreateCena3D();
+                SetWorkspaceMode(WorkspaceMode::Mode3D);
+            }
+        } else {
+            ImGui::TextDisabled("Cena vazia");
         }
     }
     ImGui::EndChild();
@@ -1229,28 +1206,29 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
         UpdateVirtualJoysticks(viewportPos, contentSize, scale, has3DViewport);
 
         if (m_WorkspaceMode == WorkspaceMode::Mode2D || m_WorkspaceMode == WorkspaceMode::Mode3D) {
-            // Mode 2D and Mode 3D: render engine software viewport
+            // Mode 2D and Mode 3D: render engine viewport
             if (vpW > 4 && vpH > 4) {
                 UpdateViewportTexture(vpW, vpH);
 
                 if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
+                    // GPU path: render into FBO, display FBO texture directly
                     RenderEngineScene3D(vpW, vpH);
+                    if (m_GPURenderer3D) {
+                        GLuint fboTex = m_GPURenderer3D->GetOutputTexture();
+                        if (fboTex != 0) {
+                            ImGui::SetCursorScreenPos(viewportPos);
+                            // Cast GLuint → ImTextureID (uintptr_t on all platforms)
+                            ImGui::Image(reinterpret_cast<ImTextureID>(static_cast<uintptr_t>(fboTex)),
+                                         contentSize,
+                                         ImVec2(0, 1), ImVec2(1, 0)); // flip Y: FBO is bottom-up
+                        }
+                    }
                 } else {
                     RenderEngineScene2D(vpW, vpH);
-                }
-
-                if (m_ViewportTextureID != 0) {
-                    ImGui::SetCursorScreenPos(viewportPos);
-#if defined(ANDROID) || defined(__ANDROID__)
-                    if (m_ViewportTextureIsGLES) {
-                        // Flip vertically because OpenGL FBOs have Y=0 at the bottom
-                        ImGui::Image(m_ViewportTextureID, contentSize, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
-                    } else {
-                        ImGui::Image(m_ViewportTextureID, contentSize, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
+                    if (m_ViewportTextureID != 0) {
+                        ImGui::SetCursorScreenPos(viewportPos);
+                        ImGui::Image(m_ViewportTextureID, contentSize);
                     }
-#else
-                    ImGui::Image(m_ViewportTextureID, contentSize);
-#endif
                 }
             }
 
@@ -1617,7 +1595,9 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 dl->AddRect(cardScreenPos, ImVec2(cardScreenPos.x + cardWidth, cardScreenPos.y + cardHeight), borderCol, 6.0f * scale, 0, isSelected ? 1.5f * scale : 1.0f * scale);
 
                 // Render SVG/PNG Icon
-                ImTextureID iconID = entry.isDirectory ? m_FolderIconID : m_FileIconID;
+                ImTextureID iconID = entry.isDirectory
+                    ? m_FolderIconID
+                    : (IsModel3DFile(entry.name) ? m_Model3DIconID : m_FileIconID);
                 float iconX = cardScreenPos.x + (cardWidth - iconSize) * 0.5f;
                 float iconY = cardScreenPos.y + 6.0f * scale;
 
