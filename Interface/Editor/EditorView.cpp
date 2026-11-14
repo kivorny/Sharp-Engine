@@ -1218,7 +1218,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                         if (fboTex != 0) {
                             ImGui::SetCursorScreenPos(viewportPos);
                             // Cast GLuint → ImTextureID (uintptr_t on all platforms)
-                            ImGui::Image(reinterpret_cast<ImTextureID>(static_cast<uintptr_t>(fboTex)),
+                            ImGui::Image(static_cast<ImTextureID>(fboTex),
                                          contentSize,
                                          ImVec2(0, 1), ImVec2(1, 0)); // flip Y: FBO is bottom-up
                         }

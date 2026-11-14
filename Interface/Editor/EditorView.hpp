@@ -91,6 +91,7 @@ public:
     [[nodiscard]] bool IsPlaying() const noexcept;
     void TriggerPlayToggle();
     void TriggerRestartPlay();
+    void SelectMainScene(const std::string& sceneRelativePath);
 
     // Project path
     [[nodiscard]] const std::string& GetCurrentProjectPath() const noexcept { return m_CurrentProjectPath; }
@@ -159,6 +160,7 @@ private:
     void RenderExportHub(float scale);
     void RenderRestartConfirmModal(float scale);
     void RenderExitConfirmModal(float scale);
+    void RenderSelectMainSceneModal(float scale);
     void RenderUnsavedFilesList(float scale);
 
     // New layout components: Left Hub, Right Hub, Central Viewport, Bottom Bar
@@ -191,6 +193,7 @@ private:
     bool m_ShowExportHub = false;
     bool m_ShowRestartConfirmModal = false;
     bool m_ShowExitConfirmModal = false;
+    bool m_ShowSelectMainSceneModal = false;
     std::string m_SaveError;
 
     // Viewport Rendering State
@@ -255,10 +258,13 @@ private:
     // File Manager Icons
     std::shared_ptr<Renderer::Texture2D> m_FolderIconTexture;
     std::shared_ptr<Renderer::Texture2D> m_FileIconTexture;
+    std::shared_ptr<Renderer::Texture2D> m_Model3DIconTexture;
     ImTextureID m_FolderIconID = 0;
     ImTextureID m_FileIconID = 0;
+    ImTextureID m_Model3DIconID = 0;
 
     void EnsureFileManagerIcons();
+    static bool IsModel3DFile(const std::string& fileName);
 
     // Viewport workspace UI states
     std::string m_CurrentEditingScript;
