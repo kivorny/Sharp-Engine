@@ -55,6 +55,19 @@ public:
     [[nodiscard]] const std::string& GetCurrentScenePath() const noexcept;
     [[nodiscard]] bool IsCurrentSceneUnsaved() const noexcept;
     bool SaveCurrentScene();
+    // Closes the current scene (discarding its unsaved in-memory copy) and
+    // resets the editor to the default scene.
+    void CloseCurrentScene() {
+        if (!m_CurrentScenePath.empty()) {
+            m_PendingFiles.erase(m_CurrentScenePath);
+            AddLog("[INFO] Cena fechada: " + m_CurrentScenePath);
+        }
+        m_CurrentScenePath.clear();
+        m_IsCurrentSceneUnsaved = false;
+        m_SelectedNode.reset();
+        m_SelectedNodeId = 0;
+        CreateDefaultScene();
+    }
 
     // Main scene selection (persisted in project.sharp)
     [[nodiscard]] std::string GetMainScene() const;
