@@ -945,97 +945,156 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
 
+    const bool inScene = (m_WorkspaceMode == WorkspaceMode::Mode2D ||
+                          m_WorkspaceMode == WorkspaceMode::Mode3D);
+
     if (ImGui::BeginChild("##LeftEditorHub", size, true, ImGuiWindowFlags_None)) {
-        // Hub Header
-        std::string sceneTitle = "Cena & N\u00f3s";
-        const std::string& scenePath = m_Functions.GetCurrentScenePath();
-        if (!scenePath.empty()) {
-            sceneTitle = scenePath;
-            if (m_Functions.IsCurrentSceneUnsaved() || m_IsModified) {
-                sceneTitle += " (*)";
+
+        const float btnH = std::max(34.0f * scale, ImGui::GetFrameHeight() * 1.3f);
+        const float btnW = size.x - 16.0f * scale;
+
+        // \u2500\u2500 Helper: styled button \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+        const auto styledBtn = [&](const char* label, bool accent = false) -> bool {
+            ImVec4 bg  = accent ? ImVec4(0.0f, 0.45f, 0.60f, 1.0f)
+                                : ImVec4(0.129f, 0.149f, 0.176f, 1.0f);
+            ImVec4 hov = ImVec4(0.0f, 0.706f, 0.847f, 1.0f);
+            ImVec4 act = ImVec4(0.0f, 0.60f, 0.73f, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_Button,        bg);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hov);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  act);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+            bool clicked = ImGui::Button(label, ImVec2(btnW, btnH));
+            ImGui::PopStyleColor(4);
+            ImGui::Spacing();
+            return clicked;
+        };
+
+        if (!inScene) {
+            // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
+            //  ESTADO INICIAL \u2014 s\u00f3 os 3 bot\u00f5es
+            // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
+            ImGui::Spacing();
+            ImGui::Spacing();
+
+            if (styledBtn("Cena 2D")) {
+                m_Functions.CreateNewScene2D("Cena2D.shcn");
+                SetWorkspaceMode(WorkspaceMode::Mode2D);
+                SetModified(true);
             }
-        }
-        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", sceneTitle.c_str());
-        ImGui::Separator();
-        ImGui::Spacing();
 
-        // Always show 3 quick action buttons at the top
-        float btnH = std::max(34.0f * scale, ImGui::GetFrameHeight() * 1.3f);
-        float btnW = size.x - 16.0f * scale;
-
-        // Button 1: Cena 2D
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
-        if (ImGui::Button("Cena 2D", ImVec2(btnW, btnH))) {
-            m_Functions.CreateNewScene2D("Cena2D.shcn");
-            SetWorkspaceMode(WorkspaceMode::Mode2D);
-            SetModified(true);
-        }
-        ImGui::PopStyleColor(4);
-        ImGui::Spacing();
-
-        // Button 2: Cena 3D
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
-        if (ImGui::Button("Cena 3D", ImVec2(btnW, btnH))) {
-            m_Functions.CreateNewScene3D("Cena3D.shcn");
-            SetWorkspaceMode(WorkspaceMode::Mode3D);
-            SetModified(true);
-        }
-        ImGui::PopStyleColor(4);
-        ImGui::Spacing();
-
-        // Button 3: Assistente AI
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
-        if (ImGui::Button("Assistente AI", ImVec2(btnW, btnH))) {
-            SetWorkspaceMode(WorkspaceMode::AIAssistant);
-        }
-        ImGui::PopStyleColor(4);
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        // Scene Hierarchy List
-        auto root = m_Functions.GetRootNode();
-        bool hasChildren = root && !root->children.empty();
-
-        if (hasChildren) {
-            uint32_t selectedId = m_Functions.GetSelectedNodeId();
-            std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawNode;
-            drawNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
-                if (!node) return;
-                ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen;
-                if (node->children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-                if (node->id == selectedId) flags |= ImGuiTreeNodeFlags_Selected;
-                std::string label = node->name + " (" + node->type + ")##node" + std::to_string(node->id);
-                bool opened = ImGui::TreeNodeEx(label.c_str(), flags);
-                if (ImGui::IsItemClicked()) {
-                    m_Functions.SelectNode(node->id);
-                }
-                if (opened && !node->children.empty()) {
-                    for (const auto& child : node->children) drawNode(child);
-                    ImGui::TreePop();
-                }
-            };
-            for (const auto& child : root->children) {
-                drawNode(child);
+            if (styledBtn("Cena 3D")) {
+                m_Functions.CreateNewScene3D("Cena3D.shcn");
+                SetWorkspaceMode(WorkspaceMode::Mode3D);
+                SetModified(true);
             }
+
+            if (styledBtn("Assistente AI")) {
+                SetWorkspaceMode(WorkspaceMode::AIAssistant);
+            }
+
+        } else {
+            // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
+            //  CENA ABERTA \u2014 nodes + Tools
+            // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
+
+            // \u2500\u2500 Cabe\u00e7alho da cena \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+            {
+                const std::string& scenePath = m_Functions.GetCurrentScenePath();
+                std::string title = scenePath.empty()
+                    ? (m_WorkspaceMode == WorkspaceMode::Mode3D ? "Cena 3D" : "Cena 2D")
+                    : scenePath;
+                if (m_Functions.IsCurrentSceneUnsaved() || m_IsModified)
+                    title += " (*)";
+                ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", title.c_str());
+            }
+
+            // \u2500\u2500 Bot\u00e3o voltar ao hub \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(size.x - 32.0f * scale);
+            ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.18f, 0.20f, 0.24f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.80f, 0.20f, 0.20f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.60f, 0.10f, 0.10f, 1.0f));
+            if (ImGui::SmallButton("X##closeScene")) {
+                SetWorkspaceMode(WorkspaceMode::Mode2D); // volta ao hub (Mode2D sem cena aberta)
+                m_Functions.CloseCurrentScene();
+            }
+            ImGui::PopStyleColor(3);
+
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            // \u2500\u2500 \u00c1rvore de nodes \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+            auto root = m_Functions.GetRootNode();
+            bool hasChildren = root && !root->children.empty();
+
+            if (hasChildren) {
+                uint32_t selectedId = m_Functions.GetSelectedNodeId();
+                std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawNode;
+                drawNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
+                    if (!node) return;
+                    ImGuiTreeNodeFlags flags =
+                        ImGuiTreeNodeFlags_SpanAvailWidth |
+                        ImGuiTreeNodeFlags_OpenOnArrow    |
+                        ImGuiTreeNodeFlags_DefaultOpen;
+                    if (node->children.empty())
+                        flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+                    if (node->id == selectedId)
+                        flags |= ImGuiTreeNodeFlags_Selected;
+                    std::string label = node->name + " (" + node->type + ")##node" + std::to_string(node->id);
+                    bool opened = ImGui::TreeNodeEx(label.c_str(), flags);
+                    if (ImGui::IsItemClicked())
+                        m_Functions.SelectNode(node->id);
+                    if (opened && !node->children.empty()) {
+                        for (const auto& child : node->children) drawNode(child);
+                        ImGui::TreePop();
+                    }
+                };
+                for (const auto& child : root->children) drawNode(child);
+            } else {
+                ImGui::TextDisabled("Cena vazia");
+            }
+
             ImGui::Spacing();
             ImGui::Separator();
-            if (ImGui::Button("+ Cena 3D", ImVec2(-1, 0))) {
-                m_Functions.CreateCena3D();
-                SetWorkspaceMode(WorkspaceMode::Mode3D);
+            ImGui::Spacing();
+
+            // \u2500\u2500 Pasta Tools (nodes dispon\u00edveis para adicionar) \u2500
+            const bool is3D = (m_WorkspaceMode == WorkspaceMode::Mode3D);
+            if (ImGui::TreeNodeEx("Tools", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth)) {
+
+                ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.10f, 0.13f, 0.17f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.55f, 0.70f, 1.0f));
+
+                if (is3D) {
+                    // \u2500\u2500 Tools 3D \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+                    if (ImGui::Button("+ Node3D",          ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Node3D", "Node3D");
+                    if (ImGui::Button("+ MeshInstance3D",  ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Mesh", "MeshInstance3D");
+                    if (ImGui::Button("+ Camera3D",        ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Camera3D", "Camera3D");
+                    if (ImGui::Button("+ DirectionalLight",ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "DirectionalLight", "DirectionalLight");
+                    if (ImGui::Button("+ Sky3D",           ImVec2(-1, 0)))
+                        m_Functions.EnsureCena3DSkyNode();
+                } else {
+                    // \u2500\u2500 Tools 2D \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+                    if (ImGui::Button("+ Node2D",          ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Node2D", "Node2D");
+                    if (ImGui::Button("+ Sprite2D",        ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Sprite2D", "Sprite2D");
+                    if (ImGui::Button("+ Camera2D",        ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Camera2D", "Camera2D");
+                    if (ImGui::Button("+ Label",           ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "Label", "Label");
+                    if (ImGui::Button("+ CollisionShape",  ImVec2(-1, 0)))
+                        m_Functions.AddNode(root, "CollisionShape", "CollisionShape");
+                }
+
+                ImGui::PopStyleColor(3);
+                ImGui::TreePop();
             }
-        } else {
-            ImGui::TextDisabled("Cena vazia");
         }
     }
     ImGui::EndChild();
