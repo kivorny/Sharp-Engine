@@ -962,8 +962,8 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
             ImVec2 bpos = ImGui::GetCursorScreenPos();
             bool hovered = false, held = false;
             bool clicked = ImGui::InvisibleButton(id, ImVec2(btnW, btnH));
-            ImGui::IsItemHovered() ? hovered = true : (void)0;
-            ImGui::IsItemActive()  ? held    = true : (void)0;
+            if (ImGui::IsItemHovered()) hovered = true;
+            if (ImGui::IsItemActive())  held    = true;
 
             ImVec4 bg = held    ? ImVec4(0.0f, 0.55f, 0.70f, 1.0f)
                        : hovered? ImVec4(0.14f, 0.19f, 0.25f, 1.0f)
