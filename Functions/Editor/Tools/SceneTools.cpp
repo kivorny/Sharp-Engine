@@ -119,7 +119,7 @@ std::shared_ptr<SceneNode> FindSky3DNode(const std::shared_ptr<SceneNode>& root)
 }
 
 std::shared_ptr<SceneNode> CreateCena3DScene(uint32_t& nextNodeId) {
-    auto cena = std::make_shared<SceneNode>(nextNodeId++, "Cena3D", kCena3DType);
+    auto cena = std::make_shared<SceneNode>(nextNodeId++, "Cena 3D", kCena3DType);
     auto sky = std::make_shared<SceneNode>(nextNodeId++, kSky3DName, kSky3DType);
     ApplySkySettingsToNode(*sky, DefaultSkySettings());
     cena->AddChild(sky);

@@ -34,15 +34,6 @@ void EditorFunctions::CreateDefaultScene() {
     sprite->color[3] = 1.0f;
 
     auto cena3D = EditorTools::CreateCena3DScene(m_NextNodeId);
-    auto mesh = std::make_shared<SceneNode>(m_NextNodeId++, "MeshInstance3D", "MeshInstance3D");
-    mesh->position[0] = 2.0f;
-    mesh->position[1] = 0.5f;
-    mesh->position[2] = 0.0f;
-    mesh->color[0] = 0.0f;
-    mesh->color[1] = 0.706f;
-    mesh->color[2] = 0.847f;
-    mesh->color[3] = 1.0f;
-    cena3D->AddChild(mesh);
 
     m_RootNode->AddChild(sprite);
     m_RootNode->AddChild(cena3D);

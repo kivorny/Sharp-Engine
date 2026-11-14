@@ -1351,6 +1351,56 @@ void TestEditorMainScenePlayFlow() {
     std::cout << "  ✓ Main scene selection & Play flow tests passed!" << std::endl;
 }
 
+
+void TestEditorEmptySceneAndHubNodeFlow() {
+    std::cout << "[Test] Editor Empty Scene & Hub Node Flow (Godot-like root node, no initial cube)..." << std::endl;
+
+    const std::string testDir = "SharpTestHubEmptyFlow";
+    CleanTestDir(testDir);
+    std::string err;
+    assert(Functions::MainFunctions::CreateNewProject("EmptyFlowProj", testDir, &err));
+    fs::path projPath = fs::path(testDir) / "EmptyFlowProj";
+
+    const int w = 1280;
+    const int h = 720;
+    Interface::ImGuiSoftwareRenderer::Init(w, h);
+
+    Interface::EditorView editorView;
+    // Initial state: no active scene has been created yet
+    assert(!editorView.HasActiveScene());
+
+    // Render a frame with the 3 initial buttons: Cena 2D, Cena 3D, Assistente AI
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+
+    // Trigger creating Cena 3D
+    editorView.GetFunctions().CreateNewScene3D("Cena3D.shcn");
+    editorView.SetHasActiveScene(true);
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode3D);
+    assert(editorView.HasActiveScene());
+
+    auto root = editorView.GetFunctions().GetRootNode();
+    assert(root != nullptr);
+    assert(root->name == "Cena 3D");
+    assert(root->type == "Cena3D");
+
+    // Must be empty of meshes (no cube!)
+    for (const auto& child : root->children) {
+        assert(child->type != "MeshInstance3D");
+    }
+
+    // Render a frame with active 3D scene (renders sky + grid without cube mesh)
+    Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+    editorView.UpdateAndRender();
+    ImGui::Render();
+
+    Interface::ImGuiSoftwareRenderer::Shutdown();
+    CleanTestDir(testDir);
+
+    std::cout << "  ✓ Editor Empty Scene & Hub Node Flow passed!" << std::endl;
+}
+
 #endif // SHARP_TEST_FULL_EDITOR
 
 int main() {
@@ -1367,6 +1417,7 @@ int main() {
     TestEditorMainScenePlayFlow();
     TestEditorViewportTextureUpdates();
     TestEditorJoystickDirection();
+    TestEditorEmptySceneAndHubNodeFlow();
 #endif
     std::cout << "All Sharp Engine Editor tests completed successfully!" << std::endl;
     return 0;

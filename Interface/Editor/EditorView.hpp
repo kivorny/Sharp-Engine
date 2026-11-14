@@ -68,6 +68,9 @@ public:
     [[nodiscard]] bool IsModified() const { return m_IsModified || m_Functions.HasUnsavedChanges(); }
     void SetModified(bool modified = true) noexcept { m_IsModified = modified; }
 
+    [[nodiscard]] bool HasActiveScene() const noexcept { return m_HasActiveScene; }
+    void SetHasActiveScene(bool has) noexcept { m_HasActiveScene = has; }
+
     // Floating Hubs / Modals state
     [[nodiscard]] bool IsHamburgerMenuOpen() const noexcept { return m_ShowHamburgerMenu; }
     void SetHamburgerMenuOpen(bool open) noexcept;
@@ -189,6 +192,7 @@ private:
     bool m_ShouldReturnToHub = false;
     WorkspaceMode m_WorkspaceMode = WorkspaceMode::Mode2D;
     bool m_IsModified = false;
+    bool m_HasActiveScene = false;
 
     // UI state
     bool m_ShowHamburgerMenu = false;
