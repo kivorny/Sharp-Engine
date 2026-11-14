@@ -1,0 +1,837 @@
+#include "Engine/3D/Renderer/GPURenderer3D.hpp"
+
+#include <android/log.h>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <unordered_map>
+
+#define LOG_TAG "GPURenderer3D"
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN,  LOG_TAG, __VA_ARGS__)
+
+namespace Sharp::Renderer {
+
+// ============================================================
+//  GLSL Shaders (OpenGL ES 3.0)
+// ============================================================
+
+// ── Mesh vertex shader ───────────────────────────────────────
+static const char* kMeshVert = R"GLSL(#version 300 es
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aTexCoord;
+layout(location = 3) in vec4 aColor;
+
+uniform mat4 uMVP;
+uniform mat4 uModel;
+uniform mat4 uNormalMat;
+
+out vec3 vWorldPos;
+out vec3 vNormal;
+out vec4 vColor;
+
+void main() {
+    vec4 worldPos = uModel * vec4(aPosition, 1.0);
+    vWorldPos = worldPos.xyz;
+    vNormal   = normalize(mat3(uNormalMat) * aNormal);
+    vColor    = aColor;
+    gl_Position = uMVP * vec4(aPosition, 1.0);
+}
+)GLSL";
+
+// ── Mesh fragment shader (Blinn-Phong + PBR lite) ────────────
+static const char* kMeshFrag = R"GLSL(#version 300 es
+precision highp float;
+
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec4 vColor;
+
+uniform vec4  uAlbedo;
+uniform float uMetallic;
+uniform float uRoughness;
+uniform float uSpecular;
+uniform float uEmissive;
+
+uniform vec3  uLightDir;
+uniform vec3  uLightColor;
+uniform vec3  uCameraPos;
+uniform float uAmbient;
+uniform float uDiffuse;
+uniform float uSpecStr;
+uniform float uShininess;
+
+uniform int   uFogEnabled;
+uniform vec3  uFogColor;
+uniform float uFogStart;
+uniform float uFogEnd;
+uniform float uFogDensity;
+
+uniform int   uToneMapping;
+uniform float uExposure;
+uniform int   uGammaEnabled;
+uniform float uGamma;
+
+out vec4 fragColor;
+
+// ACES filmic tone map
+float aces(float x) {
+    x = max(0.0, x);
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+void main() {
+    vec3 N = normalize(vNormal);
+    vec3 L = normalize(-uLightDir);
+    vec3 V = normalize(uCameraPos - vWorldPos);
+    vec3 H = normalize(L + V);
+
+    vec4 base = vColor * uAlbedo;
+
+    // Diffuse
+    float diff = max(dot(N, L), 0.0);
+    float lighting = clamp(uAmbient + uDiffuse * diff, 0.0, 1.0);
+
+    // Specular (Blinn-Phong)
+    float spec = 0.0;
+    if (uSpecStr > 0.0 && uSpecular > 0.0 && diff > 0.0) {
+        spec = uSpecStr * uSpecular * pow(max(dot(N, H), 0.0), max(uShininess, 1.0));
+    }
+
+    // Fresnel rim (metallic surfaces)
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+    float rim = fresnel * uMetallic * 0.22;
+
+    vec3 lit = base.rgb * lighting * uLightColor
+             + spec * uLightColor
+             + base.rgb * uEmissive
+             + rim;
+
+    // Fog
+    if (uFogEnabled != 0) {
+        float dist = length(uCameraPos - vWorldPos);
+        float fog = 1.0 - exp(-uFogDensity * max(0.0, dist - uFogStart));
+        fog = clamp(fog, 0.0, 1.0);
+        lit = mix(lit, uFogColor, fog);
+    }
+
+    // Tone mapping / gamma
+    if (uToneMapping != 0) {
+        lit = vec3(aces(lit.r * uExposure),
+                   aces(lit.g * uExposure),
+                   aces(lit.b * uExposure));
+    } else if (uGammaEnabled != 0) {
+        float inv = 1.0 / uGamma;
+        lit = pow(max(lit, vec3(0.0)), vec3(inv));
+    }
+
+    fragColor = vec4(clamp(lit, 0.0, 1.0), base.a);
+}
+)GLSL";
+
+// ── Grid / line vertex shader ────────────────────────────────
+static const char* kGridVert = R"GLSL(#version 300 es
+layout(location = 0) in vec3 aPosition;
+uniform mat4 uVP;
+void main() {
+    gl_Position = uVP * vec4(aPosition, 1.0);
+}
+)GLSL";
+
+// ── Grid / line fragment shader ──────────────────────────────
+static const char* kGridFrag = R"GLSL(#version 300 es
+precision mediump float;
+uniform vec4 uColor;
+out vec4 fragColor;
+void main() {
+    fragColor = uColor;
+}
+)GLSL";
+
+// ── Sky vertex shader (fullscreen triangle trick) ────────────
+static const char* kSkyVert = R"GLSL(#version 300 es
+layout(location = 0) in vec2 aPos;
+out vec2 vUV;
+void main() {
+    vUV = aPos * 0.5 + 0.5;
+    gl_Position = vec4(aPos, 0.999, 1.0);
+}
+)GLSL";
+
+// ── Sky fragment shader ──────────────────────────────────────
+static const char* kSkyFrag = R"GLSL(#version 300 es
+precision highp float;
+in vec2 vUV;
+
+uniform mat4 uInvVP;
+uniform vec3 uCameraPos;
+uniform vec3 uSkyTop;
+uniform vec3 uSkyHorizon;
+uniform vec3 uSkyBottom;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform float uSunSize;
+
+out vec4 fragColor;
+
+void main() {
+    // Reconstruct world-space ray direction
+    vec4 ndcNear = vec4(vUV * 2.0 - 1.0, -1.0, 1.0);
+    vec4 ndcFar  = vec4(vUV * 2.0 - 1.0,  1.0, 1.0);
+    vec4 worldNear = uInvVP * ndcNear;
+    vec4 worldFar  = uInvVP * ndcFar;
+    worldNear /= worldNear.w;
+    worldFar  /= worldFar.w;
+    vec3 rayDir = normalize(worldFar.xyz - worldNear.xyz);
+
+    // Vertical gradient
+    float t = clamp(rayDir.y, -1.0, 1.0);
+    vec3 sky;
+    if (t >= 0.0) {
+        sky = mix(uSkyHorizon, uSkyTop, sqrt(t));
+    } else {
+        sky = mix(uSkyHorizon, uSkyBottom, sqrt(-t));
+    }
+
+    // Sun disc
+    float sunDot = dot(normalize(rayDir), normalize(-uSunDir));
+    float sun = smoothstep(uSunSize, uSunSize + 0.005, sunDot);
+    // Sun glow halo
+    float glow = pow(max(sunDot, 0.0), 8.0) * 0.4;
+    sky += uSunColor * (sun + glow);
+
+    fragColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
+}
+)GLSL";
+
+// ============================================================
+//  Helpers
+// ============================================================
+
+GLuint GPURenderer3D::CompileShader(GLenum type, const char* src) {
+    GLuint shader = glCreateShader(type);
+    glShaderSource(shader, 1, &src, nullptr);
+    glCompileShader(shader);
+    GLint ok = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[512];
+        glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+        LOGE("Shader compile error: %s", log);
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+GLuint GPURenderer3D::LinkProgram(GLuint vert, GLuint frag) {
+    if (!vert || !frag) return 0;
+    GLuint prog = glCreateProgram();
+    glAttachShader(prog, vert);
+    glAttachShader(prog, frag);
+    glLinkProgram(prog);
+    GLint ok = 0;
+    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[512];
+        glGetProgramInfoLog(prog, sizeof(log), nullptr, log);
+        LOGE("Program link error: %s", log);
+        glDeleteProgram(prog);
+        return 0;
+    }
+    return prog;
+}
+
+// ============================================================
+//  Constructor / Destructor
+// ============================================================
+
+GPURenderer3D::GPURenderer3D() = default;
+
+GPURenderer3D::~GPURenderer3D() {
+    DestroyFBO();
+    DestroyShaders();
+    for (auto& [key, m] : m_MeshCache) {
+        if (m.vao) glDeleteVertexArrays(1, &m.vao);
+        if (m.vbo) glDeleteBuffers(1, &m.vbo);
+        if (m.ebo) glDeleteBuffers(1, &m.ebo);
+    }
+    if (m_QuadVAO) glDeleteVertexArrays(1, &m_QuadVAO);
+    if (m_QuadVBO) glDeleteBuffers(1, &m_QuadVBO);
+}
+
+// ============================================================
+//  FBO management
+// ============================================================
+
+bool GPURenderer3D::EnsureFBO(int width, int height) {
+    if (m_FBO && m_FBOWidth == width && m_FBOHeight == height) return true;
+    DestroyFBO();
+
+    // Colour texture
+    glGenTextures(1, &m_ColorTex);
+    glBindTexture(GL_TEXTURE_2D, m_ColorTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    // Depth renderbuffer
+    glGenRenderbuffers(1, &m_DepthRBO);
+    glBindRenderbuffer(GL_RENDERBUFFER, m_DepthRBO);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+
+    // FBO
+    glGenFramebuffers(1, &m_FBO);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_FBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_ColorTex, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, m_DepthRBO);
+
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        LOGE("FBO incomplete: 0x%x", status);
+        DestroyFBO();
+        return false;
+    }
+
+    m_FBOWidth  = width;
+    m_FBOHeight = height;
+    return true;
+}
+
+void GPURenderer3D::DestroyFBO() {
+    if (m_FBO)      { glDeleteFramebuffers(1, &m_FBO);     m_FBO = 0; }
+    if (m_ColorTex) { glDeleteTextures(1, &m_ColorTex);    m_ColorTex = 0; }
+    if (m_DepthRBO) { glDeleteRenderbuffers(1, &m_DepthRBO); m_DepthRBO = 0; }
+    m_FBOWidth = m_FBOHeight = 0;
+}
+
+// ============================================================
+//  Shader compilation
+// ============================================================
+
+bool GPURenderer3D::CompileShaders() {
+    if (m_ShadersReady) return true;
+
+    // ── Mesh program ──────────────────────────────────────────
+    {
+        GLuint v = CompileShader(GL_VERTEX_SHADER,   kMeshVert);
+        GLuint f = CompileShader(GL_FRAGMENT_SHADER, kMeshFrag);
+        m_MeshProg = LinkProgram(v, f);
+        if (v) glDeleteShader(v);
+        if (f) glDeleteShader(f);
+        if (!m_MeshProg) return false;
+
+        m_uMVP          = glGetUniformLocation(m_MeshProg, "uMVP");
+        m_uModel        = glGetUniformLocation(m_MeshProg, "uModel");
+        m_uNormalMat    = glGetUniformLocation(m_MeshProg, "uNormalMat");
+        m_uAlbedo       = glGetUniformLocation(m_MeshProg, "uAlbedo");
+        m_uMetallic     = glGetUniformLocation(m_MeshProg, "uMetallic");
+        m_uRoughness    = glGetUniformLocation(m_MeshProg, "uRoughness");
+        m_uSpecular     = glGetUniformLocation(m_MeshProg, "uSpecular");
+        m_uEmissive     = glGetUniformLocation(m_MeshProg, "uEmissive");
+        m_uLightDir     = glGetUniformLocation(m_MeshProg, "uLightDir");
+        m_uLightColor   = glGetUniformLocation(m_MeshProg, "uLightColor");
+        m_uCameraPos    = glGetUniformLocation(m_MeshProg, "uCameraPos");
+        m_uAmbient      = glGetUniformLocation(m_MeshProg, "uAmbient");
+        m_uDiffuse      = glGetUniformLocation(m_MeshProg, "uDiffuse");
+        m_uSpecStr      = glGetUniformLocation(m_MeshProg, "uSpecStr");
+        m_uShininess    = glGetUniformLocation(m_MeshProg, "uShininess");
+        m_uFogEnabled   = glGetUniformLocation(m_MeshProg, "uFogEnabled");
+        m_uFogColor     = glGetUniformLocation(m_MeshProg, "uFogColor");
+        m_uFogStart     = glGetUniformLocation(m_MeshProg, "uFogStart");
+        m_uFogEnd       = glGetUniformLocation(m_MeshProg, "uFogEnd");
+        m_uFogDensity   = glGetUniformLocation(m_MeshProg, "uFogDensity");
+        m_uToneMapping  = glGetUniformLocation(m_MeshProg, "uToneMapping");
+        m_uExposure     = glGetUniformLocation(m_MeshProg, "uExposure");
+        m_uGammaEnabled = glGetUniformLocation(m_MeshProg, "uGammaEnabled");
+        m_uGamma        = glGetUniformLocation(m_MeshProg, "uGamma");
+    }
+
+    // ── Grid program ──────────────────────────────────────────
+    {
+        GLuint v = CompileShader(GL_VERTEX_SHADER,   kGridVert);
+        GLuint f = CompileShader(GL_FRAGMENT_SHADER, kGridFrag);
+        m_GridProg = LinkProgram(v, f);
+        if (v) glDeleteShader(v);
+        if (f) glDeleteShader(f);
+        if (!m_GridProg) return false;
+
+        m_gVP    = glGetUniformLocation(m_GridProg, "uVP");
+        m_gColor = glGetUniformLocation(m_GridProg, "uColor");
+    }
+
+    // ── Sky program ───────────────────────────────────────────
+    {
+        GLuint v = CompileShader(GL_VERTEX_SHADER,   kSkyVert);
+        GLuint f = CompileShader(GL_FRAGMENT_SHADER, kSkyFrag);
+        m_SkyProg = LinkProgram(v, f);
+        if (v) glDeleteShader(v);
+        if (f) glDeleteShader(f);
+        if (!m_SkyProg) return false;
+
+        m_sInvVP      = glGetUniformLocation(m_SkyProg, "uInvVP");
+        m_sCameraPos  = glGetUniformLocation(m_SkyProg, "uCameraPos");
+        m_sSkyTop     = glGetUniformLocation(m_SkyProg, "uSkyTop");
+        m_sSkyHorizon = glGetUniformLocation(m_SkyProg, "uSkyHorizon");
+        m_sSkyBottom  = glGetUniformLocation(m_SkyProg, "uSkyBottom");
+        m_sSunDir     = glGetUniformLocation(m_SkyProg, "uSunDir");
+        m_sSunColor   = glGetUniformLocation(m_SkyProg, "uSunColor");
+        m_sSunSize    = glGetUniformLocation(m_SkyProg, "uSunSize");
+    }
+
+    m_ShadersReady = true;
+    return true;
+}
+
+void GPURenderer3D::DestroyShaders() {
+    if (m_MeshProg) { glDeleteProgram(m_MeshProg); m_MeshProg = 0; }
+    if (m_GridProg) { glDeleteProgram(m_GridProg); m_GridProg = 0; }
+    if (m_SkyProg)  { glDeleteProgram(m_SkyProg);  m_SkyProg  = 0; }
+    m_ShadersReady = false;
+}
+
+// ============================================================
+//  Fullscreen quad (for sky)
+// ============================================================
+
+void GPURenderer3D::EnsureQuad() {
+    if (m_QuadReady) return;
+    static const float kQuadVerts[] = {
+        -1.0f, -1.0f,
+         3.0f, -1.0f,
+        -1.0f,  3.0f
+    };
+    glGenVertexArrays(1, &m_QuadVAO);
+    glGenBuffers(1, &m_QuadVBO);
+    glBindVertexArray(m_QuadVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, m_QuadVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(kQuadVerts), kQuadVerts, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    m_QuadReady = true;
+}
+
+// ============================================================
+//  Begin / End
+// ============================================================
+
+bool GPURenderer3D::Begin(int width, int height) {
+    m_Width  = width;
+    m_Height = height;
+
+    if (!CompileShaders())     return false;
+    if (!EnsureFBO(width, height)) return false;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, m_FBO);
+    glViewport(0, 0, width, height);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+
+    return true;
+}
+
+void GPURenderer3D::End() {
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+// ============================================================
+//  Clear
+// ============================================================
+
+void GPURenderer3D::Clear(const Color& color) {
+    glClearColor(color.r, color.g, color.b, color.a);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+}
+
+// ============================================================
+//  Lighting setters
+// ============================================================
+
+void GPURenderer3D::SetLightDirection(const Math::Vector3& dir) noexcept {
+    float len = dir.Length();
+    m_LightDirection = len > 1e-6f ? dir * (1.0f / len) : Math::Vector3(0, -1, 0);
+}
+void GPURenderer3D::SetAmbientIntensity(float v) noexcept {
+    m_AmbientIntensity = std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : m_AmbientIntensity;
+}
+void GPURenderer3D::SetDiffuseStrength(float v) noexcept {
+    m_DiffuseStrength = std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : m_DiffuseStrength;
+}
+void GPURenderer3D::SetSpecularStrength(float v) noexcept {
+    m_SpecularStrength = std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : m_SpecularStrength;
+}
+void GPURenderer3D::SetShininess(float v) noexcept {
+    m_Shininess = std::isfinite(v) ? std::clamp(v, 1.0f, 256.0f) : m_Shininess;
+}
+void GPURenderer3D::SetFogRange(float start, float end) noexcept {
+    if (std::isfinite(start)) m_Fog.start = std::max(0.0f, start);
+    if (std::isfinite(end))   m_Fog.end   = std::max(m_Fog.start + 0.01f, end);
+}
+void GPURenderer3D::SetExposure(float v) noexcept {
+    m_Exposure = std::isfinite(v) ? std::clamp(v, 0.01f, 16.0f) : m_Exposure;
+}
+void GPURenderer3D::SetGamma(float v) noexcept {
+    m_Gamma = std::isfinite(v) ? std::clamp(v, 1.0f, 3.0f) : m_Gamma;
+}
+
+// ============================================================
+//  Sky
+// ============================================================
+
+void GPURenderer3D::SetSky(const SkySettings& settings) {
+    m_SkySettings = settings;
+    m_SkyEnabled  = true;
+}
+
+void GPURenderer3D::DrawSky(const Camera3D& camera) {
+    if (!m_SkyEnabled || !m_SkyProg) return;
+
+    EnsureQuad();
+
+    // Compute inverse view-projection
+    const Math::Matrix4x4 vp    = camera.GetViewProjectionMatrix();
+    const Math::Matrix4x4 invVP = vp.Inversed();
+
+    // Sky colours from settings (use defaults if not set)
+    const Color& top     = m_SkySettings.skyColorTop;
+    const Color& horizon = m_SkySettings.skyColorHorizon;
+    const Color& bottom  = m_SkySettings.skyColorBottom;
+
+    // Normalise sun direction
+    Math::Vector3 sunDir = m_SkySettings.sunDirection;
+    float sdLen = sunDir.Length();
+    if (sdLen > 1e-6f) sunDir = sunDir * (1.0f / sdLen);
+    else sunDir = Math::Vector3(0.0f, -1.0f, 0.0f);
+
+    const Color& sunColor = m_SkySettings.sunColor;
+    const float  sunSize  = std::cos(m_SkySettings.sunAngularRadius);
+
+    glDisable(GL_DEPTH_TEST);   // Sky behind everything
+    glDisable(GL_CULL_FACE);
+
+    glUseProgram(m_SkyProg);
+
+    // Upload inverse VP as column-major float[16]
+    float invVPf[16];
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            invVPf[c * 4 + r] = invVP.m[r][c];
+    glUniformMatrix4fv(m_sInvVP, 1, GL_FALSE, invVPf);
+
+    glUniform3f(m_sCameraPos,  camera.position.x, camera.position.y, camera.position.z);
+    glUniform3f(m_sSkyTop,     top.r,     top.g,     top.b);
+    glUniform3f(m_sSkyHorizon, horizon.r, horizon.g, horizon.b);
+    glUniform3f(m_sSkyBottom,  bottom.r,  bottom.g,  bottom.b);
+    glUniform3f(m_sSunDir,     sunDir.x,  sunDir.y,  sunDir.z);
+    glUniform3f(m_sSunColor,   sunColor.r, sunColor.g, sunColor.b);
+    glUniform1f(m_sSunSize,    sunSize);
+
+    glBindVertexArray(m_QuadVAO);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+}
+
+// ============================================================
+//  Mesh GPU upload / cache
+// ============================================================
+
+void GPURenderer3D::UploadMeshIfNeeded(const Geometry::Mesh3D& mesh) {
+    const void* key = static_cast<const void*>(&mesh);
+    if (m_MeshCache.count(key)) return;
+
+    MeshGPU m{};
+    glGenVertexArrays(1, &m.vao);
+    glGenBuffers(1, &m.vbo);
+    glGenBuffers(1, &m.ebo);
+
+    glBindVertexArray(m.vao);
+
+    // Upload vertex data —
+    // Vertex3D layout: position(vec3), normal(vec3), texcoord(vec2), color(uint32)
+    glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
+    glBufferData(GL_ARRAY_BUFFER,
+                 static_cast<GLsizeiptr>(mesh.vertices.size() * sizeof(Geometry::Vertex3D)),
+                 mesh.vertices.data(),
+                 GL_STATIC_DRAW);
+
+    // position (location 0)
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Geometry::Vertex3D),
+                          reinterpret_cast<void*>(offsetof(Geometry::Vertex3D, position)));
+    // normal (location 1)
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Geometry::Vertex3D),
+                          reinterpret_cast<void*>(offsetof(Geometry::Vertex3D, normal)));
+    // texcoord (location 2)
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Geometry::Vertex3D),
+                          reinterpret_cast<void*>(offsetof(Geometry::Vertex3D, texCoord)));
+    // color (location 3) — packed uint32 → normalised RGBA byte
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Geometry::Vertex3D),
+                          reinterpret_cast<void*>(offsetof(Geometry::Vertex3D, color)));
+
+    // Index buffer
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ebo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                 static_cast<GLsizeiptr>(mesh.indices.size() * sizeof(uint32_t)),
+                 mesh.indices.data(),
+                 GL_STATIC_DRAW);
+
+    m.indexCount = static_cast<GLsizei>(mesh.indices.size());
+
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    m_MeshCache[key] = m;
+}
+
+// ============================================================
+//  DrawMesh
+// ============================================================
+
+static void MatToFloat(const Math::Matrix4x4& mat, float out[16]) {
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            out[c * 4 + r] = mat.m[r][c];
+}
+
+void GPURenderer3D::DrawMesh(const Geometry::Mesh3D& mesh,
+                              const Math::Transform3D& transform,
+                              const Camera3D& camera,
+                              const Color& tint) {
+    DrawMesh(mesh, transform.GetWorldMatrix(), camera, tint);
+}
+
+void GPURenderer3D::DrawMesh(const Geometry::Mesh3D& mesh,
+                              const Math::Transform3D& transform,
+                              const Camera3D& camera,
+                              const Material3D& material) {
+    DrawMesh(mesh, transform.GetWorldMatrix(), camera, material);
+}
+
+void GPURenderer3D::DrawMesh(const Geometry::Mesh3D& mesh,
+                              const Math::Matrix4x4& modelMatrix,
+                              const Camera3D& camera,
+                              const Color& tint) {
+    Material3D mat;
+    mat.albedo = tint;
+    DrawMesh(mesh, modelMatrix, camera, mat);
+}
+
+void GPURenderer3D::DrawMesh(const Geometry::Mesh3D& mesh,
+                              const Math::Matrix4x4& modelMatrix,
+                              const Camera3D& camera,
+                              const Material3D& material) {
+    if (!m_MeshProg || mesh.vertices.empty() || mesh.indices.empty()) return;
+
+    UploadMeshIfNeeded(mesh);
+    const void* key = static_cast<const void*>(&mesh);
+    const MeshGPU& gpu = m_MeshCache.at(key);
+
+    const Math::Matrix4x4 vp  = camera.GetViewProjectionMatrix();
+    const Math::Matrix4x4 mvp = vp * modelMatrix;
+    const Math::Matrix4x4 nm  = modelMatrix.Inversed().Transposed();
+
+    float mvpF[16], modelF[16], nmF[16];
+    MatToFloat(mvp,        mvpF);
+    MatToFloat(modelMatrix, modelF);
+    MatToFloat(nm,          nmF);
+
+    glUseProgram(m_MeshProg);
+
+    glUniformMatrix4fv(m_uMVP,       1, GL_FALSE, mvpF);
+    glUniformMatrix4fv(m_uModel,     1, GL_FALSE, modelF);
+    glUniformMatrix4fv(m_uNormalMat, 1, GL_FALSE, nmF);
+
+    glUniform4f(m_uAlbedo,    material.albedo.r, material.albedo.g,
+                               material.albedo.b, material.albedo.a);
+    glUniform1f(m_uMetallic,  material.metallic);
+    glUniform1f(m_uRoughness, material.roughness);
+    glUniform1f(m_uSpecular,  material.specular);
+    glUniform1f(m_uEmissive,  material.emissive);
+
+    glUniform3f(m_uLightDir,   m_LightDirection.x, m_LightDirection.y, m_LightDirection.z);
+    glUniform3f(m_uLightColor, m_LightColor.r, m_LightColor.g, m_LightColor.b);
+    glUniform3f(m_uCameraPos,  camera.position.x, camera.position.y, camera.position.z);
+    glUniform1f(m_uAmbient,    m_AmbientIntensity);
+    glUniform1f(m_uDiffuse,    m_DiffuseStrength);
+    glUniform1f(m_uSpecStr,    m_SpecularStrength);
+    glUniform1f(m_uShininess,  m_Shininess);
+
+    glUniform1i(m_uFogEnabled, m_Fog.enabled ? 1 : 0);
+    glUniform3f(m_uFogColor,   m_Fog.color.r, m_Fog.color.g, m_Fog.color.b);
+    glUniform1f(m_uFogStart,   m_Fog.start);
+    glUniform1f(m_uFogEnd,     m_Fog.end);
+    glUniform1f(m_uFogDensity, m_Fog.density);
+
+    glUniform1i(m_uToneMapping,  m_ToneMappingEnabled ? 1 : 0);
+    glUniform1f(m_uExposure,     m_Exposure);
+    glUniform1i(m_uGammaEnabled, m_GammaCorrectionEnabled ? 1 : 0);
+    glUniform1f(m_uGamma,        m_Gamma);
+
+    glBindVertexArray(gpu.vao);
+    glDrawElements(GL_TRIANGLES, gpu.indexCount, GL_UNSIGNED_INT, nullptr);
+    glBindVertexArray(0);
+}
+
+// ============================================================
+//  DrawGrid
+// ============================================================
+
+void GPURenderer3D::DrawGrid(const Camera3D& camera, float spacing, const Color& color) {
+    if (!m_GridProg || !std::isfinite(spacing) || spacing <= 0.0f) return;
+
+    const Math::Matrix4x4 vp = camera.GetViewProjectionMatrix();
+    float vpF[16];
+    MatToFloat(vp, vpF);
+
+    // Determine visible range from camera position
+    const float range = 50.0f + std::abs(camera.position.y) * 2.0f;
+    const float camX  = camera.position.x;
+    const float camZ  = camera.position.z;
+    const float minX  = std::floor((camX - range) / spacing) * spacing;
+    const float maxX  = std::ceil((camX  + range) / spacing) * spacing;
+    const float minZ  = std::floor((camZ - range) / spacing) * spacing;
+    const float maxZ  = std::ceil((camZ  + range) / spacing) * spacing;
+
+    // Build line vertex buffer on CPU (cheap — just 2 floats per endpoint)
+    std::vector<float> lines;
+    lines.reserve(512 * 6);
+
+    const auto addLine = [&](float x0, float z0, float x1, float z1) {
+        lines.push_back(x0); lines.push_back(0.0f); lines.push_back(z0);
+        lines.push_back(x1); lines.push_back(0.0f); lines.push_back(z1);
+    };
+
+    for (float x = minX; x <= maxX; x += spacing) {
+        const float distFade = 1.0f / (1.0f + std::abs(x - camX) * 0.035f);
+        if (distFade < 0.01f) continue;
+        addLine(x, minZ, x, maxZ);
+    }
+    for (float z = minZ; z <= maxZ; z += spacing) {
+        const float distFade = 1.0f / (1.0f + std::abs(z - camZ) * 0.035f);
+        if (distFade < 0.01f) continue;
+        addLine(minX, z, maxX, z);
+    }
+
+    if (lines.empty()) return;
+
+    GLuint vbo, vao;
+    glGenVertexArrays(1, &vao);
+    glGenBuffers(1, &vbo);
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER,
+                 static_cast<GLsizeiptr>(lines.size() * sizeof(float)),
+                 lines.data(), GL_STREAM_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
+
+    glUseProgram(m_GridProg);
+    glUniformMatrix4fv(m_gVP, 1, GL_FALSE, vpF);
+    glUniform4f(m_gColor, color.r, color.g, color.b, color.a);
+
+    glDisable(GL_CULL_FACE);
+    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lines.size() / 3));
+    glEnable(GL_CULL_FACE);
+
+    glBindVertexArray(0);
+    glDeleteVertexArrays(1, &vao);
+    glDeleteBuffers(1, &vbo);
+
+    // Red X axis
+    {
+        float axisLines[] = { 0.0f,0.0f,minZ, 0.0f,0.0f,maxZ };
+        GLuint av, ab;
+        glGenVertexArrays(1, &av);
+        glGenBuffers(1, &ab);
+        glBindVertexArray(av);
+        glBindBuffer(GL_ARRAY_BUFFER, ab);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(axisLines), axisLines, GL_STREAM_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3*sizeof(float), nullptr);
+        glUniform4f(m_gColor, 1.0f, 0.28f, 0.22f, std::clamp(color.a * 3.0f, 0.0f, 0.9f));
+        glDisable(GL_CULL_FACE);
+        glDrawArrays(GL_LINES, 0, 2);
+        glEnable(GL_CULL_FACE);
+        glBindVertexArray(0);
+        glDeleteVertexArrays(1, &av);
+        glDeleteBuffers(1, &ab);
+    }
+
+    // Blue Z axis
+    {
+        float axisLines[] = { minX,0.0f,0.0f, maxX,0.0f,0.0f };
+        GLuint av, ab;
+        glGenVertexArrays(1, &av);
+        glGenBuffers(1, &ab);
+        glBindVertexArray(av);
+        glBindBuffer(GL_ARRAY_BUFFER, ab);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(axisLines), axisLines, GL_STREAM_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3*sizeof(float), nullptr);
+        glUniform4f(m_gColor, 0.20f, 0.68f, 1.0f, std::clamp(color.a * 3.0f, 0.0f, 0.9f));
+        glDisable(GL_CULL_FACE);
+        glDrawArrays(GL_LINES, 0, 2);
+        glEnable(GL_CULL_FACE);
+        glBindVertexArray(0);
+        glDeleteVertexArrays(1, &av);
+        glDeleteBuffers(1, &ab);
+    }
+}
+
+// ============================================================
+//  DrawLine3D
+// ============================================================
+
+void GPURenderer3D::DrawLine3D(const Math::Vector3& start,
+                                const Math::Vector3& end,
+                                const Camera3D& camera,
+                                const Color& color) {
+    if (!m_GridProg) return;
+
+    const Math::Matrix4x4 vp = camera.GetViewProjectionMatrix();
+    float vpF[16];
+    MatToFloat(vp, vpF);
+
+    float pts[] = { start.x, start.y, start.z, end.x, end.y, end.z };
+    GLuint vbo, vao;
+    glGenVertexArrays(1, &vao);
+    glGenBuffers(1, &vbo);
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(pts), pts, GL_STREAM_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
+
+    glUseProgram(m_GridProg);
+    glUniformMatrix4fv(m_gVP, 1, GL_FALSE, vpF);
+    glUniform4f(m_gColor, color.r, color.g, color.b, color.a);
+    glDisable(GL_CULL_FACE);
+    glDrawArrays(GL_LINES, 0, 2);
+    glEnable(GL_CULL_FACE);
+
+    glBindVertexArray(0);
+    glDeleteVertexArrays(1, &vao);
+    glDeleteBuffers(1, &vbo);
+}
+
+} // namespace Sharp::Renderer

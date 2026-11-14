@@ -1,0 +1,224 @@
+#pragma once
+
+// ============================================================
+//  GPURenderer3D — OpenGL ES 3.0 renderer for Sharp Engine
+//  Replaces SoftwareRenderer3D; same public API, all on GPU.
+//  Uses an FBO so ImGui reads the result as a plain texture —
+//  no CPU framebuffer, no glTexSubImage2D upload every frame.
+// ============================================================
+
+#include <GLES3/gl3.h>
+
+#include "Engine/3D/Renderer/Material3D.hpp"
+#include "Engine/3D/Renderer/Sky.hpp"
+#include "Engine/3D/Math/Vector3.hpp"
+#include "Engine/3D/Math/Matrix4x4.hpp"
+#include "Engine/3D/Math/Transform3D.hpp"
+#include "Engine/3D/Camera/Camera3D.hpp"
+#include "Engine/3D/Geometry/Mesh3D.hpp"
+#include "Engine/2D/Renderer/Color.hpp"
+
+#include <cstdint>
+#include <memory>
+
+namespace Sharp::Renderer {
+
+// ── Fog (same struct as SoftwareRenderer3D) ──────────────────
+// FogSettings is already declared in Sky.hpp; reuse it.
+
+class GPURenderer3D {
+public:
+    GPURenderer3D();
+    ~GPURenderer3D();
+
+    // Non-copyable
+    GPURenderer3D(const GPURenderer3D&) = delete;
+    GPURenderer3D& operator=(const GPURenderer3D&) = delete;
+
+    // ── Viewport / FBO ────────────────────────────────────────
+    // Call once per frame before drawing anything.
+    // Returns false if the FBO could not be (re)created.
+    bool Begin(int width, int height);
+
+    // Call after all drawing. Unbinds the FBO.
+    void End();
+
+    // The colour texture of the FBO — pass directly to ImGui::Image.
+    // Valid only after a successful Begin()/End() pair.
+    GLuint GetOutputTexture() const noexcept { return m_ColorTex; }
+
+    // ── Clear ─────────────────────────────────────────────────
+    void Clear(const Color& color = Color::Black);
+
+    // ── Light ─────────────────────────────────────────────────
+    void SetLightDirection(const Math::Vector3& dir) noexcept;
+    void SetLightColor(const Color& color) noexcept { m_LightColor = color; }
+    void SetAmbientIntensity(float v) noexcept;
+    void SetDiffuseStrength(float v) noexcept;
+    void SetSpecularStrength(float v) noexcept;
+    void SetShininess(float v) noexcept;
+
+    // ── Fog ───────────────────────────────────────────────────
+    void SetFog(const FogSettings& fog) noexcept { m_Fog = fog; }
+    void SetFogEnabled(bool v) noexcept { m_Fog.enabled = v; }
+    void SetFogColor(const Color& c) noexcept { m_Fog.color = c; }
+    void SetFogRange(float start, float end) noexcept;
+
+    // ── Tone-mapping / gamma ──────────────────────────────────
+    void SetToneMappingEnabled(bool v) noexcept { m_ToneMappingEnabled = v; }
+    void SetExposure(float v) noexcept;
+    void SetGammaCorrectionEnabled(bool v) noexcept { m_GammaCorrectionEnabled = v; }
+    void SetGamma(float v) noexcept;
+
+    // ── Sky ───────────────────────────────────────────────────
+    void SetSky(const SkySettings& settings);
+    void ClearSky() noexcept { m_SkyEnabled = false; }
+    bool HasSky() const noexcept { return m_SkyEnabled; }
+    void DrawSky(const Camera3D& camera);
+
+    // ── Geometry ──────────────────────────────────────────────
+    void DrawMesh(const Geometry::Mesh3D& mesh,
+                  const Math::Matrix4x4& modelMatrix,
+                  const Camera3D& camera,
+                  const Color& tint = Color::White);
+
+    void DrawMesh(const Geometry::Mesh3D& mesh,
+                  const Math::Transform3D& transform,
+                  const Camera3D& camera,
+                  const Color& tint = Color::White);
+
+    void DrawMesh(const Geometry::Mesh3D& mesh,
+                  const Math::Matrix4x4& modelMatrix,
+                  const Camera3D& camera,
+                  const Material3D& material);
+
+    void DrawMesh(const Geometry::Mesh3D& mesh,
+                  const Math::Transform3D& transform,
+                  const Camera3D& camera,
+                  const Material3D& material);
+
+    void DrawGrid(const Camera3D& camera,
+                  float spacing = 1.0f,
+                  const Color& color = Color(1.0f, 1.0f, 1.0f, 0.25f));
+
+    void DrawLine3D(const Math::Vector3& start,
+                    const Math::Vector3& end,
+                    const Camera3D& camera,
+                    const Color& color);
+
+private:
+    // ── Internal helpers ──────────────────────────────────────
+    bool EnsureFBO(int width, int height);
+    void DestroyFBO();
+
+    bool CompileShaders();
+    void DestroyShaders();
+
+    static GLuint CompileShader(GLenum type, const char* src);
+    static GLuint LinkProgram(GLuint vert, GLuint frag);
+
+    void UploadMeshIfNeeded(const Geometry::Mesh3D& mesh);
+    void BindMeshBuffers(const Geometry::Mesh3D& mesh);
+    void UnbindMeshBuffers();
+
+    // ── FBO ───────────────────────────────────────────────────
+    GLuint m_FBO        = 0;
+    GLuint m_ColorTex   = 0;
+    GLuint m_DepthRBO   = 0;
+    int    m_FBOWidth   = 0;
+    int    m_FBOHeight  = 0;
+
+    // ── Shader programs ───────────────────────────────────────
+    GLuint m_MeshProg   = 0;   // Blinn-Phong mesh program
+    GLuint m_GridProg   = 0;   // Flat-colour line program
+    GLuint m_SkyProg    = 0;   // Fullscreen sky gradient program
+
+    bool   m_ShadersReady = false;
+
+    // ── Mesh uniform locations ────────────────────────────────
+    GLint m_uMVP            = -1;
+    GLint m_uModel          = -1;
+    GLint m_uNormalMat      = -1;
+    GLint m_uAlbedo         = -1;
+    GLint m_uMetallic       = -1;
+    GLint m_uRoughness      = -1;
+    GLint m_uSpecular       = -1;
+    GLint m_uEmissive       = -1;
+    GLint m_uLightDir       = -1;
+    GLint m_uLightColor     = -1;
+    GLint m_uCameraPos      = -1;
+    GLint m_uAmbient        = -1;
+    GLint m_uDiffuse        = -1;
+    GLint m_uSpecStr        = -1;
+    GLint m_uShininess      = -1;
+    GLint m_uFogEnabled     = -1;
+    GLint m_uFogColor       = -1;
+    GLint m_uFogStart       = -1;
+    GLint m_uFogEnd         = -1;
+    GLint m_uFogDensity     = -1;
+    GLint m_uToneMapping    = -1;
+    GLint m_uExposure       = -1;
+    GLint m_uGammaEnabled   = -1;
+    GLint m_uGamma          = -1;
+
+    // ── Grid/Line uniform locations ───────────────────────────
+    GLint m_gVP             = -1;
+    GLint m_gColor          = -1;
+
+    // ── Sky uniform locations ─────────────────────────────────
+    GLint m_sInvVP          = -1;
+    GLint m_sCameraPos      = -1;
+    GLint m_sSkyTop         = -1;
+    GLint m_sSkyHorizon     = -1;
+    GLint m_sSkyBottom      = -1;
+    GLint m_sSunDir         = -1;
+    GLint m_sSunColor       = -1;
+    GLint m_sSunSize        = -1;
+
+    // ── GPU mesh cache ────────────────────────────────────────
+    struct MeshGPU {
+        GLuint vbo = 0;
+        GLuint ebo = 0;
+        GLuint vao = 0;   // VAO (ES 3.0 supports them)
+        GLsizei indexCount = 0;
+    };
+    // keyed by address of Mesh3D (simple cache; invalidated on resize)
+    std::unordered_map<const void*, MeshGPU> m_MeshCache;
+
+    // ── Fullscreen quad (for sky) ─────────────────────────────
+    GLuint m_QuadVBO = 0;
+    GLuint m_QuadVAO = 0;
+    bool   m_QuadReady = false;
+    void   EnsureQuad();
+
+    // ── Lighting state ────────────────────────────────────────
+    Math::Vector3 m_LightDirection{0.40824829f, -0.81649658f, 0.40824829f};
+    Color         m_LightColor{1.0f, 1.0f, 1.0f, 1.0f};
+    float         m_AmbientIntensity = 0.2f;
+    float         m_DiffuseStrength  = 0.8f;
+    float         m_SpecularStrength = 0.12f;
+    float         m_Shininess        = 32.0f;
+
+    // ── Fog state ─────────────────────────────────────────────
+    FogSettings m_Fog;
+
+    // ── Tone-mapping / gamma state ────────────────────────────
+    bool  m_ToneMappingEnabled    = false;
+    float m_Exposure              = 1.0f;
+    bool  m_GammaCorrectionEnabled = false;
+    float m_Gamma                 = 2.2f;
+
+    // ── Sky state ─────────────────────────────────────────────
+    bool        m_SkyEnabled  = false;
+    SkySettings m_SkySettings;
+
+    // ── Current frame size ────────────────────────────────────
+    int m_Width  = 0;
+    int m_Height = 0;
+};
+
+} // namespace Sharp::Renderer
+
+namespace Sharp {
+    using Renderer::GPURenderer3D;
+}
