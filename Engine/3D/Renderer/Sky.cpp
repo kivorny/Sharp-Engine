@@ -241,11 +241,8 @@ Color SampleSky(const Math::Vector3& direction, const SkySettings& settings) {
     color = ColorAdd(color, StarLayer(dir, settings));
 
     if (dir.y < 0.0f) {
-        const float below = Smoothstep(0.0f, 0.055f, -dir.y);
-        const Color ground = ColorLerp(ColorScale(settings.horizonColor, 0.72f),
-                                       settings.groundColor,
-                                       Clamp01(-dir.y * 3.5f));
-        color = ColorLerp(color, ground, below);
+        const float below = Smoothstep(0.0f, 0.035f, -dir.y);
+        color = ColorLerp(color, settings.groundColor, below);
     }
 
     return color;
@@ -389,12 +386,13 @@ void SkyRenderer::Render(const Camera3D& camera,
             Color color = Sample(direction, settings);
 
             if (settings.enableSunDisc && sun.LengthSquared() > 0.5f) {
-                const float sunDot = std::max(0.0f, direction.Dot(sun));
-                const float disc = Smoothstep(0.99955f, 0.99988f, direction.Dot(sun));
-                const float glow = std::pow(sunDot, 320.0f) * 0.9f +
-                                   std::pow(sunDot, 26.0f) * 0.14f;
-                color = ColorAdd(color, ColorScale(Color(1.0f, 0.90f, 0.72f, 1.0f),
-                                                   disc * settings.sunDiscIntensity + glow));
+                const float angle = std::acos(std::clamp(direction.Dot(sun), -1.0f, 1.0f));
+                const float edge = std::max(0.0005f, tanHalfFov * 2.0f / height);
+                const float disc = 1.0f - Smoothstep(SunDiscAngularRadius - edge,
+                                                     SunDiscAngularRadius + edge, angle);
+                const float glow = std::exp(-std::pow(angle / (SunDiscAngularRadius * 2.0f), 2.0f)) * 0.12f;
+                color = ColorAdd(color, ColorScale(Color(1.0f, 0.94f, 0.76f, 1.0f),
+                                                   (disc + glow) * std::max(0.0f, settings.sunDiscIntensity)));
             }
 
             color = TonemapColor(color, settings.exposure, true);

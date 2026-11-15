@@ -746,6 +746,34 @@ void TestMeshTangentsAndLOD() {
  std::cout << "  ✓ Tangents and LOD passed!" << std::endl;
 }
 
+void TestSkyGroundWithoutHaze() {
+    Renderer::SkySettings sky;
+    sky.enableClouds = false;
+    const auto below = Renderer::SampleSky(Math::Vector3(0.0f, -0.1f, 1.0f), sky);
+    assert(std::abs(below.r - sky.groundColor.r) < 0.0001f);
+    assert(std::abs(below.g - sky.groundColor.g) < 0.0001f);
+    assert(std::abs(below.b - sky.groundColor.b) < 0.0001f);
+}
+
+void TestSunDiscReadableOnMobile() {
+    Renderer::SkySettings sky;
+    sky.enableClouds = false;
+    sky.sunDirection = Math::Vector3(0.0f, 0.6f, -1.0f);
+    Renderer::Camera3D camera;
+    camera.position = Math::Vector3::Zero;
+    camera.target = sky.sunDirection;
+    camera.aspectRatio = 1.0f;
+    camera.fov = 1.04719755f;
+    Renderer::Framebuffer frame(256, 256, Renderer::Color::Black);
+    Renderer::SkyRenderer renderer;
+    renderer.Render(camera, frame, sky);
+    const auto onDisc = frame.GetPixelColor(130, 128);
+    sky.enableSunDisc = false;
+    renderer.Render(camera, frame, sky);
+    const auto withoutDisc = frame.GetPixelColor(130, 128);
+    assert(onDisc.r > withoutDisc.r + 0.2f);
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
@@ -761,6 +789,8 @@ void RunEngine3DTests() {
     TestMaterialFogAndTonemap();
     TestMeshTangentsAndLOD();
     TestSkyRenderer();
+    TestSkyGroundWithoutHaze();
+    TestSunDiscReadableOnMobile();
     std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
 }
 

@@ -192,17 +192,20 @@ void main() {
     if (t >= 0.0) {
         sky = mix(uSkyHorizon, uSkyTop, sqrt(t));
     } else {
-        sky = mix(uSkyHorizon, uSkyBottom, sqrt(-t));
+        // Below the horizon is the editor background, not aerial fog.
+        sky = mix(uSkyHorizon, uSkyBottom, smoothstep(0.0, 0.035, -t));
     }
 
-    // Sun disc
-    float sunDot = dot(normalize(rayDir), normalize(uSunDir));
-    // Disco pequeno com borda suave (~0.5 grau de raio)
-    float sun = smoothstep(uSunSize - 0.00002, uSunSize + 0.00002, sunDot);
-    // Halo curto e fraco: evita "lavar" o ceu e o efeito de neblina
-    float d = max(sunDot, 0.0);
-    float glow = pow(d, 900.0) * 0.35 + pow(d, 120.0) * 0.06;
-    sky += uSunColor * sun + uSunColor * glow * 0.25;
+    // Angular distance keeps the disc circular and stable at mobile resolutions.
+    float sunDot = clamp(dot(rayDir, normalize(uSunDir)), -1.0, 1.0);
+    float angle = acos(sunDot);
+    float edge = max(fwidth(angle), 0.0005);
+    float sun = 1.0 - smoothstep(uSunSize - edge, uSunSize + edge, angle);
+    float glow = exp(-pow(angle / (uSunSize * 2.0), 2.0)) * 0.12;
+    // Warm local halo; do not add blue sky to the bright disc (white star).
+    sky += uSunColor * glow;
+    vec3 discColor = clamp(uSunColor, 0.0, 1.0) * vec3(1.0, 0.94, 0.76);
+    sky = mix(sky, discColor, sun * step(0.0001, length(uSunColor)));
 
     fragColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
 }
@@ -523,7 +526,7 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     const float sunBrightness = m_SkySettings.enableSunDisc
         ? std::max(0.0f, m_SkySettings.sunDiscIntensity) : 0.0f;
     const Color sunColor{sunBrightness * 1.0f, sunBrightness * 0.92f, sunBrightness * 0.78f, 1.0f};
-    const float  sunSize  = std::cos(0.0085f); // raio angular do disco solar
+    const float sunSize = SunDiscAngularRadius; // radians, shared with CPU renderer
 
     glDisable(GL_DEPTH_TEST);   // Sky behind everything
     glDisable(GL_CULL_FACE);

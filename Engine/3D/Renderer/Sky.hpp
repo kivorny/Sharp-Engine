@@ -9,6 +9,9 @@
 
 namespace Sharp::Renderer {
 
+// Readable solar disc at the editor's mobile viewport resolution (radians).
+inline constexpr float SunDiscAngularRadius = 0.022f;
+
 // Physically-inspired atmospheric sky configuration.
 // All colours are linear RGB; the renderer applies exposure, ACES tone mapping
 // and gamma correction when the sky is drawn into an 8-bit framebuffer.
