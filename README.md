@@ -4,9 +4,36 @@
 
 <h1 align="center">Sharp Engine</h1>
 
-> *Precisão. Velocidade. Simplicidade.*
+<p align="center"><em>Precisão. Velocidade. Simplicidade.</em></p>
 
-Engine de jogos proprietária escrita em **C++17**, voltada para **Desktop (Linux/Windows) e Android**. O objetivo é ser a engine mais simples e organizada do mercado — eliminando a desorientação que devs enfrentam na Unreal, Unity e até na Godot.
+<p align="center">
+  <img alt="Versão" src="https://img.shields.io/badge/vers%C3%A3o-0.1.0--alpha-00b4d8">
+  <img alt="C++17" src="https://img.shields.io/badge/C%2B%2B-17-blue">
+  <img alt="Plataformas" src="https://img.shields.io/badge/plataformas-Android%20%7C%20Linux-informational">
+  <img alt="Status" src="https://img.shields.io/badge/status-alpha-orange">
+</p>
+
+Engine de jogos proprietária escrita em **C++17**, voltada para **Android e Desktop (Linux, Windows planejado)**. O objetivo é ser a engine mais simples e organizada do mercado — eliminando a desorientação que devs enfrentam na Unreal, Unity e até na Godot.
+
+---
+
+## 📑 Sumário
+
+- [Proposta Central](#-proposta-central)
+- [Visão Geral da Arquitetura](#-visão-geral-da-arquitetura)
+- [O que já existe](#-o-que-já-existe)
+  - [Engine 2D](#engine-2d-engine2d)
+  - [Engine 3D](#engine-3d-engine3d)
+  - [Interface](#interface-interface)
+  - [Funções](#funções-functions)
+  - [Formatos de arquivo](#formatos-de-arquivo)
+  - [Plataformas](#plataformas)
+- [Estrutura do Repositório](#️-estrutura-do-repositório)
+- [Compilando](#️-compilando)
+- [Testes](#-testes)
+- [Problemas Conhecidos](#️-problemas-conhecidos)
+- [Stack Técnica](#-stack-técnica)
+- [Roadmap](#️-roadmap)
 
 ---
 
@@ -16,6 +43,32 @@ A maioria das engines tem tudo que você precisa — mas você passa mais tempo 
 
 > *"Quero adicionar gravidade no meu personagem"*
 > → Assistente abre o componente certo, mostra os parâmetros e explica cada um
+
+---
+
+## 🧩 Visão Geral da Arquitetura
+
+O código é dividido em quatro bibliotecas estáticas (CMake), cada uma com uma responsabilidade clara:
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  Interface  — Splash, Project Hub, Editor (Dear ImGui)   │
+├──────────────────────────────────────────────────────────┤
+│  Functions  — Lógica sem UI: projetos, cenas, nós, saves │
+├────────────────────────────┬─────────────────────────────┤
+│  Engine3D — math, mesh,    │  Engine2D — math, física,   │
+│  câmera, céu, renderers    │  colisão, input, renderer   │
+└────────────────────────────┴─────────────────────────────┘
+        Platform/Android (NativeActivity + EGL/GLES3)
+```
+
+- **Engine2D** — núcleo 2D + `Engine/Platform` (AndroidAssetManager).
+- **Engine3D** — depende de Engine2D (reaproveita `Color`, `Framebuffer`, `Texture2D`, `Vector2`).
+- **Functions** — regras de negócio separadas da UI, testáveis sem janela.
+- **Interface** — telas em Dear ImGui; depende das três anteriores.
+- No Android tudo é empacotado na biblioteca compartilhada **`sharp_engine`**.
+
+Tudo fica dentro do namespace `Sharp` (`Sharp::Math`, `Sharp::Renderer`, `Sharp::Geometry`, `Sharp::Functions`, `Sharp::Interface`, `Sharp::Platform::Android`), com aliases curtos como `Sharp::Mesh3D` e `Sharp::SkySettings`.
 
 ---
 
@@ -32,48 +85,117 @@ A maioria das engines tem tudo que você precisa — mas você passa mais tempo 
 | **Animation** | `SpriteSheet2D`, `SpriteAnimation2D` |
 | **Renderer** | `Window2D` (X11 / Android / headless), `Framebuffer`, `SoftwareRenderer2D`, `Renderer2D`, `Camera2D`, `Texture2D` (via stb_image), `Color` |
 
-Tudo pode ser incluído de uma vez com `#include "Engine/2D/Engine2D.hpp"`.
+Header agregador: `#include "Engine/2D/Engine2D.hpp"`.
 
 ### Engine 3D (`Engine/3D`)
 | Módulo | Conteúdo |
 |---|---|
 | **Math** | `Vector3`, `Vector4`, `Matrix4x4`, `Quaternion`, `Transform3D` |
-| **Geometry** | `Vertex3D`, `Mesh3D` e primitivas: `CreateCube`, `CreatePlane`, `CreateSphere`, `CreateCylinder`, `CreateCone`, `CreateCapsule`, `CreateTorus`, `CreateDisc`, `CreateCheckerboard` |
+| **Geometry** | `Vertex3D` (posição, normal, UV, cor, tangente e bitangente) e `Mesh3D` com `CalculateTangents()`, **LODs** (`AddLOD`, `SelectLOD`, `GenerateAutoLODs`) e primitivas: `CreateCube`, `CreatePlane`, `CreateSphere`, `CreateCylinder`, `CreateCone`, `CreateCapsule`, `CreateTorus`, `CreateDisc`, `CreateCheckerboard` |
 | **Camera** | `Camera3D` com órbita por mouse/toque e conversões `ScreenToRay` / `WorldToScreen` |
-| **Sky** | `SkyRenderer` / `SkySettings`: LUT equiretangular em cache, espalhamento Rayleigh/Mie, disco solar + brilho, nuvens procedurais fBm, estrelas e névoa no horizonte |
-| **Renderer** | `SoftwareRenderer3D` com interpolação perspectiva, near-plane clipping, iluminação Lambert/Blinn-Phong por pixel, materiais (`Material3D`), fog por distância, tone mapping ACES, correção gamma, alpha blending e `DepthBuffer` |
+| **Material** | `Material3D` estilo **PBR**: albedo, metallic, roughness, specular, emissive, AO, IOR, subsurface, mapas (albedo, normal, metallic, roughness, AO, emissive) e tiling/offset de UV. `FogSettings` para névoa por distância |
+| **Sky** | `SkyRenderer` / `SkySettings`: espalhamento Rayleigh/Mie, disco solar quente e legível (`SunDiscAngularRadius`), nuvens procedurais fBm animadas, estrelas, cores de zênite/horizonte/chão. Versão CPU usa uma LUT equiretangular em cache (128×64, otimizada para celular) |
+| **Renderers** | Três caminhos de renderização — veja abaixo |
+
+**Renderizadores 3D:**
+
+| Renderer | Onde roda | Destaques |
+|---|---|---|
+| `GPURenderer3D` | **Usado pelo editor** (viewport 3D) — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL com Blinn-Phong + "PBR lite" (rim de Fresnel em metais), fog exponencial, tone mapping ACES, gamma, céu na GPU |
+| `GLES3Renderer3D` | OpenGL ES 3.0 (Android ou `SHARP_HAS_GLES3`) | Renderer com suporte a texturas PBR (normal map, cache de texturas), grade do editor (`DrawGrid`) e céu. Sem GLES, compila como stub e `Initialize()` retorna `false` |
+| `SoftwareRenderer3D` | CPU (qualquer plataforma) | Interpolação perspectiva, near-plane clipping, Lambert/Blinn-Phong por pixel, fog, ACES, gamma, alpha blending e `DepthBuffer` |
 
 Header agregador: `Engine/3D/Engine3D.hpp`.
-
 Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`, `DepthBuffer`, `SoftwareRenderer2D/3D` e `Camera2D/3D`.
 
 ### Interface (`Interface`)
-- **Splash Screen** (`SplashView`) com o logo da engine e transição animada para o Hub.
-- **Project Hub** (`MainView`) — listar, buscar, criar, importar, abrir, rodar e remover projetos, com animação de entrada (header, spinner de pontos orbitando, cards em cascata) e layout adaptável para telas compactas.
-- **Editor** (`EditorView`) — aberto ao escolher um projeto no Hub:
-  - **Modos de workspace:** 2D, 3D, Scripts, Plugins e Assistente de IA.
-  - **Layout:** barra superior, Hub esquerdo e direito redimensionáveis, viewport central e barra inferior.
-  - **Viewport central** renderizada pelos `SoftwareRenderer2D` / `SoftwareRenderer3D` (com `DepthBuffer`) e enviada para uma textura ImGui.
-  - **Cena 3D:** cena `Cena3D` com nó filho `sky3D` configurável no inspetor (sol, atmosfera, nuvens, estrelas, cores), céu atmosférico, chão xadrez com fog, sombras de contato, primitivas de vitrine e nós do projeto. Joysticks virtuais com mapeamento correto, deadzone radial e multitoque (fallback mouse no desktop).
-  - **Barra inferior:** Gerenciador de arquivos (com ícones de pasta/arquivo), Opções, Console e Animação.
-  - **Menu hambúrguer** com Project Hub, Export Hub, reiniciar editor e sair — com confirmação e lista de arquivos não salvos.
-  - **Play / Pause / Restart** da cena.
-- **Dear ImGui** renderizado por um renderizador por software próprio (`ImGuiSoftwareRenderer`) no Desktop; no Android usa os backends OpenGL ES 3 + Android do ImGui.
-- **Fontes e ícones embutidos** (`Interface/Fonts` — DejaVu Sans; `Interface/Icons`), sem arquivos externos.
+
+**Splash Screen** (`SplashView`) — logo da engine com fade-in + escala, pulso com brilho e fade-out (≈3 s no total), depois transição para o Hub.
+
+**Project Hub** (`MainView`)
+- Cabeçalho com logo, saudação *"Bem-vindo à Sharp Engine"* e botões grandes (pensados para toque).
+- Listar, buscar, **ordenar** (Recente / Nome), **favoritar**, criar, importar, **renomear**, abrir, rodar e remover projetos (com opção de apagar do disco).
+- Ícone por projeto (`icon.png` na pasta do projeto; usa o logo da engine como padrão).
+- Botão **Recarregar** que re-escaneia a pasta `Sharp Projects`.
+- Animação de entrada (header, spinner de pontos orbitando, cards em cascata) e layout adaptável para telas compactas.
+
+**Editor** (`EditorView`) — aberto ao escolher um projeto no Hub:
+- **Modos de workspace:** 2D, 3D, Scripts, Plugins e Assistente de IA.
+- **Layout:** barra superior, Hub esquerdo e direito redimensionáveis, viewport central e barra inferior.
+- **Painel inicial de cena (estilo Godot):** quando não há cena aberta, oferece *Criar Cena 2D* / *Criar Cena 3D*. Cenas novas ficam **em memória** (`[Em Memória]`) até serem salvas como `Scenes/Cena2D.shcn` ou `Scenes/Cena3D.shcn`.
+- **Cena principal:** modal *Selecionar Cena Principal* lista os `.shcn` do projeto; a escolha é salva em `project.sharp` (`mainScene=`).
+- **Árvore de cena** com botões rápidos para adicionar nós: `Node2D`, `Sprite2D`, `Camera2D`, `CollisionShape`, `Label`, `Node3D`, `MeshInstance3D`, `Camera3D`, `DirectionalLight` e `Sky3D`.
+- **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão e, para o `Sky3D`, todos os parâmetros do céu (direção e intensidade do sol, disco solar, turbidez, Rayleigh, Mie, exposição, nuvens, estrelas, cores) com botão *Restaurar Sky3D*.
+- **Viewport 2D** renderizada pelo `SoftwareRenderer2D` e enviada para uma textura ImGui.
+- **Viewport 3D** renderizada pelo `GPURenderer3D` (FBO): começa vazia (apenas céu e chão), com luz direcional seguindo o sol do `Sky3D`. Navegação por **joysticks virtuais** com deadzone radial e multitoque (fallback mouse no desktop).
+- **Scripts:** editor de texto para arquivos `.sharp` (ex.: `Scripts/Main.sharp`).
+- **Plugins:** catálogo de extensões (Tilemap 2D, Material PBR 3D, Áudio procedural, Multiplayer) — interface pronta, instalação ainda simulada.
+- **Assistente de IA:** chat dentro do editor — interface pronta, respostas ainda simuladas.
+- **Barra inferior:** Gerenciador de arquivos (ícones de pasta, arquivo e **modelo 3D** para `.mesh3d`/`.sharp3d`), Opções (contador de FPS, V-Sync), Console & Logs e Linha do tempo de animação.
+- **Menu hambúrguer:** Project Hub, Export Hub, reiniciar editor e sair — com confirmação e lista de arquivos novos/modificados não salvos.
+- **Play / Pause / Restart** da cena.
+
+**Renderização da UI:** Dear ImGui desenhado por um renderizador por software próprio (`ImGuiSoftwareRenderer`) no Desktop; no Android usa os backends OpenGL ES 3 + Android do ImGui.
+**Fontes e ícones embutidos** (`Interface/Fonts` — DejaVu Sans; `Interface/Icons`; SVGs em `Interface/Assets`), sem arquivos externos.
 
 ### Funções (`Functions`)
-- `MainFunctions` / `SplashFunctions` — lógica separada da UI (criar/importar/remover/escanear projetos, validação de nome).
-- `EditorFunctions` — carregar/salvar projeto, árvore de cena (adicionar, remover, renomear, duplicar e selecionar nós), estado de play, scripts em disco, navegação de assets e console.
-- `SceneNode` (`EditorProject.hpp`) — nó de cena com transform 2D/3D, visibilidade, cor, textura/mesh, colisão e física (Static/Dynamic/Kinematic, massa, atrito, quique, forma Box/Circle/Capsule) e script associado.
-- **Projetos unificados** (como na Godot): todo projeto suporta 2D e 3D ao mesmo tempo, sem escolha de template. Estrutura criada: `Assets/`, `Scenes/`, `Scripts/` + `project.sharp`.
-- `project.sharp` — metadados do projeto (`chave=valor`: nome, caminho, versão da engine, data de modificação, descrição).
-- `scene.sharp` — cena salva em formato texto (`NODE`, `TRANSFORM`, `PROPERTIES`, `PHYSICS`, `VISUAL`, `SCRIPT`).
-- **Alterações não salvas** ficam em memória até salvar; o editor avisa sobre arquivos novos/modificados.
-- Pasta padrão de projetos: `Documents/Sharp Projects` (Desktop: `$HOME/Documents/Sharp Projects`; Android: `/storage/emulated/0/Documents/Sharp Projects`). Ela é escaneada automaticamente e a lista fica em `Saves/projects.cfg`.
+- **`SplashFunctions`** — máquina de estados da splash (`FadeInScaleUp → Pulsing → FadeOutScaleDown → Finished`), com durações configuráveis.
+- **`MainFunctions`** — criar/importar/remover/escanear projetos, validação de nome e pasta padrão de projetos.
+- **`EditorFunctions`** — carregar/salvar projeto, árvore de cena (adicionar, remover, renomear, duplicar e selecionar nós), criação de cenas 2D/3D em memória, cena principal, estado de play, scripts em disco, navegação de assets, console e arquivos pendentes (não salvos).
+- **`EditorTools`** (`Functions/Editor/Tools`) — `SceneTools` (cria a `Cena3D` com o filho `sky3D`, converte `SceneNode` ⇄ `SkySettings`, busca nós por tipo) e `Scene3D` (nó raiz `Scene3D`).
+- **`SceneNode`** (`EditorProject.hpp`) — nó com transform 2D/3D, visibilidade, cor, textura/mesh, colisão e física (Static/Dynamic/Kinematic, massa, atrito, quique, forma Box/Circle/Capsule), script e configurações de céu.
+- **Projetos unificados** (como na Godot): todo projeto suporta 2D e 3D ao mesmo tempo, sem escolha de template.
+- Pasta padrão de projetos: `Documents/Sharp Projects`
+  - Desktop: `$HOME/Documents/Sharp Projects`
+  - Android: `/storage/emulated/0/Documents/Sharp Projects` (fallback `/sdcard/...`)
+  - Escaneada automaticamente; a lista fica em `Saves/projects.cfg`.
+
+### Formatos de arquivo
+
+Estrutura criada para cada projeto:
+
+```
+MeuJogo/
+├── project.sharp     — metadados do projeto
+├── scene.sharp       — cena padrão do editor (criada ao abrir o projeto)
+├── icon.png          — (opcional) ícone exibido no Project Hub
+├── Assets/
+├── Scenes/           — cenas .shcn (Cena2D.shcn, Cena3D.shcn, ...)
+└── Scripts/          — scripts .sharp (ex.: Main.sharp)
+```
+
+**`project.sharp`** — texto `chave=valor`:
+
+```ini
+name=MeuJogo
+path=/home/user/Documents/Sharp Projects/MeuJogo
+templateType=2D + 3D
+supports2D=true
+supports3D=true
+engineVersion=0.1.0-alpha
+lastModified=1763218800
+description=
+mainScene=Scenes/Cena3D.shcn
+```
+
+**Cenas (`scene.sharp` / `*.shcn`)** — texto, um bloco por nó (hierarquia pelo `parentId`):
+
+```
+# SHARP SCENE FILE
+NODE <id> <parentId> <tipo> <nome>
+TRANSFORM <px> <py> <pz> <rx> <ry> <rz> <sx> <sy> <sz>
+PROPERTIES <visível> <colisão> <rigidBody> <r> <g> <b> <a>
+PHYSICS <bodyType> <massa> <atrito> <quique> <forma>
+VISUAL <textura|-> <mesh|->
+SCRIPT <script|->
+SKY ...            (apenas em nós Sky3D)
+```
 
 ### Plataformas
-- **Linux** — janela via X11 (detectada automaticamente pelo CMake); sem X11, roda em modo **headless**.
-- **Android** — núcleo em C++ via `NativeActivity` (`AndroidWindow`, biblioteca `sharp_engine`), com uma pequena `SharpActivity` em Java que mantém tela cheia imersiva, tela sempre ligada, suporte a notch, pede permissões (armazenamento, acesso a todos os arquivos no Android 11+, vibração) e cria a pasta `Documents/Sharp Projects`. OpenGL ES 3, orientação paisagem (`sensorLandscape`), ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, minSdk 21 / targetSdk 34.
+- **Android** — núcleo em C++ via `NativeActivity` (`AndroidWindow`, biblioteca `sharp_engine`, EGL + OpenGL ES 3) com estados Splash → Hub → Editor. Uma pequena `SharpActivity` em Java mantém tela cheia imersiva, tela sempre ligada, suporte a notch, pede permissões (armazenamento, acesso a todos os arquivos no Android 11+, vibração) e cria a pasta `Documents/Sharp Projects`.
+  - Pacote `com.sharpengine.app`, orientação paisagem (`sensorLandscape`), ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, minSdk 21 / targetSdk 34.
+  - `Logo/` e `Saves/` são empacotados como assets do APK.
+- **Linux** — janela via X11 (detectada automaticamente pelo CMake); sem X11, roda em modo **headless**. ⚠️ Veja [Problemas Conhecidos](#️-problemas-conhecidos).
 
 ---
 
@@ -81,37 +203,53 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 
 ```
 Sharp-Engine/
-├── .github/workflows/   — CI: build automático do APK Android
-├── AI/                  — Mini assistente integrado (reservado)
+├── .github/workflows/    — CI: build automático do APK Android
+├── AI/                   — Mini assistente integrado (reservado)
 ├── Engine/
-│   ├── 2D/              — Core, Math, Collision, Physics, Input, Animation, Renderer
-│   ├── 3D/              — Math, Geometry, Camera, Renderer (software + depth buffer)
+│   ├── 2D/               — Core, Math, Collision, Physics, Input, Animation, Renderer
+│   ├── 3D/               — Math, Geometry, Camera, Renderer (Software, GPU/GLES3, Sky, Material)
+│   ├── Core/             — Atalho para Framebuffer
 │   ├── EngineAliases.hpp — Atalhos de nomes em Sharp::Engine
-│   ├── Platform/        — AndroidAssetManager
-│   └── Vendor/          — stb_image, stb_image_write
-├── Export/              — Exportação para plataformas (reservado)
-├── Functions/           — Lógica do Splash, Project Hub (ProjectData) e Editor (EditorFunctions, SceneNode)
+│   ├── Platform/         — AndroidAssetManager
+│   └── Vendor/           — stb_image, stb_image_write
+├── Export/               — Exportação para plataformas (reservado)
+├── Functions/
+│   ├── Editor/           — EditorFunctions, EditorProject (SceneNode), Tools/ (SceneTools, Scene3D)
+│   ├── Main/             — MainFunctions, ProjectData (ProjectInfo)
+│   └── Splash/           — SplashFunctions
 ├── Interface/
-│   ├── Assets/          — Ícones SVG (pasta, arquivo)
-│   ├── Editor/          — Editor (EditorView)
-│   ├── Fonts/           — Fonte DejaVu Sans embutida
-│   ├── Icons/           — Ícones embutidos
-│   ├── Main/            — Project Hub (MainView)
-│   ├── Splash/          — Splash Screen (SplashView)
-│   ├── Renderer/        — ImGuiSoftwareRenderer
-│   └── ThirdParty/imgui — Dear ImGui + backends Android/OpenGL3
-├── Logo/                — logo.png (usado no splash e empacotado no APK)
-├── Platform/Android/    — Manifest, AndroidWindow, SharpActivity (Java), build.gradle, ícones, keystore
-├── Saves/               — Projetos salvos (empacotado no APK)
-├── examples/            — sandbox2d, project_hub, sharp_engine_app
-├── tests/               — Testes 2D, 3D, Hub, Splash/transições e Editor
-├── CMakeLists.txt       — Build Desktop e Android
+│   ├── Assets/           — Ícones SVG (pasta, arquivo, modelo 3D)
+│   ├── Editor/           — Editor (EditorView)
+│   ├── Fonts/            — Fonte DejaVu Sans embutida
+│   ├── Icons/            — Ícones embutidos
+│   ├── Main/             — Project Hub (MainView)
+│   ├── Renderer/         — ImGuiSoftwareRenderer
+│   ├── Splash/           — Splash Screen (SplashView)
+│   └── ThirdParty/imgui  — Dear ImGui + backends Android/OpenGL3
+├── Logo/                 — logo.png (splash, Hub e assets do APK)
+├── Platform/Android/     — Manifest, AndroidWindow, SharpActivity (Java), build.gradle, ícones, keystore
+├── Saves/                — projects.cfg (empacotado no APK)
+├── examples/             — sandbox2d, project_hub, sharp_engine_app
+├── tests/                — Testes 2D, 3D, Hub, Splash/transições e Editor
+├── CMakeLists.txt        — Build Desktop e Android
 └── build.gradle / settings.gradle / gradlew
 ```
 
 ---
 
 ## 🛠️ Compilando
+
+### Android (caminho principal)
+Requisitos: JDK 17, Android SDK, NDK 25.2.9519653, CMake 3.22.1.
+
+```bash
+./gradlew assembleRelease
+# APK em Platform/Android/build/outputs/apk/release/
+```
+
+O GitHub Actions (`.github/workflows/android.yml`) compila o APK a cada push na `main` (ou manualmente via *workflow_dispatch*) e publica o artefato **SharpEngine-Android-APK**.
+
+> ⚠️ O keystore e as senhas de assinatura estão no repositório apenas para desenvolvimento — troque antes de qualquer distribuição pública.
 
 ### Desktop (Linux)
 Requisitos: CMake ≥ 3.16, compilador C++17. Opcional: `libx11-dev` para janela nativa.
@@ -137,18 +275,6 @@ Executáveis gerados:
 
 Atalhos: **F11** alterna tela cheia, **Esc** fecha (quando nenhum modal está aberto).
 
-### Android
-Requisitos: JDK 17, Android SDK, NDK 25.2.9519653, CMake 3.22.1.
-
-```bash
-./gradlew assembleRelease
-# APK em Platform/Android/build/outputs/apk/release/
-```
-
-O GitHub Actions (`.github/workflows/android.yml`) compila o APK a cada push na `main` e publica o artefato **SharpEngine-Android-APK**.
-
-> ⚠️ O keystore e as senhas de assinatura estão no repositório apenas para desenvolvimento — troque antes de qualquer distribuição pública.
-
 ---
 
 ## 🧪 Testes
@@ -158,14 +284,25 @@ cmake -S . -B build && cmake --build build -j
 cd build && ctest --output-on-failure
 ```
 
-| Teste | Cobre |
-|---|---|
-| `Engine2DTests` | Math, colisão, física, input, animação, renderização 2D |
-| `Engine3DTests` | Vetores, matrizes, quaternions, mesh, renderer 3D |
-| `MainHubTests` | Project Hub: criar, importar, remover, buscar, animação de entrada |
-| `SplashAndTransitionsTests` | Splash Screen e transição para o Hub |
-| `EditorTests` | Editor: abrir/fechar projeto, cena e nós, modos, barra inferior, arquivos não salvos |
-| `AllTests` | 2D + 3D combinados |
+| Teste (ctest) | Executável | Cobre |
+|---|---|---|
+| `Engine2DTests` | `SharpEngineTests2D` | Math, colisão, física, input, animação, renderização 2D |
+| `Engine3DTests` | `SharpEngineTests3D` | Vetores, matrizes, quaternions, mesh, renderer 3D |
+| `MainHubTests` | `SharpEngineTestsMain` | Project Hub: criar, importar, remover, buscar, animação de entrada |
+| `SplashAndTransitionsTests` | `SharpEngineTestsSplash` | Splash Screen e transição para o Hub |
+| `EditorTests` | `SharpEngineTestsEditor` | Editor: abrir/fechar projeto, cenas e nós, modos, barra inferior, arquivos não salvos |
+| `AllTests` | `SharpEngineTests` | 2D + 3D combinados |
+
+Os testes rodam no Desktop (não fazem parte do build Android).
+
+---
+
+## ⚠️ Problemas Conhecidos
+
+- **Build Desktop quebrado no momento.** O editor passou a usar o `GPURenderer3D` (OpenGL ES 3) para a viewport 3D. Esse arquivo inclui `<android/log.h>` e `<GLES3/gl3.h>` sem `#ifdef`, e `EditorView.cpp` também inclui `<GLES3/gl3.h>` diretamente. Como o CMake compila todo `Engine/3D/*.cpp` também no Desktop, a compilação no Linux falha. Para voltar a compilar: proteger o `GPURenderer3D` com `#if defined(__ANDROID__)` (como já é feito no `GLES3Renderer3D`) e, no Desktop, usar o `SoftwareRenderer3D` na viewport 3D.
+- O CI só compila o APK Android; os testes Desktop não rodam automaticamente.
+- Plugins e Assistente de IA no editor ainda são apenas interface (sem lógica real).
+- O Export Hub ainda não exporta jogos.
 
 ---
 
@@ -173,13 +310,14 @@ cd build && ctest --output-on-failure
 
 | Componente | Tecnologia |
 |---|---|
-| Linguagem | C++17 |
+| Linguagem | C++17 (+ Java mínimo no Android) |
 | Build | CMake + Gradle (Android) |
 | UI do Editor | Dear ImGui |
-| Renderização | Software renderer próprio (2D e 3D); OpenGL ES 3 no Android |
+| Renderização | OpenGL ES 3.0 (viewport 3D, Android); software renderer próprio (2D, UI no Desktop, fallback 3D) |
 | Imagens | stb_image / stb_image_write |
-| Plataformas | Linux (X11/headless), Android (NDK) — Windows planejado |
-| Scripting | Linguagem própria (planejada) |
+| Plataformas | Android (NDK), Linux (X11/headless) — Windows planejado |
+| CI | GitHub Actions (APK Android) |
+| Scripting | Linguagem própria `.sharp` (planejada) |
 | IA integrada | Mini assistente (planejado, integração futura com LLPT) |
 
 ---
@@ -190,19 +328,22 @@ cd build && ctest --output-on-failure
 - [x] Platform Layer básico (Linux + Android NDK)
 - [x] Renderização 2D por software, câmera, texturas e sprites
 - [x] Física e colisão 2D
-- [x] Base 3D (matemática, mesh, câmera, renderer com depth buffer)
-- [x] Splash Screen e Project Hub
-- [x] Editor com árvore de cena, viewport 2D/3D, console e gerenciador de arquivos
+- [x] Base 3D (matemática, mesh com LODs e tangentes, câmera, renderer com depth buffer)
+- [x] Céu atmosférico procedural (sol, nuvens, estrelas)
+- [x] Renderer 3D por GPU (OpenGL ES 3) com materiais PBR
+- [x] Splash Screen e Project Hub (busca, ordenação, favoritos, renomear)
+- [x] Editor com árvore de cena, inspetor, viewport 2D/3D, console e gerenciador de arquivos
+- [x] Criação de cenas 2D/3D (`.shcn`) e seleção de cena principal
 - [x] Projetos unificados 2D + 3D em `Documents/Sharp Projects`
 - [x] Sistema de saves de projetos
 - [x] Build Android automatizado (CI)
+- [ ] Corrigir build Desktop após a migração da viewport 3D para GPU
 - [ ] Suporte a Windows (Win32)
 - [ ] Renderização acelerada por GPU (OpenGL/Vulkan) no Desktop
 - [ ] Editor de scripts completo e linguagem própria integrada ao editor
 - [ ] Export Hub funcional
 - [ ] Mini assistente integrado (versão básica)
 - [ ] Exportação de jogos para Android/Desktop
-- [ ] Linguagem de scripting própria
 - [ ] Integração com LLPT (assistente local treinado para a engine)
 - [ ] Versão pública da engine
 
@@ -222,6 +363,6 @@ Desenvolvida por um desenvolvedor solo (**CEO e diretor técnico**) com apoio de
 
 ## 📌 Status
 
-**Alpha (`0.1.0-alpha`)** — núcleo 2D funcional, base 3D, Splash, Project Hub e primeira versão do Editor prontos, build Android automatizado. Próximo foco: scripting, exportação e assistente integrado.
+**Alpha (`0.1.0-alpha`)** — núcleo 2D funcional, base 3D com renderer por GPU no Android, céu atmosférico, Splash, Project Hub e Editor com criação de cenas prontos, build Android automatizado. Próximo foco: restaurar o build Desktop, scripting, exportação e assistente integrado.
 
 A Sharp Engine substitui o projeto anterior **ZHE Engine** (Zone Hero Engine), com escopo expandido para múltiplas plataformas e qualquer tipo de jogo.
