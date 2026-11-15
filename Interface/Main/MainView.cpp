@@ -433,21 +433,22 @@ void MainView::UpdateAndRender(float deltaTime) {
                                    ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoBringToFrontOnFocus;
 
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.941f, 0.965f, 0.988f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(0.545f, 0.580f, 0.620f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.160f, 0.184f, 0.216f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0.051f, 0.067f, 0.090f, 0.55f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(0.188f, 0.220f, 0.263f, 0.75f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(0.0f, 0.706f, 0.847f, 0.75f));
+    // Deep navy background — richer than pure black, easier on eyes
+    ImGui::PushStyleColor(ImGuiCol_WindowBg,          ImVec4(0.043f, 0.055f, 0.075f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg,           ImVec4(0.071f, 0.090f, 0.118f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg,           ImVec4(0.071f, 0.090f, 0.118f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_Text,              ImVec4(0.922f, 0.949f, 0.976f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled,      ImVec4(0.420f, 0.467f, 0.522f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border,            ImVec4(0.149f, 0.184f, 0.231f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button,            ImVec4(0.110f, 0.133f, 0.165f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,     ImVec4(0.165f, 0.200f, 0.247f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive,      ImVec4(0.0f, 0.620f, 0.780f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg,           ImVec4(0.110f, 0.133f, 0.165f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,    ImVec4(0.165f, 0.200f, 0.247f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive,     ImVec4(0.141f, 0.169f, 0.208f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg,       ImVec4(0.043f, 0.055f, 0.075f, 0.40f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab,     ImVec4(0.149f, 0.184f, 0.231f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(0.0f, 0.620f, 0.780f, 0.90f));
 
     float scale = (io.FontGlobalScale > 0.0f) ? io.FontGlobalScale : 1.0f;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
@@ -488,7 +489,7 @@ void MainView::UpdateAndRender(float deltaTime) {
     float spacingX = ImGui::GetStyle().ItemSpacing.x;
 
     // Sidebar width: compact adapts, ultra compact collapses or stacks
-    float sidebarW = isUltraCompact ? totalAvailW : 150.0f * scale;
+    float sidebarW = isUltraCompact ? totalAvailW : 180.0f * scale;
     float listW = isUltraCompact ? totalAvailW : (totalAvailW - sidebarW - spacingX);
 
     if (isUltraCompact) {
@@ -558,61 +559,84 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 screenPos = ImGui::GetCursorScreenPos();
-    float headerH = std::max(46.0f * fontScale, ImGui::GetFrameHeight() * 1.4f);
+    float headerH = std::max(52.0f * fontScale, ImGui::GetFrameHeight() * 1.6f);
     float availW = ImGui::GetContentRegionAvail().x;
     ImVec2 headerEnd(screenPos.x + availW, screenPos.y + headerH);
 
-    // Sleek Godot-style charcoal obsidian header panel
-    dl->AddRectFilled(screenPos, headerEnd, IM_COL32(22, 27, 34, static_cast<int>(255 * alpha)), 8.0f * fontScale);
-    dl->AddRect(screenPos, headerEnd, IM_COL32(48, 54, 61, static_cast<int>(255 * alpha)), 8.0f * fontScale, 0, 1.2f);
+    // Header background — darker panel with subtle bottom separator glow
+    dl->AddRectFilled(screenPos, headerEnd, IM_COL32(18, 23, 31, static_cast<int>(255 * alpha)), 10.0f * fontScale);
+    // Cyan accent line at bottom
+    float lineAlpha = static_cast<int>(180 * alpha);
+    dl->AddLine(
+        ImVec2(screenPos.x + 10.0f * fontScale, headerEnd.y - 1.0f),
+        ImVec2(headerEnd.x - 10.0f * fontScale, headerEnd.y - 1.0f),
+        IM_COL32(0, 160, 200, lineAlpha), 1.5f);
+    // Subtle left border accent
+    dl->AddLine(
+        ImVec2(screenPos.x + 1.0f, screenPos.y + 8.0f * fontScale),
+        ImVec2(screenPos.x + 1.0f, headerEnd.y - 8.0f * fontScale),
+        IM_COL32(0, 160, 200, static_cast<int>(120 * alpha)), 2.0f);
 
-    float padX = 14.0f * fontScale;
-    float contentY = screenPos.y + (headerH - ImGui::GetFrameHeight()) * 0.5f;
+    float padX = 16.0f * fontScale;
+    float contentY = screenPos.y + (headerH - ImGui::GetTextLineHeight()) * 0.5f;
     ImGui::SetCursorScreenPos(ImVec2(screenPos.x + padX, contentY));
 
-    // Logo icon + Engine Name + Version label
-    float iconSize = 28.0f * fontScale;
+    // Logo icon
+    float iconSize = 26.0f * fontScale;
     if (m_HubLogoID != 0) {
         const ImVec2 iconPos = ImGui::GetCursorScreenPos();
-        dl->AddImageRounded(m_HubLogoID, iconPos, ImVec2(iconPos.x + iconSize, iconPos.y + iconSize),
-                            ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, static_cast<int>(255 * alpha)),
-                            6.0f * fontScale);
+        float iconY = screenPos.y + (headerH - iconSize) * 0.5f;
+        dl->AddImageRounded(m_HubLogoID,
+            ImVec2(iconPos.x, iconY), ImVec2(iconPos.x + iconSize, iconY + iconSize),
+            ImVec2(0, 0), ImVec2(1, 1),
+            IM_COL32(255, 255, 255, static_cast<int>(230 * alpha)), 5.0f * fontScale);
         ImGui::Dummy(ImVec2(iconSize, iconSize));
         ImGui::SameLine(0, 10.0f * fontScale);
+        ImGui::SetCursorPosY(currentCursor.y + offsetY + (headerH - ImGui::GetTextLineHeight()) * 0.5f);
     }
+
+    // "SHARP ENGINE" title + version badge
     const char* titleText = isUltraCompact ? "SHARP" : "SHARP ENGINE";
-    ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, alpha), "%s", titleText);
+    ImGui::TextColored(ImVec4(0.0f, 0.780f, 0.940f, alpha), "%s", titleText);
 
     if (!isUltraCompact) {
         ImGui::SameLine(0, 8.0f * fontScale);
-        ImGui::TextDisabled("v0.1.0-alpha");
+        // Version badge — small rounded rect behind it
+        ImVec2 badgePos = ImGui::GetCursorScreenPos();
+        const char* verText = "v0.1.0-alpha";
+        ImVec2 verSize = ImGui::CalcTextSize(verText);
+        float bPad = 5.0f * fontScale;
+        float bY = screenPos.y + (headerH - verSize.y) * 0.5f;
+        dl->AddRectFilled(
+            ImVec2(badgePos.x - bPad, bY - 2.0f * fontScale),
+            ImVec2(badgePos.x + verSize.x + bPad, bY + verSize.y + 2.0f * fontScale),
+            IM_COL32(0, 80, 110, static_cast<int>(200 * alpha)), 4.0f * fontScale);
+        ImGui::SetCursorPosY(currentCursor.y + offsetY + (headerH - verSize.y) * 0.5f);
+        ImGui::TextColored(ImVec4(0.0f, 0.650f, 0.800f, alpha * 0.90f), "%s", verText);
     }
 
-    // Right-aligned sleek real-time search bar + sort dropdown
+    // Right-aligned: sort button + search bar
     char searchBuf[128];
     std::strncpy(searchBuf, m_SearchFilter.c_str(), sizeof(searchBuf) - 1);
     searchBuf[sizeof(searchBuf) - 1] = '\0';
 
     bool hasSearch = !m_SearchFilter.empty();
     float clearBtnW = hasSearch ? (26.0f * fontScale) : 0.0f;
-    float sortBtnW = (!isUltraCompact && !isCompact) ? (110.0f * fontScale) : 0.0f;
+    float sortBtnW = (!isUltraCompact && !isCompact) ? (108.0f * fontScale) : 0.0f;
 
-    float currentCursorX = ImGui::GetCursorPosX();
-    float remainingW = (headerEnd.x - screenPos.x) - currentCursorX - padX - (hasSearch ? (clearBtnW + 4.0f * fontScale) : 0.0f) - (sortBtnW > 0.0f ? (sortBtnW + 8.0f * fontScale) : 0.0f);
-
-    float desiredSearchW = isUltraCompact ? (110.0f * fontScale) : (isCompact ? 160.0f * fontScale : 240.0f * fontScale);
-    float searchW = std::clamp(desiredSearchW, 70.0f * fontScale, std::max(70.0f * fontScale, remainingW));
-
-    float rightGroupTotalW = searchW + (hasSearch ? (clearBtnW + 4.0f * fontScale) : 0.0f) + (sortBtnW > 0.0f ? sortBtnW + 8.0f * fontScale : 0.0f);
+    float desiredSearchW = isUltraCompact ? (110.0f * fontScale) : (isCompact ? 170.0f * fontScale : 250.0f * fontScale);
+    float rightGroupTotalW = desiredSearchW + (hasSearch ? (clearBtnW + 4.0f * fontScale) : 0.0f) + (sortBtnW > 0.0f ? sortBtnW + 8.0f * fontScale : 0.0f);
     float rightStartX = headerEnd.x - rightGroupTotalW - padX;
+
+    float inputY = currentCursor.y + offsetY + (headerH - ImGui::GetFrameHeight()) * 0.5f;
 
     if (rightStartX > ImGui::GetCursorPosX() + 8.0f * fontScale) {
         ImGui::SameLine(rightStartX - screenPos.x);
     } else {
         ImGui::SameLine(0, 8.0f * fontScale);
     }
+    ImGui::SetCursorPosY(inputY);
 
-    // Sort toggle
     if (sortBtnW > 0.0f) {
         const char* sortLabel = (m_SortMode == ProjectSortMode::LastModified) ? "Recente ▾" : "Nome ▾";
         if (ImGui::Button(sortLabel, ImVec2(sortBtnW, ImGui::GetFrameHeight()))) {
@@ -621,8 +645,9 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
         ImGui::SameLine(0, 8.0f * fontScale);
     }
 
+    float searchW = std::clamp(desiredSearchW, 70.0f * fontScale, desiredSearchW);
     ImGui::SetNextItemWidth(searchW);
-    const char* searchHint = isUltraCompact ? "Buscar..." : "Buscar projetos...";
+    const char* searchHint = isUltraCompact ? "Buscar..." : "  Buscar projetos...";
     if (ImGui::InputTextWithHint("##HeaderSearch", searchHint, searchBuf, sizeof(searchBuf))) {
         m_SearchFilter = searchBuf;
     }
@@ -638,78 +663,146 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
 }
 
 void MainView::RenderEmptyState(bool isUltraCompact) {
-    ImGui::Spacing();
-    ImGui::Spacing();
-
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 avail = ImGui::GetContentRegionAvail();
     ImVec2 pos = ImGui::GetCursorScreenPos();
     float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
 
     float boxW = avail.x;
-    float boxH = std::max(200.0f * fontScale, avail.y - 20.0f * fontScale);
+    float boxH = std::max(220.0f * fontScale, avail.y - 4.0f * fontScale);
     ImVec2 boxEnd(pos.x + boxW, pos.y + boxH);
 
-    dl->AddRectFilled(pos, boxEnd, IM_COL32(22, 27, 34, 255), 10.0f * fontScale);
-    dl->AddRect(pos, boxEnd, IM_COL32(48, 54, 61, 255), 10.0f * fontScale, 0, 1.5f);
-
-    ImGui::SetCursorScreenPos(ImVec2(pos.x + 20.0f * fontScale, pos.y + (isUltraCompact ? (18.0f * fontScale) : (28.0f * fontScale))));
-
     if (m_Projects.empty()) {
-        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Bem-vindo à Sharp Engine!");
-        ImGui::Spacing();
-        ImGui::TextWrapped("Seus projetos criados serão armazenados por padrão na pasta:");
-        ImGui::TextDisabled("%s", Functions::MainFunctions::GetDefaultProjectsDirectory().c_str());
-        ImGui::TextDisabled("Crie um novo projeto com o template 2D ou 3D para começar o desenvolvimento.");
+        // ── centered layout ──────────────────────────────────────────────────
+        float cx = pos.x + boxW * 0.5f;
+        float topY = pos.y + (isUltraCompact ? 20.0f : 32.0f) * fontScale;
 
-        ImGui::Spacing();
-        ImGui::Spacing();
+        // Large diamond / logo accent
+        float logoR = isUltraCompact ? 28.0f * fontScale : 38.0f * fontScale;
+        ImVec2 logoCenter(cx, topY + logoR);
 
-        float btnW = isUltraCompact ? (boxW - 40.0f * fontScale) : (240.0f * fontScale);
-        float btnH = 46.0f * fontScale;
+        // Outer glow ring
+        dl->AddCircleFilled(logoCenter, logoR + 6.0f * fontScale, IM_COL32(0, 160, 200, 18), 48);
+        // Dark circle bg
+        dl->AddCircleFilled(logoCenter, logoR, IM_COL32(14, 22, 32, 255), 48);
+        // Cyan ring
+        dl->AddCircle(logoCenter, logoR, IM_COL32(0, 160, 200, 180), 48, 1.8f);
+        // Inner circle
+        dl->AddCircleFilled(logoCenter, logoR * 0.62f, IM_COL32(0, 100, 140, 120), 48);
 
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.78f, 0.91f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
-        if (ImGui::Button("Criar Meu Primeiro Projeto", ImVec2(btnW, btnH))) {
+        if (m_HubLogoID != 0) {
+            float ls = logoR * 1.0f;
+            dl->AddImageRounded(m_HubLogoID,
+                ImVec2(logoCenter.x - ls * 0.5f, logoCenter.y - ls * 0.5f),
+                ImVec2(logoCenter.x + ls * 0.5f, logoCenter.y + ls * 0.5f),
+                ImVec2(0,0), ImVec2(1,1), IM_COL32(255,255,255,210), logoR * 0.5f);
+        } else {
+            // "S" letter fallback
+            const char* tag = "S";
+            ImVec2 ts = ImGui::CalcTextSize(tag);
+            dl->AddText(ImVec2(logoCenter.x - ts.x * 0.5f, logoCenter.y - ts.y * 0.5f),
+                        IM_COL32(0, 200, 240, 220), tag);
+        }
+
+        // Welcome title
+        float titleY = logoCenter.y + logoR + 14.0f * fontScale;
+        const char* welcomeText = "Bem-vindo à Sharp Engine";
+        ImVec2 titleSize = ImGui::CalcTextSize(welcomeText);
+        dl->AddText(ImVec2(cx - titleSize.x * 0.5f, titleY),
+                    IM_COL32(230, 245, 255, 240), welcomeText);
+
+        // Subtitle
+        float subY = titleY + titleSize.y + 6.0f * fontScale;
+        const char* subText = isUltraCompact ? "Crie seu primeiro projeto." : "Crie ou importe um projeto para começar.";
+        ImVec2 subSize = ImGui::CalcTextSize(subText);
+        dl->AddText(ImVec2(cx - subSize.x * 0.5f, subY),
+                    IM_COL32(100, 140, 170, 200), subText);
+
+        // Buttons below
+        float btnY = subY + subSize.y + 20.0f * fontScale;
+        float btnH_px = std::max(40.0f * fontScale, ImGui::GetFrameHeight() * 1.25f);
+        float btnW = isUltraCompact ? (boxW - 32.0f * fontScale) : (200.0f * fontScale);
+        float gap = 10.0f * fontScale;
+        float totalBtnW = isUltraCompact ? btnW : (btnW * 2.0f + gap);
+        float btnStartX = cx - totalBtnW * 0.5f;
+
+        ImGui::SetCursorScreenPos(ImVec2(btnStartX, btnY));
+
+        // Primary CTA: Criar Projeto
+        ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.0f, 0.620f, 0.780f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.720f, 0.880f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.520f, 0.660f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(0.04f, 0.06f, 0.08f, 1.0f));
+        if (ImGui::Button("+ Novo Projeto", ImVec2(btnW, btnH_px))) {
             m_ShowCreateModal = true;
             m_ErrorMessage.clear();
         }
-        ImGui::PopStyleColor(3);
+        ImGui::PopStyleColor(4);
 
-        if (!isUltraCompact) {
-            ImGui::SameLine();
-        } else {
+        // Secondary CTA: Importar
+        if (isUltraCompact) {
             ImGui::Spacing();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (boxW - btnW) * 0.5f - ImGui::GetWindowPos().x + pos.x - ImGui::GetWindowPos().x);
+            // Recalc for ultra compact
+            ImGui::SetCursorScreenPos(ImVec2(btnStartX, ImGui::GetCursorScreenPos().y));
+        } else {
+            ImGui::SameLine(0, gap);
         }
-
-        if (ImGui::Button("Importar Projeto Existente", ImVec2(btnW, btnH))) {
+        if (ImGui::Button("Importar Projeto", ImVec2(btnW, btnH_px))) {
             m_ShowImportModal = true;
             m_ErrorMessage.clear();
         }
+
+        // Reserve space so the child doesn't collapse
+        float usedH = (btnY - pos.y) + btnH_px + 24.0f * fontScale;
+        float dummyH = std::max(0.0f, boxH - usedH);
+        ImGui::Dummy(ImVec2(1.0f, dummyH));
+
     } else {
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "Nenhum projeto encontrado");
-        ImGui::Spacing();
-        ImGui::TextWrapped("Nenhum projeto corresponde ao filtro de busca atual ou categoria selecionada.");
+        // ── no-search-results state ───────────────────────────────────────────
+        float cx = pos.x + boxW * 0.5f;
+        float topY = pos.y + 40.0f * fontScale;
 
-        ImGui::Spacing();
-        ImGui::Spacing();
+        // Warning diamond accent
+        float r = 28.0f * fontScale;
+        ImVec2 wc(cx, topY + r);
+        dl->AddCircleFilled(wc, r, IM_COL32(14, 22, 32, 255), 32);
+        dl->AddCircle(wc, r, IM_COL32(220, 160, 30, 160), 32, 1.5f);
+        const char* wTag = "?";
+        ImVec2 wts = ImGui::CalcTextSize(wTag);
+        dl->AddText(ImVec2(wc.x - wts.x * 0.5f, wc.y - wts.y * 0.5f), IM_COL32(220, 180, 60, 230), wTag);
 
-        if (ImGui::Button("Limpar Filtros de Busca", ImVec2(200.0f * fontScale, 44.0f * fontScale))) {
+        float textY = wc.y + r + 14.0f * fontScale;
+        const char* noResText = "Nenhum resultado";
+        ImVec2 nts = ImGui::CalcTextSize(noResText);
+        dl->AddText(ImVec2(cx - nts.x * 0.5f, textY), IM_COL32(220, 200, 100, 220), noResText);
+
+        float subY2 = textY + nts.y + 6.0f * fontScale;
+        const char* subText2 = "Nenhum projeto corresponde ao filtro atual.";
+        ImVec2 sts2 = ImGui::CalcTextSize(subText2);
+        dl->AddText(ImVec2(cx - sts2.x * 0.5f, subY2), IM_COL32(100, 130, 150, 190), subText2);
+
+        float btnY2 = subY2 + sts2.y + 18.0f * fontScale;
+        float btnW2 = 200.0f * fontScale;
+        float btnH2 = std::max(38.0f * fontScale, ImGui::GetFrameHeight() * 1.2f);
+        ImGui::SetCursorScreenPos(ImVec2(cx - btnW2 * 0.5f, btnY2));
+        if (ImGui::Button("Limpar Busca", ImVec2(btnW2, btnH2))) {
             m_SearchFilter.clear();
         }
+
+        float usedH2 = (btnY2 - pos.y) + btnH2 + 24.0f * fontScale;
+        float dummyH2 = std::max(0.0f, boxH - usedH2);
+        ImGui::Dummy(ImVec2(1.0f, dummyH2));
     }
 }
 
 void MainView::RenderRightActionSidebar(float sidebarWidth, float availableHeight, float fontScale, bool isUltraCompact) {
-    // Only the essential actions: Criar, Editar, Recarregar, Remover.
-    // NoScrollbar guarantees no scrollbar is ever drawn over the buttons.
     bool hasSelection = (m_SelectedIndex >= 0 && m_SelectedIndex < static_cast<int>(m_Projects.size()));
-    float btnH = std::max(30.0f * fontScale, ImGui::GetFrameHeight() * 1.15f);
-    float pad = 6.0f * fontScale;
+    float pad = 10.0f * fontScale;
+    float btnH = std::max(36.0f * fontScale, ImGui::GetFrameHeight() * 1.25f);
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * fontScale);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.071f, 0.094f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f * fontScale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
 
     ImGui::BeginChild("RightActionSidebar", ImVec2(sidebarWidth, availableHeight), true,
@@ -718,47 +811,93 @@ void MainView::RenderRightActionSidebar(float sidebarWidth, float availableHeigh
     const bool grid = isUltraCompact || sidebarWidth > 280.0f * fontScale;
     const float spacingX = ImGui::GetStyle().ItemSpacing.x;
     const float fullW = ImGui::GetContentRegionAvail().x;
-    const ImVec2 btnSize(grid ? (fullW - spacingX) * 0.5f : fullW, btnH);
+    const float halfW = (fullW - spacingX) * 0.5f;
+    const ImVec2 fullBtn(fullW, btnH);
+    const ImVec2 halfBtn(halfW, btnH);
 
-    // [ + Criar Projeto ]
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.78f, 0.91f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
-    if (ImGui::Button("+ Criar Projeto", btnSize)) {
+    // ── CREATE: full-width, cyan accent ─────────────────────────────────────
+    ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.0f, 0.580f, 0.740f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.690f, 0.860f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.480f, 0.620f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(0.04f, 0.06f, 0.08f, 1.0f));
+    if (ImGui::Button("+ Novo Projeto", fullBtn)) {
         m_ShowCreateModal = true;
         m_ErrorMessage.clear();
     }
     ImGui::PopStyleColor(4);
 
-    // [ Editar ]
-    if (grid) ImGui::SameLine();
+    ImGui::Spacing();
+
+    // ── OPEN / EDIT: highlighted when available ─────────────────────────────
     if (!hasSelection) ImGui::BeginDisabled();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-    if (ImGui::Button("Editar", btnSize)) {
-        TriggerOpenProject();
+    {
+        ImVec4 btnColor = hasSelection
+            ? ImVec4(0.110f, 0.165f, 0.220f, 1.0f)
+            : ImVec4(0.080f, 0.100f, 0.130f, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button,        btnColor);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.400f, 0.560f, 0.60f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.520f, 0.680f, 1.0f));
+        if (ImGui::Button("Abrir / Editar", fullBtn)) {
+            TriggerOpenProject();
+        }
+        ImGui::PopStyleColor(3);
+    }
+    if (!hasSelection) ImGui::EndDisabled();
+
+    ImGui::Spacing();
+
+    // ── SECTION SEPARATOR ───────────────────────────────────────────────────
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 sepPos = ImGui::GetCursorScreenPos();
+        float sepW = ImGui::GetContentRegionAvail().x;
+        dl->AddLine(
+            ImVec2(sepPos.x + 4.0f * fontScale, sepPos.y + 4.0f * fontScale),
+            ImVec2(sepPos.x + sepW - 4.0f * fontScale, sepPos.y + 4.0f * fontScale),
+            IM_COL32(50, 70, 90, 180), 1.0f);
+        ImGui::Dummy(ImVec2(1.0f, 8.0f * fontScale));
+    }
+
+    // ── RENAME + RELOAD in a row ────────────────────────────────────────────
+    if (!hasSelection) ImGui::BeginDisabled();
+    ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.110f, 0.133f, 0.165f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.165f, 0.200f, 0.247f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.400f, 0.560f, 0.80f));
+    if (ImGui::Button("Renomear", grid ? halfBtn : fullBtn)) {
+        OpenRenameModal(true);
     }
     ImGui::PopStyleColor(3);
     if (!hasSelection) ImGui::EndDisabled();
 
-    // [ Recarregar ] (rescans the projects folder)
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.149f, 0.176f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
-    if (ImGui::Button("Recarregar", btnSize)) {
+    if (grid) ImGui::SameLine();
+
+    ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.110f, 0.133f, 0.165f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.165f, 0.200f, 0.247f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.400f, 0.560f, 0.80f));
+    if (ImGui::Button("Recarregar", grid ? halfBtn : fullBtn)) {
         TriggerScanProjects();
     }
     ImGui::PopStyleColor(3);
 
-    // [ Remover ]
-    if (grid) ImGui::SameLine();
+    // ── Bottom separator ────────────────────────────────────────────────────
+    ImGui::Spacing();
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 sepPos = ImGui::GetCursorScreenPos();
+        float sepW = ImGui::GetContentRegionAvail().x;
+        dl->AddLine(
+            ImVec2(sepPos.x + 4.0f * fontScale, sepPos.y + 4.0f * fontScale),
+            ImVec2(sepPos.x + sepW - 4.0f * fontScale, sepPos.y + 4.0f * fontScale),
+            IM_COL32(50, 70, 90, 180), 1.0f);
+        ImGui::Dummy(ImVec2(1.0f, 8.0f * fontScale));
+    }
+
+    // ── REMOVE: danger zone, full-width ─────────────────────────────────────
     if (!hasSelection) ImGui::BeginDisabled();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.15f, 0.18f, 0.80f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.20f, 0.22f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.35f, 0.12f, 0.15f, 1.0f));
-    if (ImGui::Button("Remover", btnSize)) {
+    ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.36f, 0.10f, 0.12f, 0.85f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.52f, 0.14f, 0.17f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.30f, 0.08f, 0.10f, 1.0f));
+    if (ImGui::Button("Remover", fullBtn)) {
         m_ShowDeleteModal = true;
         m_DeleteFromDisk = false;
     }
@@ -776,16 +915,17 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
     float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
     float lineHeight = ImGui::GetTextLineHeightWithSpacing();
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * fontScale);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.071f, 0.094f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f * fontScale);
     ImGui::BeginChild("ProjectListScroll", ImVec2(listWidth, availableHeight), true);
 
-    if (m_IntroState == HubIntroState::InitialEmpty || m_IntroState == HubIntroState::HeaderEnter || m_IntroState == HubIntroState::LoadingSpinner) {
+    if (m_IntroState == HubIntroState::InitialEmpty ||
+        m_IntroState == HubIntroState::HeaderEnter  ||
+        m_IntroState == HubIntroState::LoadingSpinner) {
         ImVec2 listCenter(
             ImGui::GetWindowPos().x + listWidth * 0.5f,
             ImGui::GetWindowPos().y + availableHeight * 0.5f
         );
-
         if (m_SpinnerAlpha > 0.001f) {
             RenderOrbitingDotsSpinner(listCenter, 24.0f * fontScale, m_SpinnerAlpha, m_SpinnerScale);
         }
@@ -793,123 +933,150 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
         if (filteredIndices.empty()) {
             RenderEmptyState(isUltraCompact);
         } else {
+            ImGui::Spacing();
             for (size_t visualIndex = 0; visualIndex < filteredIndices.size(); ++visualIndex) {
                 size_t idx = filteredIndices[visualIndex];
                 const auto& proj = m_Projects[idx];
                 bool isSelected = (m_SelectedIndex == static_cast<int>(idx));
                 bool isFav = IsFavorite(proj.path);
+                bool isHovered = false;
 
-                // Sequential Stagger Card Animation
+                // ── Stagger animation ────────────────────────────────────────
                 float delay = static_cast<float>(visualIndex) * 0.04f;
-                float cardProgress = 1.0f;
                 float cardAlpha = 1.0f;
-
                 if (m_IntroState == HubIntroState::CardsStaggerEnter) {
-                    if (m_CardsTimer < delay) {
-                        continue;
-                    }
+                    if (m_CardsTimer < delay) continue;
                     float cardTime = m_CardsTimer - delay;
-                    const float cardAnimDuration = 0.22f;
-                    cardProgress = std::clamp(cardTime / cardAnimDuration, 0.0f, 1.0f);
-                    cardAlpha = Core::Easing::EaseOutQuad(cardProgress);
+                    cardAlpha = Core::Easing::EaseOutQuad(std::clamp(cardTime / 0.22f, 0.0f, 1.0f));
                 }
 
                 ImGui::PushID(static_cast<int>(idx));
                 ImGui::PushStyleVar(ImGuiStyleVar_Alpha, cardAlpha);
 
-                float cardHeight = std::max(46.0f * fontScale, lineHeight * 2.2f);
+                // Card geometry
+                float cardH = std::max(54.0f * fontScale, lineHeight * 2.6f);
+                float cardGap = 5.0f * fontScale;
+                std::string selLabel = "##Card_" + std::to_string(idx);
 
-                std::string selectableLabel = "##Card_" + std::to_string(idx);
-                ImVec2 cursorPos = ImGui::GetCursorPos();
+                ImVec2 cursorPos    = ImGui::GetCursorPos();
                 ImVec2 screenCursor = ImGui::GetCursorScreenPos();
-                float contentRegionW = ImGui::GetContentRegionAvail().x;
+                float  regionW      = ImGui::GetContentRegionAvail().x;
 
-                // Draw sleek dense project row
                 ImDrawList* dl = ImGui::GetWindowDrawList();
-                ImVec2 p0(screenCursor.x, screenCursor.y);
-                ImVec2 p1(p0.x + contentRegionW, p0.y + cardHeight);
+                ImVec2 p0(screenCursor.x + 2.0f * fontScale, screenCursor.y);
+                ImVec2 p1(p0.x + regionW - 4.0f * fontScale, p0.y + cardH);
+                float rounding = 8.0f * fontScale;
 
+                // ── Card background ──────────────────────────────────────────
                 if (isSelected) {
-                    dl->AddRectFilled(p0, p1, IM_COL32(25, 45, 54, static_cast<int>(255 * cardAlpha)), 8.0f * fontScale);
-                    dl->AddRect(p0, p1, IM_COL32(0, 180, 216, static_cast<int>(255 * cardAlpha)), 8.0f * fontScale, 0, 1.5f);
+                    // Selected: vivid dark-teal fill + cyan border
+                    dl->AddRectFilled(p0, p1, IM_COL32(14, 42, 58, static_cast<int>(255 * cardAlpha)), rounding);
+                    dl->AddRect(p0, p1, IM_COL32(0, 160, 200, static_cast<int>(200 * cardAlpha)), rounding, 0, 1.6f);
+                    // Left accent bar
+                    dl->AddRectFilled(
+                        ImVec2(p0.x, p0.y + 6.0f * fontScale),
+                        ImVec2(p0.x + 3.0f * fontScale, p1.y - 6.0f * fontScale),
+                        IM_COL32(0, 190, 240, static_cast<int>(230 * cardAlpha)), 2.0f);
                 } else {
-                    dl->AddRectFilled(p0, p1, IM_COL32(22, 27, 34, static_cast<int>(255 * cardAlpha)), 8.0f * fontScale);
-                    dl->AddRect(p0, p1, IM_COL32(48, 54, 61, static_cast<int>(255 * cardAlpha)), 8.0f * fontScale);
+                    dl->AddRectFilled(p0, p1, IM_COL32(18, 23, 32, static_cast<int>(255 * cardAlpha)), rounding);
+                    dl->AddRect(p0, p1, IM_COL32(38, 50, 66, static_cast<int>(200 * cardAlpha)), rounding, 0, 1.0f);
                 }
 
-                // Double clicking directly triggers opening project in Editor
-                if (ImGui::Selectable(selectableLabel.c_str(), isSelected, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0, cardHeight))) {
+                // Invisible selectable over entire card
+                if (ImGui::Selectable(selLabel.c_str(), isSelected,
+                        ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap,
+                        ImVec2(regionW - 2.0f * fontScale, cardH))) {
                     m_SelectedIndex = static_cast<int>(idx);
                     if (ImGui::IsMouseDoubleClicked(0)) {
                         TriggerOpenProject(static_cast<int>(idx));
                     }
                 }
+                isHovered = ImGui::IsItemHovered();
 
-                // Row elements layout
-                float currentX = cursorPos.x + 8.0f * fontScale;
-                float centerY = cursorPos.y + cardHeight * 0.5f;
+                // Hover glow when not selected
+                if (isHovered && !isSelected) {
+                    dl->AddRect(p0, p1, IM_COL32(60, 90, 120, static_cast<int>(160 * cardAlpha)), rounding, 0, 1.0f);
+                }
 
-                // 1. Favorite star toggle button
-                ImGui::SetCursorPos(ImVec2(currentX, centerY - lineHeight * 0.5f));
-                if (isFav) {
-                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.2f, cardAlpha), "★");
+                // ── Thumbnail ────────────────────────────────────────────────
+                float thumbSize = std::max(32.0f * fontScale, lineHeight * 1.6f);
+                float thumbOffX = 12.0f * fontScale + 3.0f * fontScale; // +3 for accent bar
+                ImVec2 tP0(p0.x + thumbOffX, p0.y + (cardH - thumbSize) * 0.5f);
+                ImVec2 tP1(tP0.x + thumbSize, tP0.y + thumbSize);
+
+                ImTextureID iconID = GetOrLoadProjectIconID(proj.path);
+                if (iconID != 0) {
+                    dl->AddImageRounded(iconID, tP0, tP1, ImVec2(0,0), ImVec2(1,1),
+                        IM_COL32(255, 255, 255, static_cast<int>(230 * cardAlpha)), 6.0f * fontScale);
                 } else {
-                    ImGui::TextDisabled("☆");
+                    // Styled placeholder icon
+                    dl->AddRectFilled(tP0, tP1, IM_COL32(14, 50, 70, 240), 6.0f * fontScale);
+                    dl->AddRect(tP0, tP1, IM_COL32(0, 140, 180, 160), 6.0f * fontScale, 0, 1.0f);
+                    const char* tag = "S";
+                    ImVec2 ts = ImGui::CalcTextSize(tag);
+                    dl->AddText(
+                        ImVec2(tP0.x + (thumbSize - ts.x) * 0.5f, tP0.y + (thumbSize - ts.y) * 0.5f),
+                        IM_COL32(0, 210, 250, 220), tag);
+                }
+
+                // ── Text area ────────────────────────────────────────────────
+                float textX = thumbOffX + thumbSize + 10.0f * fontScale;
+                float textTopY = cursorPos.y + (cardH - lineHeight * 2.1f) * 0.5f;
+
+                // Project name
+                ImGui::SetCursorPos(ImVec2(textX, textTopY));
+                ImVec4 nameColor = isSelected
+                    ? ImVec4(0.70f, 0.95f, 1.0f, cardAlpha)
+                    : ImVec4(0.90f, 0.95f, 1.0f, cardAlpha);
+                ImGui::TextColored(nameColor, "%s", proj.name.c_str());
+
+                // Path (truncated)
+                ImGui::SetCursorPos(ImVec2(textX, textTopY + lineHeight * 1.1f));
+                std::string displayPath = proj.path;
+                size_t maxPathChars = isUltraCompact ? 24 : (isCompact ? 38 : 62);
+                if (displayPath.length() > maxPathChars) {
+                    displayPath = "..." + displayPath.substr(displayPath.length() - (maxPathChars - 3));
+                }
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.38f, 0.46f, 0.56f, cardAlpha));
+                ImGui::TextUnformatted(displayPath.c_str());
+                ImGui::PopStyleColor();
+
+                // ── Right side: date + favorite ──────────────────────────────
+                float rightEdgeX = cursorPos.x + regionW - 10.0f * fontScale;
+                float centerY = cursorPos.y + cardH * 0.5f;
+
+                if (!isUltraCompact) {
+                    std::string dateStr = FormatTimestamp(proj.lastModified);
+                    float dateW = ImGui::CalcTextSize(dateStr.c_str()).x;
+                    float dateX = rightEdgeX - dateW - 22.0f * fontScale;
+                    if (dateX > textX + 100.0f * fontScale) {
+                        ImGui::SetCursorPos(ImVec2(dateX, centerY - lineHeight * 0.5f));
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.30f, 0.42f, 0.54f, cardAlpha));
+                        ImGui::TextUnformatted(dateStr.c_str());
+                        ImGui::PopStyleColor();
+                    }
+                }
+
+                // Favorite star — right edge
+                ImGui::SetCursorPos(ImVec2(rightEdgeX - 14.0f * fontScale, centerY - lineHeight * 0.5f));
+                if (isFav) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.15f, cardAlpha), "★");
+                } else {
+                    ImGui::PushStyleColor(ImGuiCol_Text,
+                        isHovered ? ImVec4(0.6f, 0.6f, 0.6f, cardAlpha) : ImVec4(0.25f, 0.32f, 0.40f, cardAlpha));
+                    ImGui::TextUnformatted("☆");
+                    ImGui::PopStyleColor();
                 }
                 if (ImGui::IsItemClicked()) {
                     ToggleFavorite(proj.path);
                 }
-                currentX += 22.0f * fontScale;
 
-                // 2. Project thumbnail / icon (fallback to Sharp emblem)
-                float thumbSize = std::max(28.0f * fontScale, lineHeight * 1.4f);
-                ImVec2 thumbP0(screenCursor.x + currentX - cursorPos.x, screenCursor.y + (cardHeight - thumbSize) * 0.5f);
-                ImVec2 thumbP1(thumbP0.x + thumbSize, thumbP0.y + thumbSize);
-
-                ImTextureID projIconID = GetOrLoadProjectIconID(proj.path);
-                if (projIconID != 0) {
-                    dl->AddImageRounded(projIconID, thumbP0, thumbP1, ImVec2(0, 0), ImVec2(1, 1),
-                                        IM_COL32(255, 255, 255, static_cast<int>(255 * cardAlpha)), 6.0f * fontScale);
-                } else {
-                    dl->AddRectFilled(thumbP0, thumbP1, IM_COL32(25, 67, 76, 255), 6.0f * fontScale);
-                    dl->AddRect(thumbP0, thumbP1, IM_COL32(0, 180, 216, 255), 6.0f * fontScale, 0, 1.0f);
-                    const char* tag = "S";
-                    float tw = ImGui::CalcTextSize(tag).x;
-                    dl->AddText(ImVec2(thumbP0.x + (thumbSize - tw) * 0.5f, thumbP0.y + (thumbSize - lineHeight) * 0.5f),
-                                IM_COL32(224, 242, 254, 255), tag);
-                }
-
-                currentX += thumbSize + 10.0f * fontScale;
-
-                // 3. Project Name (bold / highlighted) and Full Path on disk (subtle)
-                float textTopY = cursorPos.y + (cardHeight - lineHeight * 2.1f) * 0.5f;
-                ImGui::SetCursorPos(ImVec2(currentX, textTopY));
-                ImGui::TextColored(ImVec4(0.96f, 0.98f, 1.0f, cardAlpha), "%s", proj.name.c_str());
-
-                ImGui::SetCursorPos(ImVec2(currentX, textTopY + lineHeight * 1.05f));
-                std::string displayPath = proj.path;
-                size_t maxPathChars = isUltraCompact ? 26 : (isCompact ? 40 : 68);
-                if (displayPath.length() > maxPathChars) {
-                    displayPath = "..." + displayPath.substr(displayPath.length() - (maxPathChars - 3));
-                }
-                ImGui::TextDisabled("%s", displayPath.c_str());
-
-                // 4. Last modified timestamp on the right
-                if (!isUltraCompact) {
-                    std::string dateStr = FormatTimestamp(proj.lastModified);
-                    float dateW = ImGui::CalcTextSize(dateStr.c_str()).x;
-                    float dateX = cursorPos.x + contentRegionW - dateW - 14.0f * fontScale;
-                    if (dateX > currentX + 160.0f * fontScale) {
-                        ImGui::SetCursorPos(ImVec2(dateX, centerY - lineHeight * 0.5f));
-                        ImGui::TextDisabled("%s", dateStr.c_str());
-                    }
-                }
-
-                ImGui::SetCursorPos(ImVec2(cursorPos.x, cursorPos.y + cardHeight + 4.0f * fontScale));
+                ImGui::SetCursorPos(ImVec2(cursorPos.x, cursorPos.y + cardH + cardGap));
 
                 ImGui::PopStyleVar();
                 ImGui::PopID();
             }
+            ImGui::Spacing();
         }
     }
 
@@ -922,22 +1089,33 @@ void MainView::RenderBottomStatusBar(bool isUltraCompact, bool /*isCompact*/) {
     float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
     float availW = ImGui::GetContentRegionAvail().x;
 
-    // Minimal engine build and status info
+    // Thin top separator line
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 sp = ImGui::GetCursorScreenPos();
+        dl->AddLine(ImVec2(sp.x, sp.y), ImVec2(sp.x + availW, sp.y),
+                    IM_COL32(30, 50, 70, 180), 1.0f);
+    }
+    ImGui::Dummy(ImVec2(1.0f, 2.0f * fontScale));
+
+    // Status message
     if (!m_ErrorMessage.empty()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.40f, 1.0f), "• %s", m_ErrorMessage.c_str());
+        ImGui::TextColored(ImVec4(1.0f, 0.38f, 0.38f, 1.0f), "⚠  %s", m_ErrorMessage.c_str());
     } else if (!m_StatusMessage.empty()) {
-        ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.50f, 1.0f), "• %s", m_StatusMessage.c_str());
+        ImGui::TextColored(ImVec4(0.30f, 0.82f, 0.46f, 1.0f), "✓  %s", m_StatusMessage.c_str());
     } else {
-        ImGui::TextDisabled("Sharp Engine v0.1.0-alpha • Multiplataforma");
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.28f, 0.38f, 0.50f, 1.0f));
+        ImGui::TextUnformatted("Sharp Engine  v0.1.0-alpha  •  Multiplataforma");
+        ImGui::PopStyleColor();
     }
 
     // Right-aligned project count
-    if (!isUltraCompact) {
+    if (!isUltraCompact && !m_Projects.empty()) {
         std::string countText = std::to_string(m_Projects.size()) + " projeto(s)";
         float txtW = ImGui::CalcTextSize(countText.c_str()).x;
         if (availW > txtW + 200.0f * fontScale) {
-            ImGui::SameLine(ImGui::GetWindowWidth() - txtW - 20.0f * fontScale);
-            ImGui::TextColored(ImVec4(0.40f, 0.78f, 1.0f, 0.9f), "%s", countText.c_str());
+            ImGui::SameLine(ImGui::GetWindowWidth() - txtW - 22.0f * fontScale);
+            ImGui::TextColored(ImVec4(0.22f, 0.60f, 0.80f, 0.85f), "%s", countText.c_str());
         }
     }
 }
