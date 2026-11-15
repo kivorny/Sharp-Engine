@@ -1011,18 +1011,6 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", title.c_str());
             }
 
-            // \u2500\u2500 Bot\u00e3o voltar ao hub \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(size.x - 32.0f * scale);
-            ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.18f, 0.20f, 0.24f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.80f, 0.20f, 0.20f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.60f, 0.10f, 0.10f, 1.0f));
-            if (ImGui::SmallButton("X##closeScene")) {
-                SetWorkspaceMode(WorkspaceMode::Mode2D); // volta ao hub (Mode2D sem cena aberta)
-                m_Functions.CloseCurrentScene();
-            }
-            ImGui::PopStyleColor(3);
-
             ImGui::Separator();
             ImGui::Spacing();
 
