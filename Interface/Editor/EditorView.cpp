@@ -985,7 +985,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
             if (styledBtn("Cena 3D")) {
                 m_Functions.CreateNewScene3D("Cena3D.shcn");
-                auto scene3DRoot = EditorTools::CreateScene3DRoot(m_Functions.GetNextNodeId());
+                auto scene3DRoot = Sharp::Functions::EditorTools::CreateScene3DRoot(m_Functions.GetNextNodeId());
                 m_Functions.SetRootNode(scene3DRoot);
                 SetWorkspaceMode(WorkspaceMode::Mode3D);
                 SetModified(true);
