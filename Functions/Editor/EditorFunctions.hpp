@@ -23,8 +23,7 @@ public:
     [[nodiscard]] const ProjectInfo& GetCurrentProject() const noexcept { return m_CurrentProject; }
     [[nodiscard]] const std::string& GetProjectPath() const noexcept { return m_ProjectPath; }
 
-    // Unsaved changes (new / modified files kept only in memory until saved
-    // into the project folder inside Sharp Projects)
+    // Unsaved changes
     void StageFile(const std::string& relativePath, const std::string& content);
     [[nodiscard]] bool HasUnsavedChanges() const;
     [[nodiscard]] std::vector<std::string> GetNewUnsavedFiles() const;
@@ -33,6 +32,8 @@ public:
 
     // Scene & Node Management
     std::shared_ptr<SceneNode> GetRootNode() const noexcept { return m_RootNode; }
+    void SetRootNode(std::shared_ptr<SceneNode> root) noexcept { m_RootNode = root; }
+    uint32_t& GetNextNodeId() noexcept { return m_NextNodeId; }
     std::shared_ptr<SceneNode> AddNode(const std::shared_ptr<SceneNode>& parentNode, const std::string& name, const std::string& type);
     bool RemoveNode(uint32_t nodeId);
     bool RenameNode(uint32_t nodeId, const std::string& newName);
@@ -49,14 +50,12 @@ public:
     void UpdateSky3DSettings(const Renderer::SkySettings& settings);
     [[nodiscard]] Renderer::SkySettings GetSky3DSettings() const;
 
-    // In-memory scene creation (.shcn, pasta Scenes/) - gravado em disco apenas ao salvar
+    // In-memory scene creation
     void CreateNewScene2D(const std::string& sceneName = "Cena2D.shcn");
     void CreateNewScene3D(const std::string& sceneName = "Cena3D.shcn");
     [[nodiscard]] const std::string& GetCurrentScenePath() const noexcept;
     [[nodiscard]] bool IsCurrentSceneUnsaved() const noexcept;
     bool SaveCurrentScene();
-    // Closes the current scene (discarding its unsaved in-memory copy) and
-    // resets the editor to the default scene.
     void CloseCurrentScene() {
         if (!m_CurrentScenePath.empty()) {
             m_PendingFiles.erase(m_CurrentScenePath);
@@ -69,12 +68,10 @@ public:
         CreateDefaultScene();
     }
 
-    // Main scene selection (persisted in project.sharp)
+    // Main scene selection
     [[nodiscard]] std::string GetMainScene() const;
     void SetMainScene(const std::string& sceneRelativePath);
     [[nodiscard]] bool HasMainScene() const;
-    // Lists every .shcn scene available in the Scenes/ folder plus the current
-    // in-memory scene (even when not saved to disk yet).
     [[nodiscard]] std::vector<std::string> GetAvailableScenes() const;
 
     // View & Play State
@@ -83,7 +80,7 @@ public:
     [[nodiscard]] EditorPlayState GetPlayState() const noexcept { return m_PlayState; }
     void SetPlayState(EditorPlayState state) noexcept;
 
-    // Script Management on Disk
+    // Script Management
     bool CreateScriptFile(const std::string& relativePath, const std::string& initialContent = "");
     bool SaveScriptFile(const std::string& relativePath, const std::string& content);
     bool LoadScriptFile(const std::string& relativePath, std::string& outContent) const;
@@ -119,10 +116,7 @@ private:
 
     std::vector<std::string> m_ConsoleLogs;
 
-    // relativePath -> content of files created/edited in memory and not yet written to disk
     std::map<std::string, std::string> m_PendingFiles;
-
-    // Current in-memory scene (.shcn, Scenes/) - not written to disk until saved
     std::string m_CurrentScenePath;
     bool m_IsCurrentSceneUnsaved = false;
 
