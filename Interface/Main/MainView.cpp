@@ -451,18 +451,18 @@ void MainView::UpdateAndRender(float deltaTime) {
     ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(0.0f, 0.620f, 0.780f, 0.90f));
 
     float scale = (io.FontGlobalScale > 0.0f) ? io.FontGlobalScale : 1.0f;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 8.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 9.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 8.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * scale, 12.0f * scale));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f * scale, 8.0f * scale));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f * scale, 7.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,   8.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding,  10.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding,  10.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 10.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize,  10.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,  ImVec2(16.0f * scale, 14.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,    ImVec2(10.0f * scale, 10.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,   ImVec2(14.0f * scale, 10.0f * scale));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize,  1.0f);
 
     ImGui::Begin("Sharp Engine - Project Hub", nullptr, windowFlags);
 
@@ -481,7 +481,7 @@ void MainView::UpdateAndRender(float deltaTime) {
     ImGui::Spacing();
 
     // 2. Main Body Layout: Left/Center Project List + Right Action Sidebar
-    float footerHeightReserved = 26.0f * scale;
+    float footerHeightReserved = 32.0f * scale;
     float availableHeight = ImGui::GetContentRegionAvail().y - footerHeightReserved;
     if (availableHeight < 100.0f * scale) availableHeight = 100.0f * scale;
 
@@ -489,12 +489,12 @@ void MainView::UpdateAndRender(float deltaTime) {
     float spacingX = ImGui::GetStyle().ItemSpacing.x;
 
     // Sidebar width: compact adapts, ultra compact collapses or stacks
-    float sidebarW = isUltraCompact ? totalAvailW : 180.0f * scale;
+    float sidebarW = isUltraCompact ? totalAvailW : 220.0f * scale;
     float listW = isUltraCompact ? totalAvailW : (totalAvailW - sidebarW - spacingX);
 
     if (isUltraCompact) {
         // Ultra-compact mode: Project list on top, quick actions below in balanced 2-column grid
-        float btnH = std::max(30.0f * scale, ImGui::GetFrameHeight() * 1.15f);
+        float btnH = std::max(44.0f * scale, ImGui::GetFrameHeight() * 1.40f);
         float spacingY = ImGui::GetStyle().ItemSpacing.y;
         float padY = 6.0f * scale;
         // In 2-column layout, sidebar has 2 rows of buttons (4 essential actions):
@@ -559,7 +559,7 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 screenPos = ImGui::GetCursorScreenPos();
-    float headerH = std::max(52.0f * fontScale, ImGui::GetFrameHeight() * 1.6f);
+    float headerH = std::max(64.0f * fontScale, ImGui::GetFrameHeight() * 1.9f);
     float availW = ImGui::GetContentRegionAvail().x;
     ImVec2 headerEnd(screenPos.x + availW, screenPos.y + headerH);
 
@@ -582,7 +582,7 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
     ImGui::SetCursorScreenPos(ImVec2(screenPos.x + padX, contentY));
 
     // Logo icon
-    float iconSize = 26.0f * fontScale;
+    float iconSize = 34.0f * fontScale;
     if (m_HubLogoID != 0) {
         const ImVec2 iconPos = ImGui::GetCursorScreenPos();
         float iconY = screenPos.y + (headerH - iconSize) * 0.5f;
