@@ -9,6 +9,7 @@
 #include <sstream>
 #include <cstring>
 #include <cmath>
+#include <cfloat>
 
 namespace fs = std::filesystem;
 
@@ -489,12 +490,12 @@ void MainView::UpdateAndRender(float deltaTime) {
     float spacingX = ImGui::GetStyle().ItemSpacing.x;
 
     // Sidebar width: compact adapts, ultra compact collapses or stacks
-    float sidebarW = isUltraCompact ? totalAvailW : 220.0f * scale;
+    float sidebarW = isUltraCompact ? totalAvailW : 260.0f * scale;
     float listW = isUltraCompact ? totalAvailW : (totalAvailW - sidebarW - spacingX);
 
     if (isUltraCompact) {
         // Ultra-compact mode: Project list on top, quick actions below in balanced 2-column grid
-        float btnH = std::max(44.0f * scale, ImGui::GetFrameHeight() * 1.40f);
+        float btnH = std::max(52.0f * scale, ImGui::GetFrameHeight() * 1.55f);
         float spacingY = ImGui::GetStyle().ItemSpacing.y;
         float padY = 6.0f * scale;
         // In 2-column layout, sidebar has 2 rows of buttons (4 essential actions):
@@ -559,14 +560,14 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 screenPos = ImGui::GetCursorScreenPos();
-    float headerH = std::max(64.0f * fontScale, ImGui::GetFrameHeight() * 1.9f);
+    float headerH = std::max(88.0f * fontScale, ImGui::GetFrameHeight() * 2.4f);
     float availW = ImGui::GetContentRegionAvail().x;
     ImVec2 headerEnd(screenPos.x + availW, screenPos.y + headerH);
 
     // Header background — darker panel with subtle bottom separator glow
     dl->AddRectFilled(screenPos, headerEnd, IM_COL32(18, 23, 31, static_cast<int>(255 * alpha)), 10.0f * fontScale);
     // Cyan accent line at bottom
-    float lineAlpha = static_cast<int>(180 * alpha);
+    float lineAlpha = static_cast<float>(static_cast<int>(180 * alpha));
     dl->AddLine(
         ImVec2(screenPos.x + 10.0f * fontScale, headerEnd.y - 1.0f),
         ImVec2(headerEnd.x - 10.0f * fontScale, headerEnd.y - 1.0f),
@@ -582,22 +583,30 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
     ImGui::SetCursorScreenPos(ImVec2(screenPos.x + padX, contentY));
 
     // Logo icon
-    float iconSize = 34.0f * fontScale;
+    float iconSize = 56.0f * fontScale;
     if (m_HubLogoID != 0) {
         const ImVec2 iconPos = ImGui::GetCursorScreenPos();
         float iconY = screenPos.y + (headerH - iconSize) * 0.5f;
         dl->AddImageRounded(m_HubLogoID,
             ImVec2(iconPos.x, iconY), ImVec2(iconPos.x + iconSize, iconY + iconSize),
             ImVec2(0, 0), ImVec2(1, 1),
-            IM_COL32(255, 255, 255, static_cast<int>(230 * alpha)), 5.0f * fontScale);
+            IM_COL32(255, 255, 255, static_cast<int>(240 * alpha)), 10.0f * fontScale);
         ImGui::Dummy(ImVec2(iconSize, iconSize));
-        ImGui::SameLine(0, 10.0f * fontScale);
-        ImGui::SetCursorPosY(currentCursor.y + offsetY + (headerH - ImGui::GetTextLineHeight()) * 0.5f);
+        ImGui::SameLine(0, 14.0f * fontScale);
     }
 
     // "SHARP ENGINE" title + version badge
     const char* titleText = isUltraCompact ? "SHARP" : "SHARP ENGINE";
-    ImGui::TextColored(ImVec4(0.0f, 0.780f, 0.940f, alpha), "%s", titleText);
+    {
+        ImFont* font = ImGui::GetFont();
+        float titleFs = ImGui::GetFontSize() * 1.45f;
+        ImVec2 tSize = font->CalcTextSizeA(titleFs, FLT_MAX, 0.0f, titleText);
+        ImVec2 tPos = ImGui::GetCursorScreenPos();
+        tPos.y = screenPos.y + (headerH - tSize.y) * 0.5f;
+        dl->AddText(font, titleFs, tPos, IM_COL32(0, 199, 240, static_cast<int>(255 * alpha)), titleText);
+        ImGui::SetCursorScreenPos(ImVec2(tPos.x, tPos.y));
+        ImGui::Dummy(tSize);
+    }
 
     if (!isUltraCompact) {
         ImGui::SameLine(0, 8.0f * fontScale);
@@ -678,11 +687,12 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
         float topY = pos.y + (isUltraCompact ? 20.0f : 32.0f) * fontScale;
 
         // Large diamond / logo accent
-        float logoR = isUltraCompact ? 28.0f * fontScale : 38.0f * fontScale;
+        float logoR = isUltraCompact ? 48.0f * fontScale : 68.0f * fontScale;
         ImVec2 logoCenter(cx, topY + logoR);
 
         // Outer glow ring
-        dl->AddCircleFilled(logoCenter, logoR + 6.0f * fontScale, IM_COL32(0, 160, 200, 18), 48);
+        dl->AddCircleFilled(logoCenter, logoR + 14.0f * fontScale, IM_COL32(0, 160, 200, 12), 64);
+        dl->AddCircleFilled(logoCenter, logoR + 7.0f * fontScale, IM_COL32(0, 160, 200, 22), 64);
         // Dark circle bg
         dl->AddCircleFilled(logoCenter, logoR, IM_COL32(14, 22, 32, 255), 48);
         // Cyan ring
@@ -691,7 +701,7 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
         dl->AddCircleFilled(logoCenter, logoR * 0.62f, IM_COL32(0, 100, 140, 120), 48);
 
         if (m_HubLogoID != 0) {
-            float ls = logoR * 1.0f;
+            float ls = logoR * 1.35f;
             dl->AddImageRounded(m_HubLogoID,
                 ImVec2(logoCenter.x - ls * 0.5f, logoCenter.y - ls * 0.5f),
                 ImVec2(logoCenter.x + ls * 0.5f, logoCenter.y + ls * 0.5f),
@@ -707,22 +717,25 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
         // Welcome title
         float titleY = logoCenter.y + logoR + 14.0f * fontScale;
         const char* welcomeText = "Bem-vindo à Sharp Engine";
-        ImVec2 titleSize = ImGui::CalcTextSize(welcomeText);
-        dl->AddText(ImVec2(cx - titleSize.x * 0.5f, titleY),
-                    IM_COL32(230, 245, 255, 240), welcomeText);
+        ImFont* hubFont = ImGui::GetFont();
+        float titleFs = ImGui::GetFontSize() * (isUltraCompact ? 1.45f : 1.85f);
+        ImVec2 titleSize = hubFont->CalcTextSizeA(titleFs, FLT_MAX, 0.0f, welcomeText);
+        dl->AddText(hubFont, titleFs, ImVec2(cx - titleSize.x * 0.5f, titleY),
+                    IM_COL32(235, 248, 255, 250), welcomeText);
 
         // Subtitle
-        float subY = titleY + titleSize.y + 6.0f * fontScale;
+        float subY = titleY + titleSize.y + 10.0f * fontScale;
         const char* subText = isUltraCompact ? "Crie seu primeiro projeto." : "Crie ou importe um projeto para começar.";
-        ImVec2 subSize = ImGui::CalcTextSize(subText);
-        dl->AddText(ImVec2(cx - subSize.x * 0.5f, subY),
-                    IM_COL32(100, 140, 170, 200), subText);
+        float subFs = ImGui::GetFontSize() * 1.15f;
+        ImVec2 subSize = hubFont->CalcTextSizeA(subFs, FLT_MAX, 0.0f, subText);
+        dl->AddText(hubFont, subFs, ImVec2(cx - subSize.x * 0.5f, subY),
+                    IM_COL32(130, 165, 195, 220), subText);
 
         // Buttons below
-        float btnY = subY + subSize.y + 20.0f * fontScale;
-        float btnH_px = std::max(40.0f * fontScale, ImGui::GetFrameHeight() * 1.25f);
-        float btnW = isUltraCompact ? (boxW - 32.0f * fontScale) : (200.0f * fontScale);
-        float gap = 10.0f * fontScale;
+        float btnY = subY + subSize.y + 28.0f * fontScale;
+        float btnH_px = std::max(58.0f * fontScale, ImGui::GetFrameHeight() * 1.6f);
+        float btnW = isUltraCompact ? (boxW - 32.0f * fontScale) : (260.0f * fontScale);
+        float gap = 16.0f * fontScale;
         float totalBtnW = isUltraCompact ? btnW : (btnW * 2.0f + gap);
         float btnStartX = cx - totalBtnW * 0.5f;
 
@@ -798,8 +811,8 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
 
 void MainView::RenderRightActionSidebar(float sidebarWidth, float availableHeight, float fontScale, bool isUltraCompact) {
     bool hasSelection = (m_SelectedIndex >= 0 && m_SelectedIndex < static_cast<int>(m_Projects.size()));
-    float pad = 10.0f * fontScale;
-    float btnH = std::max(36.0f * fontScale, ImGui::GetFrameHeight() * 1.25f);
+    float pad = 14.0f * fontScale;
+    float btnH = std::max(48.0f * fontScale, ImGui::GetFrameHeight() * 1.5f);
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.071f, 0.094f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f * fontScale);
@@ -927,7 +940,7 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
             ImGui::GetWindowPos().y + availableHeight * 0.5f
         );
         if (m_SpinnerAlpha > 0.001f) {
-            RenderOrbitingDotsSpinner(listCenter, 24.0f * fontScale, m_SpinnerAlpha, m_SpinnerScale);
+            RenderOrbitingDotsSpinner(listCenter, 30.0f * fontScale, m_SpinnerAlpha, m_SpinnerScale);
         }
     } else {
         if (filteredIndices.empty()) {
@@ -954,8 +967,8 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
                 ImGui::PushStyleVar(ImGuiStyleVar_Alpha, cardAlpha);
 
                 // Card geometry
-                float cardH = std::max(54.0f * fontScale, lineHeight * 2.6f);
-                float cardGap = 5.0f * fontScale;
+                float cardH = std::max(70.0f * fontScale, lineHeight * 3.0f);
+                float cardGap = 8.0f * fontScale;
                 std::string selLabel = "##Card_" + std::to_string(idx);
 
                 ImVec2 cursorPos    = ImGui::GetCursorPos();
@@ -995,11 +1008,12 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
 
                 // Hover glow when not selected
                 if (isHovered && !isSelected) {
+                    dl->AddRectFilled(p0, p1, IM_COL32(0, 160, 200, static_cast<int>(14 * cardAlpha)), rounding);
                     dl->AddRect(p0, p1, IM_COL32(60, 90, 120, static_cast<int>(160 * cardAlpha)), rounding, 0, 1.0f);
                 }
 
                 // ── Thumbnail ────────────────────────────────────────────────
-                float thumbSize = std::max(32.0f * fontScale, lineHeight * 1.6f);
+                float thumbSize = std::max(46.0f * fontScale, lineHeight * 2.1f);
                 float thumbOffX = 12.0f * fontScale + 3.0f * fontScale; // +3 for accent bar
                 ImVec2 tP0(p0.x + thumbOffX, p0.y + (cardH - thumbSize) * 0.5f);
                 ImVec2 tP1(tP0.x + thumbSize, tP0.y + thumbSize);
