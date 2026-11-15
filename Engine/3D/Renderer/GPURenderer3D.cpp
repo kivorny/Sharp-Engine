@@ -197,10 +197,12 @@ void main() {
 
     // Sun disc
     float sunDot = dot(normalize(rayDir), normalize(uSunDir));
-    float sun = smoothstep(uSunSize, uSunSize + 0.005, sunDot);
-    // Sun glow halo
-    float glow = pow(max(sunDot, 0.0), 8.0) * 0.4;
-    sky += uSunColor * (sun + glow);
+    // Disco pequeno com borda suave (~0.5 grau de raio)
+    float sun = smoothstep(uSunSize - 0.00002, uSunSize + 0.00002, sunDot);
+    // Halo curto e fraco: evita "lavar" o ceu e o efeito de neblina
+    float d = max(sunDot, 0.0);
+    float glow = pow(d, 900.0) * 0.35 + pow(d, 120.0) * 0.06;
+    sky += uSunColor * sun + uSunColor * glow * 0.25;
 
     fragColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
 }
@@ -520,8 +522,8 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
 
     const float sunBrightness = m_SkySettings.enableSunDisc
         ? std::max(0.0f, m_SkySettings.sunDiscIntensity) : 0.0f;
-    const Color sunColor{sunBrightness, sunBrightness, sunBrightness, 1.0f};
-    const float  sunSize  = std::cos(0.00465f);
+    const Color sunColor{sunBrightness * 1.0f, sunBrightness * 0.92f, sunBrightness * 0.78f, 1.0f};
+    const float  sunSize  = std::cos(0.0085f); // raio angular do disco solar
 
     glDisable(GL_DEPTH_TEST);   // Sky behind everything
     glDisable(GL_CULL_FACE);
