@@ -946,8 +946,11 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
 
+    // inScene só é true quando há de fato uma cena aberta (path não vazio).
+    // O modo padrão é Mode2D mas sem cena — sem essa checagem os 3 botões nunca apareceriam.
     const bool inScene = (m_WorkspaceMode == WorkspaceMode::Mode2D ||
-                          m_WorkspaceMode == WorkspaceMode::Mode3D);
+                          m_WorkspaceMode == WorkspaceMode::Mode3D) &&
+                         !m_Functions.GetCurrentScenePath().empty();
 
     if (ImGui::BeginChild("##LeftEditorHub", size, true, ImGuiWindowFlags_None)) {
 
