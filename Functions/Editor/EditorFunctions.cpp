@@ -40,6 +40,7 @@ void EditorFunctions::CreateDefaultScene() {
 }
 
 void EditorFunctions::CreateNewScene2D(const std::string& sceneName) {
+    StageCurrentScene();
     m_NextNodeId = 1;
     m_RootNode = std::make_shared<SceneNode>(m_NextNodeId++, "SceneRoot", "Node2D");
     m_SelectedNode = m_RootNode;
@@ -62,6 +63,7 @@ void EditorFunctions::CreateNewScene2D(const std::string& sceneName) {
 }
 
 void EditorFunctions::CreateNewScene3D(const std::string& sceneName) {
+    StageCurrentScene();
     m_NextNodeId = 1;
     m_RootNode = EditorTools::CreateCena3DScene(m_NextNodeId);
     m_SelectedNode = m_RootNode;
@@ -180,9 +182,42 @@ std::vector<std::string> EditorFunctions::GetAvailableScenes() const {
     if (!m_CurrentScenePath.empty()) {
         addScene(m_CurrentScenePath);
     }
+    for (const auto& pendingFile : m_PendingFiles) {
+        addScene(pendingFile.first);
+    }
 
     std::sort(scenes.begin(), scenes.end());
     return scenes;
+}
+
+bool EditorFunctions::LoadScene(const std::string& sceneRelativePath) {
+    std::string normalized = NormalizeRelativePath(sceneRelativePath);
+    const fs::path relativePath(normalized);
+    if (normalized.compare(0, 7, "Scenes/") != 0 || !HasScnExtension(normalized) ||
+        !relativePath.is_relative() || relativePath.lexically_normal().generic_string() != normalized) {
+        AddLog("[ERROR] Caminho de cena inválido: " + normalized);
+        return false;
+    }
+    if (normalized == m_CurrentScenePath) return true;
+
+    StageCurrentScene();
+    const auto pending = m_PendingFiles.find(normalized);
+    bool loaded = false;
+    if (pending != m_PendingFiles.end()) {
+        std::istringstream input(pending->second);
+        loaded = LoadSceneFromStream(input);
+    } else if (!m_ProjectPath.empty()) {
+        loaded = LoadSceneFromFile((fs::path(m_ProjectPath) / normalized).string());
+    }
+
+    if (!loaded) {
+        AddLog("[ERROR] Não foi possível carregar a cena: " + normalized);
+        return false;
+    }
+
+    m_CurrentScenePath = normalized;
+    m_IsCurrentSceneUnsaved = pending != m_PendingFiles.end();
+    return true;
 }
 
 namespace {
@@ -336,7 +371,10 @@ bool EditorFunctions::WritePendingFiles() {
 bool EditorFunctions::LoadSceneFromFile(const std::string& filePath) {
     std::ifstream is(filePath);
     if (!is.is_open()) return false;
+    return LoadSceneFromStream(is);
+}
 
+bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
     std::string line;
         struct NodeData {
         uint32_t id = 0;

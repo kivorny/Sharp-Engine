@@ -410,6 +410,7 @@ void TestEditorNewScenesInMemory() {
     }
 
     // --- Cena 3D criada apenas na memória ---
+    assert(editor.RenameNode(2, "SpriteEditado"));
     editor.CreateNewScene3D("Cena3D.shcn");
     assert(editor.IsCurrentSceneUnsaved());
     assert(editor.GetCurrentScenePath() == "Scenes/Cena3D.shcn");
@@ -424,6 +425,15 @@ void TestEditorNewScenesInMemory() {
         }
     }
     assert(foundCena3D);
+
+    // Scene tabs can switch between pending and saved scenes without losing
+    // the in-memory contents of the scene being left.
+    assert(editor.LoadScene("Scenes/Cena2D.shcn"));
+    assert(editor.GetRootNode()->type == "Node2D");
+    assert(editor.GetRootNode()->children.front()->name == "SpriteEditado");
+    assert(editor.LoadScene("Scenes/../Scenes/Cena2D.shcn") == false);
+    assert(editor.LoadScene("Scenes/Cena3D.shcn"));
+    assert(editor.GetRootNode()->type == "Cena3D");
 
     // SaveProject grava o .shcn, cria a pasta Scenes/ e limpa o estado de não salvo
     assert(editor.SaveProject());

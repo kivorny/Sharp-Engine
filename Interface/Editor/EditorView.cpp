@@ -264,6 +264,9 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     m_ShowRestartConfirmModal = false;
     m_ShowExitConfirmModal = false;
     m_ShowSelectMainSceneModal = false;
+    m_ShowSceneCreationHub = false;
+    m_OpenSceneCreationHubRequested = false;
+    m_ScrollToActiveScene = false;
     m_SaveError.clear();
     m_CurrentFileBrowserPath.clear();
     m_SelectedBrowserItem.clear();
@@ -296,6 +299,9 @@ void EditorView::CloseProject(bool saveModifications) {
     m_ShowRestartConfirmModal = false;
     m_ShowExitConfirmModal = false;
     m_ShowSelectMainSceneModal = false;
+    m_ShowSceneCreationHub = false;
+    m_OpenSceneCreationHubRequested = false;
+    m_ScrollToActiveScene = false;
 }
 
 void EditorView::RestartEditor(bool saveModifications) {
@@ -327,6 +333,9 @@ void EditorView::RestartEditor(bool saveModifications) {
     m_ShowRestartConfirmModal = false;
     m_ShowExitConfirmModal = false;
     m_ShowSelectMainSceneModal = false;
+    m_ShowSceneCreationHub = false;
+    m_OpenSceneCreationHubRequested = false;
+    m_ScrollToActiveScene = false;
     m_ShowHamburgerMenu = false;
     m_OpenHamburgerMenuRequested = false;
     m_ShowProjectHub = false;
@@ -866,9 +875,11 @@ void EditorView::UpdateAndRender(float deltaTime) {
 
     ImGui::Begin("SharpEngineEditorView", nullptr, windowFlags);
 
-    // 1. Render Top Bar: Hamburger, 5 Mode buttons, 2 Top-Right buttons (Play, Restart)
+    // 1. Render Top Bar: Hamburger, workspace buttons, and play controls.
     float topBarH = 0.0f;
     RenderTopBar(scale, topBarH);
+    float sceneTabsH = 0.0f;
+    RenderSceneTabs(scale, sceneTabsH);
 
     // 2. Compute non-touching layout for Left Hub, Right Hub, Central Viewport, and Bottom Bar
     // Margins ensure no elements touch the top bar or screen edges
@@ -876,7 +887,7 @@ void EditorView::UpdateAndRender(float deltaTime) {
     const float marginY = 8.0f * scale;
     const float gap = 8.0f * scale;
 
-    float availableTopY = 6.0f * scale + topBarH + marginY;
+    float availableTopY = 6.0f * scale + topBarH + sceneTabsH + marginY * 2.0f;
     float availableBottomY = io.DisplaySize.y - marginY;
     float contentH = std::max(60.0f * scale, availableBottomY - availableTopY);
 
@@ -961,11 +972,154 @@ void EditorView::UpdateAndRender(float deltaTime) {
     RenderRestartConfirmModal(scale);
     RenderExitConfirmModal(scale);
     RenderSelectMainSceneModal(scale);
+    RenderSceneCreationHub(scale);
 
     ImGui::End();
 
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
+}
+
+void EditorView::OpenSceneInEditor(const std::string& scenePath) {
+    if (!m_Functions.LoadScene(scenePath)) return;
+
+    m_ScrollToActiveScene = true;
+    const auto root = m_Functions.GetRootNode();
+    const bool is3D = root &&
+        (root->type == Sharp::Functions::EditorTools::kCena3DType ||
+         root->type == Sharp::Functions::EditorTools::kScene3DType);
+    SetWorkspaceMode(is3D ? WorkspaceMode::Mode3D : WorkspaceMode::Mode2D);
+}
+
+void EditorView::RenderSceneTabs(float scale, float& outTabsH) {
+    const float tabsH = std::max(40.0f * scale, ImGui::GetFrameHeight() * 1.6f);
+    outTabsH = tabsH;
+    const float tabsW = ImGui::GetContentRegionAvail().x;
+    const auto scenes = m_Functions.GetAvailableScenes();
+    const std::string currentScene = NormalizeScenePath(m_Functions.GetCurrentScenePath());
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.067f, 0.082f, 0.106f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
+    ImGui::SetNextWindowContentSize(ImVec2(0.0f, 0.0f));
+    if (ImGui::BeginChild("##SceneTabs", ImVec2(tabsW, tabsH), true,
+                          ImGuiWindowFlags_HorizontalScrollbar)) {
+        for (size_t i = 0; i < scenes.size(); ++i) {
+            const std::string& scenePath = scenes[i];
+            const size_t slash = scenePath.find_last_of('/');
+            std::string label = slash == std::string::npos ? scenePath : scenePath.substr(slash + 1);
+            if (label.size() > 5 && label.compare(label.size() - 5, 5, ".shcn") == 0) {
+                label.resize(label.size() - 5);
+            }
+            if (scenePath == currentScene && (m_Functions.IsCurrentSceneUnsaved() || m_IsModified)) {
+                label += " *";
+            }
+
+            ImGui::PushID(static_cast<int>(i));
+            const bool active = scenePath == currentScene;
+            if (active) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.45f, 0.60f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+            }
+            const float tabW = std::clamp(ImGui::CalcTextSize(label.c_str()).x + 28.0f * scale,
+                                          92.0f * scale, 190.0f * scale);
+            if (ImGui::Button(label.c_str(), ImVec2(tabW, tabsH - 16.0f * scale)) && !active) {
+                OpenSceneInEditor(scenePath);
+            }
+            if (active && m_ScrollToActiveScene) {
+                ImGui::SetScrollHereX();
+                m_ScrollToActiveScene = false;
+            }
+            if (active) ImGui::PopStyleColor(2);
+            ImGui::PopID();
+            ImGui::SameLine(0.0f, 4.0f * scale);
+        }
+
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.45f, 0.60f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.60f, 0.73f, 1.0f));
+        if (ImGui::Button("+##CreateSceneTab", ImVec2(tabsH - 16.0f * scale, tabsH - 16.0f * scale))) {
+            m_SceneCreateError.clear();
+            m_ShowSceneCreationHub = true;
+            m_OpenSceneCreationHubRequested = true;
+        }
+        ImGui::PopStyleColor(2);
+        ImGui::SameLine();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor(2);
+}
+
+void EditorView::RenderSceneCreationHub(float scale) {
+    constexpr const char* popupId = "Criar Cena";
+    if (m_OpenSceneCreationHubRequested) {
+        ImGui::OpenPopup(popupId);
+        m_OpenSceneCreationHubRequested = false;
+    }
+
+    if (!ImGui::BeginPopupModal(popupId, &m_ShowSceneCreationHub,
+                                ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+
+    ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Nova cena");
+    ImGui::Separator();
+    ImGui::TextUnformatted("Nome da cena");
+    ImGui::SetNextItemWidth(300.0f * scale);
+    ImGui::InputText("##NewSceneName", m_NewSceneName, sizeof(m_NewSceneName));
+
+    ImGui::TextUnformatted("Tipo");
+    if (ImGui::RadioButton("2D", !m_NewSceneIs3D)) m_NewSceneIs3D = false;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("3D", m_NewSceneIs3D)) m_NewSceneIs3D = true;
+
+    if (!m_SceneCreateError.empty()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.30f, 1.0f), "%s", m_SceneCreateError.c_str());
+    }
+
+    if (ImGui::Button("Criar", ImVec2(110.0f * scale, 0.0f))) {
+        std::string name(m_NewSceneName);
+        const size_t first = name.find_first_not_of(" \t\r\n");
+        const size_t last = name.find_last_not_of(" \t\r\n");
+        if (first == std::string::npos) {
+            m_SceneCreateError = "Informe um nome para a cena.";
+        } else {
+            name = name.substr(first, last - first + 1);
+            const bool invalidName = std::any_of(name.begin(), name.end(), [](unsigned char ch) {
+                return ch < 32 || ch == '/' || ch == '\\' || ch == ':' || ch == '*' ||
+                       ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|';
+            });
+            if (invalidName) {
+                m_SceneCreateError = "Use apenas um nome de arquivo, sem barras ou caracteres inválidos.";
+            } else {
+                if (name.size() < 5 || name.compare(name.size() - 5, 5, ".shcn") != 0) {
+                    name += ".shcn";
+                }
+                const std::string scenePath = "Scenes/" + name;
+                const auto scenes = m_Functions.GetAvailableScenes();
+                if (std::find(scenes.begin(), scenes.end(), scenePath) != scenes.end()) {
+                    m_SceneCreateError = "Já existe uma cena com esse nome.";
+                } else {
+                    if (m_NewSceneIs3D) {
+                        m_Functions.CreateNewScene3D(name);
+                        SetWorkspaceMode(WorkspaceMode::Mode3D);
+                    } else {
+                        m_Functions.CreateNewScene2D(name);
+                        SetWorkspaceMode(WorkspaceMode::Mode2D);
+                    }
+                    SetModified(true);
+                    m_ScrollToActiveScene = true;
+                    m_SceneCreateError.clear();
+                    m_ShowSceneCreationHub = false;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancelar", ImVec2(110.0f * scale, 0.0f))) {
+        m_ShowSceneCreationHub = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scale) {

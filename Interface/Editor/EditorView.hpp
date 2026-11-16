@@ -158,6 +158,9 @@ public:
 
 private:
     void RenderTopBar(float scale, float& outTopBarH);
+    void RenderSceneTabs(float scale, float& outTabsH);
+    void RenderSceneCreationHub(float scale);
+    void OpenSceneInEditor(const std::string& scenePath);
     void RenderHamburgerMenuModal(float scale);
     void RenderProjectHub(float scale);
     void RenderExportHub(float scale);
@@ -197,6 +200,12 @@ private:
     bool m_ShowRestartConfirmModal = false;
     bool m_ShowExitConfirmModal = false;
     bool m_ShowSelectMainSceneModal = false;
+    bool m_ShowSceneCreationHub = false;
+    bool m_OpenSceneCreationHubRequested = false;
+    bool m_ScrollToActiveScene = false;
+    bool m_NewSceneIs3D = false;
+    char m_NewSceneName[128] = "NovaCena";
+    std::string m_SceneCreateError;
     std::string m_SaveError;
 
     // Viewport Rendering State

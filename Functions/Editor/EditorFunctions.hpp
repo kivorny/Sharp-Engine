@@ -3,6 +3,7 @@
 #include "Functions/Editor/EditorProject.hpp"
 #include "Functions/Main/ProjectData.hpp"
 #include "Engine/3D/Renderer/Sky.hpp"
+#include <iosfwd>
 #include <string>
 #include <vector>
 #include <memory>
@@ -56,6 +57,7 @@ public:
     void CreateNewScene3D(const std::string& sceneName = "Cena3D.shcn");
     [[nodiscard]] const std::string& GetCurrentScenePath() const noexcept;
     [[nodiscard]] bool IsCurrentSceneUnsaved() const noexcept;
+    bool LoadScene(const std::string& sceneRelativePath);
     bool SaveCurrentScene();
     void StageCurrentScene();
 
@@ -125,6 +127,7 @@ private:
     void CreateDefaultScene();
     bool SaveSceneToFile(const std::string& filePath) const;
     bool LoadSceneFromFile(const std::string& filePath);
+    bool LoadSceneFromStream(std::istream& input);
 };
 
 } // namespace Sharp::Functions
