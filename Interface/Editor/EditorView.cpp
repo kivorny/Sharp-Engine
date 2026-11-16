@@ -1790,7 +1790,8 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
 
                 const float labelY = cardScreenPos.y + cardHeight - 33.0f * scale;
                 ImU32 textCol = entry.isDirectory ? IM_COL32(255, 204, 128, 255) : IM_COL32(220, 225, 230, 240);
-                dl->AddText(ImVec2(cardScreenPos.x + 7.0f * scale, labelY),
+                dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
+                            ImVec2(cardScreenPos.x + 7.0f * scale, labelY),
                             textCol, entry.name.c_str(), nullptr, cardWidth - 14.0f * scale);
                 std::string kind = entry.isDirectory ? "PASTA"
                     : (IsModel3DFile(entry.name) ? "MODELO 3D" : "ARQUIVO");
