@@ -173,8 +173,50 @@ uniform vec3 uSkyBottom;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform float uSunSize;
+uniform int uSunEnabled;
+uniform float uSunIntensity;
+uniform float uSunDiscIntensity;
+uniform float uTurbidity;
+uniform float uRayleigh;
+uniform float uMie;
+uniform float uMieG;
+uniform float uExposure;
+uniform float uAmbient;
+uniform int uCloudsEnabled;
+uniform float uCloudCoverage;
+uniform float uCloudSharpness;
+uniform float uCloudScale;
+uniform float uCloudSpeed;
+uniform float uCloudOpacity;
+uniform float uCloudAltitude;
+uniform float uCloudTime;
+uniform int uStarsEnabled;
+uniform float uStarIntensity;
 
 out vec4 fragColor;
+
+float hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float valueNoise(vec2 p) {
+    vec2 cell = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(cell);
+    float b = hash21(cell + vec2(1.0, 0.0));
+    float c = hash21(cell + vec2(0.0, 1.0));
+    float d = hash21(cell + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
 
 void main() {
     // Reconstruct world-space ray direction
@@ -186,7 +228,7 @@ void main() {
     worldFar  /= worldFar.w;
     vec3 rayDir = normalize(worldFar.xyz - worldNear.xyz);
 
-    // Vertical gradient
+    // Atmospheric gradient with a low-cost Rayleigh/Mie response.
     float t = clamp(rayDir.y, -1.0, 1.0);
     vec3 sky;
     if (t >= 0.0) {
@@ -196,16 +238,55 @@ void main() {
         sky = mix(uSkyHorizon, uSkyBottom, smoothstep(0.0, 0.035, -t));
     }
 
+    float sunDot = max(dot(rayDir, normalize(uSunDir)), 0.0);
+    float horizonHaze = exp(-max(rayDir.y, 0.0) * 5.0);
+    float rayleighPhase = 0.75 * (1.0 + sunDot * sunDot);
+    float mieG = clamp(uMieG, 0.0, 0.98);
+    float mieDenom = max(1.0 + mieG * mieG - 2.0 * mieG * sunDot, 0.01);
+    float miePhase = (1.0 - mieG * mieG) / pow(mieDenom, 1.5);
+    sky += vec3(0.055, 0.105, 0.20) * rayleighPhase * uRayleigh * uSunIntensity * 0.025;
+    sky += vec3(1.0, 0.73, 0.48) * miePhase * uMie * uTurbidity * uSunIntensity * 0.0015;
+    sky = mix(sky, uSkyHorizon, horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
+    sky += uSkyHorizon * uAmbient * 0.08;
+
+    // Two inexpensive value-noise octaves keep procedural clouds practical on mobile GPUs.
+    float cloudAmount = 0.0;
+    if (uCloudsEnabled != 0 && rayDir.y > 0.015) {
+        float planeScale = max(uCloudAltitude * uCloudScale, 0.001);
+        vec2 cloudUV = rayDir.xz / max(rayDir.y, 0.035) * planeScale;
+        float wind = uCloudTime * uCloudSpeed;
+        cloudUV += vec2(wind, -wind * 0.63);
+        float noise = valueNoise(cloudUV) * 0.65
+                    + valueNoise(cloudUV * 2.03) * 0.35;
+        float shaped = clamp((noise - 0.5) * uCloudSharpness + 0.5, 0.0, 1.0);
+        float coverage = 1.0 - clamp(uCloudCoverage, 0.0, 1.0);
+        cloudAmount = smoothstep(coverage, coverage + 0.2, shaped);
+        cloudAmount *= smoothstep(0.015, 0.10, rayDir.y);
+        float sunlit = clamp(0.25 + sunDot * 0.85, 0.0, 1.0);
+        vec3 cloudColor = mix(vec3(0.40, 0.45, 0.54), vec3(1.0, 0.98, 0.95), sunlit);
+        cloudColor += vec3(1.0, 0.84, 0.62) * pow(sunDot, 8.0) * 0.22;
+        sky = mix(sky, cloudColor, cloudAmount * clamp(uCloudOpacity, 0.0, 1.0));
+    }
+
+    if (uStarsEnabled != 0 && uStarIntensity > 0.001 && rayDir.y > 0.0) {
+        vec3 starCell = floor(rayDir * 620.0);
+        float star = hash31(starCell);
+        float horizonFade = smoothstep(0.0, 0.22, rayDir.y);
+        float starLight = smoothstep(0.9988, 0.9998, star) * uStarIntensity
+                        * horizonFade * (1.0 - cloudAmount);
+        sky += vec3(0.75, 0.84, 1.0) * starLight;
+    }
+
     // Angular distance keeps the disc circular and stable at mobile resolutions.
-    float sunDot = clamp(dot(rayDir, normalize(uSunDir)), -1.0, 1.0);
-    float angle = acos(sunDot);
+    float sunAngleDot = clamp(dot(rayDir, normalize(uSunDir)), -1.0, 1.0);
+    float angle = acos(sunAngleDot);
     float edge = max(fwidth(angle), 0.0005);
     float sun = 1.0 - smoothstep(uSunSize - edge, uSunSize + edge, angle);
     float glow = exp(-pow(angle / (uSunSize * 2.0), 2.0)) * 0.12;
-    // Warm local halo; do not add blue sky to the bright disc (white star).
     sky += uSunColor * glow;
-    vec3 discColor = clamp(uSunColor, 0.0, 1.0) * vec3(1.0, 0.94, 0.76);
-    sky = mix(sky, discColor, sun * step(0.0001, length(uSunColor)));
+    vec3 discColor = vec3(1.0, 0.94, 0.76) * max(uSunDiscIntensity, 0.0);
+    sky = mix(sky, discColor, sun * float(uSunEnabled));
+    sky *= max(uExposure, 0.0);
 
     fragColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
 }
@@ -390,6 +471,25 @@ bool GPURenderer3D::CompileShaders() {
         m_sSunDir     = glGetUniformLocation(m_SkyProg, "uSunDir");
         m_sSunColor   = glGetUniformLocation(m_SkyProg, "uSunColor");
         m_sSunSize    = glGetUniformLocation(m_SkyProg, "uSunSize");
+        m_sSunEnabled = glGetUniformLocation(m_SkyProg, "uSunEnabled");
+        m_sSunIntensity = glGetUniformLocation(m_SkyProg, "uSunIntensity");
+        m_sSunDiscIntensity = glGetUniformLocation(m_SkyProg, "uSunDiscIntensity");
+        m_sTurbidity = glGetUniformLocation(m_SkyProg, "uTurbidity");
+        m_sRayleigh = glGetUniformLocation(m_SkyProg, "uRayleigh");
+        m_sMie = glGetUniformLocation(m_SkyProg, "uMie");
+        m_sMieG = glGetUniformLocation(m_SkyProg, "uMieG");
+        m_sExposure = glGetUniformLocation(m_SkyProg, "uExposure");
+        m_sAmbient = glGetUniformLocation(m_SkyProg, "uAmbient");
+        m_sCloudsEnabled = glGetUniformLocation(m_SkyProg, "uCloudsEnabled");
+        m_sCloudCoverage = glGetUniformLocation(m_SkyProg, "uCloudCoverage");
+        m_sCloudSharpness = glGetUniformLocation(m_SkyProg, "uCloudSharpness");
+        m_sCloudScale = glGetUniformLocation(m_SkyProg, "uCloudScale");
+        m_sCloudSpeed = glGetUniformLocation(m_SkyProg, "uCloudSpeed");
+        m_sCloudOpacity = glGetUniformLocation(m_SkyProg, "uCloudOpacity");
+        m_sCloudAltitude = glGetUniformLocation(m_SkyProg, "uCloudAltitude");
+        m_sCloudTime = glGetUniformLocation(m_SkyProg, "uCloudTime");
+        m_sStarsEnabled = glGetUniformLocation(m_SkyProg, "uStarsEnabled");
+        m_sStarIntensity = glGetUniformLocation(m_SkyProg, "uStarIntensity");
     }
 
     m_ShadersReady = true;
@@ -523,8 +623,7 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     if (sdLen > 1e-6f) sunDir = sunDir * (1.0f / sdLen);
     else sunDir = Math::Vector3(0.0f, -1.0f, 0.0f);
 
-    const float sunBrightness = m_SkySettings.enableSunDisc
-        ? std::max(0.0f, m_SkySettings.sunDiscIntensity) : 0.0f;
+    const float sunBrightness = std::max(0.0f, m_SkySettings.sunIntensity);
     const Color sunColor{sunBrightness * 1.0f, sunBrightness * 0.92f, sunBrightness * 0.78f, 1.0f};
     const float sunSize = SunDiscAngularRadius; // radians, shared with CPU renderer
 
@@ -547,6 +646,25 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     glUniform3f(m_sSunDir,     sunDir.x,  sunDir.y,  sunDir.z);
     glUniform3f(m_sSunColor,   sunColor.r, sunColor.g, sunColor.b);
     glUniform1f(m_sSunSize,    sunSize);
+    glUniform1i(m_sSunEnabled, m_SkySettings.enableSunDisc ? 1 : 0);
+    glUniform1f(m_sSunIntensity, m_SkySettings.sunIntensity);
+    glUniform1f(m_sSunDiscIntensity, m_SkySettings.sunDiscIntensity);
+    glUniform1f(m_sTurbidity, m_SkySettings.turbidity);
+    glUniform1f(m_sRayleigh, m_SkySettings.rayleigh);
+    glUniform1f(m_sMie, m_SkySettings.mie);
+    glUniform1f(m_sMieG, m_SkySettings.mieDirectionalG);
+    glUniform1f(m_sExposure, m_SkySettings.exposure);
+    glUniform1f(m_sAmbient, m_SkySettings.ambientIntensity);
+    glUniform1i(m_sCloudsEnabled, m_SkySettings.enableClouds ? 1 : 0);
+    glUniform1f(m_sCloudCoverage, m_SkySettings.cloudCoverage);
+    glUniform1f(m_sCloudSharpness, m_SkySettings.cloudSharpness);
+    glUniform1f(m_sCloudScale, m_SkySettings.cloudScale);
+    glUniform1f(m_sCloudSpeed, m_SkySettings.cloudSpeed);
+    glUniform1f(m_sCloudOpacity, m_SkySettings.cloudOpacity);
+    glUniform1f(m_sCloudAltitude, m_SkySettings.cloudAltitude);
+    glUniform1f(m_sCloudTime, m_SkySettings.cloudTime);
+    glUniform1i(m_sStarsEnabled, m_SkySettings.enableStars ? 1 : 0);
+    glUniform1f(m_sStarIntensity, m_SkySettings.starIntensity);
 
     glBindVertexArray(m_QuadVAO);
     glDrawArrays(GL_TRIANGLES, 0, 3);

@@ -94,7 +94,7 @@ Header agregador: `#include "Engine/2D/Engine2D.hpp"`.
 | **Geometry** | `Vertex3D` (posição, normal, UV, cor, tangente e bitangente) e `Mesh3D` com `CalculateTangents()`, **LODs** (`AddLOD`, `SelectLOD`, `GenerateAutoLODs`) e primitivas: `CreateCube`, `CreatePlane`, `CreateSphere`, `CreateCylinder`, `CreateCone`, `CreateCapsule`, `CreateTorus`, `CreateDisc`, `CreateCheckerboard` |
 | **Camera** | `Camera3D` com órbita por mouse/toque e conversões `ScreenToRay` / `WorldToScreen` |
 | **Material** | `Material3D` estilo **PBR**: albedo, metallic, roughness, specular, emissive, AO, IOR, subsurface, mapas (albedo, normal, metallic, roughness, AO, emissive) e tiling/offset de UV. `FogSettings` para névoa por distância |
-| **Sky** | `SkyRenderer` / `SkySettings`: espalhamento Rayleigh/Mie, disco solar quente e legível (`SunDiscAngularRadius`), nuvens procedurais fBm animadas, estrelas, cores de zênite/horizonte/chão. Versão CPU usa uma LUT equiretangular em cache (128×64, otimizada para celular) |
+| **Sky** | `SkyRenderer` / `SkySettings`: espalhamento Rayleigh/Mie, disco solar quente e legível (`SunDiscAngularRadius`), nuvens procedurais animadas, estrelas, cores de zênite/horizonte/chão. A versão CPU usa LUT equiretangular em cache (128×64); o shader GPU usa duas oitavas de ruído para nuvens e iluminação atmosférica leve em mobile |
 | **Renderers** | Três caminhos de renderização — veja abaixo |
 
 **Renderizadores 3D:**
@@ -125,7 +125,7 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 - **Painel inicial de cena (estilo Godot):** quando não há cena aberta, oferece *Criar Cena 2D* / *Criar Cena 3D*. Cenas novas ficam **em memória** (`[Em Memória]`) até serem salvas como `Scenes/Cena2D.shcn` ou `Scenes/Cena3D.shcn`.
 - **Cena principal:** modal *Selecionar Cena Principal* lista os `.shcn` do projeto; a escolha é salva em `project.sharp` (`mainScene=`).
 - **Árvore de cena** com botões rápidos para adicionar nós: `Node2D`, `Sprite2D`, `Camera2D`, `CollisionShape`, `Label`, `Node3D`, `MeshInstance3D`, `Camera3D`, `DirectionalLight` e `Sky3D`.
-- **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão e, para o `Sky3D`, todos os parâmetros do céu (direção e intensidade do sol, disco solar, turbidez, Rayleigh, Mie, exposição, nuvens, estrelas, cores) com botão *Restaurar Sky3D*.
+- **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão e, para o `Sky3D`, parâmetros organizados em seções recolhíveis (atmosfera, nuvens, estrelas e cores), com botão *Restaurar Sky3D*. Alterações de propriedades marcam a cena como modificada.
 - **Viewport 2D** renderizada pelo `SoftwareRenderer2D` e enviada para uma textura ImGui.
 - **Viewport 3D** renderizada pelo `GPURenderer3D` (FBO): começa vazia (apenas céu e chão), com luz direcional seguindo o sol do `Sky3D`. Navegação por **joysticks virtuais** com deadzone radial e multitoque (fallback mouse no desktop).
 - **Scripts:** editor de texto para arquivos `.sharp` (ex.: `Scripts/Main.sharp`).

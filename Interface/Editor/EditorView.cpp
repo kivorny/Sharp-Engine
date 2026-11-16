@@ -771,7 +771,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     if (root) {
         std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawSceneNode;
         drawSceneNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
-            if (!node) return;
+            if (!node || !node->visible) return;
             if (node->type == "MeshInstance3D" || node->type == "Node3D") {
                 const Math::Transform3D nodeTransform(
                     Math::Vector3(node->position[0], node->position[1], node->position[2]),
@@ -1160,14 +1160,17 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
 
         auto selected = m_Functions.GetSelectedNode();
         if (selected) {
+            bool selectedChanged = false;
             ImGui::Text("Nome: %s", selected->name.c_str());
             ImGui::Text("Tipo: %s", selected->type.c_str());
+            selectedChanged |= ImGui::Checkbox("Visível", &selected->visible);
             ImGui::Spacing();
             ImGui::Separator();
-            ImGui::Text("Transform");
-            ImGui::DragFloat3("Pos", selected->position, 0.05f);
-            ImGui::DragFloat3("Rot", selected->rotation, 0.5f);
-            ImGui::DragFloat3("Esc", selected->scale, 0.05f);
+            if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
+                selectedChanged |= ImGui::DragFloat3("Pos", selected->position, 0.05f);
+                selectedChanged |= ImGui::DragFloat3("Rot", selected->rotation, 0.5f);
+                selectedChanged |= ImGui::DragFloat3("Esc", selected->scale, 0.05f);
+            }
 
             // ── Propriedades específicas de MeshInstance3D ─────────────
             if (selected->type == "MeshInstance3D") {
@@ -1190,12 +1193,16 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 ImGui::SetNextItemWidth(-1.0f);
                 if (ImGui::InputText("##meshpath", meshPathBuf, sizeof(meshPathBuf),
                                      ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    selected->meshPath = meshPathBuf;
-                    m_MeshCache.erase(selected->meshPath);  // força reload
-                }
-                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    m_MeshCache.erase(selected->meshPath);
                     selected->meshPath = meshPathBuf;
                     m_MeshCache.erase(selected->meshPath);
+                    selectedChanged = true;
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    m_MeshCache.erase(selected->meshPath);
+                    selected->meshPath = meshPathBuf;
+                    m_MeshCache.erase(selected->meshPath);
+                    selectedChanged = true;
                 }
 
                 ImGui::Spacing();
@@ -1218,7 +1225,7 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
 
                 ImGui::Spacing();
                 ImGui::Text("Cor (tint):");
-                ImGui::ColorEdit4("##meshcolor", selected->color);
+                selectedChanged |= ImGui::ColorEdit4("##meshcolor", selected->color);
             }
 
             if (selected->type == "Sky3D" || selected->name == "sky3D") {
@@ -1226,44 +1233,52 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 ImGui::Separator();
                 ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Sky3D (Cena3D)");
                 selected->hasSkySettings = true;
-                ImGui::Checkbox("Ativo", &selected->skyEnabled);
-                ImGui::DragFloat3("Dir. Sol", selected->skySunDirection, 0.01f, -1.0f, 1.0f);
-                ImGui::DragFloat("Turbidez", &selected->skyTurbidity, 0.01f, 1.0f, 10.0f);
-                ImGui::DragFloat("Rayleigh", &selected->skyRayleigh, 0.01f, 0.0f, 10.0f);
-                ImGui::DragFloat("Mie", &selected->skyMie, 0.0001f, 0.0f, 0.1f, "%.5f");
-                ImGui::DragFloat("Mie G", &selected->skyMieDirectionalG, 0.01f, 0.0f, 0.999f);
-                ImGui::DragFloat("Exposição", &selected->skyExposure, 0.01f, 0.01f, 8.0f);
-                ImGui::DragFloat("Int. Sol", &selected->skySunIntensity, 0.01f, 0.0f, 20.0f);
-                ImGui::DragFloat("Disco Sol", &selected->skySunDiscIntensity, 0.01f, 0.0f, 20.0f);
-                ImGui::DragFloat("Ambiente", &selected->skyAmbientIntensity, 0.01f, 0.0f, 2.0f);
-                ImGui::Checkbox("Disco Solar", &selected->skyEnableSunDisc);
+                selectedChanged |= ImGui::Checkbox("Ativo##sky", &selected->skyEnabled);
 
-                ImGui::Spacing();
-                ImGui::Text("Nuvens");
-                ImGui::Checkbox("Nuvens##en", &selected->skyEnableClouds);
-                ImGui::DragFloat("Cobertura", &selected->skyCloudCoverage, 0.01f, 0.0f, 1.0f);
-                ImGui::DragFloat("Nitidez", &selected->skyCloudSharpness, 0.01f, 0.1f, 4.0f);
-                ImGui::DragFloat("Altitude", &selected->skyCloudAltitude, 10.0f, 100.0f, 10000.0f);
-                ImGui::DragFloat("Escala", &selected->skyCloudScale, 0.00001f, 0.00001f, 0.01f, "%.5f");
-                ImGui::DragFloat("Velocidade", &selected->skyCloudSpeed, 0.0001f, 0.0f, 0.1f, "%.4f");
-                ImGui::DragFloat("Opacidade", &selected->skyCloudOpacity, 0.01f, 0.0f, 1.0f);
+                if (ImGui::CollapsingHeader("Luz e atmosfera", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    selectedChanged |= ImGui::DragFloat3("Dir. Sol", selected->skySunDirection, 0.01f, -1.0f, 1.0f);
+                    selectedChanged |= ImGui::DragFloat("Turbidez", &selected->skyTurbidity, 0.01f, 1.0f, 10.0f);
+                    selectedChanged |= ImGui::DragFloat("Rayleigh", &selected->skyRayleigh, 0.01f, 0.0f, 10.0f);
+                    selectedChanged |= ImGui::DragFloat("Mie", &selected->skyMie, 0.0001f, 0.0f, 0.1f, "%.5f");
+                    selectedChanged |= ImGui::DragFloat("Mie G", &selected->skyMieDirectionalG, 0.01f, 0.0f, 0.999f);
+                    selectedChanged |= ImGui::DragFloat("Exposição", &selected->skyExposure, 0.01f, 0.01f, 8.0f);
+                    selectedChanged |= ImGui::DragFloat("Int. Sol", &selected->skySunIntensity, 0.01f, 0.0f, 20.0f);
+                    selectedChanged |= ImGui::DragFloat("Disco Sol", &selected->skySunDiscIntensity, 0.01f, 0.0f, 20.0f);
+                    selectedChanged |= ImGui::DragFloat("Ambiente", &selected->skyAmbientIntensity, 0.01f, 0.0f, 2.0f);
+                    selectedChanged |= ImGui::Checkbox("Disco Solar", &selected->skyEnableSunDisc);
+                }
 
-                ImGui::Spacing();
-                ImGui::Text("Estrelas");
-                ImGui::Checkbox("Estrelas##en", &selected->skyEnableStars);
-                ImGui::DragFloat("Int. Estrelas", &selected->skyStarIntensity, 0.01f, 0.0f, 5.0f);
+                if (ImGui::CollapsingHeader("Nuvens", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    selectedChanged |= ImGui::Checkbox("Ativar nuvens##sky", &selected->skyEnableClouds);
+                    if (selected->skyEnableClouds) {
+                        selectedChanged |= ImGui::DragFloat("Cobertura", &selected->skyCloudCoverage, 0.01f, 0.0f, 1.0f);
+                        selectedChanged |= ImGui::DragFloat("Nitidez", &selected->skyCloudSharpness, 0.01f, 0.1f, 4.0f);
+                        selectedChanged |= ImGui::DragFloat("Altitude", &selected->skyCloudAltitude, 10.0f, 100.0f, 10000.0f);
+                        selectedChanged |= ImGui::DragFloat("Escala", &selected->skyCloudScale, 0.00001f, 0.00001f, 0.01f, "%.5f");
+                        selectedChanged |= ImGui::DragFloat("Velocidade", &selected->skyCloudSpeed, 0.0001f, 0.0f, 0.1f, "%.4f");
+                        selectedChanged |= ImGui::DragFloat("Opacidade", &selected->skyCloudOpacity, 0.01f, 0.0f, 1.0f);
+                    }
+                }
 
-                ImGui::Spacing();
-                ImGui::Text("Cores");
-                ImGui::ColorEdit4("Zênite", selected->skyZenithColor);
-                ImGui::ColorEdit4("Horizonte", selected->skyHorizonColor);
-                ImGui::ColorEdit4("Chão", selected->skyGroundColor);
+                if (ImGui::CollapsingHeader("Estrelas")) {
+                    selectedChanged |= ImGui::Checkbox("Ativar estrelas##sky", &selected->skyEnableStars);
+                    if (selected->skyEnableStars)
+                        selectedChanged |= ImGui::DragFloat("Int. Estrelas", &selected->skyStarIntensity, 0.01f, 0.0f, 5.0f);
+                }
+
+                if (ImGui::CollapsingHeader("Cores")) {
+                    selectedChanged |= ImGui::ColorEdit4("Zênite", selected->skyZenithColor);
+                    selectedChanged |= ImGui::ColorEdit4("Horizonte", selected->skyHorizonColor);
+                    selectedChanged |= ImGui::ColorEdit4("Chão", selected->skyGroundColor);
+                }
 
                 if (ImGui::Button("Restaurar Sky3D")) {
                     auto def = Functions::EditorTools::DefaultSkySettings();
                     Functions::EditorTools::ApplySkySettingsToNode(*selected, def);
+                    selectedChanged = true;
                 }
             }
+            if (selectedChanged) SetModified(true);
         } else {
             ImGui::TextDisabled("Nenhum nó selecionado");
         }

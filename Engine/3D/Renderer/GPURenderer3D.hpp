@@ -175,6 +175,25 @@ private:
     GLint m_sSunDir         = -1;
     GLint m_sSunColor       = -1;
     GLint m_sSunSize        = -1;
+    GLint m_sSunEnabled     = -1;
+    GLint m_sSunIntensity   = -1;
+    GLint m_sSunDiscIntensity = -1;
+    GLint m_sTurbidity      = -1;
+    GLint m_sRayleigh       = -1;
+    GLint m_sMie            = -1;
+    GLint m_sMieG           = -1;
+    GLint m_sExposure       = -1;
+    GLint m_sAmbient        = -1;
+    GLint m_sCloudsEnabled  = -1;
+    GLint m_sCloudCoverage  = -1;
+    GLint m_sCloudSharpness = -1;
+    GLint m_sCloudScale     = -1;
+    GLint m_sCloudSpeed     = -1;
+    GLint m_sCloudOpacity   = -1;
+    GLint m_sCloudAltitude  = -1;
+    GLint m_sCloudTime      = -1;
+    GLint m_sStarsEnabled   = -1;
+    GLint m_sStarIntensity  = -1;
 
     // ── GPU mesh cache ────────────────────────────────────────
     struct MeshGPU {
