@@ -1635,9 +1635,10 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 ImVec2 cardScreenPos = ImGui::GetCursorScreenPos();
                 bool clicked = ImGui::InvisibleButton("##BackCardBtn", ImVec2(cardWidth, cardHeight));
                 bool hovered = ImGui::IsItemHovered();
+                // Voltar exige double-click para evitar acionamento acidental
                 bool doubleClicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hovered;
 
-                if (clicked || doubleClicked) {
+                if (doubleClicked) {
                     // Navigate to parent folder
                     size_t slashPos = m_CurrentFileBrowserPath.find_last_of("/\\");
                     if (slashPos != std::string::npos) {
@@ -1646,6 +1647,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                         m_CurrentFileBrowserPath.clear();
                     }
                 }
+                (void)clicked;
 
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 ImU32 bgCol = hovered ? IM_COL32(35, 45, 60, 255) : IM_COL32(22, 27, 34, 230);
@@ -1678,6 +1680,10 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
 
                 ImGui::PopID();
                 itemIndex++;
+                // Voltar fica sozinho na primeira linha — força quebra após ele
+                ImGui::NewLine();
+                ImGui::Spacing();
+                itemIndex = 0; // reseta contador para grid dos arquivos ficar alinhada
             }
 
             // 2. Render each folder and file Hub card
@@ -1697,28 +1703,25 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                     m_SelectedBrowserItem = entry.relativePath;
                 }
 
-                if (doubleClicked) {
+                // ── 1 clique: pasta → abre; arquivo 3D → preview; seleciona item
+                if (clicked) {
+                    m_SelectedBrowserItem = entry.relativePath;
                     if (entry.isDirectory) {
-                        // Open folder and navigate inside: user stays in file manager!
+                        // 1 clique já abre a pasta
                         m_CurrentFileBrowserPath = entry.relativePath;
                         m_SelectedBrowserItem.clear();
-                    } else {
-                        // Arquivo 3D → abre preview
-                        if (IsModel3DFile(entry.name)) {
-                            OpenMeshPreview(entry.relativePath);
-                        }
-                        // Script → abre editor
-                        else if (entry.name.rfind(".sharp") != std::string::npos || entry.name.rfind(".cs") != std::string::npos) {
-                            m_CurrentEditingScript = entry.relativePath;
-                            m_Functions.LoadScriptFile(entry.relativePath, m_ScriptBuffer);
-                            SetWorkspaceMode(WorkspaceMode::Scripts);
-                        }
+                    } else if (IsModel3DFile(entry.name)) {
+                        OpenMeshPreview(entry.relativePath);
                     }
                 }
 
-                // Clique simples em arquivo 3D → preview com um clique (não duplo)
-                if (clicked && !entry.isDirectory && IsModel3DFile(entry.name)) {
-                    OpenMeshPreview(entry.relativePath);
+                // ── double-click: scripts → abre editor
+                if (doubleClicked && !entry.isDirectory) {
+                    if (entry.name.rfind(".sharp") != std::string::npos || entry.name.rfind(".cs") != std::string::npos) {
+                        m_CurrentEditingScript = entry.relativePath;
+                        m_Functions.LoadScriptFile(entry.relativePath, m_ScriptBuffer);
+                        SetWorkspaceMode(WorkspaceMode::Scripts);
+                    }
                 }
 
                 ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1838,14 +1841,13 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
 void EditorView::OpenMeshPreview(const std::string& relativePath) {
     if (m_PreviewMeshPath == relativePath && m_ShowMeshPreview) return; // já aberto
 
+    // Verifica extensão — apenas .obj é suportado por enquanto
+    // Outros formatos (glb, gltf, fbx...) abrem o modal mas mostram msg clara
     m_PreviewMeshPath   = relativePath;
     m_ShowMeshPreview   = true;
     m_PreviewMeshLoaded = false;
     m_PreviewMeshError  = false;
-    m_PreviewAngle      = 0.0f;
-    m_PreviewOrbitYaw   = 0.3f;
-    m_PreviewOrbitPitch = 0.3f;
-    m_PreviewZoom       = 3.0f;
+    // Mesh carregada de forma lazy no primeiro frame de RenderMeshPreviewModal
 }
 
 void EditorView::CloseMeshPreview() {
@@ -1854,6 +1856,18 @@ void EditorView::CloseMeshPreview() {
     m_PreviewMeshPath.clear();
 }
 
+// ────────────────────────────────────────────────────────────
+//  RenderMeshPreviewModal
+//
+//  Modal de preview de arquivo 3D — usa apenas ImDrawList +
+//  ImGui widgets, SEM GPURenderer3D separado.
+//  Motivo: criar um segundo GPURenderer dentro do loop de render
+//  do renderer principal conflita com o estado GL (FBO binding,
+//  VAO/VBO state) e trava o app.
+//
+//  O modal mostra: ícone 3D grande, nome do arquivo, stats
+//  (vértices / triângulos), e os dois botões.
+// ────────────────────────────────────────────────────────────
 void EditorView::RenderMeshPreviewModal(float scale) {
     ImGuiIO& io = ImGui::GetIO();
     ImDrawList* bg = ImGui::GetForegroundDrawList();
@@ -1886,158 +1900,127 @@ void EditorView::RenderMeshPreviewModal(float scale) {
     bg->AddText(ImVec2(modalX + pad, modalY + pad),
                 IM_COL32(0, 180, 216, 255), shortName.c_str());
 
-    // ── Carrega o mesh se ainda não carregou ──────────────────
+    // ── Carrega o mesh (.obj apenas) — uma vez, sem bloquear GL ─
     if (!m_PreviewMeshLoaded && !m_PreviewMeshError) {
-        // Monta caminho completo via projeto
-        std::string fullPath = m_Functions.GetProjectPath();
-        if (!fullPath.empty() && fullPath.back() != '/') fullPath += '/';
-        fullPath += m_PreviewMeshPath;
-
-        OBJResult res = LoadOBJ(fullPath);
-        if (res.success) {
-            m_PreviewMesh   = std::move(res.mesh);
-            m_PreviewMeshLoaded = true;
-        } else {
-            m_PreviewMeshError = true;
-        }
-
-        // Inicializa renderer dedicado ao preview (reutiliza infra GPU existente)
-        if (!m_PreviewRenderer) {
-            m_PreviewRenderer = std::make_unique<Renderer::GPURenderer3D>();
-        }
-    }
-
-    // ── Área de viewport 3D ───────────────────────────────────
-    const float vpX = modalX + 16.0f * scale;
-    const float vpY = modalY + 28.0f * scale;
-    ImVec2 vpMin(vpX, vpY);
-    ImVec2 vpMax(vpX + viewW, vpY + viewH);
-    bg->AddRectFilled(vpMin, vpMax, IM_COL32(8, 10, 14, 255), 6.0f * scale);
-
-    // ── Interação de órbita (arrastar mouse) ──────────────────
-    ImGui::SetNextWindowPos(ImVec2(0, 0));
-    ImGui::SetNextWindowSize(io.DisplaySize);
-    ImGui::SetNextWindowBgAlpha(0.0f);
-    ImGui::Begin("##MeshPreviewCapture", nullptr,
-        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
-        ImGuiWindowFlags_NoInputs   | ImGuiWindowFlags_NoBringToFrontOnFocus |
-        ImGuiWindowFlags_NoNav      | ImGuiWindowFlags_NoDecoration |
-        ImGuiWindowFlags_NoSavedSettings);
-    ImGui::End();
-
-    // Detectar drag dentro da área de viewport
-    bool mouseInVP = io.MousePos.x >= vpX && io.MousePos.x <= vpX + viewW &&
-                     io.MousePos.y >= vpY && io.MousePos.y <= vpY + viewH;
-
-    if (mouseInVP && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        m_PreviewDragging  = true;
-        m_PreviewDragLast  = io.MousePos;
-    }
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        m_PreviewDragging  = false;
-    }
-    if (m_PreviewDragging) {
-        ImVec2 delta = { io.MousePos.x - m_PreviewDragLast.x,
-                         io.MousePos.y - m_PreviewDragLast.y };
-        m_PreviewOrbitYaw   += delta.x * 0.012f;
-        m_PreviewOrbitPitch += delta.y * 0.009f;
-        m_PreviewOrbitPitch = std::max(-1.4f, std::min(1.4f, m_PreviewOrbitPitch));
-        m_PreviewDragLast   = io.MousePos;
-    }
-    // Scroll = zoom
-    if (mouseInVP) {
-        m_PreviewZoom -= io.MouseWheel * 0.25f;
-        m_PreviewZoom  = std::max(0.5f, std::min(20.0f, m_PreviewZoom));
-    }
-
-    // Rotação automática lenta se não estiver arrastando
-    if (!m_PreviewDragging) {
-        m_PreviewAngle += io.DeltaTime * 0.6f;
-        m_PreviewOrbitYaw = m_PreviewAngle;
-    }
-
-    // ── Render 3D no FBO e exibe como imagem ──────────────────
-    if (m_PreviewMeshLoaded && m_PreviewRenderer) {
-        int vpW = static_cast<int>(viewW);
-        int vpH = static_cast<int>(viewH);
-
-        if (m_PreviewRenderer->Begin(vpW, vpH)) {
-            m_PreviewRenderer->Clear(Renderer::Color(0.055f, 0.07f, 0.09f, 1.0f));
-
-            // Sky e luz simples
-            Renderer::SkySettings sky;
-            sky.turbidity = 3.0f; sky.rayleigh = 1.8f;
-            sky.sunDirection = Math::Vector3(0.6f, -0.8f, 0.4f).Normalized();
-            sky.sunIntensity = 11.0f; sky.exposure = 0.7f;
-            sky.enableSunDisc = false;
-            m_PreviewRenderer->SetSky(sky);
-            m_PreviewRenderer->SetLightDirection(-sky.sunDirection);
-            m_PreviewRenderer->SetAmbientIntensity(0.30f);
-            m_PreviewRenderer->SetDiffuseStrength(0.85f);
-            m_PreviewRenderer->SetSpecularStrength(0.4f);
-            m_PreviewRenderer->SetShininess(42.0f);
-            m_PreviewRenderer->SetToneMappingEnabled(true);
-            m_PreviewRenderer->SetExposure(1.0f);
-            m_PreviewRenderer->SetGammaCorrectionEnabled(true);
-            m_PreviewRenderer->SetGamma(2.2f);
-
-            // Câmera orbital
-            float camX = std::sin(m_PreviewOrbitYaw) * std::cos(m_PreviewOrbitPitch) * m_PreviewZoom;
-            float camY = std::sin(m_PreviewOrbitPitch) * m_PreviewZoom;
-            float camZ = std::cos(m_PreviewOrbitYaw) * std::cos(m_PreviewOrbitPitch) * m_PreviewZoom;
-
-            Camera3D cam;
-            cam.position    = Math::Vector3(camX, camY, camZ);
-            cam.target      = Math::Vector3(0.0f, 0.0f, 0.0f);
-            cam.up          = Math::Vector3(0.0f, 1.0f, 0.0f);
-            cam.aspectRatio = static_cast<float>(vpW) / static_cast<float>(std::max(vpH, 1));
-            cam.fov         = 1.0f;
-            cam.nearPlane   = 0.05f;
-            cam.farPlane    = 500.0f;
-
-            m_PreviewRenderer->DrawSky(cam);
-
-            // Desenha a mesh centralizada
-            Renderer::Material3D mat;
-            mat.albedo    = Renderer::Color(0.78f, 0.82f, 0.88f, 1.0f);
-            mat.roughness = 0.55f;
-            mat.specular  = 0.4f;
-            m_PreviewRenderer->DrawMesh(m_PreviewMesh, Math::Matrix4x4::Identity(), cam, mat);
-
-            m_PreviewRenderer->End();
-
-            GLuint texId = m_PreviewRenderer->GetOutputTexture();
-            if (texId != 0) {
-                bg->AddImage(
-                    static_cast<ImTextureID>(static_cast<ImU64>(texId)),
-                    vpMin, vpMax,
-                    ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f)  // flip Y (OpenGL)
-                );
+        auto lowerExt = [](const std::string& p) -> std::string {
+            size_t dot = p.rfind('.');
+            if (dot == std::string::npos) return "";
+            std::string e = p.substr(dot);
+            for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return e;
+        };
+        const std::string ext = lowerExt(m_PreviewMeshPath);
+        if (ext == ".obj") {
+            std::string fullPath = m_Functions.GetProjectPath();
+            if (!fullPath.empty() && fullPath.back() != '/') fullPath += '/';
+            fullPath += m_PreviewMeshPath;
+            OBJResult res = LoadOBJ(fullPath);
+            if (res.success) {
+                m_PreviewMesh       = std::move(res.mesh);
+                m_PreviewMeshLoaded = true;
+            } else {
+                m_PreviewMeshError = true;
             }
+        } else {
+            // .glb/.gltf/.fbx etc — sem loader ainda, apenas mostra info
+            m_PreviewMeshLoaded = false;
+            m_PreviewMeshError  = true;  // usamos "erro" para sinalizar "não suportado"
         }
-    } else if (m_PreviewMeshError) {
-        const char* errMsg = "Erro ao carregar o arquivo";
-        ImVec2 errSize = ImGui::CalcTextSize(errMsg);
-        bg->AddText(
-            ImVec2(vpX + (viewW - errSize.x) * 0.5f, vpY + (viewH - errSize.y) * 0.5f),
-            IM_COL32(255, 100, 100, 255), errMsg
-        );
-    } else {
-        const char* loadMsg = "Carregando...";
-        ImVec2 lSize = ImGui::CalcTextSize(loadMsg);
-        bg->AddText(
-            ImVec2(vpX + (viewW - lSize.x) * 0.5f, vpY + (viewH - lSize.y) * 0.5f),
-            IM_COL32(0, 180, 216, 180), loadMsg
-        );
     }
 
-    // Info de vértices/triângulos
+    // ── Área de conteúdo do modal (info panel, sem GL) ────────
+    const float contentX = modalX + 16.0f * scale;
+    const float contentY = modalY + 32.0f * scale;
+    const float contentW = modalW - 32.0f * scale;
+    const float contentH = modalH - 90.0f * scale;
+
+    bg->AddRectFilled(
+        ImVec2(contentX, contentY),
+        ImVec2(contentX + contentW, contentY + contentH),
+        IM_COL32(10, 13, 18, 255), 6.0f * scale);
+
+    // ── Ícone 3D grande desenhado proceduralmente ─────────────
+    const float iconR   = std::min(contentW, contentH) * 0.22f;
+    const float iconCX  = contentX + contentW * 0.5f;
+    const float iconCY  = contentY + contentH * 0.38f;
+
+    // Círculo de fundo
+    bg->AddCircleFilled(ImVec2(iconCX, iconCY), iconR * 1.08f,
+                        IM_COL32(0, 50, 70, 180), 48);
+    bg->AddCircle(ImVec2(iconCX, iconCY), iconR * 1.08f,
+                  IM_COL32(0, 180, 216, 180), 48, 1.5f * scale);
+
+    // Cubo isométrico simplificado (topo + esquerda + direita)
+    const float s   = iconR * 0.6f;
+    const float h   = s * 0.5f;    // altura do losango isométrico
+    // Pontos do cubo
+    ImVec2 top   (iconCX,       iconCY - s);
+    ImVec2 left  (iconCX - s,   iconCY - h * 0.4f);
+    ImVec2 right (iconCX + s,   iconCY - h * 0.4f);
+    ImVec2 botL  (iconCX - s,   iconCY + h * 1.1f);
+    ImVec2 botR  (iconCX + s,   iconCY + h * 1.1f);
+    ImVec2 bot   (iconCX,       iconCY + s * 1.2f);
+
+    // Face topo (ciano claro)
+    bg->AddQuadFilled(top, right, ImVec2(iconCX, iconCY + h * 0.2f), left,
+                      IM_COL32(0, 200, 230, 220));
+    // Face esquerda (ciano escuro)
+    bg->AddQuadFilled(left, ImVec2(iconCX, iconCY + h * 0.2f), bot, botL,
+                      IM_COL32(0, 120, 150, 220));
+    // Face direita (ciano médio)
+    bg->AddQuadFilled(ImVec2(iconCX, iconCY + h * 0.2f), right, botR, bot,
+                      IM_COL32(0, 160, 200, 220));
+    // Contorno
+    bg->AddQuad(top, right, ImVec2(iconCX, iconCY + h * 0.2f), left,
+                IM_COL32(0, 220, 255, 200), 1.2f * scale);
+    bg->AddLine(ImVec2(iconCX, iconCY + h * 0.2f), bot,
+                IM_COL32(0, 220, 255, 180), 1.2f * scale);
+    bg->AddLine(left, botL, IM_COL32(0, 220, 255, 180), 1.2f * scale);
+    bg->AddLine(right, botR, IM_COL32(0, 220, 255, 180), 1.2f * scale);
+    bg->AddLine(botL, bot, IM_COL32(0, 220, 255, 180), 1.2f * scale);
+    bg->AddLine(botR, bot, IM_COL32(0, 220, 255, 180), 1.2f * scale);
+
+    // ── Stats do mesh ─────────────────────────────────────────
+    const float statsY = contentY + contentH * 0.72f;
+
     if (m_PreviewMeshLoaded) {
-        char info[64];
-        std::snprintf(info, sizeof(info), "%zu verts  %zu tris",
-            m_PreviewMesh.GetVertexCount(), m_PreviewMesh.GetTriangleCount());
-        bg->AddText(ImVec2(vpX + 6.0f * scale, vpMax.y - 16.0f * scale),
-                    IM_COL32(130, 145, 160, 200), info);
+        char line1[80], line2[80];
+        std::snprintf(line1, sizeof(line1), "%zu vertices",
+                      m_PreviewMesh.GetVertexCount());
+        std::snprintf(line2, sizeof(line2), "%zu triangulos",
+                      m_PreviewMesh.GetTriangleCount());
+
+        ImVec2 s1 = ImGui::CalcTextSize(line1);
+        ImVec2 s2 = ImGui::CalcTextSize(line2);
+        bg->AddText(ImVec2(contentX + (contentW - s1.x) * 0.5f, statsY),
+                    IM_COL32(0, 210, 240, 255), line1);
+        bg->AddText(ImVec2(contentX + (contentW - s2.x) * 0.5f, statsY + s1.y + 4.0f * scale),
+                    IM_COL32(140, 160, 180, 220), line2);
+    } else if (m_PreviewMeshError) {
+        // Verifica se é formato não suportado (.obj = erro de leitura; outros = sem loader)
+        auto lowerExt2 = [](const std::string& p) {
+            size_t d = p.rfind('.');
+            if (d == std::string::npos) return std::string{};
+            std::string e = p.substr(d);
+            for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return e;
+        };
+        const bool isOBJ = (lowerExt2(m_PreviewMeshPath) == ".obj");
+        const char* l1 = isOBJ ? "Erro ao ler o arquivo .obj"
+                                : "Formato sem loader ainda";
+        const char* l2 = isOBJ ? "Verifique se o arquivo esta correto"
+                                : "Apenas .obj e suportado agora";
+        ImVec2 sz1 = ImGui::CalcTextSize(l1);
+        ImVec2 sz2 = ImGui::CalcTextSize(l2);
+        bg->AddText(ImVec2(contentX + (contentW - sz1.x) * 0.5f, statsY),
+                    IM_COL32(255, 150, 60, 255), l1);
+        bg->AddText(ImVec2(contentX + (contentW - sz2.x) * 0.5f, statsY + sz1.y + 4.0f * scale),
+                    IM_COL32(160, 160, 160, 200), l2);
+    } else {
+        const char* loading = "Carregando...";
+        ImVec2 ls = ImGui::CalcTextSize(loading);
+        bg->AddText(ImVec2(contentX + (contentW - ls.x) * 0.5f, statsY),
+                    IM_COL32(0, 180, 216, 180), loading);
     }
 
     // ── Botões na parte inferior ──────────────────────────────

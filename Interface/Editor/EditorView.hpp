@@ -277,13 +277,6 @@ private:
     Geometry::Mesh3D m_PreviewMesh;             // mesh carregado para preview
     bool m_PreviewMeshLoaded  = false;
     bool m_PreviewMeshError   = false;
-    std::unique_ptr<Renderer::GPURenderer3D> m_PreviewRenderer;  // renderer dedicado ao preview
-    float m_PreviewAngle      = 0.0f;           // rotação automática
-    float m_PreviewOrbitYaw   = 0.3f;           // órbita manual mouse
-    float m_PreviewOrbitPitch = 0.3f;
-    float m_PreviewZoom       = 3.0f;
-    bool  m_PreviewDragging   = false;
-    ImVec2 m_PreviewDragLast  = {0.0f, 0.0f};
 
     void OpenMeshPreview(const std::string& relativePath);
     void CloseMeshPreview();
