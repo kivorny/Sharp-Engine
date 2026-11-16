@@ -238,7 +238,9 @@ void main() {
         sky = mix(uSkyHorizon, uSkyBottom, smoothstep(0.0, 0.035, -t));
     }
 
-    float sunDot = max(dot(rayDir, normalize(uSunDir)), 0.0);
+    vec3 sunDirection = length(uSunDir) > 0.0001
+        ? normalize(uSunDir) : vec3(0.35, 0.62, 0.42);
+    float sunDot = max(dot(rayDir, sunDirection), 0.0);
     float horizonHaze = exp(-max(rayDir.y, 0.0) * 5.0);
     float rayleighPhase = 0.75 * (1.0 + sunDot * sunDot);
     float mieG = clamp(uMieG, 0.0, 0.98);
@@ -249,22 +251,29 @@ void main() {
     sky = mix(sky, uSkyHorizon, horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
     sky += uSkyHorizon * uAmbient * 0.08;
 
-    // Two inexpensive value-noise octaves keep procedural clouds practical on mobile GPUs.
+    // Three inexpensive octaves add natural cloud edges without ray marching.
     float cloudAmount = 0.0;
     if (uCloudsEnabled != 0 && rayDir.y > 0.015) {
         float planeScale = max(uCloudAltitude * uCloudScale, 0.001);
         vec2 cloudUV = rayDir.xz / max(rayDir.y, 0.035) * planeScale;
         float wind = uCloudTime * uCloudSpeed;
         cloudUV += vec2(wind, -wind * 0.63);
-        float noise = valueNoise(cloudUV) * 0.65
-                    + valueNoise(cloudUV * 2.03) * 0.35;
+        float warp = valueNoise(cloudUV * 0.55);
+        cloudUV += vec2(warp - 0.5, 0.5 - warp) * 0.28;
+        float noise = valueNoise(cloudUV) * 0.52
+                    + valueNoise(cloudUV * 2.03) * 0.31
+                    + valueNoise(cloudUV * 4.11) * 0.17;
         float shaped = clamp((noise - 0.5) * uCloudSharpness + 0.5, 0.0, 1.0);
         float coverage = 1.0 - clamp(uCloudCoverage, 0.0, 1.0);
         cloudAmount = smoothstep(coverage, coverage + 0.2, shaped);
         cloudAmount *= smoothstep(0.015, 0.10, rayDir.y);
-        float sunlit = clamp(0.25 + sunDot * 0.85, 0.0, 1.0);
-        vec3 cloudColor = mix(vec3(0.40, 0.45, 0.54), vec3(1.0, 0.98, 0.95), sunlit);
-        cloudColor += vec3(1.0, 0.84, 0.62) * pow(sunDot, 8.0) * 0.22;
+        float phase = pow(sunDot, 6.0);
+        float sunlit = clamp(0.18 + phase * 0.82, 0.0, 1.0);
+        vec3 cloudShadow = vec3(0.28, 0.34, 0.43);
+        vec3 cloudLight = mix(vec3(0.82, 0.87, 0.93), vec3(1.0, 0.98, 0.95), phase);
+        vec3 cloudColor = mix(cloudShadow, cloudLight, sunlit);
+        cloudColor += vec3(1.0, 0.66, 0.40) * pow(sunDot, 10.0) * 0.18;
+        cloudColor = mix(cloudColor, uSkyHorizon, horizonHaze * 0.18);
         sky = mix(sky, cloudColor, cloudAmount * clamp(uCloudOpacity, 0.0, 1.0));
     }
 
@@ -278,7 +287,7 @@ void main() {
     }
 
     // Angular distance keeps the disc circular and stable at mobile resolutions.
-    float sunAngleDot = clamp(dot(rayDir, normalize(uSunDir)), -1.0, 1.0);
+    float sunAngleDot = clamp(dot(rayDir, sunDirection), -1.0, 1.0);
     float angle = acos(sunAngleDot);
     float edge = max(fwidth(angle), 0.0005);
     float sun = 1.0 - smoothstep(uSunSize - edge, uSunSize + edge, angle);
@@ -286,7 +295,10 @@ void main() {
     sky += uSunColor * glow;
     vec3 discColor = vec3(1.0, 0.94, 0.76) * max(uSunDiscIntensity, 0.0);
     sky = mix(sky, discColor, sun * float(uSunEnabled));
-    sky *= max(uExposure, 0.0);
+    sky = max(sky * max(uExposure, 0.0), vec3(0.0));
+    sky = clamp((sky * (2.51 * sky + 0.03)) / (sky * (2.43 * sky + 0.59) + 0.14),
+                vec3(0.0), vec3(1.0));
+    sky = pow(sky, vec3(1.0 / 2.2));
 
     fragColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
 }

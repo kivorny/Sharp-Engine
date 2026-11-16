@@ -57,6 +57,7 @@ public:
     [[nodiscard]] const std::string& GetCurrentScenePath() const noexcept;
     [[nodiscard]] bool IsCurrentSceneUnsaved() const noexcept;
     bool SaveCurrentScene();
+    void StageCurrentScene();
 
     // Main scene selection (persisted in project.sharp)
     [[nodiscard]] std::string GetMainScene() const;

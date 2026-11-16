@@ -104,6 +104,12 @@ bool EditorFunctions::SaveCurrentScene() {
     return true;
 }
 
+void EditorFunctions::StageCurrentScene() {
+    if (m_IsProjectLoaded && !m_CurrentScenePath.empty() && m_RootNode) {
+        StageFile(m_CurrentScenePath, SerializeScene());
+    }
+}
+
 namespace {
 std::string NormalizeRelativePath(std::string path) {
     std::replace(path.begin(), path.end(), '\\', '/');
@@ -600,6 +606,7 @@ bool EditorFunctions::SaveProject() {
         return false;
     }
 
+    StageCurrentScene();
     bool success = WritePendingFiles();
     fs::path pSharp = fs::path(m_ProjectPath) / "project.sharp";
     std::ofstream file(pSharp, std::ios::trunc);

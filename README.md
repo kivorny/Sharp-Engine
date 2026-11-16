@@ -128,6 +128,7 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 - **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão e, para o `Sky3D`, parâmetros organizados em seções recolhíveis (atmosfera, nuvens, estrelas e cores), com botão *Restaurar Sky3D*. Alterações de propriedades marcam a cena como modificada.
 - **Viewport 2D** renderizada pelo `SoftwareRenderer2D` e enviada para uma textura ImGui.
 - **Viewport 3D** renderizada pelo `GPURenderer3D` (FBO): começa vazia (apenas céu e chão), com luz direcional seguindo o sol do `Sky3D`. Navegação por **joysticks virtuais** com deadzone radial e multitoque (fallback mouse no desktop).
+- **Gerenciador de arquivos:** busca e ordenação com pastas primeiro; arquivos OBJ abrem uma prévia 3D renderizada de verdade. *Cancelar* fecha a prévia sem alterar a cena; *Adicionar* insere o modelo na cena 3D aberta ou cria uma cena 3D dedicada quando necessário. Outros formatos de modelo ainda não têm loader.
 - **Scripts:** editor de texto para arquivos `.sharp` (ex.: `Scripts/Main.sharp`).
 - **Plugins:** catálogo de extensões (Tilemap 2D, Material PBR 3D, Áudio procedural, Multiplayer) — interface pronta, instalação ainda simulada.
 - **Assistente de IA:** chat dentro do editor — interface pronta, respostas ainda simuladas.

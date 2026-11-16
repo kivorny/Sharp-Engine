@@ -259,6 +259,7 @@ private:
     std::string m_CurrentAssetFolder = "Assets";
     std::string m_CurrentFileBrowserPath = ""; // Path relative to project root
     std::string m_SelectedBrowserItem = "";
+    char m_FileBrowserSearch[128] = {};
 
     // File Manager Icons
     std::shared_ptr<Renderer::Texture2D> m_FolderIconTexture;
@@ -277,10 +278,20 @@ private:
     Geometry::Mesh3D m_PreviewMesh;             // mesh carregado para preview
     bool m_PreviewMeshLoaded  = false;
     bool m_PreviewMeshError   = false;
+    std::shared_ptr<Renderer::Framebuffer> m_PreviewFramebuffer;
+    std::shared_ptr<Renderer::DepthBuffer> m_PreviewDepthBuffer;
+    std::shared_ptr<Renderer::Texture2D> m_PreviewTexture;
+    std::unique_ptr<Renderer::SoftwareRenderer3D> m_PreviewRenderer;
+    ImTextureID m_PreviewTextureID = 0;
+    Math::Vector3 m_PreviewMeshCenter{0.0f, 0.0f, 0.0f};
+    float m_PreviewMeshScale = 1.0f;
+    float m_PreviewRotation = 0.0f;
 
     void OpenMeshPreview(const std::string& relativePath);
     void CloseMeshPreview();
     void RenderMeshPreviewModal(float scale);
+    void RenderMeshPreview();
+    void AddPreviewMeshToScene(const std::string& displayName);
 
     // Viewport workspace UI states
     std::string m_CurrentEditingScript;

@@ -441,6 +441,22 @@ void TestEditorNewScenesInMemory() {
         assert(sceneContent.find("Sky3D") != std::string::npos);
     }
 
+    auto model = editor.AddNode(editor.GetRootNode(), "Modelo.obj", "MeshInstance3D");
+    assert(model);
+    model->meshPath = "Assets/Modelo.obj";
+    editor.StageCurrentScene();
+    assert(editor.HasUnsavedChanges());
+    const auto modifiedFiles = editor.GetModifiedUnsavedFiles();
+    assert(std::find(modifiedFiles.begin(), modifiedFiles.end(), "Scenes/Cena3D.shcn") != modifiedFiles.end());
+    assert(editor.SaveProject());
+    {
+        std::ifstream sceneFile(projPath / "Scenes/Cena3D.shcn");
+        assert(sceneFile.is_open());
+        std::stringstream ss;
+        ss << sceneFile.rdbuf();
+        assert(ss.str().find("Assets/Modelo.obj") != std::string::npos);
+    }
+
     editor.CloseProject();
     CleanTestDir(testDir);
     std::cout << "  ✓ Editor New Scenes in Memory tests passed!" << std::endl;
