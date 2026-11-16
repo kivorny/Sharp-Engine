@@ -1,0 +1,44 @@
+#pragma once
+
+namespace Sharp::Scripting {
+
+class LiteralExpr;
+class VariableExpr;
+class AssignExpr;
+class UnaryExpr;
+class BinaryExpr;
+class CallExpr;
+class MemberExpr;
+
+class ExpressionStmt;
+class VarStmt;
+class BlockStmt;
+class IfStmt;
+class WhileStmt;
+class ReturnStmt;
+class BreakStmt;
+class ContinueStmt;
+
+class AstVisitor {
+public:
+    virtual ~AstVisitor() = default;
+
+    virtual void VisitLiteralExpr(LiteralExpr&)   = 0;
+    virtual void VisitVariableExpr(VariableExpr&) = 0;
+    virtual void VisitAssignExpr(AssignExpr&)     = 0;
+    virtual void VisitUnaryExpr(UnaryExpr&)       = 0;
+    virtual void VisitBinaryExpr(BinaryExpr&)     = 0;
+    virtual void VisitCallExpr(CallExpr&)         = 0;
+    virtual void VisitMemberExpr(MemberExpr&)     = 0;
+
+    virtual void VisitExpressionStmt(ExpressionStmt&) = 0;
+    virtual void VisitVarStmt(VarStmt&)               = 0;
+    virtual void VisitBlockStmt(BlockStmt&)           = 0;
+    virtual void VisitIfStmt(IfStmt&)                 = 0;
+    virtual void VisitWhileStmt(WhileStmt&)           = 0;
+    virtual void VisitReturnStmt(ReturnStmt&)         = 0;
+    virtual void VisitBreakStmt(BreakStmt&)           = 0;
+    virtual void VisitContinueStmt(ContinueStmt&)     = 0;
+};
+
+} // namespace Sharp::Scripting

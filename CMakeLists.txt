@@ -41,6 +41,14 @@ file(GLOB_RECURSE FUNCTIONS_HEADERS
     "Functions/*.hpp"
 )
 
+# Scripting Library (linguagem .sharp)
+file(GLOB_RECURSE SHSCRIPTS_SOURCES
+    "Engine/Scripting/ShScripts/*.cpp"
+)
+file(GLOB_RECURSE SHSCRIPTS_HEADERS
+    "Engine/Scripting/ShScripts/*.hpp"
+)
+
 # Interface Library (Dear ImGui + Software Renderer + MainView + EditorView)
 file(GLOB INTERFACE_MAIN_SOURCES "Interface/Main/*.cpp")
 file(GLOB INTERFACE_SPLASH_SOURCES "Interface/Splash/*.cpp")
@@ -74,6 +82,11 @@ target_link_libraries(Engine3D PUBLIC Engine2D)
 
 add_library(Functions STATIC ${FUNCTIONS_SOURCES} ${FUNCTIONS_HEADERS})
 target_include_directories(Functions PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_library(ShScripts STATIC ${SHSCRIPTS_SOURCES} ${SHSCRIPTS_HEADERS})
+target_include_directories(ShScripts PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# Quando os Bindings forem implementados, descomentar:
+# target_link_libraries(ShScripts PUBLIC Engine2D Engine3D)
 
 add_library(Interface STATIC ${INTERFACE_SOURCES} ${INTERFACE_HEADERS})
 target_include_directories(Interface PUBLIC
@@ -121,6 +134,7 @@ if(ANDROID)
         Engine2D
         Engine3D
         Functions
+        ShScripts
         Interface
         EGL
         GLESv3
@@ -150,7 +164,7 @@ else()
     endif()
 
     add_executable(SharpEngineApp examples/sharp_engine_app.cpp)
-    target_link_libraries(SharpEngineApp PRIVATE Interface Functions Engine2D)
+    target_link_libraries(SharpEngineApp PRIVATE Interface Functions Engine2D ShScripts)
     if(X11_FOUND)
         if(TARGET X11::X11)
             target_link_libraries(SharpEngineApp PRIVATE X11::X11)

@@ -1,0 +1,120 @@
+#pragma once
+
+#include "AstNode.hpp"
+#include "Expr.hpp"
+#include <string>
+#include <vector>
+
+namespace Sharp::Scripting {
+
+class Stmt : public AstNode { using AstNode::AstNode; };
+
+class ExpressionStmt : public Stmt {
+public:
+    ExpressionStmt(SourceLocation loc, std::unique_ptr<Expr> expr)
+        : Stmt(std::move(loc)), m_expr(std::move(expr)) {}
+
+    void Accept(AstVisitor& v) override;
+    Expr* GetExpr() const noexcept { return m_expr.get(); }
+
+private:
+    std::unique_ptr<Expr> m_expr;
+};
+
+class VarStmt : public Stmt {
+public:
+    VarStmt(SourceLocation loc,
+            std::string name,
+            std::unique_ptr<Expr> initializer)
+        : Stmt(std::move(loc)),
+          m_name(std::move(name)),
+          m_initializer(std::move(initializer)) {}
+
+    void Accept(AstVisitor& v) override;
+
+    const std::string& GetName() const noexcept { return m_name; }
+    Expr* GetInitializer() const noexcept { return m_initializer.get(); }
+
+private:
+    std::string m_name;
+    std::unique_ptr<Expr> m_initializer;
+};
+
+class BlockStmt : public Stmt {
+public:
+    BlockStmt(SourceLocation loc, std::vector<std::unique_ptr<Stmt>> statements)
+        : Stmt(std::move(loc)), m_statements(std::move(statements)) {}
+
+    void Accept(AstVisitor& v) override;
+    const std::vector<std::unique_ptr<Stmt>>& GetStatements() const noexcept {
+        return m_statements;
+    }
+
+private:
+    std::vector<std::unique_ptr<Stmt>> m_statements;
+};
+
+class IfStmt : public Stmt {
+public:
+    IfStmt(SourceLocation loc,
+           std::unique_ptr<Expr> condition,
+           std::unique_ptr<Stmt> thenBranch,
+           std::unique_ptr<Stmt> elseBranch)
+        : Stmt(std::move(loc)),
+          m_condition(std::move(condition)),
+          m_then(std::move(thenBranch)),
+          m_else(std::move(elseBranch)) {}
+
+    void Accept(AstVisitor& v) override;
+
+    Expr* GetCondition() const noexcept { return m_condition.get(); }
+    Stmt* GetThen()      const noexcept { return m_then.get(); }
+    Stmt* GetElse()      const noexcept { return m_else.get(); }
+
+private:
+    std::unique_ptr<Expr> m_condition;
+    std::unique_ptr<Stmt> m_then;
+    std::unique_ptr<Stmt> m_else;
+};
+
+class WhileStmt : public Stmt {
+public:
+    WhileStmt(SourceLocation loc, std::unique_ptr<Expr> condition, std::unique_ptr<Stmt> body)
+        : Stmt(std::move(loc)),
+          m_condition(std::move(condition)),
+          m_body(std::move(body)) {}
+
+    void Accept(AstVisitor& v) override;
+    Expr* GetCondition() const noexcept { return m_condition.get(); }
+    Stmt* GetBody()      const noexcept { return m_body.get(); }
+
+private:
+    std::unique_ptr<Expr> m_condition;
+    std::unique_ptr<Stmt> m_body;
+};
+
+class ReturnStmt : public Stmt {
+public:
+    ReturnStmt(SourceLocation loc, std::unique_ptr<Expr> value)
+        : Stmt(std::move(loc)), m_value(std::move(value)) {}
+
+    void Accept(AstVisitor& v) override;
+    Expr* GetValue() const noexcept { return m_value.get(); }
+
+private:
+    std::unique_ptr<Expr> m_value;
+};
+
+class BreakStmt : public Stmt {
+public:
+    explicit BreakStmt(SourceLocation loc) : Stmt(std::move(loc)) {}
+    void Accept(AstVisitor& v) override;
+};
+
+class ContinueStmt : public Stmt {
+public:
+    explicit ContinueStmt(SourceLocation loc) : Stmt(std::move(loc)) {}
+    void Accept(AstVisitor& v) override;
+};
+
+} // namespace Sharp::Scripting
