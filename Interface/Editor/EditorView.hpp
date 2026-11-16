@@ -11,8 +11,10 @@
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 
+#include "Engine/3D/Geometry/Mesh3D.hpp"
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 namespace Sharp::Interface {
 
@@ -213,6 +215,8 @@ private:
     Geometry::Mesh3D m_TorusMesh;
     Geometry::Mesh3D m_ShadowDiscMesh;
     bool m_EditorMeshesInitialized = false;
+    // Cache de meshes OBJ carregados do disco: path → Mesh3D
+    std::unordered_map<std::string, Geometry::Mesh3D> m_MeshCache;
     Math::Vector2 m_LeftStick{0.0f, 0.0f};
     Math::Vector2 m_RightStick{0.0f, 0.0f};
     Math::Vector3 m_CameraPos{0.0f, 2.4f, 7.0f};

@@ -1,5 +1,6 @@
 #include "Interface/Editor/EditorView.hpp"
 #include "Engine/3D/Renderer/GPURenderer3D.hpp"
+#include "Engine/3D/Loaders/OBJLoader.hpp"
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
 #include <GLES3/gl3.h>
 #include "Interface/Icons/EmbeddedIcons.hpp"
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <unordered_map>
 #include <vector>
 
 namespace Sharp::Interface {
@@ -782,7 +784,24 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                                                           node->color[2], node->color[3]);
                     nodeMaterial.roughness = 0.55f;
                     nodeMaterial.specular = 0.35f;
-                    renderer->DrawMesh(m_CubeMesh, nodeTransform, camera, nodeMaterial);
+
+                    // ── Escolhe mesh: .obj do disco ou cubo padrão ──────────────
+                    const Geometry::Mesh3D* meshToUse = &m_CubeMesh;
+                    if (!node->meshPath.empty()) {
+                        auto it = m_MeshCache.find(node->meshPath);
+                        if (it != m_MeshCache.end()) {
+                            meshToUse = &it->second;
+                        } else {
+                            // Carrega do disco (puro C++, sem libs externas)
+                            OBJResult res = LoadOBJ(node->meshPath);
+                            if (res.success) {
+                                auto [ins, _ok] = m_MeshCache.emplace(node->meshPath, std::move(res.mesh));
+                                meshToUse = &ins->second;
+                            }
+                            // Se falhar, mantém cubo — erros não crasham o editor
+                        }
+                    }
+                    renderer->DrawMesh(*meshToUse, nodeTransform, camera, nodeMaterial);
                 }
             }
             for (const auto& child : node->children) {
@@ -1148,6 +1167,58 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
             ImGui::DragFloat3("Pos", selected->position, 0.05f);
             ImGui::DragFloat3("Rot", selected->rotation, 0.5f);
             ImGui::DragFloat3("Esc", selected->scale, 0.05f);
+
+            // ── Propriedades específicas de MeshInstance3D ─────────────
+            if (selected->type == "MeshInstance3D") {
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "MeshInstance3D");
+                ImGui::Spacing();
+
+                // Campo de texto para o caminho do arquivo .obj
+                static char meshPathBuf[512] = {};
+                // Sincroniza buffer com o nó (evita lixo se troca de nó)
+                static void* lastNodePtr = nullptr;
+                if (lastNodePtr != static_cast<void*>(selected.get())) {
+                    lastNodePtr = static_cast<void*>(selected.get());
+                    std::strncpy(meshPathBuf, selected->meshPath.c_str(), sizeof(meshPathBuf) - 1);
+                    meshPathBuf[sizeof(meshPathBuf) - 1] = '\0';
+                }
+
+                ImGui::Text("Caminho .obj:");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::InputText("##meshpath", meshPathBuf, sizeof(meshPathBuf),
+                                     ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    selected->meshPath = meshPathBuf;
+                    m_MeshCache.erase(selected->meshPath);  // força reload
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    selected->meshPath = meshPathBuf;
+                    m_MeshCache.erase(selected->meshPath);
+                }
+
+                ImGui::Spacing();
+                if (ImGui::Button("Recarregar Mesh", ImVec2(-1, 0))) {
+                    m_MeshCache.erase(selected->meshPath);
+                }
+
+                if (!selected->meshPath.empty()) {
+                    auto it = m_MeshCache.find(selected->meshPath);
+                    if (it != m_MeshCache.end()) {
+                        ImGui::TextColored(ImVec4(0.0f, 0.85f, 0.4f, 1.0f),
+                            "  OK — %zu verts / %zu tris",
+                            it->second.GetVertexCount(),
+                            it->second.GetTriangleCount());
+                    } else {
+                        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.0f, 1.0f),
+                            "  Aguardando render para carregar...");
+                    }
+                }
+
+                ImGui::Spacing();
+                ImGui::Text("Cor (tint):");
+                ImGui::ColorEdit4("##meshcolor", selected->color);
+            }
 
             if (selected->type == "Sky3D" || selected->name == "sky3D") {
                 ImGui::Spacing();
