@@ -1,4 +1,6 @@
 #include "Parser.hpp"
+#include <algorithm>
+#include <unordered_set>
 #include <utility>
 
 namespace Sharp::Scripting {
@@ -12,18 +14,23 @@ namespace {
 Parser::Parser(std::vector<Token> tokens, DiagnosticEngine& diagnostics)
     : m_tokens(std::move(tokens)),
       m_current(0),
-      m_diagnostics(diagnostics) {}
+      m_diagnostics(diagnostics) {
+    if (m_tokens.empty() || m_tokens.back().Type != TokenType::Eof) {
+        SourceLocation location = m_tokens.empty() ? SourceLocation{} : m_tokens.back().Location;
+        m_tokens.emplace_back(TokenType::Eof, "", std::move(location));
+    }
+}
 
 // ============================================================================
 // Helpers de token
 // ============================================================================
 
 const Token& Parser::Current() const {
-    return m_tokens[m_current];
+    return m_tokens[std::min(m_current, m_tokens.size() - 1)];
 }
 
 const Token& Parser::Previous() const {
-    return m_tokens[m_current - 1];
+    return m_tokens[m_current == 0 ? 0 : m_current - 1];
 }
 
 bool Parser::IsAtEnd() const {
@@ -98,14 +105,47 @@ std::vector<std::unique_ptr<Stmt>> Parser::Parse() {
 // ============================================================================
 
 std::unique_ptr<Stmt> Parser::Declaration() {
+    if (Match(TokenType::Fun)) return FunctionDeclaration();
     if (Match(TokenType::Var)) return VarDeclaration();
     return Statement();
+}
+
+std::unique_ptr<Stmt> Parser::FunctionDeclaration() {
+    const SourceLocation loc = Previous().Location;
+    Token name = Consume(TokenType::Identifier, "esperado nome da função");
+    Consume(TokenType::LeftParen, "esperado '(' após nome da função");
+
+    std::vector<std::string> parameters;
+    std::unordered_set<std::string> parameterNames;
+    if (!Check(TokenType::RightParen)) {
+        do {
+            if (parameters.size() >= 255) {
+                m_diagnostics.ReportError(Current().Location,
+                                          "uma função pode ter no máximo 255 parâmetros");
+                throw ParseError{};
+            }
+            Token parameter =
+                Consume(TokenType::Identifier, "esperado nome de parâmetro");
+            if (!parameterNames.insert(parameter.Lexeme).second) {
+                m_diagnostics.ReportError(parameter.Location,
+                                          "parâmetro duplicado: '" + parameter.Lexeme + "'");
+                throw ParseError{};
+            }
+            parameters.push_back(std::move(parameter.Lexeme));
+        } while (Match(TokenType::Comma));
+    }
+    Consume(TokenType::RightParen, "esperado ')' após parâmetros");
+    Consume(TokenType::LeftBrace, "esperado '{' antes do corpo da função");
+    auto body = BlockStatement();
+    return std::make_unique<FunctionStmt>(loc, name.Lexeme,
+                                          std::move(parameters), std::move(body));
 }
 
 std::unique_ptr<Stmt> Parser::Statement() {
     if (Match(TokenType::LeftBrace)) return BlockStatement();
     if (Match(TokenType::If))        return IfStatement();
     if (Match(TokenType::While))     return WhileStatement();
+    if (Match(TokenType::For))       return ForStatement();
     if (Match(TokenType::Return))    return ReturnStatement();
     if (Match(TokenType::Break))     return BreakStatement();
     if (Match(TokenType::Continue))  return ContinueStatement();
@@ -149,6 +189,33 @@ std::unique_ptr<Stmt> Parser::WhileStatement() {
 
     auto body = Statement();
     return std::make_unique<WhileStmt>(std::move(loc), std::move(condition), std::move(body));
+}
+
+std::unique_ptr<Stmt> Parser::ForStatement() {
+    const SourceLocation loc = Previous().Location;
+    Consume(TokenType::LeftParen, "esperado '(' após 'for'");
+
+    std::unique_ptr<Stmt> initializer;
+    if (Match(TokenType::Semicolon)) {
+        // Empty initializer.
+    } else if (Match(TokenType::Var)) {
+        initializer = VarDeclaration();
+    } else {
+        initializer = ExpressionStatement();
+    }
+
+    std::unique_ptr<Expr> condition;
+    if (!Check(TokenType::Semicolon)) condition = Expression();
+    Consume(TokenType::Semicolon, "esperado ';' após condição do 'for'");
+
+    std::unique_ptr<Expr> increment;
+    if (!Check(TokenType::RightParen)) increment = Expression();
+    Consume(TokenType::RightParen, "esperado ')' após cláusulas do 'for'");
+
+    auto body = Statement();
+    return std::make_unique<ForStmt>(loc, std::move(initializer),
+                                     std::move(condition), std::move(increment),
+                                     std::move(body));
 }
 
 std::unique_ptr<Stmt> Parser::ReturnStatement() {

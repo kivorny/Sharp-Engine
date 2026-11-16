@@ -3,6 +3,7 @@
 #include "AstNode.hpp"
 #include "Expr.hpp"
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Sharp::Scripting {
@@ -38,6 +39,25 @@ public:
 private:
     std::string m_name;
     std::unique_ptr<Expr> m_initializer;
+};
+
+class FunctionStmt : public Stmt {
+public:
+    FunctionStmt(SourceLocation loc, std::string name,
+                 std::vector<std::string> parameters,
+                 std::unique_ptr<Stmt> body)
+        : Stmt(std::move(loc)), m_name(std::move(name)),
+          m_parameters(std::move(parameters)), m_body(std::move(body)) {}
+
+    void Accept(AstVisitor& v) override;
+    const std::string& GetName() const noexcept { return m_name; }
+    const std::vector<std::string>& GetParameters() const noexcept { return m_parameters; }
+    Stmt* GetBody() const noexcept { return m_body.get(); }
+
+private:
+    std::string m_name;
+    std::vector<std::string> m_parameters;
+    std::unique_ptr<Stmt> m_body;
 };
 
 class BlockStmt : public Stmt {
@@ -90,6 +110,28 @@ public:
 
 private:
     std::unique_ptr<Expr> m_condition;
+    std::unique_ptr<Stmt> m_body;
+};
+
+class ForStmt : public Stmt {
+public:
+    ForStmt(SourceLocation loc, std::unique_ptr<Stmt> initializer,
+            std::unique_ptr<Expr> condition, std::unique_ptr<Expr> increment,
+            std::unique_ptr<Stmt> body)
+        : Stmt(std::move(loc)), m_initializer(std::move(initializer)),
+          m_condition(std::move(condition)), m_increment(std::move(increment)),
+          m_body(std::move(body)) {}
+
+    void Accept(AstVisitor& v) override;
+    Stmt* GetInitializer() const noexcept { return m_initializer.get(); }
+    Expr* GetCondition() const noexcept { return m_condition.get(); }
+    Expr* GetIncrement() const noexcept { return m_increment.get(); }
+    Stmt* GetBody() const noexcept { return m_body.get(); }
+
+private:
+    std::unique_ptr<Stmt> m_initializer;
+    std::unique_ptr<Expr> m_condition;
+    std::unique_ptr<Expr> m_increment;
     std::unique_ptr<Stmt> m_body;
 };
 

@@ -238,6 +238,9 @@ else()
         endif()
     endif()
 
+    add_executable(SharpEngineTestsShScripts tests/test_shscripts.cpp)
+    target_link_libraries(SharpEngineTestsShScripts PRIVATE ShScripts)
+
     add_test(NAME AllTests COMMAND SharpEngineTests)
     set_tests_properties(AllTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
@@ -255,4 +258,7 @@ else()
 
     add_test(NAME EditorTests COMMAND SharpEngineTestsEditor)
     set_tests_properties(EditorTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_test(NAME ShScriptsTests COMMAND SharpEngineTestsShScripts)
+    set_tests_properties(ShScriptsTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()

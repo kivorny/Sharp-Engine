@@ -16,9 +16,11 @@ void MemberExpr::Accept(AstVisitor& v)   { v.VisitMemberExpr(*this); }
 // ---- Stmt ----
 void ExpressionStmt::Accept(AstVisitor& v) { v.VisitExpressionStmt(*this); }
 void VarStmt::Accept(AstVisitor& v)        { v.VisitVarStmt(*this); }
+void FunctionStmt::Accept(AstVisitor& v)   { v.VisitFunctionStmt(*this); }
 void BlockStmt::Accept(AstVisitor& v)      { v.VisitBlockStmt(*this); }
 void IfStmt::Accept(AstVisitor& v)         { v.VisitIfStmt(*this); }
 void WhileStmt::Accept(AstVisitor& v)      { v.VisitWhileStmt(*this); }
+void ForStmt::Accept(AstVisitor& v)        { v.VisitForStmt(*this); }
 void ReturnStmt::Accept(AstVisitor& v)     { v.VisitReturnStmt(*this); }
 void BreakStmt::Accept(AstVisitor& v)      { v.VisitBreakStmt(*this); }
 void ContinueStmt::Accept(AstVisitor& v)   { v.VisitContinueStmt(*this); }

@@ -12,9 +12,11 @@ class MemberExpr;
 
 class ExpressionStmt;
 class VarStmt;
+class FunctionStmt;
 class BlockStmt;
 class IfStmt;
 class WhileStmt;
+class ForStmt;
 class ReturnStmt;
 class BreakStmt;
 class ContinueStmt;
@@ -33,9 +35,11 @@ public:
 
     virtual void VisitExpressionStmt(ExpressionStmt&) = 0;
     virtual void VisitVarStmt(VarStmt&)               = 0;
+    virtual void VisitFunctionStmt(FunctionStmt&)      = 0;
     virtual void VisitBlockStmt(BlockStmt&)           = 0;
     virtual void VisitIfStmt(IfStmt&)                 = 0;
     virtual void VisitWhileStmt(WhileStmt&)           = 0;
+    virtual void VisitForStmt(ForStmt&)               = 0;
     virtual void VisitReturnStmt(ReturnStmt&)         = 0;
     virtual void VisitBreakStmt(BreakStmt&)           = 0;
     virtual void VisitContinueStmt(ContinueStmt&)     = 0;

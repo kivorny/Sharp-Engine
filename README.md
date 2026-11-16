@@ -150,6 +150,26 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
   - Android: `/storage/emulated/0/Documents/Sharp Projects` (fallback `/sdcard/...`)
   - Escaneada automaticamente; a lista fica em `Saves/projects.cfg`.
 
+### Linguagem ShScripts (`.sharp`)
+
+O módulo `ShScripts` oferece um interpretador C++17 independente do editor. Ele inclui variáveis e escopos, expressões, funções com recursão e closures, `if`/`else`, laços `while`/`for`, `return`/`break`/`continue`, strings com escapes, comentários `#`, `//` e `/* ... */`, além de diagnósticos com arquivo/linha/coluna.
+
+```cpp
+#include "Engine/Scripting/ShScripts/ShScripts.hpp"
+
+Sharp::Scripting::ShRuntime runtime;
+runtime.SetOutput([](const std::string& line) { /* encaminhe ao console */ });
+const bool ok = runtime.Run(R"(
+    fun factorial(n) {
+        if (n <= 1) return 1;
+        return n * factorial(n - 1);
+    }
+    print(factorial(5));
+)", "Scripts/Main.sharp");
+```
+
+O runtime fornece `print`, `str`, `type`, `assert`, `clock` e funções matemáticas (`abs`, `sqrt`, `floor`, `ceil`, `round`, `pow`, `min`, `max`). A aplicação hospedeira pode expor APIs da engine por `ShRuntime::DefineNative`; objetos `ScriptInstance` também podem ser compartilhados com scripts e receber/consultar membros. O runtime persiste variáveis entre chamadas a `Run`; `Reset()` inicia uma sessão limpa. A execução automática dos scripts a partir do editor e os bindings específicos de cena continuam sendo integração futura.
+
 ### Formatos de arquivo
 
 Estrutura criada para cada projeto:
@@ -317,7 +337,7 @@ Os testes rodam no Desktop (não fazem parte do build Android).
 | Imagens | stb_image / stb_image_write |
 | Plataformas | Android (NDK), Linux (X11/headless) — Windows planejado |
 | CI | GitHub Actions (APK Android) |
-| Scripting | Linguagem própria `.sharp` (planejada) |
+| Scripting | Interpretador próprio C++17 para `.sharp` (ShScripts) |
 | IA integrada | Mini assistente (planejado, integração futura com LLPT) |
 
 ---
@@ -336,11 +356,12 @@ Os testes rodam no Desktop (não fazem parte do build Android).
 - [x] Criação de cenas 2D/3D (`.shcn`) e seleção de cena principal
 - [x] Projetos unificados 2D + 3D em `Documents/Sharp Projects`
 - [x] Sistema de saves de projetos
+- [x] Runtime ShScripts com parser, avaliador, funções e bindings nativos extensíveis
 - [x] Build Android automatizado (CI)
 - [ ] Corrigir build Desktop após a migração da viewport 3D para GPU
 - [ ] Suporte a Windows (Win32)
 - [ ] Renderização acelerada por GPU (OpenGL/Vulkan) no Desktop
-- [ ] Editor de scripts completo e linguagem própria integrada ao editor
+- [ ] Integrar execução e bindings de cena do ShScripts ao editor
 - [ ] Export Hub funcional
 - [ ] Mini assistente integrado (versão básica)
 - [ ] Exportação de jogos para Android/Desktop
@@ -363,6 +384,6 @@ Desenvolvida por um desenvolvedor solo (**CEO e diretor técnico**) com apoio de
 
 ## 📌 Status
 
-**Alpha (`0.1.0-alpha`)** — núcleo 2D funcional, base 3D com renderer por GPU no Android, céu atmosférico, Splash, Project Hub e Editor com criação de cenas prontos, build Android automatizado. Próximo foco: restaurar o build Desktop, scripting, exportação e assistente integrado.
+**Alpha (`0.1.0-alpha`)** — núcleo 2D funcional, base 3D com renderer por GPU no Android, céu atmosférico, Splash, Project Hub e Editor com criação de cenas prontos, runtime ShScripts e build Android automatizado. Próximo foco: restaurar o build Desktop, integrar scripts à cena, exportação e assistente integrado.
 
 A Sharp Engine substitui o projeto anterior **ZHE Engine** (Zone Hero Engine), com escopo expandido para múltiplas plataformas e qualquer tipo de jogo.

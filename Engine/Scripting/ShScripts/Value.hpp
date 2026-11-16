@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -26,7 +28,7 @@ public:
     Value(double n) : m_data(n) {}
     Value(int n) : m_data(static_cast<double>(n)) {}
     Value(std::string s) : m_data(std::move(s)) {}
-    Value(const char* s) : m_data(std::string(s)) {}
+    Value(const char* s) : m_data(s ? std::string(s) : std::string()) {}
     Value(std::shared_ptr<NativeFunction> fn) : m_data(std::move(fn)) {}
     Value(std::shared_ptr<ScriptFunction> fn) : m_data(std::move(fn)) {}
     Value(std::shared_ptr<ScriptInstance> inst) : m_data(std::move(inst)) {}

@@ -1,5 +1,6 @@
 #include "Lexer.hpp"
 #include <cctype>
+#include <stdexcept>
 
 namespace Sharp::Scripting {
 
@@ -91,8 +92,24 @@ void Lexer::SkipWhitespaceAndComments() {
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
             Advance();
         } else if (c == '#') {
-            // Comentário de linha até '\n'
             while (!IsAtEnd() && Peek() != '\n') Advance();
+        } else if (c == '/' && PeekNext() == '/') {
+            Advance();
+            Advance();
+            while (!IsAtEnd() && Peek() != '\n') Advance();
+        } else if (c == '/' && PeekNext() == '*') {
+            const SourceLocation start = CurrentLocation();
+            Advance();
+            Advance();
+            while (!IsAtEnd() && !(Peek() == '*' && PeekNext() == '/')) {
+                Advance();
+            }
+            if (IsAtEnd()) {
+                m_diagnostics.ReportError(start, "comentário de bloco não fechado");
+                return;
+            }
+            Advance();
+            Advance();
         } else {
             break;
         }
@@ -159,25 +176,58 @@ Token Lexer::ScanNumber(SourceLocation startLoc) {
         }
     }
 
+    if (Peek() == 'e' || Peek() == 'E') {
+        Advance();
+        if (Peek() == '+' || Peek() == '-') Advance();
+        if (!std::isdigit(static_cast<unsigned char>(Peek()))) {
+            const std::string invalid = m_source.substr(m_start, m_current - m_start);
+            m_diagnostics.ReportError(startLoc, "expoente inválido em número: " + invalid);
+            return Token(TokenType::Invalid, invalid, startLoc);
+        }
+        while (std::isdigit(static_cast<unsigned char>(Peek()))) Advance();
+    }
+
     std::string lexeme = m_source.substr(m_start, m_current - m_start);
     double value = 0.0;
     try {
-        value = std::stod(lexeme);
-    } catch (...) {
+        std::size_t parsed = 0;
+        value = std::stod(lexeme, &parsed);
+        if (parsed != lexeme.size()) throw std::invalid_argument("trailing characters");
+    } catch (const std::exception&) {
         m_diagnostics.ReportError(startLoc, "número inválido: " + lexeme);
-        return Token(TokenType::Number, std::move(lexeme), startLoc, 0.0);
+        return Token(TokenType::Invalid, std::move(lexeme), startLoc);
     }
 
     return Token(TokenType::Number, std::move(lexeme), startLoc, value);
 }
 
 Token Lexer::ScanString(SourceLocation startLoc) {
+    std::string content;
+    bool invalidEscape = false;
     while (!IsAtEnd() && Peek() != '"') {
-        if (Peek() == '\n') {
+        const char current = Advance();
+        if (current == '\n') {
             m_diagnostics.ReportError(startLoc, "string não fechada");
             return Token(TokenType::Invalid, "", startLoc);
         }
-        Advance();
+        if (current != '\\') {
+            content.push_back(current);
+            continue;
+        }
+        if (IsAtEnd()) break;
+        const char escaped = Advance();
+        switch (escaped) {
+            case '"': content.push_back('"'); break;
+            case '\\': content.push_back('\\'); break;
+            case 'n': content.push_back('\n'); break;
+            case 'r': content.push_back('\r'); break;
+            case 't': content.push_back('\t'); break;
+            default:
+                m_diagnostics.ReportError(
+                    startLoc, std::string("sequência de escape inválida '\\") + escaped + "'");
+                invalidEscape = true;
+                break;
+        }
     }
 
     if (IsAtEnd()) {
@@ -189,7 +239,7 @@ Token Lexer::ScanString(SourceLocation startLoc) {
     Advance();
 
     std::string lexeme = m_source.substr(m_start, m_current - m_start);
-    std::string content = lexeme.substr(1, lexeme.size() - 2);
+    if (invalidEscape) return Token(TokenType::Invalid, std::move(lexeme), startLoc);
     return Token(TokenType::String, std::move(lexeme), startLoc, std::move(content));
 }
 

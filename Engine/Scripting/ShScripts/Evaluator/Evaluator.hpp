@@ -1,0 +1,60 @@
+#pragma once
+
+#include "../AST/Expr.hpp"
+#include "../AST/Stmt.hpp"
+#include "../AST/AstVisitor.hpp"
+#include "../Diagnostics/Diagnostic.hpp"
+#include "Environment.hpp"
+#include <cstddef>
+#include <memory>
+#include <vector>
+
+namespace Sharp::Scripting {
+
+class FunctionStmt;
+
+struct ScriptFunction {
+    const FunctionStmt* Declaration = nullptr;
+    std::shared_ptr<Environment> Closure;
+};
+
+class Evaluator final : public AstVisitor {
+public:
+    explicit Evaluator(std::shared_ptr<Environment> globals);
+
+    void Interpret(const std::vector<std::unique_ptr<Stmt>>& statements);
+    Value Evaluate(Expr& expression);
+
+    void VisitLiteralExpr(LiteralExpr&) override;
+    void VisitVariableExpr(VariableExpr&) override;
+    void VisitAssignExpr(AssignExpr&) override;
+    void VisitUnaryExpr(UnaryExpr&) override;
+    void VisitBinaryExpr(BinaryExpr&) override;
+    void VisitCallExpr(CallExpr&) override;
+    void VisitMemberExpr(MemberExpr&) override;
+    void VisitExpressionStmt(ExpressionStmt&) override;
+    void VisitVarStmt(VarStmt&) override;
+    void VisitFunctionStmt(FunctionStmt&) override;
+    void VisitBlockStmt(BlockStmt&) override;
+    void VisitIfStmt(IfStmt&) override;
+    void VisitWhileStmt(WhileStmt&) override;
+    void VisitForStmt(ForStmt&) override;
+    void VisitReturnStmt(ReturnStmt&) override;
+    void VisitBreakStmt(BreakStmt&) override;
+    void VisitContinueStmt(ContinueStmt&) override;
+
+private:
+    void Execute(Stmt& statement);
+    void ExecuteBlock(const std::vector<std::unique_ptr<Stmt>>& statements,
+                      std::shared_ptr<Environment> environment);
+    Value CallFunction(const std::shared_ptr<ScriptFunction>& function,
+                       const std::vector<Value>& arguments,
+                       const SourceLocation& location);
+
+    std::shared_ptr<Environment> m_environment;
+    Value m_result;
+    std::size_t m_loopDepth = 0;
+    std::size_t m_functionDepth = 0;
+};
+
+} // namespace Sharp::Scripting

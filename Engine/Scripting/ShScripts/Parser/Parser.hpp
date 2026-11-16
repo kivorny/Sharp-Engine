@@ -33,9 +33,11 @@ private:
     // ---- Statements ----
     std::unique_ptr<Stmt> Declaration();
     std::unique_ptr<Stmt> Statement();
+    std::unique_ptr<Stmt> FunctionDeclaration();
     std::unique_ptr<Stmt> VarDeclaration();
     std::unique_ptr<Stmt> IfStatement();
     std::unique_ptr<Stmt> WhileStatement();
+    std::unique_ptr<Stmt> ForStatement();
     std::unique_ptr<Stmt> ReturnStatement();
     std::unique_ptr<Stmt> BreakStatement();
     std::unique_ptr<Stmt> ContinueStatement();
