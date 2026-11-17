@@ -1,5 +1,6 @@
 #include "Interface/Editor/EditorView.hpp"
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
+#include "Engine/2D/Input/Input.hpp"
 #include "Functions/Editor/Tools/SceneTools.hpp"
 #include "Functions/Editor/EditorFunctions.hpp"
 
@@ -78,11 +79,66 @@ int main() {
         editor.SetMobilePanel(EditorMobilePanel::Scene);
         RenderFrame(editor, 390, 844);
         assert(editor.GetMobilePanel() == EditorMobilePanel::Scene);
+        const auto scenePanelPos = editor.GetMobilePanelPos();
+        const auto scenePanelSize = editor.GetMobilePanelSize();
+        assert(scenePanelSize.x >= 240.0f && scenePanelSize.x < 390.0f);
+        assert(scenePanelSize.y >= 180.0f && scenePanelSize.y < 844.0f);
+        assert(scenePanelPos.x >= 0.0f && scenePanelPos.x + scenePanelSize.x <= 390.0f);
+        assert(scenePanelPos.y >= 0.0f && scenePanelPos.y + scenePanelSize.y <= 844.0f);
+
+        Sharp::Input::Input::SetMousePosition(
+            Sharp::Math::Vector2{scenePanelPos.x + scenePanelSize.x * 0.5f, scenePanelPos.y + 20.0f});
+        Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, true);
+        RenderFrame(editor, 390, 844);
+        Sharp::Input::Input::SetMousePosition(
+            Sharp::Math::Vector2{scenePanelPos.x + scenePanelSize.x * 0.5f + 24.0f,
+                                scenePanelPos.y + 24.0f});
+        RenderFrame(editor, 390, 844);
+        Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, false);
+        RenderFrame(editor, 390, 844);
+        const auto movedPanelPos = editor.GetMobilePanelPos();
+        assert(movedPanelPos.x > scenePanelPos.x);
+
+        const auto beforeResize = editor.GetMobilePanelSize();
+        Sharp::Input::Input::SetMousePosition(
+            Sharp::Math::Vector2{movedPanelPos.x + beforeResize.x - 76.0f - 16.0f - 15.0f,
+                                movedPanelPos.y + 20.0f});
+        Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, true);
+        RenderFrame(editor, 390, 844);
+        Sharp::Input::Input::SetMousePosition(
+            Sharp::Math::Vector2{movedPanelPos.x + beforeResize.x - 76.0f - 16.0f - 15.0f + 30.0f,
+                                movedPanelPos.y + 50.0f});
+        RenderFrame(editor, 390, 844);
+        Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, false);
+        RenderFrame(editor, 390, 844);
+        const auto resizedPanel = editor.GetMobilePanelSize();
+        assert(resizedPanel.x > beforeResize.x);
+        assert(resizedPanel.y > beforeResize.y);
 
         editor.SetMobilePanel(EditorMobilePanel::Inspector);
         RenderFrame(editor, 390, 844);
         assert(editor.GetMobilePanel() == EditorMobilePanel::Inspector);
+        assert(editor.GetMobilePanelSize().x == resizedPanel.x);
+        assert(editor.GetMobilePanelSize().y == resizedPanel.y);
         editor.SetMobilePanel(EditorMobilePanel::None);
+
+        editor.SetActiveBottomBarTab(BottomBarTab::Console);
+        RenderFrame(editor, 390, 844);
+        const auto initialBottomHubPos = editor.GetBottomHubPos();
+        const auto initialBottomHubSize = editor.GetBottomHubSize();
+        Sharp::Input::Input::SetMousePosition(
+            Sharp::Math::Vector2{initialBottomHubPos.x + initialBottomHubSize.x * 0.5f,
+                                initialBottomHubPos.y + 14.0f});
+        Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, true);
+        RenderFrame(editor, 390, 844);
+        Sharp::Input::Input::SetMousePosition(
+            Sharp::Math::Vector2{initialBottomHubPos.x + initialBottomHubSize.x * 0.5f,
+                                initialBottomHubPos.y - 10.0f});
+        RenderFrame(editor, 390, 844);
+        Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, false);
+        RenderFrame(editor, 390, 844);
+        assert(editor.GetBottomHubSize().y > initialBottomHubSize.y);
+        editor.SetActiveBottomBarTab(BottomBarTab::None);
 
         RenderFrame(editor, 1024, 720);
         assert(editor.GetLeftHubSize().x > 0.0f);

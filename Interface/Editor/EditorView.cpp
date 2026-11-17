@@ -1010,9 +1010,28 @@ void EditorView::UpdateAndRender(float deltaTime) {
 void EditorView::RenderMobilePanel(float scale, float top, float bottom) {
     const ImGuiIO& io = ImGui::GetIO();
     const float margin = 8.0f * scale;
-    const float panelWidth = std::max(1.0f, io.DisplaySize.x - margin * 2.0f);
-    const float panelHeight = std::max(1.0f, bottom - top);
-    const ImVec2 panelPos(margin, top);
+    const float availableWidth = std::max(1.0f, io.DisplaySize.x - margin * 2.0f);
+    const float availableHeight = std::max(1.0f, bottom - top);
+    const float minWidth = std::min(240.0f * scale, availableWidth);
+    const float minHeight = std::min(180.0f * scale, availableHeight);
+
+    if (!m_MobilePanelLayoutInitialized) {
+        m_MobilePanelSize = ImVec2(availableWidth * 0.9f, availableHeight * 0.82f);
+        m_MobilePanelPos = ImVec2(
+            margin + (availableWidth - m_MobilePanelSize.x) * 0.5f,
+            top + (availableHeight - m_MobilePanelSize.y) * 0.5f);
+        m_MobilePanelLayoutInitialized = true;
+    }
+
+    m_MobilePanelSize.x = std::clamp(m_MobilePanelSize.x, minWidth, availableWidth);
+    m_MobilePanelSize.y = std::clamp(m_MobilePanelSize.y, minHeight, availableHeight);
+    m_MobilePanelPos.x = std::clamp(m_MobilePanelPos.x, margin,
+                                    margin + availableWidth - m_MobilePanelSize.x);
+    m_MobilePanelPos.y = std::clamp(m_MobilePanelPos.y, top,
+                                    top + availableHeight - m_MobilePanelSize.y);
+    const ImVec2 panelPos = m_MobilePanelPos;
+    const float panelWidth = m_MobilePanelSize.x;
+    const float panelHeight = m_MobilePanelSize.y;
 
     ImGui::GetForegroundDrawList()->AddRectFilled(
         ImVec2(0.0f, top), ImVec2(io.DisplaySize.x, bottom), IM_COL32(0, 0, 0, 170));
@@ -1026,14 +1045,42 @@ void EditorView::RenderMobilePanel(float scale, float top, float bottom) {
 
     if (ImGui::Begin("##MobileEditorPanel", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_NoBringToFrontOnFocus)) {
+                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        const ImVec2 headerPos = ImGui::GetCursorScreenPos();
+        const float headerHeight = std::max(34.0f * scale, ImGui::GetFrameHeight());
+        const float closeWidth = 76.0f * scale;
+        const float resizeHandleSize = std::min(30.0f * scale,
+                                                std::min(panelWidth, panelHeight));
+        const float dragWidth = std::max(
+            1.0f, panelWidth - closeWidth - resizeHandleSize - 36.0f * scale);
+        ImGui::SetCursorScreenPos(headerPos);
+        ImGui::InvisibleButton("##MobilePanelDrag", ImVec2(dragWidth, headerHeight));
+        if (ImGui::IsItemActive()) {
+            m_MobilePanelPos.x += io.MouseDelta.x;
+            m_MobilePanelPos.y += io.MouseDelta.y;
+            m_MobilePanelPos.x = std::clamp(m_MobilePanelPos.x, margin,
+                                            margin + availableWidth - panelWidth);
+            m_MobilePanelPos.y = std::clamp(m_MobilePanelPos.y, top,
+                                            top + availableHeight - panelHeight);
+        }
+
+        const ImVec2 resizeHandlePos(
+            panelPos.x + panelWidth - closeWidth - 16.0f * scale - resizeHandleSize,
+            headerPos.y);
+        ImGui::SetCursorScreenPos(resizeHandlePos);
+        ImGui::InvisibleButton("##MobilePanelResize", ImVec2(resizeHandleSize, headerHeight));
+        if (ImGui::IsItemActive()) {
+            m_MobilePanelSize.x = std::clamp(panelWidth + io.MouseDelta.x, minWidth, availableWidth);
+            m_MobilePanelSize.y = std::clamp(panelHeight + io.MouseDelta.y, minHeight, availableHeight);
+        }
+
+        ImGui::SetCursorScreenPos(headerPos);
         const char* title = m_MobilePanel == EditorMobilePanel::Scene
             ? "Árvore da cena" : "Inspetor";
         ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", title);
         ImGui::SameLine();
         ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), panelWidth - 92.0f * scale));
-        if (ImGui::Button("Fechar", ImVec2(76.0f * scale, 0.0f))) {
+        if (ImGui::Button("Fechar", ImVec2(closeWidth, 0.0f))) {
             m_MobilePanel = EditorMobilePanel::None;
         }
         ImGui::Separator();
@@ -1042,10 +1089,21 @@ void EditorView::RenderMobilePanel(float scale, float top, float bottom) {
         const ImVec2 contentSize = ImGui::GetContentRegionAvail();
         const ImVec2 safeSize(std::max(1.0f, contentSize.x), std::max(1.0f, contentSize.y));
         if (m_MobilePanel == EditorMobilePanel::Scene) {
-            RenderLeftHub(contentPos, safeSize, scale);
+            RenderLeftHub(contentPos, safeSize, scale, false);
         } else if (m_MobilePanel == EditorMobilePanel::Inspector) {
-            RenderRightHub(contentPos, safeSize, scale);
+            RenderRightHub(contentPos, safeSize, scale, false);
         }
+
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        const ImVec2 grip(resizeHandlePos.x + resizeHandleSize * 0.5f,
+                          resizeHandlePos.y + headerHeight * 0.5f);
+        const ImU32 gripColor = IM_COL32(0, 180, 216, 220);
+        drawList->AddLine(ImVec2(grip.x - 8.0f * scale, grip.y + 6.0f * scale),
+                          ImVec2(grip.x + 8.0f * scale, grip.y - 6.0f * scale),
+                          gripColor, 2.0f * scale);
+        drawList->AddLine(ImVec2(grip.x - 8.0f * scale, grip.y + 1.0f * scale),
+                          ImVec2(grip.x + 3.0f * scale, grip.y - 7.0f * scale),
+                          gripColor, 2.0f * scale);
     }
     ImGui::End();
 
@@ -1195,7 +1253,7 @@ void EditorView::RenderSceneCreationHub(float scale) {
     ImGui::EndPopup();
 }
 
-void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scale) {
+void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scale, bool allowResize) {
     ImGui::SetCursorScreenPos(pos);
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 0.95f));
@@ -1388,9 +1446,11 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
 
+    if (!allowResize) return;
+
     // Interactive resize handles for Left Hub (fixed at top-left, resize width rightwards & height downwards)
     ImGuiIO& io = ImGui::GetIO();
-    float handleThickness = 8.0f * scale;
+    float handleThickness = 22.0f * scale;
 
     // Right border handle (adjusts width)
     ImGui::SetCursorScreenPos(ImVec2(pos.x + size.x - handleThickness * 0.5f, pos.y));
@@ -1416,7 +1476,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
     dl->AddLine(ImVec2(corner.x - 4.0f * scale, corner.y), ImVec2(corner.x, corner.y - 4.0f * scale), gripCol, 1.5f * scale);
 }
 
-void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float scale) {
+void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float scale, bool allowResize) {
     ImGui::SetCursorScreenPos(pos);
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 0.95f));
@@ -1564,9 +1624,11 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
 
+    if (!allowResize) return;
+
     // Interactive resize handles for Right Hub (anchored at top-right, resize width leftwards & height downwards)
     ImGuiIO& io = ImGui::GetIO();
-    float handleThickness = 8.0f * scale;
+    float handleThickness = 22.0f * scale;
 
     // Left border handle (adjusts width - dragging left increases width)
     ImGui::SetCursorScreenPos(ImVec2(pos.x - handleThickness * 0.5f, pos.y));
@@ -1871,6 +1933,22 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 6.0f * scale));
 
     if (ImGui::BeginChild("##GluedBottomHubPanel", size, true, ImGuiWindowFlags_None)) {
+        ImGuiIO& io = ImGui::GetIO();
+        const float gripWidth = std::min(72.0f * scale, std::max(1.0f, size.x - 16.0f * scale));
+        const ImVec2 gripPos(pos.x + (size.x - gripWidth) * 0.5f, pos.y + 2.0f * scale);
+        ImGui::SetCursorScreenPos(gripPos);
+        ImGui::InvisibleButton("##BottomHubResizeHeight", ImVec2(gripWidth, 20.0f * scale));
+        if (ImGui::IsItemActive()) {
+            m_BottomHubHeight = size.y - io.MouseDelta.y;
+        }
+        ImDrawList* gripDrawList = ImGui::GetWindowDrawList();
+        const float gripMidX = pos.x + size.x * 0.5f;
+        const float gripY = pos.y + 12.0f * scale;
+        const ImU32 gripColor = IM_COL32(0, 180, 216, 200);
+        gripDrawList->AddLine(ImVec2(gripMidX - 18.0f * scale, gripY),
+                              ImVec2(gripMidX + 18.0f * scale, gripY), gripColor, 2.0f * scale);
+        ImGui::SetCursorScreenPos(ImVec2(pos.x + 8.0f * scale, pos.y + 28.0f * scale));
+
         // Hub Header with title and close button
         const char* title = "Painel Inferior";
         if (m_ActiveBottomTab == BottomBarTab::FileManagement) title = "Gerenciador de Arquivos";
@@ -2111,23 +2189,6 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
 
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
-
-    // Interactive resize handle at the TOP border of the glued bottom hub
-    // Dragging UP increases height, dragging DOWN decreases height
-    ImGuiIO& io = ImGui::GetIO();
-    float handleThickness = 8.0f * scale;
-    ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y - handleThickness * 0.5f));
-    ImGui::InvisibleButton("##BottomHubResizeHeight", ImVec2(size.x, handleThickness));
-    if (ImGui::IsItemActive()) {
-        m_BottomHubHeight = size.y - io.MouseDelta.y;
-    }
-
-    // Visual resize indicator at top-center of Bottom Hub
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    float handleMidX = pos.x + size.x * 0.5f;
-    float handleY = pos.y + 2.0f * scale;
-    ImU32 gripCol = IM_COL32(0, 180, 216, 160);
-    dl->AddLine(ImVec2(handleMidX - 16.0f * scale, handleY), ImVec2(handleMidX + 16.0f * scale, handleY), gripCol, 2.0f * scale);
 
     // ── Preview 3D flutuante sobre o editor ───────────────────
     if (m_ShowMeshPreview) {
@@ -2782,12 +2843,18 @@ void EditorView::RenderProjectHub(float scale) {
     if (!m_ShowProjectHub) return;
 
     ImGuiIO& io = ImGui::GetIO();
-    float hubW = std::min(480.0f * scale, io.DisplaySize.x * 0.88f);
-    float hubH = std::min(320.0f * scale, io.DisplaySize.y * 0.75f);
+    const bool mobileLayout = io.DisplaySize.x / scale < 720.0f;
+    const float maxHubW = std::max(1.0f, io.DisplaySize.x - 16.0f * scale);
+    const float maxHubH = std::max(1.0f, io.DisplaySize.y - 16.0f * scale);
+    const float minHubW = std::min(240.0f * scale, maxHubW);
+    const float minHubH = std::min(160.0f * scale, maxHubH);
+    float hubW = mobileLayout ? maxHubW * 0.94f : std::min(480.0f * scale, io.DisplaySize.x * 0.88f);
+    float hubH = mobileLayout ? maxHubH * 0.72f : std::min(320.0f * scale, io.DisplaySize.y * 0.75f);
     ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
 
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(hubW, hubH), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(minHubW, minHubH), ImVec2(maxHubW, maxHubH));
 
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
@@ -2808,12 +2875,18 @@ void EditorView::RenderExportHub(float scale) {
     if (!m_ShowExportHub) return;
 
     ImGuiIO& io = ImGui::GetIO();
-    float hubW = std::min(480.0f * scale, io.DisplaySize.x * 0.88f);
-    float hubH = std::min(320.0f * scale, io.DisplaySize.y * 0.75f);
+    const bool mobileLayout = io.DisplaySize.x / scale < 720.0f;
+    const float maxHubW = std::max(1.0f, io.DisplaySize.x - 16.0f * scale);
+    const float maxHubH = std::max(1.0f, io.DisplaySize.y - 16.0f * scale);
+    const float minHubW = std::min(240.0f * scale, maxHubW);
+    const float minHubH = std::min(160.0f * scale, maxHubH);
+    float hubW = mobileLayout ? maxHubW * 0.94f : std::min(480.0f * scale, io.DisplaySize.x * 0.88f);
+    float hubH = mobileLayout ? maxHubH * 0.72f : std::min(320.0f * scale, io.DisplaySize.y * 0.75f);
     ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
 
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(hubW, hubH), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(minHubW, minHubH), ImVec2(maxHubW, maxHubH));
 
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.086f, 0.106f, 0.137f, 0.98f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));

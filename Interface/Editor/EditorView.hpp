@@ -82,6 +82,8 @@ public:
     void SetHamburgerMenuOpen(bool open) noexcept;
     [[nodiscard]] EditorMobilePanel GetMobilePanel() const noexcept { return m_MobilePanel; }
     void SetMobilePanel(EditorMobilePanel panel) noexcept { m_MobilePanel = panel; }
+    [[nodiscard]] ImVec2 GetMobilePanelPos() const noexcept { return m_MobilePanelPos; }
+    [[nodiscard]] ImVec2 GetMobilePanelSize() const noexcept { return m_MobilePanelSize; }
 
     [[nodiscard]] bool IsProjectHubOpen() const noexcept { return m_ShowProjectHub; }
     void SetProjectHubOpen(bool open) noexcept { m_ShowProjectHub = open; }
@@ -181,8 +183,8 @@ private:
     void RenderMobilePanel(float scale, float top, float bottom);
 
     // New layout components: Left Hub, Right Hub, Central Viewport, Bottom Bar
-    void RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scale);
-    void RenderRightHub(const ImVec2& pos, const ImVec2& size, float scale);
+    void RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scale, bool allowResize = true);
+    void RenderRightHub(const ImVec2& pos, const ImVec2& size, float scale, bool allowResize = true);
     void RenderCentralViewport(const ImVec2& pos, const ImVec2& size, float scale);
     void RenderBottomHub(const ImVec2& pos, const ImVec2& size, float scale);
     void RenderBottomBar(const ImVec2& pos, const ImVec2& size, float scale);
@@ -213,6 +215,9 @@ private:
     bool m_ShowSelectMainSceneModal = false;
     bool m_ShowSceneCreationHub = false;
     EditorMobilePanel m_MobilePanel = EditorMobilePanel::None;
+    ImVec2 m_MobilePanelPos{0.0f, 0.0f};
+    ImVec2 m_MobilePanelSize{0.0f, 0.0f};
+    bool m_MobilePanelLayoutInitialized = false;
     bool m_OpenSceneCreationHubRequested = false;
     bool m_ScrollToActiveScene = false;
     uint32_t m_PressedSceneNodeId = 0;
