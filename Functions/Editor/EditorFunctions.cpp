@@ -42,7 +42,7 @@ void EditorFunctions::CreateDefaultScene() {
 void EditorFunctions::CreateNewScene2D(const std::string& sceneName) {
     StageCurrentScene();
     m_NextNodeId = 1;
-    m_RootNode = std::make_shared<SceneNode>(m_NextNodeId++, "SceneRoot", "Node2D");
+    m_RootNode = std::make_shared<SceneNode>(m_NextNodeId++, "Cena 2D", "Node2D");
     m_SelectedNode = m_RootNode;
     m_SelectedNodeId = m_RootNode->id;
 

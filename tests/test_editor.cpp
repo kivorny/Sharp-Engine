@@ -370,6 +370,7 @@ void TestEditorNewScenesInMemory() {
 
     // --- Cena 2D criada apenas na memória ---
     editor.CreateNewScene2D("Cena2D.shcn");
+    assert(editor.GetRootNode()->name == "Cena 2D");
     assert(editor.IsCurrentSceneUnsaved());
     assert(editor.GetCurrentScenePath() == "Scenes/Cena2D.shcn");
     // Nenhum arquivo físico gravado no disco antes do salvamento
@@ -1396,7 +1397,6 @@ void TestEditorEmptySceneAndHubNodeFlow() {
 
     // Trigger creating Cena 3D
     editorView.GetFunctions().CreateNewScene3D("Cena3D.shcn");
-    editorView.SetHasActiveScene(true);
     editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode3D);
     assert(editorView.HasActiveScene());
 

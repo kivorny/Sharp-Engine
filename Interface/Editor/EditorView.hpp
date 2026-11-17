@@ -95,6 +95,9 @@ public:
     [[nodiscard]] bool IsExitConfirmModalOpen() const noexcept { return m_ShowExitConfirmModal; }
     void SetExitConfirmModalOpen(bool open) noexcept { m_ShowExitConfirmModal = open; }
 
+    [[nodiscard]] bool IsSelectMainSceneModalOpen() const noexcept { return m_ShowSelectMainSceneModal; }
+    [[nodiscard]] bool HasActiveScene() const noexcept { return !m_Functions.GetCurrentScenePath().empty(); }
+
     // Menu Actions
     void TriggerMenuOption(const std::string& option);
 
@@ -212,6 +215,9 @@ private:
     EditorMobilePanel m_MobilePanel = EditorMobilePanel::None;
     bool m_OpenSceneCreationHubRequested = false;
     bool m_ScrollToActiveScene = false;
+    uint32_t m_PressedSceneNodeId = 0;
+    float m_SceneNodePressDuration = 0.0f;
+    char m_SceneNodeRenameBuffer[128] = {};
     bool m_NewSceneIs3D = false;
     char m_NewSceneName[128] = "NovaCena";
     std::string m_SceneCreateError;

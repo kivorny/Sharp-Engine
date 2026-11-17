@@ -320,13 +320,14 @@ cd build && ctest --output-on-failure
 | `EditorMobileTests` | `SharpEngineTestsEditorMobile` | Layout responsivo do editor em retrato e preservação do layout desktop |
 | `AllTests` | `SharpEngineTests` | 2D + 3D combinados |
 
-Os testes rodam no Desktop (não fazem parte do build Android).
+Os testes rodam no Desktop (não fazem parte do build Android). O workflow
+`Desktop Build and Tests` compila todos os alvos e executa o CTest em pushes,
+pull requests e execuções manuais.
 
 ---
 
 ## ⚠️ Problemas Conhecidos
 
-- O CI só compila o APK Android; os testes Desktop não rodam automaticamente.
 - Plugins e Assistente de IA no editor ainda são apenas interface (sem lógica real).
 - O Export Hub ainda não exporta jogos.
 

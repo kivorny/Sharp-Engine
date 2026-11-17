@@ -1277,75 +1277,109 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
             // \u2500\u2500 \u00c1rvore de nodes \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
             auto root = m_Functions.GetRootNode();
-            bool hasChildren = root && !root->children.empty();
-
-            if (hasChildren) {
-                uint32_t selectedId = m_Functions.GetSelectedNodeId();
+            if (root) {
+                const uint32_t selectedId = m_Functions.GetSelectedNodeId();
                 std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawNode;
                 drawNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
                     if (!node) return;
+
+                    ImGui::PushID(static_cast<int>(node->id));
                     ImGuiTreeNodeFlags flags =
                         ImGuiTreeNodeFlags_SpanAvailWidth |
-                        ImGuiTreeNodeFlags_OpenOnArrow    |
+                        ImGuiTreeNodeFlags_OpenOnArrow |
                         ImGuiTreeNodeFlags_DefaultOpen;
                     if (node->children.empty())
                         flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
                     if (node->id == selectedId)
                         flags |= ImGuiTreeNodeFlags_Selected;
-                    std::string label = node->name + " (" + node->type + ")##node" + std::to_string(node->id);
-                    bool opened = ImGui::TreeNodeEx(label.c_str(), flags);
+
+                    const std::string label = node->name + " (" + node->type + ")";
+                    const bool opened = ImGui::TreeNodeEx("##SceneNode", flags, "%s", label.c_str());
                     if (ImGui::IsItemClicked())
                         m_Functions.SelectNode(node->id);
+                    ImGui::SetItemTooltip("Segure o nó ou clique com o botão direito para adicionar um filho ou renomeá-lo.");
+
+                    if (ImGui::IsItemHovered() &&
+                        ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+                        !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                        if (m_PressedSceneNodeId != node->id) {
+                            m_PressedSceneNodeId = node->id;
+                            m_SceneNodePressDuration = 0.0f;
+                        }
+                        m_SceneNodePressDuration += ImGui::GetIO().DeltaTime;
+                        if (m_SceneNodePressDuration >= 0.55f) {
+                            ImGui::OpenPopup("NodeActions");
+                            m_PressedSceneNodeId = 0;
+                            m_SceneNodePressDuration = 0.0f;
+                        }
+                    } else if (m_PressedSceneNodeId == node->id) {
+                        m_PressedSceneNodeId = 0;
+                        m_SceneNodePressDuration = 0.0f;
+                    }
+
+                    if (ImGui::BeginPopupContextItem("NodeActions", ImGuiPopupFlags_MouseButtonRight)) {
+                        if (ImGui::IsWindowAppearing()) {
+                            std::strncpy(m_SceneNodeRenameBuffer, node->name.c_str(),
+                                         sizeof(m_SceneNodeRenameBuffer) - 1);
+                            m_SceneNodeRenameBuffer[sizeof(m_SceneNodeRenameBuffer) - 1] = '\0';
+                        }
+
+                        ImGui::TextUnformatted(label.c_str());
+                        ImGui::Separator();
+
+                        const auto addChild = [&](const char* name, const char* type) {
+                            if (m_Functions.AddNode(node, name, type)) {
+                                SetModified(true);
+                                ImGui::CloseCurrentPopup();
+                            }
+                        };
+
+                        if (ImGui::BeginMenu("Adicionar filho")) {
+                            if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
+                                if (ImGui::MenuItem("Node3D")) addChild("Node3D", "Node3D");
+                                if (ImGui::MenuItem("MeshInstance3D")) addChild("Mesh", "MeshInstance3D");
+                                if (ImGui::MenuItem("Camera3D")) addChild("Camera3D", "Camera3D");
+                                if (ImGui::MenuItem("DirectionalLight")) addChild("DirectionalLight", "DirectionalLight");
+                                if (node->type == "Cena3D" && ImGui::MenuItem("Sky3D")) {
+                                    if (m_Functions.EnsureCena3DSkyNode()) {
+                                        SetModified(true);
+                                        ImGui::CloseCurrentPopup();
+                                    }
+                                }
+                                if (node->type != "Cena3D" && ImGui::MenuItem("Sky3D"))
+                                    addChild("sky3D", "Sky3D");
+                            } else {
+                                if (ImGui::MenuItem("Node2D")) addChild("Node2D", "Node2D");
+                                if (ImGui::MenuItem("Sprite2D")) addChild("Sprite2D", "Sprite2D");
+                                if (ImGui::MenuItem("Camera2D")) addChild("Camera2D", "Camera2D");
+                                if (ImGui::MenuItem("Label")) addChild("Label", "Label");
+                                if (ImGui::MenuItem("CollisionShape")) addChild("CollisionShape", "CollisionShape");
+                            }
+                            ImGui::EndMenu();
+                        }
+
+                        ImGui::Separator();
+                        ImGui::SetNextItemWidth(-1.0f);
+                        const bool submitRename = ImGui::InputTextWithHint(
+                            "##SceneNodeRename", "Novo nome...", m_SceneNodeRenameBuffer,
+                            sizeof(m_SceneNodeRenameBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+                        const bool clickRename = ImGui::Button("Renomear");
+                        if ((submitRename || clickRename) &&
+                            m_Functions.RenameNode(node->id, m_SceneNodeRenameBuffer)) {
+                            SetModified(true);
+                            ImGui::CloseCurrentPopup();
+                        }
+                        ImGui::EndPopup();
+                    }
+
                     if (opened && !node->children.empty()) {
-                        for (const auto& child : node->children) drawNode(child);
+                        for (const auto& child : node->children)
+                            drawNode(child);
                         ImGui::TreePop();
                     }
+                    ImGui::PopID();
                 };
-                for (const auto& child : root->children) drawNode(child);
-            } else {
-                ImGui::TextDisabled("Cena vazia");
-            }
-
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-
-            // \u2500\u2500 Pasta Tools (nodes dispon\u00edveis para adicionar) \u2500
-            const bool is3D = (m_WorkspaceMode == WorkspaceMode::Mode3D);
-            if (ImGui::TreeNodeEx("Tools", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth)) {
-
-                ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.10f, 0.13f, 0.17f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.55f, 0.70f, 1.0f));
-
-                if (is3D) {
-                    // \u2500\u2500 Tools 3D \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-                    if (ImGui::Button("+ Node3D",          ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Node3D", "Node3D");
-                    if (ImGui::Button("+ MeshInstance3D",  ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Mesh", "MeshInstance3D");
-                    if (ImGui::Button("+ Camera3D",        ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Camera3D", "Camera3D");
-                    if (ImGui::Button("+ DirectionalLight",ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "DirectionalLight", "DirectionalLight");
-                    if (ImGui::Button("+ Sky3D",           ImVec2(-1, 0)))
-                        m_Functions.EnsureCena3DSkyNode();
-                } else {
-                    // \u2500\u2500 Tools 2D \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-                    if (ImGui::Button("+ Node2D",          ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Node2D", "Node2D");
-                    if (ImGui::Button("+ Sprite2D",        ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Sprite2D", "Sprite2D");
-                    if (ImGui::Button("+ Camera2D",        ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Camera2D", "Camera2D");
-                    if (ImGui::Button("+ Label",           ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "Label", "Label");
-                    if (ImGui::Button("+ CollisionShape",  ImVec2(-1, 0)))
-                        m_Functions.AddNode(root, "CollisionShape", "CollisionShape");
-                }
-
-                ImGui::PopStyleColor(3);
-                ImGui::TreePop();
+                drawNode(root);
             }
         }
     }
