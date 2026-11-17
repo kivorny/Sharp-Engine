@@ -500,9 +500,9 @@ void EditorView::UpdateViewportTexture(int width, int height) {
         m_ViewportFramebuffer = std::make_shared<Renderer::Framebuffer>(
             width, height, Renderer::Color::Black
         );
-        m_ViewportDepthBuffer = std::make_shared<Renderer::DepthBuffer>(width, height);
         m_SoftwareRenderer2D  = std::make_unique<Renderer::SoftwareRenderer2D>(m_ViewportFramebuffer);
-        m_SoftwareRenderer3D  = std::make_unique<Renderer::SoftwareRenderer3D>(m_ViewportFramebuffer, m_ViewportDepthBuffer);
+        m_ViewportDepthBuffer.reset();
+        m_SoftwareRenderer3D.reset();
 
         std::vector<uint8_t> initialPixels(static_cast<size_t>(width * height * 4), 0);
         for (size_t i = 0; i < static_cast<size_t>(width * height); ++i) {
@@ -787,6 +787,15 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     if (!renderer) return;
     if (!renderer->Begin(width, height)) return;
 #else
+    if (!m_ViewportDepthBuffer ||
+        m_ViewportDepthBuffer->GetWidth() != width ||
+        m_ViewportDepthBuffer->GetHeight() != height) {
+        m_ViewportDepthBuffer = std::make_shared<Renderer::DepthBuffer>(width, height);
+    }
+    if (!m_SoftwareRenderer3D) {
+        m_SoftwareRenderer3D =
+            std::make_unique<Renderer::SoftwareRenderer3D>(m_ViewportFramebuffer, m_ViewportDepthBuffer);
+    }
     Renderer::SoftwareRenderer3D* renderer = m_SoftwareRenderer3D.get();
     if (!renderer) return;
 #endif
