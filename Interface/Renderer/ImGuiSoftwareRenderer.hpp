@@ -27,6 +27,9 @@ public:
     // Renders ImDrawData directly into the Sharp Framebuffer
     static void RenderDrawData(ImDrawData* drawData, Renderer::Framebuffer& framebuffer);
 
+    // Finalizes the current ImGui frame and renders it into the Sharp Framebuffer
+    static void Render(Renderer::Framebuffer& framebuffer);
+
     // Texture registration for ImGui rendering (arbitrary Texture2D CPU textures)
     static ImTextureID RegisterTexture(const std::shared_ptr<Renderer::Texture2D>& texture);
     static ImTextureID RegisterTexture(const Renderer::Texture2D* texture);

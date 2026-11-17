@@ -3,6 +3,7 @@
 #include "Engine/2D/Input/Input.hpp"
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <utility>
 
 #if defined(ANDROID) || defined(__ANDROID__)
@@ -920,6 +921,15 @@ void ImGuiSoftwareRenderer::RasterizeTriangle(
             w0_row += B0; w1_row += B1; w2_row += B2;
         }
     }
+}
+
+void ImGuiSoftwareRenderer::Render(Renderer::Framebuffer& framebuffer) {
+    if (!s_Initialized || !ImGui::GetCurrentContext()) {
+        throw std::logic_error("ImGuiSoftwareRenderer::Render requires an initialized ImGui context.");
+    }
+
+    ImGui::Render();
+    RenderDrawData(ImGui::GetDrawData(), framebuffer);
 }
 
 } // namespace Sharp::Interface

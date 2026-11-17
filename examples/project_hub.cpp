@@ -88,11 +88,9 @@ int main(int argc, char** argv) {
         // Update and render Project Hub UI
         mainView.UpdateAndRender();
 
-        ImGui::Render();
-
         // Clear Framebuffer and draw ImGui DrawData
         framebuffer->Clear(Renderer::Color(0.11f, 0.11f, 0.14f, 1.0f));
-        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), *framebuffer);
+        Interface::ImGuiSoftwareRenderer::Render(*framebuffer);
 
         // Present to Window
         window->Present(*framebuffer);

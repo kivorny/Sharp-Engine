@@ -140,12 +140,10 @@ int main(int argc, char** argv) {
             }
         }
 
-        ImGui::Render();
-
         // Clear Framebuffer and draw ImGui DrawData
         // Theme background (#0d1117)
         framebuffer->Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
-        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), *framebuffer);
+        Interface::ImGuiSoftwareRenderer::Render(*framebuffer);
 
         // Present to Window
         window->Present(*framebuffer);

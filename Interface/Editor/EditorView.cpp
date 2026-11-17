@@ -1606,38 +1606,6 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
             // \u2500\u2500 \u00c1rvore de nodes \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
             auto root = m_Functions.GetRootNode();
-            auto selectedNode = m_Functions.GetSelectedNode();
-            ImGui::TextDisabled("Ações do nó selecionado");
-            const float actionButtonWidth = std::max(1.0f, (btnW - 6.0f * scale) * 0.5f);
-            ImGui::BeginDisabled(!selectedNode || selectedNode == root);
-            if (ImGui::Button("Excluir", ImVec2(actionButtonWidth, 28.0f * scale)) &&
-                selectedNode && m_Functions.RemoveNode(selectedNode->id)) {
-                SetModified(true);
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Cortar", ImVec2(actionButtonWidth, 28.0f * scale)) &&
-                selectedNode) {
-                m_CutSceneNode = m_Functions.CutNode(selectedNode->id);
-                if (m_CutSceneNode) SetModified(true);
-            }
-            ImGui::EndDisabled();
-            ImGui::BeginDisabled(!m_CutSceneNode || !selectedNode);
-            if (ImGui::Button("Colar", ImVec2(actionButtonWidth, 28.0f * scale)) &&
-                selectedNode && m_CutSceneNode &&
-                m_Functions.PasteNode(selectedNode, m_CutSceneNode)) {
-                m_CutSceneNode.reset();
-                SetModified(true);
-            }
-            ImGui::EndDisabled();
-            if (ImGui::Button("Adicionar script", ImVec2(actionButtonWidth, 28.0f * scale)) &&
-                selectedNode) {
-                std::strncpy(m_NewScriptName, "NovoScript", sizeof(m_NewScriptName) - 1);
-                m_NewScriptName[sizeof(m_NewScriptName) - 1] = '\0';
-                m_ScriptCreateError.clear();
-                m_ScriptTargetNodeId = selectedNode->id;
-                m_ShowScriptCreationModal = true;
-                m_OpenScriptCreationModalRequested = true;
-            }
             ImGui::Spacing();
             if (root) {
                 const uint32_t selectedId = m_Functions.GetSelectedNodeId();
@@ -1822,14 +1790,34 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
         auto selected = m_Functions.GetSelectedNode();
         if (selected) {
             bool selectedChanged = false;
+            bool deleteSelected = false;
+            bool cutSelected = false;
+            bool pasteIntoSelected = false;
+            bool addScriptToSelected = false;
+            const auto root = m_Functions.GetRootNode();
             const bool isSkyNode = selected->type == Functions::EditorTools::kSky3DType;
             ImGui::Text("Nome: %s", selected->name.c_str());
             ImGui::Text("Tipo: %s", selected->type.c_str());
+            ImGui::Spacing();
+            ImGui::TextDisabled("Ações do nó");
+            const float actionButtonWidth =
+                std::max(1.0f, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f);
+            ImGui::BeginDisabled(selected == root);
+            deleteSelected = ImGui::Button("Excluir", ImVec2(actionButtonWidth, 28.0f * scale));
+            ImGui::SameLine();
+            cutSelected = ImGui::Button("Cortar", ImVec2(actionButtonWidth, 28.0f * scale));
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(!m_CutSceneNode);
+            pasteIntoSelected = ImGui::Button("Colar", ImVec2(actionButtonWidth, 28.0f * scale));
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            addScriptToSelected = ImGui::Button("Adicionar script",
+                                                 ImVec2(actionButtonWidth, 28.0f * scale));
+            ImGui::Spacing();
+            ImGui::Separator();
             if (!isSkyNode) {
                 selectedChanged |= ImGui::Checkbox("Visível", &selected->visible);
             }
-            ImGui::Spacing();
-            ImGui::Separator();
             if (!isSkyNode && ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
                 selectedChanged |= ImGui::DragFloat3("Pos", selected->position, 0.05f);
                 selectedChanged |= ImGui::DragFloat3("Rot", selected->rotation, 0.5f);
@@ -1954,6 +1942,25 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 }
             }
             if (selectedChanged) SetModified(true);
+
+            if (deleteSelected && selected != root && m_Functions.RemoveNode(selected->id)) {
+                SetModified(true);
+            } else if (cutSelected && selected != root) {
+                m_CutSceneNode = m_Functions.CutNode(selected->id);
+                if (m_CutSceneNode) SetModified(true);
+            } else if (pasteIntoSelected && m_CutSceneNode &&
+                       m_Functions.PasteNode(selected, m_CutSceneNode)) {
+                m_CutSceneNode.reset();
+                SetModified(true);
+            }
+            if (addScriptToSelected) {
+                std::strncpy(m_NewScriptName, "NovoScript", sizeof(m_NewScriptName) - 1);
+                m_NewScriptName[sizeof(m_NewScriptName) - 1] = '\0';
+                m_ScriptCreateError.clear();
+                m_ScriptTargetNodeId = selected->id;
+                m_ShowScriptCreationModal = true;
+                m_OpenScriptCreationModalRequested = true;
+            }
         } else {
             ImGui::TextDisabled("Nenhum nó selecionado");
         }
