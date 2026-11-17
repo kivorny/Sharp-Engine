@@ -13,6 +13,9 @@
 #include <stdexcept>
 #include <cmath>
 #include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstring>
 
 namespace Sharp::Loaders {
 
@@ -296,6 +299,146 @@ Geometry::Mesh3D LoadOBJOrThrow(const std::string& filePath) {
     if (!r.success)
         throw std::runtime_error(r.errorMessage);
     return std::move(r.mesh);
+}
+
+static OBJResult MakeLoadError(const std::string& message) {
+    OBJResult result;
+    result.errorMessage = message;
+    return result;
+}
+
+OBJResult LoadSTL(const std::string& filePath) {
+    std::ifstream file(filePath, std::ios::binary);
+    if (!file.is_open()) return MakeLoadError("Nao foi possivel abrir o arquivo STL.");
+
+    std::vector<unsigned char> data((std::istreambuf_iterator<char>(file)),
+                                    std::istreambuf_iterator<char>());
+    if (data.empty()) return MakeLoadError("Arquivo STL vazio.");
+
+    std::vector<Geometry::Vertex3D> vertices;
+    std::vector<uint32_t> indices;
+
+    std::string head(reinterpret_cast<const char*>(data.data()),
+                     std::min<size_t>(data.size(), 128));
+    const bool likelyBinary = data.size() >= 84 && head.compare(0, 5, "solid") != 0;
+
+    if (!likelyBinary) {
+        std::string text(reinterpret_cast<const char*>(data.data()), data.size());
+        std::istringstream stream(text);
+        std::string word;
+        while (stream >> word) {
+            if (word != "vertex") continue;
+            float x, y, z;
+            if (!(stream >> x >> y >> z)) break;
+            const uint32_t index = static_cast<uint32_t>(vertices.size());
+            vertices.emplace_back(Math::Vector3(x, y, z),
+                                  Math::Vector3(0.0f, 1.0f, 0.0f),
+                                  Math::Vector2(0.0f, 0.0f));
+            indices.push_back(index);
+        }
+    } else {
+        if (data.size() < 84) return MakeLoadError("Arquivo STL binario incompleto.");
+        uint32_t triangleCount = 0;
+        std::memcpy(&triangleCount, data.data() + 80, sizeof(triangleCount));
+        size_t offset = 84;
+        for (uint32_t i = 0; i < triangleCount && offset + 50 <= data.size(); ++i, offset += 50) {
+            float normal[3], points[9];
+            std::memcpy(normal, data.data() + offset, sizeof(normal));
+            std::memcpy(points, data.data() + offset + 12, sizeof(points));
+            (void)normal;
+            for (int j = 0; j < 3; ++j) {
+                const uint32_t index = static_cast<uint32_t>(vertices.size());
+                vertices.emplace_back(Math::Vector3(points[j * 3], points[j * 3 + 1], points[j * 3 + 2]),
+                                      Math::Vector3(normal[0], normal[1], normal[2]),
+                                      Math::Vector2(0.0f, 0.0f));
+                indices.push_back(index);
+            }
+        }
+    }
+
+    if (indices.size() < 3) return MakeLoadError("Arquivo STL sem faces validas.");
+    OBJResult result;
+    result.mesh = Geometry::Mesh3D(std::move(vertices), std::move(indices));
+    result.mesh.CalculateTangents();
+    result.success = true;
+    return result;
+}
+
+OBJResult LoadPLY(const std::string& filePath) {
+    std::ifstream file(filePath);
+    if (!file.is_open()) return MakeLoadError("Nao foi possivel abrir o arquivo PLY.");
+
+    std::string line;
+    bool inHeader = true;
+    size_t vertexCount = 0;
+    size_t faceCount = 0;
+    if (!std::getline(file, line) || line.find("ply") == std::string::npos)
+        return MakeLoadError("Formato PLY invalido.");
+
+    while (std::getline(file, line)) {
+        if (line.rfind("end_header", 0) == 0) { inHeader = false; break; }
+        std::istringstream header(line);
+        std::string a, b, c;
+        header >> a >> b >> c;
+        if (a == "element" && b == "vertex") vertexCount = std::stoull(c);
+        if (a == "element" && b == "face") faceCount = std::stoull(c);
+    }
+    if (inHeader) return MakeLoadError("Cabecalho PLY incompleto.");
+
+    std::vector<Geometry::Vertex3D> vertices;
+    std::vector<uint32_t> indices;
+    vertices.reserve(vertexCount);
+    for (size_t i = 0; i < vertexCount && std::getline(file, line); ++i) {
+        std::istringstream vertex(line);
+        float x = 0.0f, y = 0.0f, z = 0.0f, nx = 0.0f, ny = 0.0f, nz = 0.0f;
+        float u = 0.0f, v = 0.0f;
+        vertex >> x >> y >> z;
+        if (vertex >> nx) {
+            vertex >> ny >> nz;
+        }
+        vertices.emplace_back(Math::Vector3(x, y, z),
+                              Math::Vector3(nx, ny, nz),
+                              Math::Vector2(u, v));
+    }
+
+    for (size_t i = 0; i < faceCount && std::getline(file, line); ++i) {
+        std::istringstream face(line);
+        int count = 0;
+        face >> count;
+        std::vector<uint32_t> faceIndices;
+        for (int j = 0; j < count; ++j) {
+            uint32_t index = 0;
+            if (!(face >> index)) break;
+            if (index < vertices.size()) faceIndices.push_back(index);
+        }
+        for (size_t j = 1; j + 1 < faceIndices.size(); ++j) {
+            indices.push_back(faceIndices[0]);
+            indices.push_back(faceIndices[j]);
+            indices.push_back(faceIndices[j + 1]);
+        }
+    }
+
+    if (vertices.empty() || indices.empty())
+        return MakeLoadError("Arquivo PLY sem geometria valida.");
+    OBJResult result;
+    result.mesh = Geometry::Mesh3D(std::move(vertices), std::move(indices));
+    result.mesh.CalculateTangents();
+    result.success = true;
+    return result;
+}
+
+OBJResult Load3DModel(const std::string& filePath) {
+    std::string extension;
+    const size_t dot = filePath.rfind('.');
+    if (dot != std::string::npos) {
+        extension = filePath.substr(dot);
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    }
+    if (extension == ".obj") return LoadOBJ(filePath);
+    if (extension == ".stl") return LoadSTL(filePath);
+    if (extension == ".ply") return LoadPLY(filePath);
+    return MakeLoadError("Formato 3D nao possui um loader integrado: " + extension);
 }
 
 } // namespace Sharp::Loaders

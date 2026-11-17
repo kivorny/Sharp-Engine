@@ -37,10 +37,17 @@ OBJResult LoadOBJ(const std::string& filePath);
 // Conveniência: lança std::runtime_error em caso de falha.
 Geometry::Mesh3D LoadOBJOrThrow(const std::string& filePath);
 
+OBJResult LoadSTL(const std::string& filePath);
+OBJResult LoadPLY(const std::string& filePath);
+OBJResult Load3DModel(const std::string& filePath);
+
 } // namespace Sharp::Loaders
 
 namespace Sharp {
     using Loaders::LoadOBJ;
     using Loaders::LoadOBJOrThrow;
+    using Loaders::LoadSTL;
+    using Loaders::LoadPLY;
+    using Loaders::Load3DModel;
     using Loaders::OBJResult;
 }

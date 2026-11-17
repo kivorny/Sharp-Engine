@@ -647,7 +647,7 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
     ImGui::SetCursorPosY(inputY);
 
     if (sortBtnW > 0.0f) {
-        const char* sortLabel = (m_SortMode == ProjectSortMode::LastModified) ? "Recente ▾" : "Nome ▾";
+        const char* sortLabel = (m_SortMode == ProjectSortMode::LastModified) ? "Mais recente" : "Nome";
         if (ImGui::Button(sortLabel, ImVec2(sortBtnW, ImGui::GetFrameHeight()))) {
             m_SortMode = (m_SortMode == ProjectSortMode::LastModified) ? ProjectSortMode::Name : ProjectSortMode::LastModified;
         }
@@ -662,7 +662,7 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
     }
     if (hasSearch) {
         ImGui::SameLine(0, 4.0f * fontScale);
-        if (ImGui::Button("✕##ClearSearch", ImVec2(clearBtnW, ImGui::GetFrameHeight()))) {
+        if (ImGui::Button("X##ClearSearch", ImVec2(clearBtnW, ImGui::GetFrameHeight()))) {
             m_SearchFilter.clear();
         }
     }

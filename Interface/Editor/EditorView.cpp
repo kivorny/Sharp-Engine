@@ -231,10 +231,21 @@ void EditorView::EnsureFileManagerIcons() {
 }
 
 bool EditorView::IsModel3DFile(const std::string& fileName) {
-    const std::string exts[] = { ".obj", ".fbx", ".gltf", ".glb", ".mesh3d", ".sharp3d", ".3ds", ".dae" };
+    std::string lowerName = fileName;
+    std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const std::string exts[] = {
+        ".obj", ".fbx", ".gltf", ".glb", ".mesh3d", ".sharp3d",
+        ".3ds", ".dae", ".stl", ".ply", ".x", ".3mf", ".blend",
+        ".usd", ".usda", ".usdc", ".usdz", ".vrm", ".bvh", ".skp",
+        ".c4d", ".max", ".ma", ".mb", ".lwo", ".lws", ".wrl",
+        ".x3d", ".x3db", ".off", ".pmx", ".pmd", ".abc", ".vox",
+        ".mqo", ".ase", ".b3d", ".nif", ".md2", ".md3", ".md5",
+        ".smd", ".iqm", ".gltf2", ".bin"
+    };
     for (const auto& ext : exts) {
-        if (fileName.size() >= ext.size() &&
-            fileName.compare(fileName.size() - ext.size(), ext.size(), ext) == 0) {
+        if (lowerName.size() >= ext.size() &&
+            lowerName.compare(lowerName.size() - ext.size(), ext.size(), ext) == 0) {
             return true;
         }
     }
@@ -868,7 +879,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                             std::string meshFilePath = m_Functions.GetProjectPath();
                             if (!meshFilePath.empty() && meshFilePath.back() != '/') meshFilePath += '/';
                             meshFilePath += node->meshPath;
-                            OBJResult res = LoadOBJ(meshFilePath);
+                            OBJResult res = Load3DModel(meshFilePath);
                             if (res.success) {
                                 auto [ins, _ok] = m_MeshCache.emplace(node->meshPath, std::move(res.mesh));
                                 meshToUse = &ins->second;
@@ -957,6 +968,7 @@ void EditorView::UpdateAndRender(float deltaTime) {
     // Left and Right Hubs span between below Top Bar (plus margin) and above screen bottom (plus margin)
     // Left Hub default width: ~22% of screen width clamped
     float defaultHubW = std::clamp(io.DisplaySize.x * 0.22f, 160.0f * scale, 300.0f * scale);
+    float defaultInspectorW = std::clamp(io.DisplaySize.x * 0.27f, 200.0f * scale, 340.0f * scale);
     float maxHubW = std::max(180.0f * scale, io.DisplaySize.x * 0.42f);
     float minHubW = 120.0f * scale;
     float minHubH = 100.0f * scale;
@@ -968,7 +980,8 @@ void EditorView::UpdateAndRender(float deltaTime) {
         : ((m_LeftHubCustomHeight > 0.0f) ? std::clamp(m_LeftHubCustomHeight, minHubH, maxHubH) : contentH);
 
     float rightHubW = mobileLayout ? 0.0f
-        : ((m_RightHubCustomWidth > 0.0f) ? std::clamp(m_RightHubCustomWidth, minHubW, maxHubW) : defaultHubW);
+        : ((m_RightHubCustomWidth > 0.0f) ? std::clamp(m_RightHubCustomWidth, minHubW, maxHubW)
+                                          : std::min(defaultInspectorW, maxHubW));
     float rightHubH = mobileLayout ? 0.0f
         : ((m_RightHubCustomHeight > 0.0f) ? std::clamp(m_RightHubCustomHeight, minHubH, maxHubH) : contentH);
 
@@ -1852,35 +1865,38 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
 
-    if (ImGui::BeginChild("##RightEditorHub", size, true, ImGuiWindowFlags_None)) {
+    if (ImGui::BeginChild("##RightEditorHub", size, true, ImGuiWindowFlags_AlwaysVerticalScrollbar)) {
         // Hub Header
-        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Inspetor");
+        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "INSPETOR");
         ImGui::Separator();
-        ImGui::Spacing();
 
         auto selected = m_Functions.GetSelectedNode();
         if (selected) {
             bool selectedChanged = false;
             const bool isSkyNode = selected->type == Functions::EditorTools::kSky3DType;
-            ImGui::Text("Nome: %s", selected->name.c_str());
-            ImGui::Text("Tipo: %s", selected->type.c_str());
+            ImGui::Spacing();
+            ImGui::TextWrapped("%s", selected->name.c_str());
+            ImGui::TextDisabled("%s", selected->type.c_str());
+            ImGui::Spacing();
             if (!isSkyNode) {
                 selectedChanged |= ImGui::Checkbox("Visível", &selected->visible);
             }
             if (!isSkyNode && ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
-                selectedChanged |= ImGui::DragFloat3("Pos", selected->position, 0.05f);
-                selectedChanged |= ImGui::DragFloat3("Rot", selected->rotation, 0.5f);
-                selectedChanged |= ImGui::DragFloat3("Esc", selected->scale, 0.05f);
+                auto dragVector = [&](const char* label, const char* id, float* value, float speed) {
+                    ImGui::TextDisabled("%s", label);
+                    ImGui::SetNextItemWidth(-1.0f);
+                    return ImGui::DragFloat3(id, value, speed);
+                };
+                selectedChanged |= dragVector("Posição", "##nodePosition", selected->position, 0.05f);
+                selectedChanged |= dragVector("Rotação", "##nodeRotation", selected->rotation, 0.5f);
+                selectedChanged |= dragVector("Escala", "##nodeScale", selected->scale, 0.05f);
             }
 
             // ── Propriedades específicas de MeshInstance3D ─────────────
-            if (selected->type == "MeshInstance3D") {
-                ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "MeshInstance3D");
-                ImGui::Spacing();
+            if (selected->type == "MeshInstance3D" &&
+                ImGui::CollapsingHeader("Modelo 3D", ImGuiTreeNodeFlags_DefaultOpen)) {
 
-                // Campo de texto para o caminho do arquivo .obj
+                // Campo de texto para o caminho de qualquer modelo 3D suportado
                 static char meshPathBuf[512] = {};
                 // Sincroniza buffer com o nó (evita lixo se troca de nó)
                 static void* lastNodePtr = nullptr;
@@ -1890,7 +1906,7 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                     meshPathBuf[sizeof(meshPathBuf) - 1] = '\0';
                 }
 
-                ImGui::Text("Caminho .obj:");
+                ImGui::Text("Caminho do modelo 3D:");
                 ImGui::SetNextItemWidth(-1.0f);
                 if (ImGui::InputText("##meshpath", meshPathBuf, sizeof(meshPathBuf),
                                      ImGuiInputTextFlags_EnterReturnsTrue)) {
@@ -1925,14 +1941,13 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 }
 
                 ImGui::Spacing();
-                ImGui::Text("Cor (tint):");
+                ImGui::TextDisabled("Cor do modelo");
+                ImGui::SetNextItemWidth(-1.0f);
                 selectedChanged |= ImGui::ColorEdit4("##meshcolor", selected->color);
             }
 
-            if (selected->type == Functions::EditorTools::kSky3DType) {
-                ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Sky3D — Cores do céu");
+            if (selected->type == Functions::EditorTools::kSky3DType &&
+                ImGui::CollapsingHeader("Cores do céu", ImGuiTreeNodeFlags_DefaultOpen)) {
                 selectedChanged |= ImGui::ColorEdit4("Zênite", selected->skyZenithColor);
                 selectedChanged |= ImGui::ColorEdit4("Horizonte", selected->skyHorizonColor);
                 selectedChanged |= ImGui::ColorEdit4("Chão", selected->skyGroundColor);
@@ -1943,50 +1958,53 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                     ImGui::TextDisabled("Este node precisa estar dentro de Sky3D.");
                 } else {
                     Renderer::SkySettings settings = Functions::EditorTools::SkySettingsFromNode(*skyNode);
-                    ImGui::Spacing();
-                    ImGui::Separator();
-                    if (selected->type == Functions::EditorTools::kSun3DType) {
-                        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Sun3D");
-                        float sunDirection[3] = {
-                            settings.sunDirection.x, settings.sunDirection.y, settings.sunDirection.z
-                        };
-                        if (ImGui::DragFloat3("Direção", sunDirection, 0.01f, -1.0f, 1.0f)) {
-                            settings.sunDirection = Math::Vector3(
-                                sunDirection[0], sunDirection[1], sunDirection[2]);
-                            selectedChanged = true;
-                        }
-                        selectedChanged |= ImGui::DragFloat("Turbidez", &settings.turbidity, 0.01f, 1.0f, 10.0f);
-                        selectedChanged |= ImGui::DragFloat("Rayleigh", &settings.rayleigh, 0.01f, 0.0f, 10.0f);
-                        selectedChanged |= ImGui::DragFloat("Mie", &settings.mie, 0.0001f, 0.0f, 0.1f, "%.5f");
-                        selectedChanged |= ImGui::DragFloat("Mie G", &settings.mieDirectionalG, 0.01f, 0.0f, 0.999f);
-                        selectedChanged |= ImGui::DragFloat("Exposição", &settings.exposure, 0.01f, 0.01f, 8.0f);
-                        selectedChanged |= ImGui::DragFloat("Intensidade", &settings.sunIntensity, 0.01f, 0.0f, 20.0f);
-                        selectedChanged |= ImGui::DragFloat("Disco solar", &settings.sunDiscIntensity, 0.01f, 0.0f, 20.0f);
-                        selectedChanged |= ImGui::DragFloat("Ambiente", &settings.ambientIntensity, 0.01f, 0.0f, 2.0f);
-                        selectedChanged |= ImGui::Checkbox("Disco solar visível", &settings.enableSunDisc);
-                        selectedChanged |= ImGui::Checkbox("Ativar estrelas", &settings.enableStars);
-                        if (settings.enableStars)
-                            selectedChanged |= ImGui::DragFloat("Intensidade das estrelas", &settings.starIntensity, 0.01f, 0.0f, 5.0f);
-                    } else {
-                        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Clouds3D");
-                        selectedChanged |= ImGui::Checkbox("Ativar nuvens", &settings.enableClouds);
-                        if (settings.enableClouds) {
-                            selectedChanged |= ImGui::DragFloat("Cobertura", &settings.cloudCoverage, 0.01f, 0.0f, 1.0f);
-                            selectedChanged |= ImGui::DragFloat("Nitidez", &settings.cloudSharpness, 0.01f, 0.1f, 4.0f);
-                            selectedChanged |= ImGui::DragFloat("Altitude", &settings.cloudAltitude, 10.0f, 100.0f, 10000.0f);
-                            selectedChanged |= ImGui::DragFloat("Escala", &settings.cloudScale, 0.00001f, 0.00001f, 0.01f, "%.5f");
-                            selectedChanged |= ImGui::DragFloat("Velocidade", &settings.cloudSpeed, 0.0001f, 0.0f, 0.1f, "%.4f");
-                            selectedChanged |= ImGui::DragFloat("Opacidade", &settings.cloudOpacity, 0.01f, 0.0f, 1.0f);
-                            const char* qualityLabels[] = {"Baixa", "Balanceada", "Alta"};
-                            int quality = static_cast<int>(settings.cloudQuality);
-                            if (ImGui::Combo("Qualidade", &quality, qualityLabels, 3)) {
-                                settings.cloudQuality = static_cast<Renderer::CloudQuality>(quality);
+                    const bool showAtmosphere =
+                        ImGui::CollapsingHeader("Atmosfera", ImGuiTreeNodeFlags_DefaultOpen);
+                    if (showAtmosphere) {
+                        if (selected->type == Functions::EditorTools::kSun3DType) {
+                            ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Sun3D");
+                            float sunDirection[3] = {
+                                settings.sunDirection.x, settings.sunDirection.y, settings.sunDirection.z
+                            };
+                            if (ImGui::DragFloat3("Direção", sunDirection, 0.01f, -1.0f, 1.0f)) {
+                                settings.sunDirection = Math::Vector3(
+                                    sunDirection[0], sunDirection[1], sunDirection[2]);
                                 selectedChanged = true;
                             }
+                            selectedChanged |= ImGui::DragFloat("Turbidez", &settings.turbidity, 0.01f, 1.0f, 10.0f);
+                            selectedChanged |= ImGui::DragFloat("Rayleigh", &settings.rayleigh, 0.01f, 0.0f, 10.0f);
+                            selectedChanged |= ImGui::DragFloat("Mie", &settings.mie, 0.0001f, 0.0f, 0.1f, "%.5f");
+                            selectedChanged |= ImGui::DragFloat("Mie G", &settings.mieDirectionalG, 0.01f, 0.0f, 0.999f);
+                            selectedChanged |= ImGui::DragFloat("Exposição", &settings.exposure, 0.01f, 0.01f, 8.0f);
+                            selectedChanged |= ImGui::DragFloat("Intensidade", &settings.sunIntensity, 0.01f, 0.0f, 20.0f);
+                            selectedChanged |= ImGui::DragFloat("Disco solar", &settings.sunDiscIntensity, 0.01f, 0.0f, 20.0f);
+                            selectedChanged |= ImGui::DragFloat("Ambiente", &settings.ambientIntensity, 0.01f, 0.0f, 2.0f);
+                            selectedChanged |= ImGui::Checkbox("Disco solar visível", &settings.enableSunDisc);
+                            selectedChanged |= ImGui::Checkbox("Ativar estrelas", &settings.enableStars);
+                            if (settings.enableStars) {
+                                selectedChanged |= ImGui::DragFloat("Intensidade das estrelas", &settings.starIntensity, 0.01f, 0.0f, 5.0f);
+                            }
+                        } else {
+                            ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Clouds3D");
+                            selectedChanged |= ImGui::Checkbox("Ativar nuvens", &settings.enableClouds);
+                            if (settings.enableClouds) {
+                                selectedChanged |= ImGui::DragFloat("Cobertura", &settings.cloudCoverage, 0.01f, 0.0f, 1.0f);
+                                selectedChanged |= ImGui::DragFloat("Nitidez", &settings.cloudSharpness, 0.01f, 0.1f, 4.0f);
+                                selectedChanged |= ImGui::DragFloat("Altitude", &settings.cloudAltitude, 10.0f, 100.0f, 10000.0f);
+                                selectedChanged |= ImGui::DragFloat("Escala", &settings.cloudScale, 0.00001f, 0.00001f, 0.01f, "%.5f");
+                                selectedChanged |= ImGui::DragFloat("Velocidade", &settings.cloudSpeed, 0.0001f, 0.0f, 0.1f, "%.4f");
+                                selectedChanged |= ImGui::DragFloat("Opacidade", &settings.cloudOpacity, 0.01f, 0.0f, 1.0f);
+                                const char* qualityLabels[] = {"Baixa", "Balanceada", "Alta"};
+                                int quality = static_cast<int>(settings.cloudQuality);
+                                if (ImGui::Combo("Qualidade", &quality, qualityLabels, 3)) {
+                                    settings.cloudQuality = static_cast<Renderer::CloudQuality>(quality);
+                                    selectedChanged = true;
+                                }
+                            }
                         }
-                    }
-                    if (selectedChanged) {
-                        Functions::EditorTools::ApplySkySettingsToNode(*skyNode, settings);
+                        if (selectedChanged) {
+                            Functions::EditorTools::ApplySkySettingsToNode(*skyNode, settings);
+                        }
                     }
                 }
             }
@@ -2777,7 +2795,7 @@ void EditorView::RenderMeshPreviewModal(float scale) {
     bg->AddText(ImVec2(modalX + pad, modalY + pad),
                 IM_COL32(0, 180, 216, 255), shortName.c_str());
 
-    // ── Carrega o mesh (.obj apenas) — uma vez, sem bloquear GL ─
+    // ── Carrega o mesh — OBJ, STL e PLY são renderizados nativamente ─
     if (!m_PreviewMeshLoaded && !m_PreviewMeshError) {
         auto lowerExt = [](const std::string& p) -> std::string {
             size_t dot = p.rfind('.');
@@ -2787,11 +2805,11 @@ void EditorView::RenderMeshPreviewModal(float scale) {
             return e;
         };
         const std::string ext = lowerExt(m_PreviewMeshPath);
-        if (ext == ".obj") {
+        if (ext == ".obj" || ext == ".stl" || ext == ".ply") {
             std::string fullPath = m_Functions.GetProjectPath();
             if (!fullPath.empty() && fullPath.back() != '/') fullPath += '/';
             fullPath += m_PreviewMeshPath;
-            OBJResult res = LoadOBJ(fullPath);
+            OBJResult res = Load3DModel(fullPath);
             if (res.success) {
                 m_PreviewMesh       = std::move(res.mesh);
                 m_PreviewMeshLoaded = true;
@@ -2799,9 +2817,9 @@ void EditorView::RenderMeshPreviewModal(float scale) {
                 m_PreviewMeshError = true;
             }
         } else {
-            // .glb/.gltf/.fbx etc — sem loader ainda, apenas mostra info
+            // Outros formatos ainda podem ser anexados à cena até terem preview integrado.
             m_PreviewMeshLoaded = false;
-            m_PreviewMeshError  = true;  // usamos "erro" para sinalizar "não suportado"
+            m_PreviewMeshError  = true;
         }
     }
 
@@ -2862,11 +2880,12 @@ void EditorView::RenderMeshPreviewModal(float scale) {
             for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             return e;
         };
-        const bool isOBJ = (lowerExt2(m_PreviewMeshPath) == ".obj");
-        const char* l1 = isOBJ ? "Erro ao ler o arquivo .obj"
-                                : "Formato sem loader ainda";
-        const char* l2 = isOBJ ? "Verifique se o arquivo esta correto"
-                                : "Apenas .obj e suportado agora";
+        const std::string ext = lowerExt2(m_PreviewMeshPath);
+        const bool hasNativePreview = ext == ".obj" || ext == ".stl" || ext == ".ply";
+        const char* l1 = hasNativePreview ? "Erro ao ler o arquivo 3D"
+                                          : "Formato reconhecido";
+        const char* l2 = hasNativePreview ? "Verifique o formato e o conteudo"
+                                          : "Preview sera exibido pelo Hub de recursos";
         ImVec2 sz1 = ImGui::CalcTextSize(l1);
         ImVec2 sz2 = ImGui::CalcTextSize(l2);
         bg->AddText(ImVec2(contentX + (contentW - sz1.x) * 0.5f, statsY),
@@ -2902,7 +2921,7 @@ void EditorView::RenderMeshPreviewModal(float scale) {
     ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.0f, 0.45f, 0.56f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.60f, 0.74f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.35f, 0.44f, 1.0f));
-    const bool canAdd = m_PreviewMeshLoaded;
+    const bool canAdd = m_PreviewMeshLoaded || IsModel3DFile(shortName);
     if (!canAdd) ImGui::BeginDisabled();
     if (ImGui::Button("Adicionar a Cena", ImVec2(btnW, btnH))) {
         AddPreviewMeshToScene(shortName);
