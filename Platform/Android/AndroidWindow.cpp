@@ -45,12 +45,12 @@ void ApplyMobileStyle(float factor) {
     // Comfortable finger touch paddings and sizes
     io.FontGlobalScale = factor;
     style.ScaleAllSizes(factor);
-    style.TouchExtraPadding = ImVec2(2.0f, 2.0f);
-    style.ScrollbarSize = 12.0f * factor;
-    style.GrabMinSize = 14.0f * factor;
-    style.FramePadding = ImVec2(8.0f * factor, 6.0f * factor);
-    style.ItemSpacing = ImVec2(6.0f * factor, 6.0f * factor);
-    style.WindowPadding = ImVec2(10.0f * factor, 10.0f * factor);
+    style.TouchExtraPadding = ImVec2(6.0f * factor, 6.0f * factor);
+    style.ScrollbarSize = 18.0f * factor;
+    style.GrabMinSize = 20.0f * factor;
+    style.FramePadding = ImVec2(10.0f * factor, 8.0f * factor);
+    style.ItemSpacing = ImVec2(8.0f * factor, 8.0f * factor);
+    style.WindowPadding = ImVec2(12.0f * factor, 12.0f * factor);
 }
 
 float CalculateMobileScale(int width, int height) {

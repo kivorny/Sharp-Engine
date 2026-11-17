@@ -7,8 +7,6 @@
 //  no CPU framebuffer, no glTexSubImage2D upload every frame.
 // ============================================================
 
-#include <GLES3/gl3.h>
-
 #include "Engine/3D/Renderer/Material3D.hpp"
 #include "Engine/3D/Renderer/Sky.hpp"
 #include "Engine/3D/Math/Vector3.hpp"
@@ -23,6 +21,11 @@
 #include <unordered_map>
 
 namespace Sharp::Renderer {
+
+using GLuint = std::uint32_t;
+using GLint = std::int32_t;
+using GLenum = std::uint32_t;
+using GLsizei = std::int32_t;
 
 // ── Fog (same struct as SoftwareRenderer3D) ──────────────────
 // FogSettings is already declared in Sky.hpp; reuse it.
@@ -93,6 +96,13 @@ public:
                   const Camera3D& camera,
                   const Material3D& material);
 
+    // Projects a mesh onto a horizontal receiver plane using the directional light.
+    void DrawShadow(const Geometry::Mesh3D& mesh,
+                    const Math::Matrix4x4& modelMatrix,
+                    const Camera3D& camera,
+                    float receiverHeight = 0.0f,
+                    float opacity = 0.28f);
+
     void DrawMesh(const Geometry::Mesh3D& mesh,
                   const Math::Transform3D& transform,
                   const Camera3D& camera,
@@ -121,6 +131,13 @@ private:
     void UploadMeshIfNeeded(const Geometry::Mesh3D& mesh);
     void BindMeshBuffers(const Geometry::Mesh3D& mesh);
     void UnbindMeshBuffers();
+    void DrawMeshInternal(const Geometry::Mesh3D& mesh,
+                          const Math::Matrix4x4& modelMatrix,
+                          const Camera3D& camera,
+                          const Material3D& material,
+                          bool shadowPass,
+                          float receiverHeight,
+                          float shadowOpacity);
 
     // ── FBO ───────────────────────────────────────────────────
     GLuint m_FBO        = 0;
@@ -138,6 +155,7 @@ private:
 
     // ── Mesh uniform locations ────────────────────────────────
     GLint m_uMVP            = -1;
+    GLint m_uVP             = -1;
     GLint m_uModel          = -1;
     GLint m_uNormalMat      = -1;
     GLint m_uAlbedo         = -1;
@@ -161,6 +179,9 @@ private:
     GLint m_uExposure       = -1;
     GLint m_uGammaEnabled   = -1;
     GLint m_uGamma          = -1;
+    GLint m_uShadowPass     = -1;
+    GLint m_uShadowPlane    = -1;
+    GLint m_uShadowOpacity  = -1;
 
     // ── Grid/Line uniform locations ───────────────────────────
     GLint m_gVP             = -1;

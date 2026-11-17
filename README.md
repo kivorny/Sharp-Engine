@@ -95,15 +95,19 @@ Header agregador: `#include "Engine/2D/Engine2D.hpp"`.
 | **Camera** | `Camera3D` com órbita por mouse/toque e conversões `ScreenToRay` / `WorldToScreen` |
 | **Material** | `Material3D` estilo **PBR**: albedo, metallic, roughness, specular, emissive, AO, IOR, subsurface, mapas (albedo, normal, metallic, roughness, AO, emissive) e tiling/offset de UV. `FogSettings` para névoa por distância |
 | **Sky** | `SkyRenderer` / `SkySettings`: espalhamento Rayleigh/Mie, disco solar quente e legível (`SunDiscAngularRadius`), nuvens procedurais animadas, estrelas, cores de zênite/horizonte/chão. A versão CPU usa LUT equiretangular em cache (128×64); o shader GPU usa duas oitavas de ruído para nuvens e iluminação atmosférica leve em mobile |
+| **Colisão** | `Collision3D`: testes esfera-esfera, AABB-AABB e esfera-AABB, além de raycasts contra esferas e AABBs |
+| **Física** | `PhysicsWorld3D` com passo fixo e subpassos, gravidade, corpos esféricos dinâmicos/estáticos/cinemáticos, plano de chão e resposta de colisão com restituição e atrito |
 | **Renderers** | Três caminhos de renderização — veja abaixo |
 
 **Renderizadores 3D:**
 
 | Renderer | Onde roda | Destaques |
 |---|---|---|
-| `GPURenderer3D` | **Usado pelo editor** (viewport 3D) — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL com Blinn-Phong + "PBR lite" (rim de Fresnel em metais), fog exponencial, tone mapping ACES, gamma, céu na GPU |
+| `GPURenderer3D` | **Usado pelo editor no Android** — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL com iluminação GGX aproximada, fog exponencial, tone mapping ACES, gamma, céu na GPU e sombras direcionais projetadas no plano do chão |
 | `GLES3Renderer3D` | OpenGL ES 3.0 (Android ou `SHARP_HAS_GLES3`) | Renderer com suporte a texturas PBR (normal map, cache de texturas), grade do editor (`DrawGrid`) e céu. Sem GLES, compila como stub e `Initialize()` retorna `false` |
-| `SoftwareRenderer3D` | CPU (qualquer plataforma) | Interpolação perspectiva, near-plane clipping, Lambert/Blinn-Phong por pixel, fog, ACES, gamma, alpha blending e `DepthBuffer` |
+| `SoftwareRenderer3D` | CPU (qualquer plataforma; usado na viewport desktop) | Interpolação perspectiva, near-plane clipping, iluminação por material roughness/metallic, fog, ACES, gamma, alpha blending, `DepthBuffer` e sombras direcionais aproximadas no plano do chão |
+
+As sombras atuais são uma projeção direcional simples em um plano horizontal, não shadow maps; a física 3D também usa corpos esféricos para simulação. AABBs estão disponíveis para consultas de colisão/raycast.
 
 Header agregador: `Engine/3D/Engine3D.hpp`.
 Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`, `DepthBuffer`, `SoftwareRenderer2D/3D` e `Camera2D/3D`.
@@ -122,6 +126,7 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 **Editor** (`EditorView`) — aberto ao escolher um projeto no Hub:
 - **Modos de workspace:** 2D, 3D, Scripts, Plugins e Assistente de IA.
 - **Layout:** barra superior, Hub esquerdo e direito redimensionáveis, viewport central e barra inferior.
+- **Telas móveis:** em telas estreitas a viewport ocupa a largura disponível; árvore de cena e inspetor abrem em painéis sobrepostos pelo menu compacto. O layout desktop com os dois Hubs permanece em telas largas.
 - **Painel inicial de cena (estilo Godot):** quando não há cena aberta, oferece *Criar Cena 2D* / *Criar Cena 3D*. Cenas novas ficam **em memória** (`[Em Memória]`) até serem salvas como `Scenes/Cena2D.shcn` ou `Scenes/Cena3D.shcn`.
 - **Cena principal:** modal *Selecionar Cena Principal* lista os `.shcn` do projeto; a escolha é salva em `project.sharp` (`mainScene=`).
 - **Árvore de cena** com botões rápidos para adicionar nós: `Node2D`, `Sprite2D`, `Camera2D`, `CollisionShape`, `Label`, `Node3D`, `MeshInstance3D`, `Camera3D`, `DirectionalLight` e `Sky3D`.
@@ -214,7 +219,7 @@ SKY ...            (apenas em nós Sky3D)
 
 ### Plataformas
 - **Android** — núcleo em C++ via `NativeActivity` (`AndroidWindow`, biblioteca `sharp_engine`, EGL + OpenGL ES 3) com estados Splash → Hub → Editor. Uma pequena `SharpActivity` em Java mantém tela cheia imersiva, tela sempre ligada, suporte a notch, pede permissões (armazenamento, acesso a todos os arquivos no Android 11+, vibração) e cria a pasta `Documents/Sharp Projects`.
-  - Pacote `com.sharpengine.app`, orientação paisagem (`sensorLandscape`), ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, minSdk 21 / targetSdk 34.
+  - Pacote `com.sharpengine.app`, orientação adaptável a retrato e paisagem (`fullSensor`), ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, minSdk 21 / targetSdk 34.
   - `Logo/` e `Saves/` são empacotados como assets do APK.
 - **Linux** — janela via X11 (detectada automaticamente pelo CMake); sem X11, roda em modo **headless**. ⚠️ Veja [Problemas Conhecidos](#️-problemas-conhecidos).
 
@@ -228,7 +233,7 @@ Sharp-Engine/
 ├── AI/                   — Mini assistente integrado (reservado)
 ├── Engine/
 │   ├── 2D/               — Core, Math, Collision, Physics, Input, Animation, Renderer
-│   ├── 3D/               — Math, Geometry, Camera, Renderer (Software, GPU/GLES3, Sky, Material)
+│   ├── 3D/               — Math, Geometry, Camera, Physics/Collision, Renderer (Software, GPU/GLES3, Sky, Material)
 │   ├── Core/             — Atalho para Framebuffer
 │   ├── EngineAliases.hpp — Atalhos de nomes em Sharp::Engine
 │   ├── Platform/         — AndroidAssetManager
@@ -312,6 +317,7 @@ cd build && ctest --output-on-failure
 | `MainHubTests` | `SharpEngineTestsMain` | Project Hub: criar, importar, remover, buscar, animação de entrada |
 | `SplashAndTransitionsTests` | `SharpEngineTestsSplash` | Splash Screen e transição para o Hub |
 | `EditorTests` | `SharpEngineTestsEditor` | Editor: abrir/fechar projeto, cenas e nós, modos, barra inferior, arquivos não salvos |
+| `EditorMobileTests` | `SharpEngineTestsEditorMobile` | Layout responsivo do editor em retrato e preservação do layout desktop |
 | `AllTests` | `SharpEngineTests` | 2D + 3D combinados |
 
 Os testes rodam no Desktop (não fazem parte do build Android).
@@ -320,7 +326,6 @@ Os testes rodam no Desktop (não fazem parte do build Android).
 
 ## ⚠️ Problemas Conhecidos
 
-- **Build Desktop quebrado no momento.** O editor passou a usar o `GPURenderer3D` (OpenGL ES 3) para a viewport 3D. Esse arquivo inclui `<android/log.h>` e `<GLES3/gl3.h>` sem `#ifdef`, e `EditorView.cpp` também inclui `<GLES3/gl3.h>` diretamente. Como o CMake compila todo `Engine/3D/*.cpp` também no Desktop, a compilação no Linux falha. Para voltar a compilar: proteger o `GPURenderer3D` com `#if defined(__ANDROID__)` (como já é feito no `GLES3Renderer3D`) e, no Desktop, usar o `SoftwareRenderer3D` na viewport 3D.
 - O CI só compila o APK Android; os testes Desktop não rodam automaticamente.
 - Plugins e Assistente de IA no editor ainda são apenas interface (sem lógica real).
 - O Export Hub ainda não exporta jogos.
@@ -359,7 +364,9 @@ Os testes rodam no Desktop (não fazem parte do build Android).
 - [x] Sistema de saves de projetos
 - [x] Runtime ShScripts com parser, avaliador, funções e bindings nativos extensíveis
 - [x] Build Android automatizado (CI)
-- [ ] Corrigir build Desktop após a migração da viewport 3D para GPU
+- [x] Layout responsivo do editor para retrato e telas estreitas
+- [x] Colisão e física 3D básica com passo fixo
+- [x] Sombras direcionais aproximadas nos renderizadores GPU e software
 - [ ] Suporte a Windows (Win32)
 - [ ] Renderização acelerada por GPU (OpenGL/Vulkan) no Desktop
 - [ ] Integrar execução e bindings de cena do ShScripts ao editor

@@ -238,6 +238,16 @@ else()
         endif()
     endif()
 
+    add_executable(SharpEngineTestsEditorMobile tests/test_editor_mobile.cpp)
+    target_link_libraries(SharpEngineTestsEditorMobile PRIVATE Interface Functions Engine2D Engine3D)
+    if(X11_FOUND)
+        if(TARGET X11::X11)
+            target_link_libraries(SharpEngineTestsEditorMobile PRIVATE X11::X11)
+        else()
+            target_link_libraries(SharpEngineTestsEditorMobile PRIVATE ${X11_LIBRARIES})
+        endif()
+    endif()
+
     add_executable(SharpEngineTestsShScripts tests/test_shscripts.cpp)
     target_link_libraries(SharpEngineTestsShScripts PRIVATE ShScripts)
 
@@ -258,6 +268,9 @@ else()
 
     add_test(NAME EditorTests COMMAND SharpEngineTestsEditor)
     set_tests_properties(EditorTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_test(NAME EditorMobileTests COMMAND SharpEngineTestsEditorMobile)
+    set_tests_properties(EditorMobileTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
     add_test(NAME ShScriptsTests COMMAND SharpEngineTestsShScripts)
     set_tests_properties(ShScriptsTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

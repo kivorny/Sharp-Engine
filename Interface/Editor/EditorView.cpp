@@ -2,7 +2,12 @@
 #include "Engine/3D/Renderer/GPURenderer3D.hpp"
 #include "Engine/3D/Loaders/OBJLoader.hpp"
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
+#if defined(ANDROID) || defined(__ANDROID__)
 #include <GLES3/gl3.h>
+#define SHARP_EDITOR_HAS_GPU_3D 1
+#else
+#define SHARP_EDITOR_HAS_GPU_3D 0
+#endif
 #include "Interface/Icons/EmbeddedIcons.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include "Engine/2D/Input/Input.hpp"
@@ -435,6 +440,7 @@ void EditorView::UpdateViewportTexture(int width, int height) {
     const bool is3D = (m_WorkspaceMode == WorkspaceMode::Mode3D);
 
     if (is3D) {
+#if SHARP_EDITOR_HAS_GPU_3D
         // GPU path: GPURenderer3D manages its own FBO — no CPU framebuffer needed.
         if (!m_GPURenderer3D) {
             m_GPURenderer3D = std::make_unique<Renderer::GPURenderer3D>();
@@ -445,6 +451,9 @@ void EditorView::UpdateViewportTexture(int width, int height) {
             m_ViewportHeight = height;
         }
         return;
+#else
+        // Desktop uses the software renderer while the GPU backend is Android-only.
+#endif
     }
 
     // CPU / 2D path (unchanged)
@@ -726,7 +735,7 @@ void EditorView::EnsureEditorMeshes() {
 }
 
 void EditorView::RenderEngineScene3D(int width, int height) {
-    if (!m_GPURenderer3D || width <= 0 || height <= 0) return;
+    if (width <= 0 || height <= 0) return;
 
     EnsureEditorMeshes();
 
@@ -738,10 +747,14 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     Renderer::SkySettings sky = m_Functions.GetSky3DSettings();
     sky.cloudTime = m_SkyTime;
 
+#if SHARP_EDITOR_HAS_GPU_3D
     Renderer::GPURenderer3D* renderer = m_GPURenderer3D.get();
-
-    // Start GPU frame — creates/resizes FBO if needed
+    if (!renderer) return;
     if (!renderer->Begin(width, height)) return;
+#else
+    Renderer::SoftwareRenderer3D* renderer = m_SoftwareRenderer3D.get();
+    if (!renderer) return;
+#endif
 
     if (auto skyNode = m_Functions.GetSky3DNode(); skyNode && !skyNode->skyEnabled) {
         renderer->ClearSky();
@@ -821,7 +834,11 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                             // Se falhar, mantém cubo — erros não crasham o editor
                         }
                     }
-                    renderer->DrawMesh(*meshToUse, nodeTransform, camera, nodeMaterial);
+                    const Math::Matrix4x4 modelMatrix = nodeTransform.GetWorldMatrix();
+                    if (nodeTransform.position.y > 0.05f) {
+                        renderer->DrawShadow(*meshToUse, modelMatrix, camera, 0.0f, 0.24f);
+                    }
+                    renderer->DrawMesh(*meshToUse, modelMatrix, camera, nodeMaterial);
                 }
             }
             for (const auto& child : node->children) {
@@ -833,8 +850,12 @@ void EditorView::RenderEngineScene3D(int width, int height) {
         }
     }
 
-    // Finalise GPU frame — unbinds FBO, restores ImGui GL state
+    // Finalise GPU frame — unbinds FBO, restores ImGui GL state.
+#if SHARP_EDITOR_HAS_GPU_3D
     renderer->End();
+#else
+    PresentViewportToTexture(width, height);
+#endif
 }
 
 void EditorView::PresentViewportToTexture(int width, int height) {
@@ -883,6 +904,7 @@ void EditorView::UpdateAndRender(float deltaTime) {
 
     // 2. Compute non-touching layout for Left Hub, Right Hub, Central Viewport, and Bottom Bar
     // Margins ensure no elements touch the top bar or screen edges
+    const bool mobileLayout = io.DisplaySize.x / scale < 720.0f;
     const float marginX = 8.0f * scale;
     const float marginY = 8.0f * scale;
     const float gap = 8.0f * scale;
@@ -899,11 +921,15 @@ void EditorView::UpdateAndRender(float deltaTime) {
     float minHubH = 100.0f * scale;
     float maxHubH = contentH;
 
-    float leftHubW = (m_LeftHubCustomWidth > 0.0f) ? std::clamp(m_LeftHubCustomWidth, minHubW, maxHubW) : defaultHubW;
-    float leftHubH = (m_LeftHubCustomHeight > 0.0f) ? std::clamp(m_LeftHubCustomHeight, minHubH, maxHubH) : contentH;
+    float leftHubW = mobileLayout ? 0.0f
+        : ((m_LeftHubCustomWidth > 0.0f) ? std::clamp(m_LeftHubCustomWidth, minHubW, maxHubW) : defaultHubW);
+    float leftHubH = mobileLayout ? 0.0f
+        : ((m_LeftHubCustomHeight > 0.0f) ? std::clamp(m_LeftHubCustomHeight, minHubH, maxHubH) : contentH);
 
-    float rightHubW = (m_RightHubCustomWidth > 0.0f) ? std::clamp(m_RightHubCustomWidth, minHubW, maxHubW) : defaultHubW;
-    float rightHubH = (m_RightHubCustomHeight > 0.0f) ? std::clamp(m_RightHubCustomHeight, minHubH, maxHubH) : contentH;
+    float rightHubW = mobileLayout ? 0.0f
+        : ((m_RightHubCustomWidth > 0.0f) ? std::clamp(m_RightHubCustomWidth, minHubW, maxHubW) : defaultHubW);
+    float rightHubH = mobileLayout ? 0.0f
+        : ((m_RightHubCustomHeight > 0.0f) ? std::clamp(m_RightHubCustomHeight, minHubH, maxHubH) : contentH);
 
     // Left Hub: Pos (marginX, availableTopY) - fixed in place, expands to the right and down
     m_LeftHubPos = ImVec2(marginX, availableTopY);
@@ -914,9 +940,9 @@ void EditorView::UpdateAndRender(float deltaTime) {
     m_RightHubSize = ImVec2(rightHubW, rightHubH);
 
     // Center area between Left Hub and Right Hub
-    float centerStartX = m_LeftHubPos.x + m_LeftHubSize.x + gap;
-    float centerEndX = m_RightHubPos.x - gap;
-    float centerW = std::max(60.0f * scale, centerEndX - centerStartX);
+    float centerStartX = mobileLayout ? marginX : m_LeftHubPos.x + m_LeftHubSize.x + gap;
+    float centerEndX = mobileLayout ? io.DisplaySize.x - marginX : m_RightHubPos.x - gap;
+    float centerW = std::max(1.0f, centerEndX - centerStartX);
 
     // Bottom Bar height: smaller than Top Bar (around 60% of top bar height)
     float bottomBarH = std::max(32.0f * scale, topBarH * 0.60f);
@@ -957,13 +983,18 @@ void EditorView::UpdateAndRender(float deltaTime) {
     m_CentralViewportSize = ImVec2(centerW, viewportH);
 
     // Render Left Hub, Central Viewport, Bottom Hub (if open), Bottom Bar, and Right Hub
-    RenderLeftHub(m_LeftHubPos, m_LeftHubSize, scale);
-    RenderRightHub(m_RightHubPos, m_RightHubSize, scale);
+    if (!mobileLayout) {
+        RenderLeftHub(m_LeftHubPos, m_LeftHubSize, scale);
+        RenderRightHub(m_RightHubPos, m_RightHubSize, scale);
+    }
     RenderCentralViewport(m_CentralViewportPos, m_CentralViewportSize, scale);
     if (hasBottomHub) {
         RenderBottomHub(m_BottomHubPos, m_BottomHubSize, scale);
     }
     RenderBottomBar(m_BottomBarPos, m_BottomBarSize, scale);
+    if (mobileLayout && m_MobilePanel != EditorMobilePanel::None) {
+        RenderMobilePanel(scale, availableTopY, availableBottomY - bottomBarH);
+    }
 
     // 3. Render Floating Hubs and Modals
     RenderHamburgerMenuModal(scale);
@@ -974,6 +1005,52 @@ void EditorView::UpdateAndRender(float deltaTime) {
     RenderSelectMainSceneModal(scale);
     RenderSceneCreationHub(scale);
 
+    ImGui::End();
+
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+void EditorView::RenderMobilePanel(float scale, float top, float bottom) {
+    const ImGuiIO& io = ImGui::GetIO();
+    const float margin = 8.0f * scale;
+    const float panelWidth = std::max(1.0f, io.DisplaySize.x - margin * 2.0f);
+    const float panelHeight = std::max(1.0f, bottom - top);
+    const ImVec2 panelPos(margin, top);
+
+    ImGui::GetForegroundDrawList()->AddRectFilled(
+        ImVec2(0.0f, top), ImVec2(io.DisplaySize.x, bottom), IM_COL32(0, 0, 0, 170));
+    ImGui::SetNextWindowPos(panelPos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(panelWidth, panelHeight), ImGuiCond_Always);
+
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.051f, 0.067f, 0.090f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.55f, 0.70f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
+
+    if (ImGui::Begin("##MobileEditorPanel", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoBringToFrontOnFocus)) {
+        const char* title = m_MobilePanel == EditorMobilePanel::Scene
+            ? "Árvore da cena" : "Inspetor";
+        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", title);
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), panelWidth - 92.0f * scale));
+        if (ImGui::Button("Fechar", ImVec2(76.0f * scale, 0.0f))) {
+            m_MobilePanel = EditorMobilePanel::None;
+        }
+        ImGui::Separator();
+
+        const ImVec2 contentPos = ImGui::GetCursorScreenPos();
+        const ImVec2 contentSize = ImGui::GetContentRegionAvail();
+        const ImVec2 safeSize(std::max(1.0f, contentSize.x), std::max(1.0f, contentSize.y));
+        if (m_MobilePanel == EditorMobilePanel::Scene) {
+            RenderLeftHub(contentPos, safeSize, scale);
+        } else if (m_MobilePanel == EditorMobilePanel::Inspector) {
+            RenderRightHub(contentPos, safeSize, scale);
+        }
+    }
     ImGui::End();
 
     ImGui::PopStyleVar(2);
@@ -1516,18 +1593,23 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 UpdateViewportTexture(vpW, vpH);
 
                 if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
-                    // GPU path: render into FBO, display FBO texture directly
                     RenderEngineScene3D(vpW, vpH);
+#if SHARP_EDITOR_HAS_GPU_3D
                     if (m_GPURenderer3D) {
-                        GLuint fboTex = m_GPURenderer3D->GetOutputTexture();
+                        const uint32_t fboTex = m_GPURenderer3D->GetOutputTexture();
                         if (fboTex != 0) {
                             ImGui::SetCursorScreenPos(viewportPos);
-                            // Cast GLuint → ImTextureID (uintptr_t on all platforms)
                             ImGui::Image(static_cast<ImTextureID>(fboTex),
                                          contentSize,
                                          ImVec2(0, 1), ImVec2(1, 0)); // flip Y: FBO is bottom-up
                         }
                     }
+#else
+                    if (m_ViewportTextureID != 0) {
+                        ImGui::SetCursorScreenPos(viewportPos);
+                        ImGui::Image(m_ViewportTextureID, contentSize);
+                    }
+#endif
                 } else {
                     RenderEngineScene2D(vpW, vpH);
                     if (m_ViewportTextureID != 0) {
@@ -2480,6 +2562,34 @@ void EditorView::RenderTopBar(float scale, float& outTopBarH) {
         { WorkspaceMode::AIAssistant, "Assistente AI" }
     };
 
+    const bool mobileLayout = ImGui::GetIO().DisplaySize.x / scale < 720.0f;
+    float leftBound = curX + hamburgerSize + 14.0f * scale;
+    float rightBound = rightStartX - 10.0f * scale;
+    if (mobileLayout) {
+        const char* currentMode = "2D";
+        for (const ModeBtnInfo& mode : modes) {
+            if (mode.mode == m_WorkspaceMode) {
+                currentMode = mode.mode == WorkspaceMode::AIAssistant ? "Assistente"
+                    : mode.mode == WorkspaceMode::Scripts ? "Scripts"
+                    : mode.mode == WorkspaceMode::Plugins ? "Plugins" : mode.label;
+                break;
+            }
+        }
+        const float comboWidth = std::max(52.0f * scale, rightBound - leftBound);
+        ImGui::SetCursorScreenPos(ImVec2(leftBound, curY));
+        ImGui::SetNextItemWidth(comboWidth);
+        if (ImGui::BeginCombo("##WorkspaceMode", currentMode)) {
+            const char* labels[] = {"2D", "3D", "Scripts", "Plugins", "Assistente AI"};
+            for (int i = 0; i < 5; ++i) {
+                const bool selected = m_WorkspaceMode == modes[i].mode;
+                if (ImGui::Selectable(labels[i], selected)) {
+                    SetWorkspaceMode(modes[i].mode);
+                }
+                if (selected) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    } else {
     float modeSpacing = 8.0f * scale;
     float modeBtnH = btnH;
 
@@ -2493,8 +2603,6 @@ void EditorView::RenderTopBar(float scale, float& outTopBarH) {
         if (i < 4) totalModeW += modeSpacing;
     }
 
-    float leftBound = curX + hamburgerSize + 14.0f * scale;
-    float rightBound = rightStartX - 14.0f * scale;
     float centerStartX = screenPos.x + (availW - totalModeW) * 0.5f;
 
     // Responsive adaptation on smaller/compact screens to avoid clipping
@@ -2535,6 +2643,7 @@ void EditorView::RenderTopBar(float scale, float& outTopBarH) {
 
         ImGui::PopStyleColor(4);
         modeCursorX += modeWidths[i] + modeSpacing;
+    }
     }
 
     // Set cursor below top bar for scene view / future panels
@@ -2584,6 +2693,18 @@ void EditorView::RenderHamburgerMenuModal(float scale) {
         m_ShowHamburgerMenu = true;
         float itemH = std::max(38.0f * scale, ImGui::GetFrameHeight() * 1.35f);
         ImVec2 btnSize(-1, itemH);
+
+        if (io.DisplaySize.x / scale < 720.0f) {
+            if (ImGui::Button("Árvore da cena", btnSize)) {
+                m_MobilePanel = EditorMobilePanel::Scene;
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Button("Inspetor", btnSize)) {
+                m_MobilePanel = EditorMobilePanel::Inspector;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::Separator();
+        }
 
         // Option 1: Projeto
         if (ImGui::Button("Projeto", btnSize)) {

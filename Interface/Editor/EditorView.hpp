@@ -38,6 +38,12 @@ enum class BottomBarTab {
     Animation
 };
 
+enum class EditorMobilePanel {
+    None,
+    Scene,
+    Inspector
+};
+
 class EditorView {
 public:
     EditorView();
@@ -74,6 +80,8 @@ public:
     // Floating Hubs / Modals state
     [[nodiscard]] bool IsHamburgerMenuOpen() const noexcept { return m_ShowHamburgerMenu; }
     void SetHamburgerMenuOpen(bool open) noexcept;
+    [[nodiscard]] EditorMobilePanel GetMobilePanel() const noexcept { return m_MobilePanel; }
+    void SetMobilePanel(EditorMobilePanel panel) noexcept { m_MobilePanel = panel; }
 
     [[nodiscard]] bool IsProjectHubOpen() const noexcept { return m_ShowProjectHub; }
     void SetProjectHubOpen(bool open) noexcept { m_ShowProjectHub = open; }
@@ -168,6 +176,7 @@ private:
     void RenderExitConfirmModal(float scale);
     void RenderSelectMainSceneModal(float scale);
     void RenderUnsavedFilesList(float scale);
+    void RenderMobilePanel(float scale, float top, float bottom);
 
     // New layout components: Left Hub, Right Hub, Central Viewport, Bottom Bar
     void RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scale);
@@ -201,6 +210,7 @@ private:
     bool m_ShowExitConfirmModal = false;
     bool m_ShowSelectMainSceneModal = false;
     bool m_ShowSceneCreationHub = false;
+    EditorMobilePanel m_MobilePanel = EditorMobilePanel::None;
     bool m_OpenSceneCreationHubRequested = false;
     bool m_ScrollToActiveScene = false;
     bool m_NewSceneIs3D = false;

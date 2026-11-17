@@ -1,17 +1,80 @@
 #include "Engine/3D/Renderer/GPURenderer3D.hpp"
 
-#include <android/log.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+
+#if defined(ANDROID) || defined(__ANDROID__) || defined(SHARP_HAS_GLES3)
+#define SHARP_GPU_RENDERER_AVAILABLE 1
+#include <GLES3/gl3.h>
+#include <android/log.h>
 #include <cstddef>
 #include <unordered_map>
+#else
+#define SHARP_GPU_RENDERER_AVAILABLE 0
+#endif
 
+#if SHARP_GPU_RENDERER_AVAILABLE
 #define LOG_TAG "GPURenderer3D"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN,  LOG_TAG, __VA_ARGS__)
+#endif
 
 namespace Sharp::Renderer {
+
+#if !SHARP_GPU_RENDERER_AVAILABLE
+
+GPURenderer3D::GPURenderer3D() = default;
+GPURenderer3D::~GPURenderer3D() = default;
+bool GPURenderer3D::Begin(int, int) { return false; }
+void GPURenderer3D::End() {}
+void GPURenderer3D::Clear(const Color&) {}
+void GPURenderer3D::SetLightDirection(const Math::Vector3& direction) noexcept {
+    const float length = direction.Length();
+    m_LightDirection = length > 1e-6f ? direction / length : Math::Vector3(0.0f, -1.0f, 0.0f);
+}
+void GPURenderer3D::SetAmbientIntensity(float value) noexcept {
+    if (std::isfinite(value)) m_AmbientIntensity = std::clamp(value, 0.0f, 1.0f);
+}
+void GPURenderer3D::SetDiffuseStrength(float value) noexcept {
+    if (std::isfinite(value)) m_DiffuseStrength = std::clamp(value, 0.0f, 1.0f);
+}
+void GPURenderer3D::SetSpecularStrength(float value) noexcept {
+    if (std::isfinite(value)) m_SpecularStrength = std::clamp(value, 0.0f, 1.0f);
+}
+void GPURenderer3D::SetShininess(float value) noexcept {
+    if (std::isfinite(value)) m_Shininess = std::clamp(value, 1.0f, 256.0f);
+}
+void GPURenderer3D::SetFogRange(float start, float end) noexcept {
+    if (std::isfinite(start)) m_Fog.start = std::max(0.0f, start);
+    if (std::isfinite(end)) m_Fog.end = std::max(m_Fog.start + 0.01f, end);
+}
+void GPURenderer3D::SetExposure(float value) noexcept {
+    if (std::isfinite(value)) m_Exposure = std::clamp(value, 0.01f, 16.0f);
+}
+void GPURenderer3D::SetGamma(float value) noexcept {
+    if (std::isfinite(value)) m_Gamma = std::clamp(value, 1.0f, 3.0f);
+}
+void GPURenderer3D::SetSky(const SkySettings& settings) {
+    m_SkySettings = settings;
+    m_SkyEnabled = true;
+}
+void GPURenderer3D::DrawSky(const Camera3D&) {}
+void GPURenderer3D::DrawMesh(const Geometry::Mesh3D&, const Math::Matrix4x4&,
+                             const Camera3D&, const Color&) {}
+void GPURenderer3D::DrawMesh(const Geometry::Mesh3D&, const Math::Transform3D&,
+                             const Camera3D&, const Color&) {}
+void GPURenderer3D::DrawMesh(const Geometry::Mesh3D&, const Math::Matrix4x4&,
+                             const Camera3D&, const Material3D&) {}
+void GPURenderer3D::DrawMesh(const Geometry::Mesh3D&, const Math::Transform3D&,
+                             const Camera3D&, const Material3D&) {}
+void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
+                               const Camera3D&, float, float) {}
+void GPURenderer3D::DrawGrid(const Camera3D&, float, const Color&) {}
+void GPURenderer3D::DrawLine3D(const Math::Vector3&, const Math::Vector3&,
+                               const Camera3D&, const Color&) {}
+
+#else
 
 // ============================================================
 //  GLSL Shaders (OpenGL ES 3.0)
@@ -25,8 +88,12 @@ layout(location = 2) in vec2 aTexCoord;
 layout(location = 3) in vec4 aColor;
 
 uniform mat4 uMVP;
+uniform mat4 uVP;
 uniform mat4 uModel;
 uniform mat4 uNormalMat;
+uniform vec3 uLightDir;
+uniform int uShadowPass;
+uniform float uShadowPlane;
 
 out vec3 vWorldPos;
 out vec3 vNormal;
@@ -37,7 +104,16 @@ void main() {
     vWorldPos = worldPos.xyz;
     vNormal   = normalize(mat3(uNormalMat) * aNormal);
     vColor    = aColor;
-    gl_Position = uMVP * vec4(aPosition, 1.0);
+    if (uShadowPass != 0 && abs(uLightDir.y) > 0.0001) {
+        float distanceToPlane = (uShadowPlane - worldPos.y) / uLightDir.y;
+        if (distanceToPlane > 0.0) {
+            worldPos.xyz += uLightDir * distanceToPlane;
+        }
+        worldPos.y = uShadowPlane + 0.003;
+        gl_Position = uVP * worldPos;
+    } else {
+        gl_Position = uMVP * vec4(aPosition, 1.0);
+    }
 }
 )GLSL";
 
@@ -73,6 +149,8 @@ uniform int   uToneMapping;
 uniform float uExposure;
 uniform int   uGammaEnabled;
 uniform float uGamma;
+uniform int   uShadowPass;
+uniform float uShadowOpacity;
 
 out vec4 fragColor;
 
@@ -83,6 +161,11 @@ float aces(float x) {
 }
 
 void main() {
+    if (uShadowPass != 0) {
+        fragColor = vec4(vec3(0.035, 0.045, 0.06), uShadowOpacity);
+        return;
+    }
+
     vec3 N = normalize(vNormal);
     vec3 L = normalize(-uLightDir);
     vec3 V = normalize(uCameraPos - vWorldPos);
@@ -90,24 +173,33 @@ void main() {
 
     vec4 base = vColor * uAlbedo;
 
-    // Diffuse
-    float diff = max(dot(N, L), 0.0);
-    float lighting = clamp(uAmbient + uDiffuse * diff, 0.0, 1.0);
+    float nDotL = max(dot(N, L), 0.0);
+    float nDotV = max(dot(N, V), 0.001);
+    float nDotH = max(dot(N, H), 0.0);
+    float vDotH = max(dot(V, H), 0.0);
+    float roughness = clamp(uRoughness, 0.04, 1.0);
+    float metallic = clamp(uMetallic, 0.0, 1.0);
 
-    // Specular (Blinn-Phong)
-    float spec = 0.0;
-    if (uSpecStr > 0.0 && uSpecular > 0.0 && diff > 0.0) {
-        spec = uSpecStr * uSpecular * pow(max(dot(N, H), 0.0), max(uShininess, 1.0));
-    }
+    // GGX normal distribution with Schlick-Smith visibility.
+    float alpha = roughness * roughness;
+    float alphaSquared = alpha * alpha;
+    float distributionDenominator = nDotH * nDotH * (alphaSquared - 1.0) + 1.0;
+    float distribution = alphaSquared /
+        max(3.14159265 * distributionDenominator * distributionDenominator, 0.001);
+    float geometryK = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+    float geometryV = nDotV / (nDotV * (1.0 - geometryK) + geometryK);
+    float geometryL = nDotL / (nDotL * (1.0 - geometryK) + geometryK);
+    float geometry = geometryV * geometryL;
 
-    // Fresnel rim (metallic surfaces)
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-    float rim = fresnel * uMetallic * 0.22;
+    vec3 f0 = mix(vec3(0.04 * clamp(uSpecular, 0.0, 1.0)), base.rgb, metallic);
+    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vDotH, 5.0);
+    vec3 specular = distribution * geometry * fresnel /
+        max(4.0 * nDotV * max(nDotL, 0.001), 0.001);
+    vec3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * base.rgb / 3.14159265;
 
-    vec3 lit = base.rgb * lighting * uLightColor
-             + spec * uLightColor
-             + base.rgb * uEmissive
-             + rim;
+    vec3 lit = base.rgb * uAmbient
+             + (diffuse + specular * uSpecStr) * nDotL * uDiffuse * uLightColor
+             + base.rgb * uEmissive;
 
     // Fog
     if (uFogEnabled != 0) {
@@ -428,6 +520,7 @@ bool GPURenderer3D::CompileShaders() {
         if (!m_MeshProg) return false;
 
         m_uMVP          = glGetUniformLocation(m_MeshProg, "uMVP");
+        m_uVP           = glGetUniformLocation(m_MeshProg, "uVP");
         m_uModel        = glGetUniformLocation(m_MeshProg, "uModel");
         m_uNormalMat    = glGetUniformLocation(m_MeshProg, "uNormalMat");
         m_uAlbedo       = glGetUniformLocation(m_MeshProg, "uAlbedo");
@@ -451,6 +544,9 @@ bool GPURenderer3D::CompileShaders() {
         m_uExposure     = glGetUniformLocation(m_MeshProg, "uExposure");
         m_uGammaEnabled = glGetUniformLocation(m_MeshProg, "uGammaEnabled");
         m_uGamma        = glGetUniformLocation(m_MeshProg, "uGamma");
+        m_uShadowPass   = glGetUniformLocation(m_MeshProg, "uShadowPass");
+        m_uShadowPlane  = glGetUniformLocation(m_MeshProg, "uShadowPlane");
+        m_uShadowOpacity = glGetUniformLocation(m_MeshProg, "uShadowOpacity");
     }
 
     // ── Grid program ──────────────────────────────────────────
@@ -778,6 +874,31 @@ void GPURenderer3D::DrawMesh(const Geometry::Mesh3D& mesh,
                               const Math::Matrix4x4& modelMatrix,
                               const Camera3D& camera,
                               const Material3D& material) {
+    DrawMeshInternal(mesh, modelMatrix, camera, material, false, 0.0f, 0.0f);
+}
+
+void GPURenderer3D::DrawShadow(const Geometry::Mesh3D& mesh,
+                                const Math::Matrix4x4& modelMatrix,
+                                const Camera3D& camera,
+                                float receiverHeight,
+                                float opacity) {
+    if (!std::isfinite(m_LightDirection.y) || m_LightDirection.y >= -1e-4f ||
+        !std::isfinite(receiverHeight) || !std::isfinite(opacity)) {
+        return;
+    }
+
+    Material3D shadowMaterial;
+    DrawMeshInternal(mesh, modelMatrix, camera, shadowMaterial, true,
+                     receiverHeight, std::clamp(opacity, 0.0f, 1.0f));
+}
+
+void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
+                                      const Math::Matrix4x4& modelMatrix,
+                                      const Camera3D& camera,
+                                      const Material3D& material,
+                                      bool shadowPass,
+                                      float receiverHeight,
+                                      float shadowOpacity) {
     if (!m_MeshProg || mesh.vertices.empty() || mesh.indices.empty()) return;
 
     UploadMeshIfNeeded(mesh);
@@ -788,16 +909,21 @@ void GPURenderer3D::DrawMesh(const Geometry::Mesh3D& mesh,
     const Math::Matrix4x4 mvp = vp * modelMatrix;
     const Math::Matrix4x4 nm  = modelMatrix.Inversed().Transposed();
 
-    float mvpF[16], modelF[16], nmF[16];
+    float mvpF[16], vpF[16], modelF[16], nmF[16];
     MatToFloat(mvp,        mvpF);
+    MatToFloat(vp,         vpF);
     MatToFloat(modelMatrix, modelF);
     MatToFloat(nm,          nmF);
 
     glUseProgram(m_MeshProg);
 
     glUniformMatrix4fv(m_uMVP,       1, GL_FALSE, mvpF);
+    glUniformMatrix4fv(m_uVP,        1, GL_FALSE, vpF);
     glUniformMatrix4fv(m_uModel,     1, GL_FALSE, modelF);
     glUniformMatrix4fv(m_uNormalMat, 1, GL_FALSE, nmF);
+    glUniform1i(m_uShadowPass, shadowPass ? 1 : 0);
+    glUniform1f(m_uShadowPlane, receiverHeight);
+    glUniform1f(m_uShadowOpacity, shadowOpacity);
 
     glUniform4f(m_uAlbedo,    material.albedo.r, material.albedo.g,
                                material.albedo.b, material.albedo.a);
@@ -825,9 +951,34 @@ void GPURenderer3D::DrawMesh(const Geometry::Mesh3D& mesh,
     glUniform1i(m_uGammaEnabled, m_GammaCorrectionEnabled ? 1 : 0);
     glUniform1f(m_uGamma,        m_Gamma);
 
+    GLboolean blendWasEnabled = GL_FALSE;
+    GLboolean depthMaskWasEnabled = GL_TRUE;
+    GLint blendSrcRgb = GL_ONE;
+    GLint blendDstRgb = GL_ZERO;
+    GLint blendSrcAlpha = GL_ONE;
+    GLint blendDstAlpha = GL_ZERO;
+    if (shadowPass) {
+        blendWasEnabled = glIsEnabled(GL_BLEND);
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMaskWasEnabled);
+        glGetIntegerv(GL_BLEND_SRC_RGB, &blendSrcRgb);
+        glGetIntegerv(GL_BLEND_DST_RGB, &blendDstRgb);
+        glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendSrcAlpha);
+        glGetIntegerv(GL_BLEND_DST_ALPHA, &blendDstAlpha);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+    }
+
     glBindVertexArray(gpu.vao);
     glDrawElements(GL_TRIANGLES, gpu.indexCount, GL_UNSIGNED_INT, nullptr);
     glBindVertexArray(0);
+
+    if (shadowPass) {
+        glDepthMask(depthMaskWasEnabled);
+        glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
+        if (blendWasEnabled == GL_FALSE) glDisable(GL_BLEND);
+        glUniform1i(m_uShadowPass, 0);
+    }
 }
 
 // ============================================================
@@ -971,5 +1122,7 @@ void GPURenderer3D::DrawLine3D(const Math::Vector3& start,
     glDeleteVertexArrays(1, &vao);
     glDeleteBuffers(1, &vbo);
 }
+
+#endif
 
 } // namespace Sharp::Renderer

@@ -774,6 +774,117 @@ void TestSunDiscReadableOnMobile() {
     assert(onDisc.r > withoutDisc.r + 0.2f);
 }
 
+void TestCollision3DAndPhysicsWorld() {
+    std::cout << "[Test] 3D collisions and fixed-step physics..." << std::endl;
+
+    const Collision::SphereCollider3D sphereA{{0.0f, 0.0f, 0.0f}, 1.0f};
+    const Collision::SphereCollider3D sphereB{{1.5f, 0.0f, 0.0f}, 1.0f};
+    const auto sphereContact = Collision::Collision3D::TestSphereVsSphere(sphereA, sphereB);
+    assert(sphereContact.hasCollision);
+    assert(std::abs(sphereContact.penetrationDepth - 0.5f) < 1e-5f);
+    assert(sphereContact.normal == Math::Vector3::Right);
+
+    const Collision::AABBCollider3D boxA{{0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
+    const Collision::AABBCollider3D boxB{{1.5f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
+    const auto boxContact = Collision::Collision3D::TestAABBVsAABB(boxA, boxB);
+    assert(boxContact.hasCollision);
+    assert(std::abs(boxContact.penetrationDepth - 0.5f) < 1e-5f);
+    assert(boxContact.normal == Math::Vector3::Right);
+
+    const auto sphereBoxContact = Collision::Collision3D::TestSphereVsAABB(
+        Collision::SphereCollider3D{{1.4f, 0.0f, 0.0f}, 0.5f}, boxA);
+    assert(sphereBoxContact.hasCollision);
+    assert(sphereBoxContact.normal.x < 0.0f);
+    assert(!Collision::Collision3D::TestAABBVsAABB(
+        boxA, Collision::AABBCollider3D{{4.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}}).hasCollision);
+
+    Collision::RaycastHit3D hit;
+    assert(Collision::Collision3D::RaycastSphere(
+        Collision::Ray3D{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -2.0f}, 10.0f},
+        Collision::SphereCollider3D{{0.0f, 0.0f, -5.0f}, 1.0f}, hit));
+    assert(std::abs(hit.distance - 4.0f) < 1e-5f);
+    assert(hit.normal == Math::Vector3::Forward);
+    assert(Collision::Collision3D::RaycastAABB(
+        Collision::Ray3D{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, 10.0f},
+        Collision::AABBCollider3D{{0.0f, 0.0f, -5.0f}, {0.5f, 0.5f, 0.5f}}, hit));
+    assert(std::abs(hit.distance - 4.5f) < 1e-5f);
+    assert(!Collision::Collision3D::RaycastSphere(
+        Collision::Ray3D{{0.0f, 0.0f, 0.0f}, Math::Vector3::Zero, 10.0f},
+        sphereB, hit));
+    assert(!hit.hit);
+
+    Physics::PhysicsWorld3D world;
+    world.SetFixedTimeStep(1.0f / 120.0f);
+    world.SetMaxSubSteps(16);
+    auto fallingBody = world.CreateBody();
+    fallingBody->position = {0.0f, 2.0f, 0.0f};
+    fallingBody->radius = 0.5f;
+    for (int i = 0; i < 240; ++i) world.Step(1.0f / 60.0f);
+    assert(std::abs(fallingBody->position.y - 0.5f) < 0.01f);
+    assert(std::abs(fallingBody->velocity.y) < 0.01f);
+
+    Physics::PhysicsWorld3D collisionWorld(Math::Vector3::Zero);
+    collisionWorld.ClearGroundPlane();
+    auto bodyA = collisionWorld.CreateBody();
+    auto bodyB = collisionWorld.CreateBody();
+    bodyA->position = {-0.49f, 0.0f, 0.0f};
+    bodyB->position = {0.49f, 0.0f, 0.0f};
+    bodyA->velocity = {1.0f, 0.0f, 0.0f};
+    bodyB->velocity = {-1.0f, 0.0f, 0.0f};
+    bodyA->restitution = 1.0f;
+    bodyB->restitution = 1.0f;
+    int collisionEvents = 0;
+    collisionWorld.onCollision = [&](Physics::RigidBody3D&, Physics::RigidBody3D&,
+                                     const Collision::CollisionManifold3D&) {
+        ++collisionEvents;
+    };
+    collisionWorld.Step(1.0f / 60.0f);
+    assert(collisionEvents > 0);
+    assert(bodyA->velocity.x < 0.0f && bodyB->velocity.x > 0.0f);
+    collisionWorld.RemoveBody(bodyB);
+    assert(collisionWorld.GetBodies().size() == 1u);
+
+    std::cout << "  ✓ 3D collision queries and physics integration passed!" << std::endl;
+}
+
+void TestSoftwareRenderer3DShadows() {
+    std::cout << "[Test] 3D software directional shadows..." << std::endl;
+
+    constexpr int width = 128;
+    constexpr int height = 128;
+    auto framebuffer = std::make_shared<Renderer::Framebuffer>(
+        width, height, Renderer::Color::Black);
+    auto depthBuffer = std::make_shared<Renderer::DepthBuffer>(width, height);
+    Renderer::SoftwareRenderer3D renderer(framebuffer, depthBuffer);
+    renderer.SetLightDirection({0.5f, -1.0f, 0.25f});
+
+    Renderer::Camera3D camera;
+    camera.position = {3.0f, 3.0f, 5.0f};
+    camera.target = {0.0f, 0.0f, 0.0f};
+    camera.aspectRatio = 1.0f;
+    camera.fov = 1.04719755f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 100.0f;
+
+    const auto cube = Geometry::Mesh3D::CreateCube(1.0f);
+    const Math::Transform3D transform(
+        {0.0f, 1.5f, 0.0f}, Math::Quaternion::Identity(), {1.0f, 1.0f, 1.0f});
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    renderer.DrawShadow(cube, transform.GetWorldMatrix(), camera, 0.0f, 0.7f);
+
+    size_t shadowPixelCount = 0;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            if (framebuffer->GetPixel(x, y) != Renderer::Color::Black.ToRGBA8()) {
+                ++shadowPixelCount;
+            }
+        }
+    }
+    assert(shadowPixelCount > 0);
+
+    std::cout << "  ✓ Directional shadows rasterize on the receiver plane!" << std::endl;
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
@@ -791,6 +902,8 @@ void RunEngine3DTests() {
     TestSkyRenderer();
     TestSkyGroundWithoutHaze();
     TestSunDiscReadableOnMobile();
+    TestCollision3DAndPhysicsWorld();
+    TestSoftwareRenderer3DShadows();
     std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
 }
 

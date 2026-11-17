@@ -234,6 +234,62 @@ void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matr
     }
 }
 
+void SoftwareRenderer3D::DrawShadow(const Geometry::Mesh3D& mesh,
+                                    const Math::Matrix4x4& modelMatrix,
+                                    const Camera3D& camera,
+                                    float receiverHeight,
+                                    float opacity) {
+    if (!std::isfinite(receiverHeight) || !std::isfinite(opacity) ||
+        m_LightDirection.y >= -1e-4f || mesh.vertices.empty() || mesh.indices.empty()) {
+        return;
+    }
+
+    Geometry::Mesh3D shadowMesh;
+    shadowMesh.vertices.reserve(mesh.vertices.size());
+    shadowMesh.indices.reserve(mesh.indices.size());
+    std::vector<Math::Vector3> worldPositions;
+    worldPositions.reserve(mesh.vertices.size());
+
+    for (const Geometry::Vertex3D& vertex : mesh.vertices) {
+        const Math::Vector3 worldPosition = modelMatrix.MultiplyPoint(vertex.position);
+        worldPositions.push_back(worldPosition);
+        Math::Vector3 projectedPosition = worldPosition;
+        if (worldPosition.y > receiverHeight + 1e-3f) {
+            const float distanceToPlane = (receiverHeight - worldPosition.y) / m_LightDirection.y;
+            if (distanceToPlane > 0.0f) {
+                projectedPosition += m_LightDirection * distanceToPlane;
+            }
+        }
+        projectedPosition.y = receiverHeight + 0.003f;
+        shadowMesh.vertices.emplace_back(projectedPosition, Math::Vector3::Up,
+                                         vertex.uv, vertex.color);
+    }
+
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const uint32_t i0 = mesh.indices[i];
+        const uint32_t i1 = mesh.indices[i + 1];
+        const uint32_t i2 = mesh.indices[i + 2];
+        if (i0 >= worldPositions.size() || i1 >= worldPositions.size() ||
+            i2 >= worldPositions.size()) {
+            continue;
+        }
+        if (worldPositions[i0].y <= receiverHeight + 1e-3f ||
+            worldPositions[i1].y <= receiverHeight + 1e-3f ||
+            worldPositions[i2].y <= receiverHeight + 1e-3f) {
+            continue;
+        }
+        shadowMesh.indices.insert(shadowMesh.indices.end(), {i0, i1, i2});
+    }
+    if (shadowMesh.indices.empty()) return;
+
+    Material3D shadowMaterial;
+    shadowMaterial.albedo = Color(0.035f, 0.045f, 0.06f, std::clamp(opacity, 0.0f, 1.0f));
+    const CullMode originalCullMode = m_CullMode;
+    m_CullMode = CullMode::None;
+    DrawMesh(shadowMesh, Math::Matrix4x4::Identity(), camera, shadowMaterial);
+    m_CullMode = originalCullMode;
+}
+
 void SoftwareRenderer3D::DrawGrid(const Camera3D& camera, float spacing, const Color& color) {
     if (!m_Framebuffer || !m_DepthBuffer || !m_Framebuffer->IsValid() || !m_DepthBuffer->IsValid() ||
         !std::isfinite(spacing) || spacing <= 0.0f) {
@@ -597,26 +653,41 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                         vertex0.color.a * p0 + vertex1.color.a * p1 + vertex2.color.a * p2
                     );
                     const float diffuse = std::max(0.0f, Math::Vector3::Dot(normal, lightDirection));
-                    const float diffuseLighting = std::clamp(
-                        m_AmbientIntensity + m_DiffuseStrength * diffuse, 0.0f, 1.0f);
                     const Math::Vector3 viewDirection = (camera.position - worldPosition).Normalized();
                     const Math::Vector3 halfDirection = (lightDirection + viewDirection).Normalized();
-                    float specular = 0.0f;
-                    if (m_SpecularStrength > 0.0f && material.specular > 0.0f && diffuse > 0.0f) {
-                        specular = m_SpecularStrength * material.specular * std::pow(
-                            std::max(0.0f, Math::Vector3::Dot(normal, halfDirection)),
-                            std::max(m_Shininess, 1.0f));
-                    }
-                    const float fresnel = std::pow(
-                        1.0f - std::max(0.0f, Math::Vector3::Dot(normal, viewDirection)), 4.0f);
-                    const float rim = fresnel * material.metallic * 0.22f;
+                    const float nDotV = std::max(0.001f, Math::Vector3::Dot(normal, viewDirection));
+                    const float nDotH = std::max(0.0f, Math::Vector3::Dot(normal, halfDirection));
+                    const float vDotH = std::max(0.0f, Math::Vector3::Dot(viewDirection, halfDirection));
+                    const float roughness = std::clamp(material.roughness, 0.04f, 1.0f);
+                    const float metallic = std::clamp(material.metallic, 0.0f, 1.0f);
+                    const float alpha = roughness * roughness;
+                    const float alphaSquared = alpha * alpha;
+                    const float distributionDenominator =
+                        nDotH * nDotH * (alphaSquared - 1.0f) + 1.0f;
+                    const float distribution = alphaSquared / std::max(
+                        3.14159265f * distributionDenominator * distributionDenominator, 0.001f);
+                    const float geometryK = (roughness + 1.0f) * (roughness + 1.0f) * 0.125f;
+                    const float geometryV = nDotV / (nDotV * (1.0f - geometryK) + geometryK);
+                    const float geometryL = diffuse / (diffuse * (1.0f - geometryK) + geometryK);
+                    const float specularScale = m_SpecularStrength * distribution *
+                        geometryV * geometryL / std::max(4.0f * nDotV * diffuse, 0.001f);
+                    const float specularLevel = std::clamp(material.specular, 0.0f, 1.0f);
+                    const float f0 = specularLevel * 0.04f;
+                    const float fresnel = specularLevel *
+                        (f0 + (1.0f - f0) * std::pow(1.0f - vDotH, 5.0f));
+                    const float specular = diffuse > 0.0f
+                        ? specularScale * fresnel : 0.0f;
+                    const float diffuseLighting = std::clamp(
+                        m_AmbientIntensity + m_DiffuseStrength * diffuse *
+                            (1.0f - fresnel) * (1.0f - metallic),
+                        0.0f, 1.0f);
                     Color litColor(
                         baseColor.r * diffuseLighting * m_LightColor.r + specular * m_LightColor.r +
-                            baseColor.r * material.emissive + rim,
+                            baseColor.r * material.emissive,
                         baseColor.g * diffuseLighting * m_LightColor.g + specular * m_LightColor.g +
-                            baseColor.g * material.emissive + rim,
+                            baseColor.g * material.emissive,
                         baseColor.b * diffuseLighting * m_LightColor.b + specular * m_LightColor.b +
-                            baseColor.b * material.emissive + rim,
+                            baseColor.b * material.emissive,
                         baseColor.a
                     );
 

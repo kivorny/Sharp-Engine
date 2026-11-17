@@ -23,3 +23,5 @@
 #include "Engine/3D/Renderer/SoftwareRenderer3D.hpp"
 
 #include "Engine/3D/Renderer/GLES3Renderer3D.hpp"
+#include "Engine/3D/Physics/Collision3D.hpp"
+#include "Engine/3D/Physics/PhysicsWorld3D.hpp"
