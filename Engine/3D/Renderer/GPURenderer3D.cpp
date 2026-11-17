@@ -92,7 +92,7 @@ uniform mat4 uVP;
 uniform mat4 uModel;
 uniform mat4 uNormalMat;
 uniform vec3 uLightDir;
-uniform int uShadowPass;
+uniform highp int uShadowPass;
 uniform float uShadowPlane;
 
 out vec3 vWorldPos;
@@ -149,7 +149,7 @@ uniform int   uToneMapping;
 uniform float uExposure;
 uniform int   uGammaEnabled;
 uniform float uGamma;
-uniform int   uShadowPass;
+uniform highp int uShadowPass;
 uniform float uShadowOpacity;
 
 out vec4 fragColor;
