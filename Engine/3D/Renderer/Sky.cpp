@@ -16,6 +16,10 @@ float Clamp01(float value) {
     return std::clamp(value, 0.0f, 1.0f);
 }
 
+float Fract(float value) {
+    return value - std::floor(value);
+}
+
 float Mix(float a, float b, float t) {
     return a + (b - a) * t;
 }
@@ -26,10 +30,6 @@ float Smoothstep(float edge0, float edge1, float x) {
     }
     const float t = Clamp01((x - edge0) / (edge1 - edge0));
     return t * t * (3.0f - 2.0f * t);
-}
-
-float Fract(float value) {
-    return value - std::floor(value);
 }
 
 Color ColorMul(const Color& a, const Color& b) {
@@ -49,40 +49,104 @@ Color ColorLerp(const Color& a, const Color& b, float t) {
                  Mix(a.b, b.b, t), Mix(a.a, b.a, t));
 }
 
-float Hash21(float x, float y) {
-    return Fract(std::sin(x * 127.1f + y * 311.7f) * 43758.5453123f);
+uint32_t HashCell(int x, int y, int z) {
+    uint32_t value = static_cast<uint32_t>(x) * 1597334677u ^
+                     static_cast<uint32_t>(y) * 3812015801u ^
+                     static_cast<uint32_t>(z) * 2798796415u;
+    value ^= value >> 16;
+    value *= 0x7feb352du;
+    value ^= value >> 15;
+    value *= 0x846ca68bu;
+    return value ^ (value >> 16);
 }
 
-float Hash31(float x, float y, float z) {
-    return Fract(std::sin(x * 127.1f + y * 311.7f + z * 74.7f) * 43758.5453123f);
+float RandomCell(int x, int y, int z) {
+    return static_cast<float>(HashCell(x, y, z)) * (1.0f / 4294967295.0f);
 }
 
-float ValueNoise(float x, float y) {
-    const float xi = std::floor(x);
-    const float yi = std::floor(y);
-    const float xf = x - xi;
-    const float yf = y - yi;
-    const float u = xf * xf * (3.0f - 2.0f * xf);
-    const float v = yf * yf * (3.0f - 2.0f * yf);
-    const float a = Hash21(xi, yi);
-    const float b = Hash21(xi + 1.0f, yi);
-    const float c = Hash21(xi, yi + 1.0f);
-    const float d = Hash21(xi + 1.0f, yi + 1.0f);
-    return Mix(Mix(a, b, u), Mix(c, d, u), v);
+Math::Vector3 RandomVector(int x, int y, int z) {
+    const float seed = RandomCell(x, y, z);
+    return Math::Vector3(seed, Fract(seed * 1.2154f + 0.173f),
+                         Fract(seed * 1.3453f + 0.417f));
 }
 
-float Fbm(float x, float y, int octaves) {
-    float value = 0.0f;
-    float amplitude = 0.5f;
-    float frequency = 1.0f;
-    float total = 0.0f;
-    for (int i = 0; i < octaves; ++i) {
-        value += ValueNoise(x * frequency, y * frequency) * amplitude;
-        total += amplitude;
-        frequency *= 2.03f;
-        amplitude *= 0.5f;
+Math::Vector3 Gradient(int x, int y, int z) {
+    constexpr float Diagonal = 0.70710678118f;
+    static const Math::Vector3 gradients[] = {
+        { Diagonal,  Diagonal, 0.0f}, {-Diagonal,  Diagonal, 0.0f},
+        { Diagonal, -Diagonal, 0.0f}, {-Diagonal, -Diagonal, 0.0f},
+        { Diagonal, 0.0f,  Diagonal}, {-Diagonal, 0.0f,  Diagonal},
+        { Diagonal, 0.0f, -Diagonal}, {-Diagonal, 0.0f, -Diagonal},
+        {0.0f,  Diagonal,  Diagonal}, {0.0f, -Diagonal,  Diagonal},
+        {0.0f,  Diagonal, -Diagonal}, {0.0f, -Diagonal, -Diagonal}
+    };
+    return gradients[HashCell(x, y, z) % 12u];
+}
+
+float Perlin3D(const Math::Vector3& point) {
+    const int x = static_cast<int>(std::floor(point.x));
+    const int y = static_cast<int>(std::floor(point.y));
+    const int z = static_cast<int>(std::floor(point.z));
+    const float fx = point.x - static_cast<float>(x);
+    const float fy = point.y - static_cast<float>(y);
+    const float fz = point.z - static_cast<float>(z);
+    const float u = fx * fx * (3.0f - 2.0f * fx);
+    const float v = fy * fy * (3.0f - 2.0f * fy);
+    const float w = fz * fz * (3.0f - 2.0f * fz);
+
+    float corners[2][2][2]{};
+    for (int dz = 0; dz < 2; ++dz) {
+        for (int dy = 0; dy < 2; ++dy) {
+            for (int dx = 0; dx < 2; ++dx) {
+                const Math::Vector3 offset(fx - static_cast<float>(dx),
+                                           fy - static_cast<float>(dy),
+                                           fz - static_cast<float>(dz));
+                corners[dz][dy][dx] =
+                    Gradient(x + dx, y + dy, z + dz).Dot(offset);
+            }
+        }
     }
-    return total > 1e-6f ? value / total : 0.0f;
+
+    const float z0 = Mix(Mix(Mix(corners[0][0][0], corners[0][0][1], u),
+                             Mix(corners[0][1][0], corners[0][1][1], u), v),
+                         Mix(Mix(corners[1][0][0], corners[1][0][1], u),
+                             Mix(corners[1][1][0], corners[1][1][1], u), v), w);
+    return Clamp01(0.5f + z0 * 1.35f);
+}
+
+float PerlinFbm(const Math::Vector3& point) {
+    return Perlin3D(point) * 0.68f + Perlin3D(point * 2.03f) * 0.32f;
+}
+
+float Worley3D(const Math::Vector3& point) {
+    const int x = static_cast<int>(std::floor(point.x));
+    const int y = static_cast<int>(std::floor(point.y));
+    const int z = static_cast<int>(std::floor(point.z));
+    float nearest = 1.7320508f;
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int cellX = x + dx;
+                const int cellY = y + dy;
+                const int cellZ = z + dz;
+                const Math::Vector3 feature =
+                    Math::Vector3(static_cast<float>(cellX), static_cast<float>(cellY),
+                                  static_cast<float>(cellZ)) +
+                    RandomVector(cellX, cellY, cellZ);
+                nearest = std::min(nearest, (feature - point).Length());
+            }
+        }
+    }
+    return nearest;
+}
+
+int CloudMarchSteps(CloudQuality quality) {
+    switch (quality) {
+    case CloudQuality::Low: return 3;
+    case CloudQuality::High: return 6;
+    case CloudQuality::Balanced:
+    default: return 4;
+    }
 }
 
 float RayleighPhase(float cosTheta) {
@@ -150,42 +214,75 @@ Color CloudLayer(const Math::Vector3& direction,
                  const Math::Vector3& sunDirection,
                  const SkySettings& settings,
                  const Color& skyColor) {
-    if (!settings.enableClouds || direction.y <= 0.012f) {
+    if (!settings.enableClouds || direction.y <= 0.025f) {
         return skyColor;
     }
 
-    const float invY = 1.0f / std::max(direction.y, 0.025f);
-    const float cloudPlane = settings.cloudAltitude * settings.cloudScale * 1.3f;
-    const float px = direction.x * invY * cloudPlane;
-    const float pz = direction.z * invY * cloudPlane;
+    const int steps = CloudMarchSteps(settings.cloudQuality);
+    const float scale = std::max(settings.cloudScale, 1e-6f);
+    const float cloudiness = Clamp01(settings.cloudCoverage);
+    const float sharpness = std::clamp(settings.cloudSharpness, 0.1f, 4.0f);
+    const float edgeWidth = 0.13f / sharpness;
     const float wind = settings.cloudTime * settings.cloudSpeed;
+    const float sunDot = std::max(0.0f, direction.Dot(sunDirection));
+    const float sunHeight = std::max(0.0f, sunDirection.y);
+    Color result = skyColor;
+    float transmittance = 1.0f;
 
-    const float sampleX = px + wind;
-    const float sampleZ = pz - wind * 0.63f;
-    const float warpX = ValueNoise(sampleX * 0.55f + 13.7f, sampleZ * 0.55f - 9.2f);
-    const float warpZ = ValueNoise(sampleX * 0.55f - 5.3f, sampleZ * 0.55f + 17.1f);
-    float f = Fbm(sampleX + (warpX - 0.5f) * 0.56f,
-                  sampleZ + (warpZ - 0.5f) * 0.56f, 5);
-    f = Clamp01((f - 0.5f) * (1.8f + std::max(0.0f, settings.cloudSharpness) * 1.25f) + 0.5f);
+    for (int layer = 0; layer < 2 && transmittance > 0.025f; ++layer) {
+        const float altitude = settings.cloudAltitude + (layer == 0 ? 0.0f : 1500.0f);
+        const float thickness = layer == 0 ? 850.0f : 1100.0f;
+        const float layerScale = layer == 0 ? 1.0f : 0.76f;
+        const float densityWeight = layer == 0 ? 1.0f : 0.68f;
+        const float threshold = 1.0f - cloudiness + 0.18f +
+                                (layer == 0 ? 0.0f : 0.12f);
+        const float segmentLength = thickness / (static_cast<float>(steps) * direction.y);
+        const float opticalStep = segmentLength / 900.0f * densityWeight;
 
-    const float coverage = Clamp01(1.0f - settings.cloudCoverage);
-    float cloud = Smoothstep(coverage, coverage + 0.105f, f);
-    cloud *= Smoothstep(0.0f, 0.10f, direction.y);
-    cloud *= 1.0f - Smoothstep(0.72f, 1.0f, direction.y) * 0.25f;
+        for (int step = 0; step < steps && transmittance > 0.025f; ++step) {
+            const float height = (static_cast<float>(step) + 0.5f) /
+                                static_cast<float>(steps);
+            const float rayDistance = (altitude + height * thickness) / direction.y;
+            const float layerOffset = static_cast<float>(layer) * 19.7f;
+            const Math::Vector3 position(
+                (direction.x * rayDistance * scale + wind * (layer == 0 ? 1.0f : 0.62f) +
+                 layerOffset) * layerScale,
+                (height * 1.55f + layerOffset * 0.071f) * layerScale,
+                (direction.z * rayDistance * scale - wind * (layer == 0 ? 0.63f : 0.38f) -
+                 layerOffset * 0.53f) * layerScale);
+            const float broadShape = PerlinFbm(position * 4.2f);
+            const float cellErosion = Worley3D(position * 8.0f);
+            const float shape = broadShape + (0.42f - cellErosion) * 0.19f;
+            const float topLimit = Mix(0.66f, 0.98f, broadShape);
+            const float verticalProfile = Smoothstep(0.0f, 0.10f, height) *
+                                          (1.0f - Smoothstep(topLimit, 1.0f, height));
+            const float occupancy = Smoothstep(threshold, threshold + edgeWidth, shape) *
+                                    verticalProfile;
+            if (occupancy <= 1e-4f) {
+                continue;
+            }
 
-    const float sunAmount = std::max(0.0f, direction.Dot(sunDirection));
-    const float phase = std::pow(sunAmount, 6.0f);
-    const float cloudInterior = Smoothstep(coverage + 0.12f, coverage + 0.36f, f);
-    const Color cloudShadow(0.28f, 0.34f, 0.43f, 1.0f);
-    const Color cloudLight = ColorLerp(Color(0.82f, 0.87f, 0.93f, 1.0f),
-                                      Color(1.0f, 0.98f, 0.95f, 1.0f), phase);
-    Color cloudColor = ColorLerp(cloudShadow, cloudLight, Clamp01(0.18f + phase * 0.82f));
-    cloudColor = ColorLerp(cloudColor, cloudShadow,
-                           cloudInterior * (0.20f + (1.0f - sunAmount) * 0.16f));
-    cloudColor = ColorAdd(cloudColor, ColorScale(Color(1.0f, 0.84f, 0.62f, 1.0f),
-                                                 std::pow(sunAmount, 8.0f) * 0.22f));
+            const float alpha = 1.0f - std::exp(-occupancy * opticalStep * 2.25f);
+            const float topLight = Smoothstep(0.35f, 0.95f, height) * (0.42f + sunHeight * 0.58f);
+            const float forwardScatter = std::pow(sunDot, 3.0f) * 0.28f;
+            const float light = Clamp01(0.22f + sunHeight * 0.36f + topLight * 0.34f +
+                                        forwardScatter);
+            const Color shade(0.30f, 0.36f, 0.44f, 1.0f);
+            const Color sunlit(0.91f, 0.94f, 0.98f, 1.0f);
+            Color cloudColor = ColorLerp(shade, sunlit, light);
+            const float internalShadow = 1.0f - (1.0f - transmittance) * 0.25f -
+                                         occupancy * (1.0f - topLight) * 0.12f;
+            cloudColor = ColorScale(cloudColor, std::max(0.55f, internalShadow));
+            cloudColor = ColorAdd(cloudColor,
+                ColorScale(Color(1.0f, 0.79f, 0.58f, 1.0f),
+                           std::pow(sunDot, 8.0f) * topLight * 0.12f));
 
-    return ColorLerp(skyColor, cloudColor, Clamp01(cloud * settings.cloudOpacity));
+            const float covered = alpha * Clamp01(settings.cloudOpacity) * transmittance;
+            result = ColorLerp(result, cloudColor, covered);
+            transmittance *= 1.0f - alpha * Clamp01(settings.cloudOpacity);
+        }
+    }
+    return result;
 }
 
 Color StarLayer(const Math::Vector3& direction, const SkySettings& settings) {
@@ -194,9 +291,9 @@ Color StarLayer(const Math::Vector3& direction, const SkySettings& settings) {
     }
 
     const float scale = 620.0f;
-    const float star = Hash31(std::floor(direction.x * scale),
-                              std::floor(direction.y * scale),
-                              std::floor(direction.z * scale));
+    const float star = RandomCell(static_cast<int>(std::floor(direction.x * scale)),
+                                  static_cast<int>(std::floor(direction.y * scale)),
+                                  static_cast<int>(std::floor(direction.z * scale)));
     const float core = Smoothstep(0.9977f, 0.9997f, star);
     const float halo = Smoothstep(0.9990f, 1.0f, star) * 0.35f;
     const float horizonFade = Smoothstep(0.0f, 0.22f, direction.y);
@@ -286,6 +383,7 @@ bool SkyRenderer::LutNeedsUpdate(const SkySettings& settings) const {
            !NearlyEqual(settings.cloudScale, old.cloudScale) ||
            !NearlyEqual(settings.cloudSpeed, old.cloudSpeed) ||
            !NearlyEqual(settings.cloudOpacity, old.cloudOpacity) ||
+           settings.cloudQuality != old.cloudQuality ||
            settings.enableStars != old.enableStars ||
            !NearlyEqual(settings.starIntensity, old.starIntensity) ||
            !SameColor(settings.zenithColor, old.zenithColor) ||

@@ -641,6 +641,40 @@ void TestSkyRenderer() {
     assert(maxCloudSignal > 0.05f);
     assert(maxCloudEdge > 0.01f);
 
+    float qualityDifference = 0.0f;
+    float motionDifference = 0.0f;
+    Renderer::SkySettings lowQuality = sky;
+    lowQuality.cloudQuality = Renderer::CloudQuality::Low;
+    Renderer::SkySettings highQuality = sky;
+    highQuality.cloudQuality = Renderer::CloudQuality::High;
+    Renderer::SkySettings movedClouds = sky;
+    movedClouds.cloudTime += 120.0f;
+    for (int row = 0; row < 8; ++row) {
+        const float elevation = 0.06f + 0.86f * static_cast<float>(row) / 7.0f;
+        const float horizontal = std::sqrt(1.0f - elevation * elevation);
+        for (int column = 0; column < 16; ++column) {
+            const float longitude = 6.28318530718f * static_cast<float>(column) / 16.0f;
+            const Math::Vector3 direction(horizontal * std::sin(longitude), elevation,
+                                          horizontal * std::cos(longitude));
+            const Renderer::Color low =
+                Renderer::SampleSky(direction, lowQuality);
+            const Renderer::Color high =
+                Renderer::SampleSky(direction, highQuality);
+            const Renderer::Color moved =
+                Renderer::SampleSky(direction, movedClouds);
+            qualityDifference += std::abs(low.r - high.r) +
+                                std::abs(low.g - high.g) +
+                                std::abs(low.b - high.b);
+            const Renderer::Color current =
+                Renderer::SampleSky(direction, sky);
+            motionDifference += std::abs(current.r - moved.r) +
+                               std::abs(current.g - moved.g) +
+                               std::abs(current.b - moved.b);
+        }
+    }
+    assert(qualityDifference > 0.002f);
+    assert(motionDifference > 0.01f);
+
     // Point the camera straight at the sun: the centre must contain the sun disc.
     camera.position = Math::Vector3(0.0f, 0.0f, 0.0f);
     camera.target = sky.sunDirection.Normalized() * 10.0f;

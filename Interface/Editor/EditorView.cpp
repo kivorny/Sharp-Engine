@@ -1495,6 +1495,10 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                         selectedChanged |= ImGui::DragFloat("Escala", &selected->skyCloudScale, 0.00001f, 0.00001f, 0.01f, "%.5f");
                         selectedChanged |= ImGui::DragFloat("Velocidade", &selected->skyCloudSpeed, 0.0001f, 0.0f, 0.1f, "%.4f");
                         selectedChanged |= ImGui::DragFloat("Opacidade", &selected->skyCloudOpacity, 0.01f, 0.0f, 1.0f);
+                        const char* qualityLabels[] = {"Baixa", "Balanceada", "Alta"};
+                        selected->skyCloudQuality = std::clamp(selected->skyCloudQuality, 0, 2);
+                        selectedChanged |= ImGui::Combo("Qualidade", &selected->skyCloudQuality,
+                                                        qualityLabels, 3);
                     }
                 }
 

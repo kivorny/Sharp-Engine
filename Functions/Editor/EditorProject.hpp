@@ -73,6 +73,7 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float skyCloudScale = 0.00042f;
     float skyCloudSpeed = 0.0045f;
     float skyCloudOpacity = 0.92f;
+    int skyCloudQuality = 1;
     bool skyEnableStars = true;
     float skyStarIntensity = 0.0f;
     float skyZenithColor[4] = {0.06f, 0.22f, 0.72f, 1.0f};

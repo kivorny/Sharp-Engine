@@ -40,6 +40,7 @@ void ApplySkySettingsToNode(SceneNode& node, const Renderer::SkySettings& settin
     node.skyCloudScale = settings.cloudScale;
     node.skyCloudSpeed = settings.cloudSpeed;
     node.skyCloudOpacity = settings.cloudOpacity;
+    node.skyCloudQuality = static_cast<int>(settings.cloudQuality);
     node.skyEnableStars = settings.enableStars;
     node.skyStarIntensity = settings.starIntensity;
     node.skyZenithColor[0] = settings.zenithColor.r; node.skyZenithColor[1] = settings.zenithColor.g; node.skyZenithColor[2] = settings.zenithColor.b; node.skyZenithColor[3] = settings.zenithColor.a;
@@ -66,6 +67,8 @@ Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
     settings.cloudScale = node.skyCloudScale;
     settings.cloudSpeed = node.skyCloudSpeed;
     settings.cloudOpacity = node.skyCloudOpacity;
+    settings.cloudQuality = static_cast<Renderer::CloudQuality>(
+        std::clamp(node.skyCloudQuality, 0, 2));
     settings.enableStars = node.skyEnableStars;
     settings.starIntensity = node.skyStarIntensity;
     settings.zenithColor = Renderer::Color(node.skyZenithColor[0], node.skyZenithColor[1], node.skyZenithColor[2], node.skyZenithColor[3]);

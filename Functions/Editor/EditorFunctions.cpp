@@ -255,7 +255,8 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << (node->skyEnableStars ? 1 : 0) << " " << node->skyStarIntensity << " "
            << node->skyZenithColor[0] << " " << node->skyZenithColor[1] << " " << node->skyZenithColor[2] << " " << node->skyZenithColor[3] << " "
            << node->skyHorizonColor[0] << " " << node->skyHorizonColor[1] << " " << node->skyHorizonColor[2] << " " << node->skyHorizonColor[3] << " "
-           << node->skyGroundColor[0] << " " << node->skyGroundColor[1] << " " << node->skyGroundColor[2] << " " << node->skyGroundColor[3]
+           << node->skyGroundColor[0] << " " << node->skyGroundColor[1] << " " << node->skyGroundColor[2] << " " << node->skyGroundColor[3] << " "
+           << node->skyCloudQuality
            << "\n";
     }
 
@@ -404,6 +405,7 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         bool skyEnableSunDisc = true, skyEnableClouds = true, skyEnableStars = true;
         float skyCloudCoverage = 0.44f, skyCloudSharpness = 1.25f, skyCloudAltitude = 1200.0f;
         float skyCloudScale = 0.00042f, skyCloudSpeed = 0.0045f, skyCloudOpacity = 0.92f, skyStarIntensity = 0.0f;
+        int skyCloudQuality = 1;
         float skyZenithColor[4]{0.06f, 0.22f, 0.72f, 1.0f};
         float skyHorizonColor[4]{0.66f, 0.80f, 0.94f, 1.0f};
         float skyGroundColor[4]{0.10f, 0.13f, 0.09f, 1.0f};
@@ -476,6 +478,10 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
                 >> nd.skyZenithColor[0] >> nd.skyZenithColor[1] >> nd.skyZenithColor[2] >> nd.skyZenithColor[3]
                 >> nd.skyHorizonColor[0] >> nd.skyHorizonColor[1] >> nd.skyHorizonColor[2] >> nd.skyHorizonColor[3]
                 >> nd.skyGroundColor[0] >> nd.skyGroundColor[1] >> nd.skyGroundColor[2] >> nd.skyGroundColor[3];
+            if (!(iss >> nd.skyCloudQuality)) {
+                nd.skyCloudQuality = 1;
+            }
+            nd.skyCloudQuality = std::clamp(nd.skyCloudQuality, 0, 2);
             nd.hasSky = true;
             nd.skyEnabled = (en != 0);
             nd.skyEnableSunDisc = (sunDisc != 0);
@@ -526,6 +532,7 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             node->skyCloudScale = nd.skyCloudScale;
             node->skyCloudSpeed = nd.skyCloudSpeed;
             node->skyCloudOpacity = nd.skyCloudOpacity;
+            node->skyCloudQuality = nd.skyCloudQuality;
             node->skyEnableStars = nd.skyEnableStars;
             node->skyStarIntensity = nd.skyStarIntensity;
             for (int i = 0; i < 4; ++i) {

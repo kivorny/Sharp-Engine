@@ -282,32 +282,78 @@ uniform float uCloudSpeed;
 uniform float uCloudOpacity;
 uniform float uCloudAltitude;
 uniform float uCloudTime;
+uniform int uCloudQuality;
 uniform int uStarsEnabled;
 uniform float uStarIntensity;
 
 out vec4 fragColor;
 
-float hash21(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
+const vec3 kPerlinGradients[12] = vec3[12](
+    vec3( 0.70710678,  0.70710678, 0.0), vec3(-0.70710678,  0.70710678, 0.0),
+    vec3( 0.70710678, -0.70710678, 0.0), vec3(-0.70710678, -0.70710678, 0.0),
+    vec3( 0.70710678, 0.0,  0.70710678), vec3(-0.70710678, 0.0,  0.70710678),
+    vec3( 0.70710678, 0.0, -0.70710678), vec3(-0.70710678, 0.0, -0.70710678),
+    vec3(0.0,  0.70710678,  0.70710678), vec3(0.0, -0.70710678,  0.70710678),
+    vec3(0.0,  0.70710678, -0.70710678), vec3(0.0, -0.70710678, -0.70710678)
+);
+
+uint hashCell(ivec3 cell) {
+    uvec3 p = uvec3(cell);
+    uint value = p.x * 1597334677u ^ p.y * 3812015801u ^ p.z * 2798796415u;
+    value ^= value >> 16;
+    value *= 0x7feb352du;
+    value ^= value >> 15;
+    value *= 0x846ca68bu;
+    return value ^ (value >> 16);
 }
 
-float valueNoise(vec2 p) {
-    vec2 cell = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(cell);
-    float b = hash21(cell + vec2(1.0, 0.0));
-    float c = hash21(cell + vec2(0.0, 1.0));
-    float d = hash21(cell + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+float randomCell(ivec3 cell) {
+    return float(hashCell(cell)) * (1.0 / 4294967295.0);
 }
 
-float hash31(vec3 p) {
-    p = fract(p * 0.1031);
-    p += dot(p, p.yzx + 33.33);
-    return fract((p.x + p.y) * p.z);
+vec3 randomVector(ivec3 cell) {
+    float seed = randomCell(cell);
+    return vec3(seed, fract(seed * 1.2154 + 0.173),
+                fract(seed * 1.3453 + 0.417));
+}
+
+vec3 gradientAt(ivec3 cell) {
+    return kPerlinGradients[int(hashCell(cell) % 12u)];
+}
+
+float perlin3D(vec3 point) {
+    ivec3 cell = ivec3(floor(point));
+    vec3 f = fract(point);
+    vec3 blend = f * f * (3.0 - 2.0 * f);
+    float corner[8];
+    for (int i = 0; i < 8; ++i) {
+        ivec3 offset = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        corner[i] = dot(gradientAt(cell + offset), f - vec3(offset));
+    }
+    float z0 = mix(mix(mix(corner[0], corner[1], blend.x),
+                       mix(corner[2], corner[3], blend.x), blend.y),
+                   mix(mix(corner[4], corner[5], blend.x),
+                       mix(corner[6], corner[7], blend.x), blend.y), blend.z);
+    return clamp(0.5 + z0 * 1.35, 0.0, 1.0);
+}
+
+float perlinFbm(vec3 point) {
+    return perlin3D(point) * 0.68 + perlin3D(point * 2.03) * 0.32;
+}
+
+float worley3D(vec3 point) {
+    ivec3 cell = ivec3(floor(point));
+    float nearest = 1.7320508;
+    for (int z = -1; z <= 1; ++z) {
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                ivec3 featureCell = cell + ivec3(x, y, z);
+                vec3 feature = vec3(featureCell) + randomVector(featureCell);
+                nearest = min(nearest, length(feature - point));
+            }
+        }
+    }
+    return nearest;
 }
 
 void main() {
@@ -343,41 +389,84 @@ void main() {
     sky = mix(sky, uSkyHorizon, horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
     sky += uSkyHorizon * uAmbient * 0.08;
 
-    // Warped multiscale density gives clouds defined contours without ray marching.
+    // Two altitude bands are integrated front-to-back for volumetric depth.
     float cloudAmount = 0.0;
     if (uCloudsEnabled != 0 && rayDir.y > 0.015) {
-        float planeScale = max(uCloudAltitude * uCloudScale * 1.3, 0.001);
-        vec2 cloudUV = rayDir.xz / max(rayDir.y, 0.035) * planeScale;
+        int stepCount = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 6 : 4);
+        float safeScale = max(uCloudScale, 0.000001);
+        float cloudiness = clamp(uCloudCoverage, 0.0, 1.0);
+        float edgeWidth = 0.13 / clamp(uCloudSharpness, 0.1, 4.0);
         float wind = uCloudTime * uCloudSpeed;
-        cloudUV += vec2(wind, -wind * 0.63);
-        vec2 warp = vec2(valueNoise(cloudUV * 0.55 + vec2(13.7, -9.2)),
-                         valueNoise(cloudUV * 0.55 + vec2(-5.3, 17.1)));
-        cloudUV += (warp - 0.5) * 0.56;
-        float noise = valueNoise(cloudUV) * 0.52
-                    + valueNoise(cloudUV * 2.03) * 0.31
-                    + valueNoise(cloudUV * 4.11) * 0.12
-                    + valueNoise(cloudUV * 8.29) * 0.05;
-        float shaped = clamp((noise - 0.5) * (1.8 + max(uCloudSharpness, 0.0) * 1.25)
-                             + 0.5, 0.0, 1.0);
-        float coverage = 1.0 - clamp(uCloudCoverage, 0.0, 1.0);
-        cloudAmount = smoothstep(coverage, coverage + 0.105, shaped);
-        cloudAmount *= smoothstep(0.015, 0.10, rayDir.y);
-        float phase = pow(sunDot, 6.0);
-        float sunlit = clamp(0.18 + phase * 0.82, 0.0, 1.0);
-        vec3 cloudShadow = vec3(0.28, 0.34, 0.43);
-        vec3 cloudLight = mix(vec3(0.82, 0.87, 0.93), vec3(1.0, 0.98, 0.95), phase);
-        vec3 cloudColor = mix(cloudShadow, cloudLight, sunlit);
-        float cloudInterior = smoothstep(coverage + 0.12, coverage + 0.36, shaped);
-        cloudColor = mix(cloudColor, cloudShadow,
-                         cloudInterior * (0.20 + (1.0 - sunDot) * 0.16));
-        cloudColor += vec3(1.0, 0.66, 0.40) * pow(sunDot, 10.0) * 0.18;
-        cloudColor = mix(cloudColor, uSkyHorizon, horizonHaze * 0.18);
-        sky = mix(sky, cloudColor, cloudAmount * clamp(uCloudOpacity, 0.0, 1.0));
+        float transmittance = 1.0;
+
+        for (int layer = 0; layer < 2 && transmittance > 0.025; ++layer) {
+            float layerBase = uCloudAltitude + (layer == 0 ? 0.0 : 1500.0);
+            float thickness = layer == 0 ? 850.0 : 1100.0;
+            float layerTop = layerBase + thickness;
+            if (uCameraPos.y >= layerTop) continue;
+
+            float startY = max(layerBase, uCameraPos.y);
+            float startHeight = clamp((startY - layerBase) / thickness, 0.0, 1.0);
+            float remainingThickness = layerTop - startY;
+            float layerScale = layer == 0 ? 1.0 : 0.76;
+            float densityWeight = layer == 0 ? 1.0 : 0.68;
+            float threshold = 1.0 - cloudiness + 0.18 +
+                              (layer == 0 ? 0.0 : 0.12);
+            float opticalStep = remainingThickness /
+                                (float(stepCount) * max(rayDir.y, 0.035) * 900.0) *
+                                densityWeight;
+
+            for (int step = 0; step < 6; ++step) {
+                if (step >= stepCount || transmittance <= 0.025) break;
+                float height = startHeight +
+                    ((float(step) + 0.5) / float(stepCount)) *
+                    (1.0 - startHeight);
+                float altitude = layerBase + height * thickness;
+                float distanceAlongRay = (altitude - uCameraPos.y) / rayDir.y;
+                float layerOffset = float(layer) * 19.7;
+                vec3 worldPos = uCameraPos + rayDir * distanceAlongRay;
+                vec3 cloudPos = vec3(
+                    (worldPos.x * safeScale + wind * (layer == 0 ? 1.0 : 0.62) +
+                     layerOffset) * layerScale,
+                    (height * 1.55 + layerOffset * 0.071) * layerScale,
+                    (worldPos.z * safeScale - wind * (layer == 0 ? 0.63 : 0.38) -
+                     layerOffset * 0.53) * layerScale);
+                float broadShape = perlinFbm(cloudPos * 4.2);
+                float cellErosion = worley3D(cloudPos * 8.0);
+                float shape = broadShape + (0.42 - cellErosion) * 0.19;
+                float topLimit = mix(0.66, 0.98, broadShape);
+                float verticalProfile = smoothstep(0.0, 0.10, height) *
+                                        (1.0 - smoothstep(topLimit, 1.0, height));
+                float occupancy = smoothstep(threshold, threshold + edgeWidth, shape) *
+                                  verticalProfile;
+                if (occupancy <= 0.0001) continue;
+
+                float alpha = 1.0 - exp(-occupancy * opticalStep * 2.25);
+                float topLight = smoothstep(0.35, 0.95, height) *
+                                 (0.42 + max(sunDirection.y, 0.0) * 0.58);
+                float forwardScatter = pow(sunDot, 3.0) * 0.28;
+                float light = clamp(0.22 + max(sunDirection.y, 0.0) * 0.36 +
+                                    topLight * 0.34 + forwardScatter, 0.0, 1.0);
+                vec3 cloudColor = mix(vec3(0.30, 0.36, 0.44),
+                                      vec3(0.91, 0.94, 0.98), light);
+                float internalShadow = max(0.55,
+                    1.0 - (1.0 - transmittance) * 0.25 -
+                    occupancy * (1.0 - topLight) * 0.12);
+                cloudColor *= internalShadow;
+                cloudColor += vec3(1.0, 0.79, 0.58) *
+                              pow(sunDot, 8.0) * topLight * 0.12;
+                float coverage = alpha * clamp(uCloudOpacity, 0.0, 1.0);
+                sky = mix(sky, cloudColor, coverage * transmittance);
+                cloudAmount += coverage * transmittance;
+                transmittance *= 1.0 - coverage;
+            }
+        }
+        cloudAmount = clamp(cloudAmount, 0.0, 1.0);
     }
 
     if (uStarsEnabled != 0 && uStarIntensity > 0.001 && rayDir.y > 0.0) {
         vec3 starCell = floor(rayDir * 620.0);
-        float star = hash31(starCell);
+        float star = randomCell(ivec3(starCell));
         float horizonFade = smoothstep(0.0, 0.22, rayDir.y);
         float starLight = smoothstep(0.9988, 0.9998, star) * uStarIntensity
                         * horizonFade * (1.0 - cloudAmount);
@@ -602,6 +691,7 @@ bool GPURenderer3D::CompileShaders() {
         m_sCloudOpacity = glGetUniformLocation(m_SkyProg, "uCloudOpacity");
         m_sCloudAltitude = glGetUniformLocation(m_SkyProg, "uCloudAltitude");
         m_sCloudTime = glGetUniformLocation(m_SkyProg, "uCloudTime");
+        m_sCloudQuality = glGetUniformLocation(m_SkyProg, "uCloudQuality");
         m_sStarsEnabled = glGetUniformLocation(m_SkyProg, "uStarsEnabled");
         m_sStarIntensity = glGetUniformLocation(m_SkyProg, "uStarIntensity");
     }
@@ -780,6 +870,7 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     glUniform1f(m_sCloudOpacity, m_SkySettings.cloudOpacity);
     glUniform1f(m_sCloudAltitude, m_SkySettings.cloudAltitude);
     glUniform1f(m_sCloudTime, m_SkySettings.cloudTime);
+    glUniform1i(m_sCloudQuality, static_cast<int>(m_SkySettings.cloudQuality));
     glUniform1i(m_sStarsEnabled, m_SkySettings.enableStars ? 1 : 0);
     glUniform1f(m_sStarIntensity, m_SkySettings.starIntensity);
 

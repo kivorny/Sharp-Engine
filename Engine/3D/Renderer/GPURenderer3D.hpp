@@ -213,6 +213,7 @@ private:
     GLint m_sCloudOpacity   = -1;
     GLint m_sCloudAltitude  = -1;
     GLint m_sCloudTime      = -1;
+    GLint m_sCloudQuality   = -1;
     GLint m_sStarsEnabled   = -1;
     GLint m_sStarIntensity  = -1;
 

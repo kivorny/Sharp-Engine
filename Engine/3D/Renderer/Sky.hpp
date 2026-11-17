@@ -12,6 +12,12 @@ namespace Sharp::Renderer {
 // Readable solar disc at the editor's mobile viewport resolution (radians).
 inline constexpr float SunDiscAngularRadius = 0.045f;
 
+enum class CloudQuality : int {
+    Low = 0,
+    Balanced = 1,
+    High = 2
+};
+
 // Physically-inspired atmospheric sky configuration.
 // All colours are linear RGB; the renderer applies exposure, ACES tone mapping
 // and gamma correction when the sky is drawn into an 8-bit framebuffer.
@@ -41,6 +47,7 @@ struct SkySettings {
     float cloudSpeed = 0.0045f;
     float cloudTime = 0.0f;
     float cloudOpacity = 0.92f;
+    CloudQuality cloudQuality = CloudQuality::Balanced;
 
     // Night / extras
     bool enableStars = true;
