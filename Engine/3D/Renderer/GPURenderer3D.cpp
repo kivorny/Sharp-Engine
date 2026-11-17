@@ -354,7 +354,8 @@ void main() {
         cloudUV += vec2(warp - 0.5, 0.5 - warp) * 0.28;
         float noise = valueNoise(cloudUV) * 0.52
                     + valueNoise(cloudUV * 2.03) * 0.31
-                    + valueNoise(cloudUV * 4.11) * 0.17;
+                    + valueNoise(cloudUV * 4.11) * 0.12
+                    + valueNoise(cloudUV * 8.29) * 0.05;
         float shaped = clamp((noise - 0.5) * uCloudSharpness + 0.5, 0.0, 1.0);
         float coverage = 1.0 - clamp(uCloudCoverage, 0.0, 1.0);
         cloudAmount = smoothstep(coverage, coverage + 0.2, shaped);

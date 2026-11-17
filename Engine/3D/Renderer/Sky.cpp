@@ -160,7 +160,12 @@ Color CloudLayer(const Math::Vector3& direction,
     const float pz = direction.z * invY * cloudPlane;
     const float wind = settings.cloudTime * settings.cloudSpeed;
 
-    float f = Fbm(px + wind, pz - wind * 0.63f, 5);
+    const float sampleX = px + wind;
+    const float sampleZ = pz - wind * 0.63f;
+    const float warpX = ValueNoise(sampleX * 0.55f + 13.7f, sampleZ * 0.55f - 9.2f);
+    const float warpZ = ValueNoise(sampleX * 0.55f - 5.3f, sampleZ * 0.55f + 17.1f);
+    float f = Fbm(sampleX + (warpX - 0.5f) * 0.28f,
+                  sampleZ + (warpZ - 0.5f) * 0.28f, 5);
     f = Clamp01((f - 0.5f) * settings.cloudSharpness + 0.5f);
 
     const float coverage = Clamp01(1.0f - settings.cloudCoverage);

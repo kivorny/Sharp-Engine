@@ -138,7 +138,6 @@ public:
     // Viewport render target accessors (read-only, useful for tests and automation)
     [[nodiscard]] ImTextureID GetViewportTextureID() const noexcept { return m_ViewportTextureID; }
     [[nodiscard]] std::shared_ptr<const Renderer::Texture2D> GetViewportTexture() const noexcept { return m_ViewportTexture; }
-    [[nodiscard]] float GetViewportDemoCubeAngle() const noexcept { return m_ViewportDemoCubeAngle; }
     [[nodiscard]] Math::Vector3 GetCameraPosition() const noexcept { return m_CameraPos; }
     [[nodiscard]] Math::Vector3 GetCameraForward() const noexcept { return ComputeCameraForward(); }
     [[nodiscard]] float GetCameraYaw() const noexcept { return m_CameraYaw; }
@@ -243,7 +242,6 @@ private:
     float m_CameraYaw = 3.14159265f;
     float m_CameraPitch = -0.16f;
     float m_FrameDeltaTime = 0.0f;
-    float m_ViewportDemoCubeAngle = 0.0f;
     float m_SkyTime = 0.0f;
     int m_LeftTouchId = -1;
     int m_RightTouchId = -1;

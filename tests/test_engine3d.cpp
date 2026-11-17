@@ -768,10 +768,13 @@ void TestSunDiscReadableOnMobile() {
     Renderer::SkyRenderer renderer;
     renderer.Render(camera, frame, sky);
     const auto onDisc = frame.GetPixelColor(130, 128);
+    const auto onLargerDisc = frame.GetPixelColor(134, 128);
     sky.enableSunDisc = false;
     renderer.Render(camera, frame, sky);
     const auto withoutDisc = frame.GetPixelColor(130, 128);
+    const auto outsideOldDisc = frame.GetPixelColor(134, 128);
     assert(onDisc.r > withoutDisc.r + 0.2f);
+    assert(onLargerDisc.r > outsideOldDisc.r + 0.2f);
 }
 
 void TestCollision3DAndPhysicsWorld() {

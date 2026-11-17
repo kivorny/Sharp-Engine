@@ -741,7 +741,6 @@ void EditorView::RenderEngineScene3D(int width, int height) {
 
     const float deltaTime = m_FrameDeltaTime;
     m_SkyTime += deltaTime;
-    m_ViewportDemoCubeAngle += deltaTime * 1.2f;
     UpdateCamera(deltaTime);
 
     Renderer::SkySettings sky = m_Functions.GetSky3DSettings();
@@ -796,7 +795,6 @@ void EditorView::RenderEngineScene3D(int width, int height) {
 
     // Scene nodes authored in the project.
     auto root = m_Functions.GetRootNode();
-    bool renderedMesh = false;
     if (root) {
         std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawSceneNode;
         drawSceneNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
@@ -808,7 +806,6 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                     Math::Vector3(node->scale[0], node->scale[1], node->scale[2])
                 );
                 if (node->type == "MeshInstance3D") {
-                    renderedMesh = true;
                     Renderer::Material3D nodeMaterial;
                     nodeMaterial.albedo = Renderer::Color(node->color[0], node->color[1],
                                                           node->color[2], node->color[3]);
@@ -849,19 +846,6 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             drawSceneNode(child);
         }
     }
-    if (!renderedMesh) {
-        const Math::Transform3D previewTransform(
-            Math::Vector3(0.0f, 0.75f, 0.0f),
-            Math::Quaternion::FromEuler(0.0f, m_ViewportDemoCubeAngle, 0.0f),
-            Math::Vector3(1.0f, 1.0f, 1.0f));
-        Renderer::Material3D previewMaterial;
-        previewMaterial.albedo = Renderer::Color(0.08f, 0.68f, 0.86f, 1.0f);
-        previewMaterial.roughness = 0.42f;
-        previewMaterial.specular = 0.45f;
-        renderer->DrawShadow(m_CubeMesh, previewTransform.GetWorldMatrix(), camera, 0.0f, 0.24f);
-        renderer->DrawMesh(m_CubeMesh, previewTransform, camera, previewMaterial);
-    }
-
     // Finalise GPU frame — unbinds FBO, restores ImGui GL state.
 #if SHARP_EDITOR_HAS_GPU_3D
     renderer->End();

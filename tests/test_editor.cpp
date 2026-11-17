@@ -1209,22 +1209,16 @@ void TestEditorViewportTextureUpdates() {
         root->children = savedChildren;
     }
 
-    // --- 3D viewport: cube rotates and new pixels land in the texture each frame ---
+    // --- 3D viewport renders the sky and updates its texture each frame ---
     editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode3D);
     renderFrame();
     auto tex3D = editorView.GetViewportTexture();
     assert(tex3D && tex3D->IsValid());
-    const std::vector<uint8_t> frameA = tex3D->GetPixelBuffer();
-    const float angleA = editorView.GetViewportDemoCubeAngle();
 
     for (int i = 0; i < 10; ++i) renderFrame();
     tex3D = editorView.GetViewportTexture();
     const std::vector<uint8_t> frameB = tex3D->GetPixelBuffer();
-    const float angleB = editorView.GetViewportDemoCubeAngle();
 
-    // 10 frames at 60 FPS -> 0.02 rad per frame -> 0.2 rad
-    assert(std::fabs((angleB - angleA) - 0.2f) < 0.01f);
-    assert(frameA.size() == frameB.size());
     assert(countPlaceholderPixels(*tex3D) < frameB.size() / 8);
 
     Interface::ImGuiSoftwareRenderer::Shutdown();

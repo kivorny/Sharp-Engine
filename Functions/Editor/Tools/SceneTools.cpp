@@ -6,8 +6,10 @@ namespace Sharp::Functions::EditorTools {
 Renderer::SkySettings DefaultSkySettings() {
     Renderer::SkySettings sky;
     sky.sunDirection = Math::Vector3(0.42f, 0.66f, 0.36f);
-    sky.cloudCoverage = 0.44f;
-    sky.cloudSharpness = 1.25f;
+    sky.cloudCoverage = 0.54f;
+    sky.cloudSharpness = 1.55f;
+    sky.cloudScale = 0.0005f;
+    sky.cloudOpacity = 0.96f;
     sky.exposure = 0.55f;
     sky.ambientIntensity = 0.12f;
     sky.zenithColor = Renderer::Color(0.06f, 0.22f, 0.72f, 1.0f);
