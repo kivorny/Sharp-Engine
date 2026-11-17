@@ -1,7 +1,7 @@
 #include "Interface/Editor/EditorView.hpp"
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
 #include "Engine/2D/Input/Input.hpp"
-#include "Functions/Editor/Tools/SceneTools.hpp"
+#include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include "Functions/Editor/EditorFunctions.hpp"
 
 #include <cassert>

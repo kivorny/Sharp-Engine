@@ -1,7 +1,26 @@
-#include "Functions/Editor/Tools/SceneTools.hpp"
+#include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include <functional>
 
 namespace Sharp::Functions::EditorTools {
+
+namespace {
+
+std::shared_ptr<SceneNode> EnsureChild(
+    const std::shared_ptr<SceneNode>& parent,
+    uint32_t& nextNodeId,
+    const char* name,
+    const char* type
+) {
+    if (!parent) return nullptr;
+    for (const auto& child : parent->children) {
+        if (child && child->type == type) return child;
+    }
+    auto node = std::make_shared<SceneNode>(nextNodeId++, name, type);
+    parent->AddChild(node);
+    return node;
+}
+
+} // namespace
 
 Renderer::SkySettings DefaultSkySettings() {
     Renderer::SkySettings sky;
@@ -90,18 +109,34 @@ std::shared_ptr<SceneNode> FindCena3DNode(const std::shared_ptr<SceneNode>& root
     return FindNodeByType(root, kCena3DType);
 }
 
+std::shared_ptr<SceneNode> FindSky3DParent(const std::shared_ptr<SceneNode>& node) {
+    if (!node) return nullptr;
+    const auto parent = node->parent.lock();
+    return parent && parent->type == kSky3DType ? parent : nullptr;
+}
+
+std::shared_ptr<SceneNode> EnsureSky3DComponents(
+    const std::shared_ptr<SceneNode>& sky3D,
+    uint32_t& nextNodeId
+) {
+    if (!sky3D || sky3D->type != kSky3DType) return nullptr;
+    EnsureChild(sky3D, nextNodeId, kSun3DName, kSun3DType);
+    EnsureChild(sky3D, nextNodeId, kClouds3DName, kClouds3DType);
+    return sky3D;
+}
+
 std::shared_ptr<SceneNode> EnsureSky3DChild(const std::shared_ptr<SceneNode>& cena3D, uint32_t& nextNodeId) {
     if (!cena3D) return nullptr;
     for (const auto& child : cena3D->children) {
         if (child && (child->type == kSky3DType || child->name == kSky3DName)) {
             if (!child->hasSkySettings) ApplySkySettingsToNode(*child, DefaultSkySettings());
-            return child;
+            return EnsureSky3DComponents(child, nextNodeId);
         }
     }
     auto sky = std::make_shared<SceneNode>(nextNodeId++, kSky3DName, kSky3DType);
     ApplySkySettingsToNode(*sky, DefaultSkySettings());
     cena3D->AddChild(sky);
-    return sky;
+    return EnsureSky3DComponents(sky, nextNodeId);
 }
 
 std::shared_ptr<SceneNode> FindSky3DNode(const std::shared_ptr<SceneNode>& root) {
@@ -125,9 +160,7 @@ std::shared_ptr<SceneNode> FindSky3DNode(const std::shared_ptr<SceneNode>& root)
 
 std::shared_ptr<SceneNode> CreateCena3DScene(uint32_t& nextNodeId) {
     auto cena = std::make_shared<SceneNode>(nextNodeId++, "Cena 3D", kCena3DType);
-    auto sky = std::make_shared<SceneNode>(nextNodeId++, kSky3DName, kSky3DType);
-    ApplySkySettingsToNode(*sky, DefaultSkySettings());
-    cena->AddChild(sky);
+    EnsureSky3DChild(cena, nextNodeId);
     return cena;
 }
 

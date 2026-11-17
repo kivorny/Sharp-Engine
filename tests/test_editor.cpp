@@ -1,4 +1,5 @@
 #include "Functions/Editor/EditorFunctions.hpp"
+#include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include "Functions/Main/MainFunctions.hpp"
 #include "Engine/Platform/AndroidAssetManager.hpp"
 #include <cassert>
@@ -139,6 +140,23 @@ void TestEditorSceneHierarchyAndNodes() {
     assert(root->children.size() == 2);
     auto selNode = editor.GetSelectedNode();
     assert(selNode != nullptr);
+
+    auto defaultScene3D = Functions::EditorTools::FindCena3DNode(root);
+    auto defaultSky = Functions::EditorTools::FindSky3DNode(root);
+    assert(defaultScene3D != nullptr);
+    assert(defaultSky != nullptr);
+    assert(defaultSky->children.size() == 2);
+    assert(defaultSky->children[0]->type == Functions::EditorTools::kSun3DType);
+    assert(defaultSky->children[1]->type == Functions::EditorTools::kClouds3DType);
+    assert(editor.AddNode(root, "SkyInválido", Functions::EditorTools::kSky3DType) == nullptr);
+    assert(editor.AddNode(defaultScene3D, "SolInválido", Functions::EditorTools::kSun3DType) == nullptr);
+
+    auto mixedScene3D = editor.AddNode(root, "Cena 2.5D", Functions::EditorTools::kCena3DType);
+    assert(mixedScene3D != nullptr);
+    assert(mixedScene3D->parent.lock() == root);
+    assert(mixedScene3D->children.size() == 1);
+    auto mixedSky = mixedScene3D->children.front();
+    assert(editor.AddNode(mixedSky, "Clouds3D", Functions::EditorTools::kClouds3DType) != nullptr);
 
     // Add UI and 2D/3D nodes
     auto control = editor.AddNode(root, "HUD", "Control");

@@ -1,5 +1,6 @@
 #include "Functions/Editor/EditorFunctions.hpp"
-#include "Functions/Editor/Tools/SceneTools.hpp"
+#include "Functions/Editor/Tools/2D/Scene2D.hpp"
+#include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -42,7 +43,7 @@ void EditorFunctions::CreateDefaultScene() {
 void EditorFunctions::CreateNewScene2D(const std::string& sceneName) {
     StageCurrentScene();
     m_NextNodeId = 1;
-    m_RootNode = std::make_shared<SceneNode>(m_NextNodeId++, "Cena 2D", "Node2D");
+    m_RootNode = EditorTools::CreateScene2DRoot(m_NextNodeId, "Cena 2D");
     m_SelectedNode = m_RootNode;
     m_SelectedNodeId = m_RootNode->id;
 
@@ -684,20 +685,31 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
     auto parent = parentNode ? parentNode : m_RootNode;
     if (!parent) return nullptr;
 
+    if (type == EditorTools::kSky3DType && parent->type != EditorTools::kCena3DType) {
+        AddLog("[WARN] Sky3D só pode ser filho de Cena3D.");
+        return nullptr;
+    }
+    if ((type == EditorTools::kSun3DType || type == EditorTools::kClouds3DType) &&
+        parent->type != EditorTools::kSky3DType) {
+        AddLog("[WARN] Sun3D e Clouds3D só podem ser filhos de Sky3D.");
+        return nullptr;
+    }
+
     if (type == "Cena3D" || type == EditorTools::kCena3DType) {
-        auto cena = CreateCena3D();
-        AddLog("[INFO] Cena 3D criada com sky3D configurável.");
+        auto cena = EditorTools::CreateCena3DScene(m_NextNodeId);
+        cena->name = name;
+        parent->AddChild(cena);
+        SelectNode(cena->id);
+        AddLog("[INFO] Cena3D adicionada à árvore da cena.");
         return cena;
     }
 
     auto newNode = std::make_shared<SceneNode>(m_NextNodeId++, name, type);
     if (type == EditorTools::kSky3DType) {
         EditorTools::ApplySkySettingsToNode(*newNode, EditorTools::DefaultSkySettings());
+        EditorTools::EnsureSky3DComponents(newNode, m_NextNodeId);
     }
     parent->AddChild(newNode);
-    if (type == EditorTools::kCena3DType) {
-        EditorTools::EnsureSky3DChild(newNode, m_NextNodeId);
-    }
     SelectNode(newNode->id);
 
     AddLog("[INFO] Nó adicionado: " + name + " (" + type + ")");

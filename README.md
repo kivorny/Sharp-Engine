@@ -129,8 +129,8 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 - **Telas móveis:** em telas estreitas a viewport ocupa a largura disponível; árvore de cena e inspetor abrem em painéis sobrepostos pelo menu compacto, que podem ser movidos pelo cabeçalho e redimensionados pelo canto inferior direito. O Hub inferior e as janelas Projeto/Export também podem ser redimensionados; os Hubs flutuantes continuam arrastáveis. O layout desktop com os dois Hubs permanece em telas largas.
 - **Painel inicial de cena (estilo Godot):** quando não há cena aberta, oferece *Criar Cena 2D* / *Criar Cena 3D*. Cenas novas ficam **em memória** (`[Em Memória]`) até serem salvas como `Scenes/Cena2D.shcn` ou `Scenes/Cena3D.shcn`.
 - **Cena principal:** modal *Selecionar Cena Principal* lista os `.shcn` do projeto; a escolha é salva em `project.sharp` (`mainScene=`).
-- **Árvore de cena** com botões rápidos para adicionar nós: `Node2D`, `Sprite2D`, `Camera2D`, `CollisionShape`, `Label`, `Node3D`, `MeshInstance3D`, `Camera3D`, `DirectionalLight` e `Sky3D`.
-- **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão e, para o `Sky3D`, parâmetros organizados em seções recolhíveis (atmosfera, nuvens, estrelas e cores), com botão *Restaurar Sky3D*. Alterações de propriedades marcam a cena como modificada.
+- **Árvore de cena** com nodes 2D, 3D e cenas 3D aninhadas. `Cena3D` pode ser adicionada a uma cena 2D para compor hierarquias 2.5D; cada `Sky3D` cria `Sun3D` e `Clouds3D` como filhos.
+- **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão. `Sky3D` edita somente as cores do céu; `Sun3D` controla o sol e `Clouds3D` controla as nuvens. Sol e nuvens só podem ser filhos de `Sky3D`.
 - **Viewport 2D** renderizada pelo `SoftwareRenderer2D` e enviada para uma textura ImGui.
 - **Viewport 3D** renderizada pelo `GPURenderer3D` (FBO): começa vazia (apenas céu e chão), com luz direcional seguindo o sol do `Sky3D`. Navegação por **joysticks virtuais** com deadzone radial e multitoque (fallback mouse no desktop).
 - **Gerenciador de arquivos:** busca e ordenação com pastas primeiro; arquivos OBJ abrem uma prévia 3D renderizada de verdade. *Cancelar* fecha a prévia sem alterar a cena; *Adicionar* insere o modelo na cena 3D aberta ou cria uma cena 3D dedicada quando necessário. Outros formatos de modelo ainda não têm loader.
@@ -148,7 +148,7 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 - **`SplashFunctions`** — máquina de estados da splash (`FadeInScaleUp → Pulsing → FadeOutScaleDown → Finished`), com durações configuráveis.
 - **`MainFunctions`** — criar/importar/remover/escanear projetos, validação de nome e pasta padrão de projetos.
 - **`EditorFunctions`** — carregar/salvar projeto, árvore de cena (adicionar, remover, renomear, duplicar e selecionar nós), criação de cenas 2D/3D em memória, cena principal, estado de play, scripts em disco, navegação de assets, console e arquivos pendentes (não salvos).
-- **`EditorTools`** (`Functions/Editor/Tools`) — `SceneTools` (cria a `Cena3D` com o filho `sky3D`, converte `SceneNode` ⇄ `SkySettings`, busca nós por tipo) e `Scene3D` (nó raiz `Scene3D`).
+- **`EditorTools`** (`Functions/Editor/Tools`) — organizado em `2D/` e `3D/`; contém utilitários de cena 2D e `SceneTools`/`Scene3D` para cenas 3D, céu, sol e nuvens.
 - **`SceneNode`** (`EditorProject.hpp`) — nó com transform 2D/3D, visibilidade, cor, textura/mesh, colisão e física (Static/Dynamic/Kinematic, massa, atrito, quique, forma Box/Circle/Capsule), script e configurações de céu.
 - **Projetos unificados** (como na Godot): todo projeto suporta 2D e 3D ao mesmo tempo, sem escolha de template.
 - Pasta padrão de projetos: `Documents/Sharp Projects`
