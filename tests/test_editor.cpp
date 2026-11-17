@@ -526,6 +526,40 @@ void TestEditorNewScenesInMemory() {
         assert(ss.str().find("Assets/Modelo.obj") != std::string::npos);
     }
 
+    std::string sceneError;
+    editor.SetMainScene("Scenes/Cena3D.shcn");
+    assert(editor.RenameScene("Scenes/Cena3D.shcn", "Cena3DRenomeada", &sceneError));
+    assert(editor.GetCurrentScenePath() == "Scenes/Cena3DRenomeada.shcn");
+    assert(editor.GetRootNode()->name == "Cena3DRenomeada");
+    assert(!fs::exists(projPath / "Scenes/Cena3D.shcn"));
+    assert(fs::exists(projPath / "Scenes/Cena3DRenomeada.shcn"));
+    assert(editor.GetMainScene() == "Scenes/Cena3DRenomeada.shcn");
+    auto renamedScenes = editor.GetAvailableScenes();
+    assert(std::find(renamedScenes.begin(), renamedScenes.end(),
+                     "Scenes/Cena3DRenomeada.shcn") != renamedScenes.end());
+    assert(std::find(renamedScenes.begin(), renamedScenes.end(),
+                     "Scenes/Cena3D.shcn") == renamedScenes.end());
+
+    assert(editor.RenameScene("Scenes/Cena2D.shcn", "Cena2DRenomeada", &sceneError));
+    assert(editor.GetCurrentScenePath() == "Scenes/Cena3DRenomeada.shcn");
+    {
+        Functions::EditorFunctions sceneVerifier;
+        assert(sceneVerifier.LoadProject(projPath.string()));
+        assert(sceneVerifier.GetMainScene() == "Scenes/Cena3DRenomeada.shcn");
+        assert(sceneVerifier.LoadScene("Scenes/Cena2DRenomeada.shcn"));
+        assert(sceneVerifier.GetRootNode()->name == "Cena2DRenomeada");
+        sceneVerifier.CloseProject();
+    }
+
+    assert(editor.DeleteScene("Scenes/Cena2DRenomeada.shcn", &sceneError));
+    assert(!fs::exists(projPath / "Scenes/Cena2DRenomeada.shcn"));
+    renamedScenes = editor.GetAvailableScenes();
+    assert(std::find(renamedScenes.begin(), renamedScenes.end(),
+                     "Scenes/Cena2DRenomeada.shcn") == renamedScenes.end());
+    assert(editor.DeleteScene("Scenes/Cena3DRenomeada.shcn", &sceneError));
+    assert(editor.GetCurrentScenePath().empty());
+    assert(editor.GetMainScene().empty());
+
     editor.CloseProject();
     CleanTestDir(testDir);
     std::cout << "  ✓ Editor New Scenes in Memory tests passed!" << std::endl;

@@ -172,6 +172,8 @@ private:
     void RenderTopBar(float scale, float& outTopBarH);
     void RenderSceneTabs(float scale, float& outTabsH);
     void RenderSceneCreationHub(float scale);
+    void RenderSceneTabActionsModal(float scale);
+    void RenderSceneRenameModal(float scale);
     void RenderScriptCreationModal(float scale);
     void OpenSceneInEditor(const std::string& scenePath);
     void RenderHamburgerMenuModal(float scale);
@@ -221,9 +223,19 @@ private:
     bool m_MobilePanelLayoutInitialized = false;
     bool m_OpenSceneCreationHubRequested = false;
     bool m_ScrollToActiveScene = false;
+    std::string m_PressedSceneTabPath;
+    float m_SceneTabPressDuration = 0.0f;
+    std::string m_SceneTabActionPath;
+    bool m_ShowSceneTabActionsModal = false;
+    bool m_OpenSceneTabActionsModalRequested = false;
+    bool m_ShowSceneRenameModal = false;
+    bool m_OpenSceneRenameModalRequested = false;
+    char m_SceneRenameBuffer[128] = {};
+    std::string m_SceneActionError;
     uint32_t m_PressedSceneNodeId = 0;
     float m_SceneNodePressDuration = 0.0f;
     char m_SceneNodeRenameBuffer[128] = {};
+    std::string m_SceneNodeRenameError;
     std::shared_ptr<Functions::SceneNode> m_CutSceneNode;
     bool m_ShowScriptCreationModal = false;
     bool m_OpenScriptCreationModalRequested = false;

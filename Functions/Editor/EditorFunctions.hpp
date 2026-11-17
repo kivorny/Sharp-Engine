@@ -65,6 +65,9 @@ public:
     bool LoadScene(const std::string& sceneRelativePath);
     bool SaveCurrentScene();
     void StageCurrentScene();
+    bool RenameScene(const std::string& sceneRelativePath, const std::string& newName,
+                     std::string* outError = nullptr);
+    bool DeleteScene(const std::string& sceneRelativePath, std::string* outError = nullptr);
 
     // Main scene selection (persisted in project.sharp)
     [[nodiscard]] std::string GetMainScene() const;

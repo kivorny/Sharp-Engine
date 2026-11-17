@@ -123,7 +123,227 @@ bool HasScnExtension(const std::string& path) {
     if (path.size() < 5) return false;
     return path.compare(path.size() - 5, 5, ".shcn") == 0;
 }
+
+bool RenameSerializedSceneRoot(std::string& content, const std::string& newName) {
+    size_t lineStart = 0;
+    while (lineStart < content.size()) {
+        const size_t lineEnd = content.find('\n', lineStart);
+        const size_t lineLength = (lineEnd == std::string::npos ? content.size() : lineEnd) - lineStart;
+        const std::string line = content.substr(lineStart, lineLength);
+        if (!line.empty() && line[0] != '#') {
+            const bool hasCarriageReturn = line.back() == '\r';
+            std::istringstream input(line);
+            std::string marker;
+            std::string type;
+            uint32_t id = 0;
+            uint32_t parentId = 0;
+            if (!(input >> marker >> id >> parentId >> type) ||
+                marker != "NODE" || parentId != 0) {
+                return false;
+            }
+            std::string renamedLine =
+                "NODE " + std::to_string(id) + " 0 " + type + " " + newName;
+            if (hasCarriageReturn) renamedLine += '\r';
+            content.replace(lineStart, lineLength, renamedLine);
+            return true;
+        }
+        if (lineEnd == std::string::npos) break;
+        lineStart = lineEnd + 1;
+    }
+    return false;
+}
+
+bool IsValidSceneRelativePath(const std::string& path) {
+    const fs::path relativePath(path);
+    return path.compare(0, 7, "Scenes/") == 0 &&
+           HasScnExtension(path) &&
+           relativePath.is_relative() &&
+           relativePath.lexically_normal().generic_string() == path;
+}
 } // namespace
+
+bool EditorFunctions::RenameScene(
+    const std::string& sceneRelativePath,
+    const std::string& newName,
+    std::string* outError
+) {
+    const std::string oldPath = NormalizeRelativePath(sceneRelativePath);
+    if (!IsValidSceneRelativePath(oldPath)) {
+        if (outError) *outError = "Caminho de cena inválido.";
+        return false;
+    }
+
+    std::string baseName = newName;
+    if (HasScnExtension(baseName)) {
+        baseName.resize(baseName.size() - 5);
+    }
+    const bool invalidName = baseName.empty() || baseName == "." || baseName == ".." ||
+        baseName.find_first_not_of(" \t\r\n") == std::string::npos ||
+        std::any_of(baseName.begin(), baseName.end(), [](unsigned char ch) {
+            return ch < 32 || ch == '/' || ch == '\\' || ch == ':' || ch == '*' ||
+                   ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|';
+        });
+    if (invalidName) {
+        if (outError) *outError = "Use um nome válido para a cena.";
+        return false;
+    }
+
+    const fs::path oldRelative(oldPath);
+    const std::string newPath =
+        (oldRelative.parent_path() / (baseName + ".shcn")).generic_string();
+    const bool samePath = newPath == oldPath;
+    const auto pendingIt = m_PendingFiles.find(oldPath);
+    const bool hasPendingSource = pendingIt != m_PendingFiles.end();
+    const bool isCurrentScene = oldPath == NormalizeRelativePath(m_CurrentScenePath);
+    const fs::path oldFile = fs::path(m_ProjectPath) / oldRelative;
+    const fs::path newFile = fs::path(m_ProjectPath) / fs::path(newPath);
+    std::error_code ec;
+    const bool hasDiskSource = !m_ProjectPath.empty() && fs::is_regular_file(oldFile, ec);
+    if (ec) {
+        if (outError) *outError = "Não foi possível verificar o arquivo da cena.";
+        return false;
+    }
+
+    if (!hasPendingSource && !hasDiskSource && !isCurrentScene) {
+        if (outError) *outError = "A cena não existe.";
+        return false;
+    }
+
+    if (!samePath) {
+        if (m_PendingFiles.find(newPath) != m_PendingFiles.end() ||
+            fs::exists(newFile, ec)) {
+            if (outError) *outError = "Já existe uma cena com esse nome.";
+            return false;
+        }
+        if (ec) {
+            if (outError) *outError = "Não foi possível verificar o destino da cena.";
+            return false;
+        }
+    }
+
+    std::string sceneContent;
+    if (isCurrentScene && m_RootNode) {
+        sceneContent = SerializeScene();
+    } else if (hasPendingSource) {
+        sceneContent = pendingIt->second;
+    } else {
+        std::ifstream input(oldFile, std::ios::binary);
+        if (!input.is_open()) {
+            if (outError) *outError = "Não foi possível abrir o arquivo da cena.";
+            return false;
+        }
+        std::ostringstream contents;
+        contents << input.rdbuf();
+        sceneContent = contents.str();
+    }
+    if (!RenameSerializedSceneRoot(sceneContent, baseName)) {
+        if (outError) *outError = "Não foi possível renomear o nó raiz da cena.";
+        return false;
+    }
+
+    std::string diskContent;
+    if (hasDiskSource) {
+        std::ifstream input(oldFile, std::ios::binary);
+        if (!input.is_open()) {
+            if (outError) *outError = "Não foi possível abrir o arquivo da cena.";
+            return false;
+        }
+        std::ostringstream contents;
+        contents << input.rdbuf();
+        diskContent = contents.str();
+        if (!RenameSerializedSceneRoot(diskContent, baseName)) {
+            if (outError) *outError = "O arquivo da cena não contém um nó raiz válido.";
+            return false;
+        }
+    }
+
+    if (hasDiskSource) {
+        std::ofstream output(newFile, std::ios::trunc | std::ios::binary);
+        if (!output.is_open()) {
+            if (outError) *outError = "Não foi possível gravar o arquivo renomeado.";
+            return false;
+        }
+        output << diskContent;
+        output.close();
+        if (!output) {
+            if (!samePath) fs::remove(newFile, ec);
+            if (outError) *outError = "Falha ao gravar o arquivo renomeado.";
+            return false;
+        }
+        if (!samePath) {
+            fs::remove(oldFile, ec);
+            if (ec) {
+                std::error_code cleanupError;
+                fs::remove(newFile, cleanupError);
+                if (outError) *outError = "Não foi possível remover o arquivo antigo da cena.";
+                return false;
+            }
+        }
+    }
+
+    m_PendingFiles.erase(oldPath);
+    if (hasPendingSource || isCurrentScene) {
+        m_PendingFiles[newPath] = sceneContent;
+    }
+    if (isCurrentScene && m_RootNode) {
+        m_RootNode->name = baseName;
+        m_CurrentScenePath = newPath;
+        m_IsCurrentSceneUnsaved = !FileExistsOnDisk(newPath);
+        StageCurrentScene();
+    }
+    if (NormalizeRelativePath(m_CurrentProject.mainScene) == oldPath) {
+        m_CurrentProject.mainScene = newPath;
+        WriteProjectFile();
+    }
+
+    AddLog("[INFO] Cena renomeada para: " + newPath);
+    return true;
+}
+
+bool EditorFunctions::DeleteScene(
+    const std::string& sceneRelativePath,
+    std::string* outError
+) {
+    const std::string path = NormalizeRelativePath(sceneRelativePath);
+    if (!IsValidSceneRelativePath(path)) {
+        if (outError) *outError = "Caminho de cena inválido.";
+        return false;
+    }
+
+    const bool isCurrentScene = path == NormalizeRelativePath(m_CurrentScenePath);
+    const bool hasPendingSource = m_PendingFiles.find(path) != m_PendingFiles.end();
+    const fs::path file = fs::path(m_ProjectPath) / fs::path(path);
+    std::error_code ec;
+    const bool hasDiskSource = !m_ProjectPath.empty() && fs::exists(file, ec);
+    if (ec) {
+        if (outError) *outError = "Não foi possível verificar o arquivo da cena.";
+        return false;
+    }
+    if (!hasPendingSource && !hasDiskSource && !isCurrentScene) {
+        if (outError) *outError = "A cena não existe.";
+        return false;
+    }
+    if (hasDiskSource && !fs::remove(file, ec)) {
+        if (outError) *outError = "Não foi possível excluir o arquivo da cena.";
+        return false;
+    }
+    if (ec) {
+        if (outError) *outError = "Falha ao excluir o arquivo da cena.";
+        return false;
+    }
+
+    m_PendingFiles.erase(path);
+    if (isCurrentScene) {
+        m_CurrentScenePath.clear();
+        m_IsCurrentSceneUnsaved = false;
+    }
+    if (NormalizeRelativePath(m_CurrentProject.mainScene) == path) {
+        m_CurrentProject.mainScene.clear();
+        WriteProjectFile();
+    }
+    AddLog("[INFO] Cena excluída: " + path);
+    return true;
+}
 
 bool EditorFunctions::WriteProjectFile() {
     if (m_ProjectPath.empty()) return false;

@@ -272,6 +272,14 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     m_ShowSceneCreationHub = false;
     m_OpenSceneCreationHubRequested = false;
     m_ScrollToActiveScene = false;
+    m_PressedSceneTabPath.clear();
+    m_SceneTabPressDuration = 0.0f;
+    m_SceneTabActionPath.clear();
+    m_ShowSceneTabActionsModal = false;
+    m_OpenSceneTabActionsModalRequested = false;
+    m_ShowSceneRenameModal = false;
+    m_OpenSceneRenameModalRequested = false;
+    m_SceneActionError.clear();
     m_CutSceneNode.reset();
     m_ShowScriptCreationModal = false;
     m_OpenScriptCreationModalRequested = false;
@@ -313,6 +321,14 @@ void EditorView::CloseProject(bool saveModifications) {
     m_ShowSceneCreationHub = false;
     m_OpenSceneCreationHubRequested = false;
     m_ScrollToActiveScene = false;
+    m_PressedSceneTabPath.clear();
+    m_SceneTabPressDuration = 0.0f;
+    m_SceneTabActionPath.clear();
+    m_ShowSceneTabActionsModal = false;
+    m_OpenSceneTabActionsModalRequested = false;
+    m_ShowSceneRenameModal = false;
+    m_OpenSceneRenameModalRequested = false;
+    m_SceneActionError.clear();
     m_CutSceneNode.reset();
     m_ShowScriptCreationModal = false;
     m_OpenScriptCreationModalRequested = false;
@@ -353,6 +369,14 @@ void EditorView::RestartEditor(bool saveModifications) {
     m_ShowSceneCreationHub = false;
     m_OpenSceneCreationHubRequested = false;
     m_ScrollToActiveScene = false;
+    m_PressedSceneTabPath.clear();
+    m_SceneTabPressDuration = 0.0f;
+    m_SceneTabActionPath.clear();
+    m_ShowSceneTabActionsModal = false;
+    m_OpenSceneTabActionsModalRequested = false;
+    m_ShowSceneRenameModal = false;
+    m_OpenSceneRenameModalRequested = false;
+    m_SceneActionError.clear();
     m_ShowHamburgerMenu = false;
     m_OpenHamburgerMenuRequested = false;
     m_ShowProjectHub = false;
@@ -1012,6 +1036,8 @@ void EditorView::UpdateAndRender(float deltaTime) {
     RenderExitConfirmModal(scale);
     RenderSelectMainSceneModal(scale);
     RenderSceneCreationHub(scale);
+    RenderSceneTabActionsModal(scale);
+    RenderSceneRenameModal(scale);
     RenderScriptCreationModal(scale);
 
     ImGui::End();
@@ -1158,7 +1184,7 @@ void EditorView::RenderSceneTabs(float scale, float& outTabsH) {
                 label += " *";
             }
 
-            ImGui::PushID(static_cast<int>(i));
+            ImGui::PushID(scenePath.c_str());
             const bool active = scenePath == currentScene;
             if (active) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.45f, 0.60f, 1.0f));
@@ -1166,8 +1192,34 @@ void EditorView::RenderSceneTabs(float scale, float& outTabsH) {
             }
             const float tabW = std::clamp(ImGui::CalcTextSize(label.c_str()).x + 28.0f * scale,
                                           92.0f * scale, 190.0f * scale);
-            if (ImGui::Button(label.c_str(), ImVec2(tabW, tabsH - 16.0f * scale)) && !active) {
+            const bool clicked = ImGui::Button(
+                label.c_str(), ImVec2(tabW, tabsH - 16.0f * scale));
+            if (clicked && !active) {
                 OpenSceneInEditor(scenePath);
+            }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                m_SceneTabActionPath = scenePath;
+                m_ShowSceneTabActionsModal = true;
+                m_OpenSceneTabActionsModalRequested = true;
+            }
+            if (ImGui::IsItemHovered() &&
+                ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+                !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                if (m_PressedSceneTabPath != scenePath) {
+                    m_PressedSceneTabPath = scenePath;
+                    m_SceneTabPressDuration = 0.0f;
+                }
+                m_SceneTabPressDuration += ImGui::GetIO().DeltaTime;
+                if (m_SceneTabPressDuration >= 0.55f) {
+                    m_SceneTabActionPath = scenePath;
+                    m_ShowSceneTabActionsModal = true;
+                    m_OpenSceneTabActionsModalRequested = true;
+                    m_PressedSceneTabPath.clear();
+                    m_SceneTabPressDuration = 0.0f;
+                }
+            } else if (m_PressedSceneTabPath == scenePath) {
+                m_PressedSceneTabPath.clear();
+                m_SceneTabPressDuration = 0.0f;
             }
             if (active && m_ScrollToActiveScene) {
                 ImGui::SetScrollHereX();
@@ -1261,6 +1313,123 @@ void EditorView::RenderSceneCreationHub(float scale) {
     ImGui::SameLine();
     if (ImGui::Button("Cancelar", ImVec2(110.0f * scale, 0.0f))) {
         m_ShowSceneCreationHub = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void EditorView::RenderSceneTabActionsModal(float scale) {
+    constexpr const char* popupId = "Ações da cena";
+    if (m_OpenSceneTabActionsModalRequested) {
+        ImGui::OpenPopup(popupId);
+        m_OpenSceneTabActionsModalRequested = false;
+    }
+
+    if (!ImGui::BeginPopupModal(popupId, &m_ShowSceneTabActionsModal,
+                                ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+
+    const size_t slash = m_SceneTabActionPath.find_last_of('/');
+    const std::string sceneFile = slash == std::string::npos
+        ? m_SceneTabActionPath : m_SceneTabActionPath.substr(slash + 1);
+    ImGui::Text("Cena: %s", sceneFile.c_str());
+    ImGui::TextUnformatted("O que deseja fazer?");
+    ImGui::Separator();
+
+    if (ImGui::Button("Renomear", ImVec2(130.0f * scale, 0.0f))) {
+        std::string name = sceneFile;
+        if (name.size() >= 5 && name.compare(name.size() - 5, 5, ".shcn") == 0) {
+            name.resize(name.size() - 5);
+        }
+        std::strncpy(m_SceneRenameBuffer, name.c_str(), sizeof(m_SceneRenameBuffer) - 1);
+        m_SceneRenameBuffer[sizeof(m_SceneRenameBuffer) - 1] = '\0';
+        m_SceneActionError.clear();
+        m_ShowSceneRenameModal = true;
+        m_OpenSceneRenameModalRequested = true;
+        m_ShowSceneTabActionsModal = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Excluir", ImVec2(110.0f * scale, 0.0f))) {
+        std::string error;
+        if (!m_Functions.DeleteScene(m_SceneTabActionPath, &error)) {
+            m_SceneActionError = error;
+        } else {
+            const auto remainingScenes = m_Functions.GetAvailableScenes();
+            if (m_Functions.GetCurrentScenePath().empty() && !remainingScenes.empty()) {
+                OpenSceneInEditor(remainingScenes.front());
+            }
+            SetModified(true);
+            m_SceneActionError.clear();
+            m_SceneTabActionPath.clear();
+            m_ShowSceneTabActionsModal = false;
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancelar", ImVec2(110.0f * scale, 0.0f))) {
+        m_SceneActionError.clear();
+        m_SceneTabActionPath.clear();
+        m_ShowSceneTabActionsModal = false;
+        ImGui::CloseCurrentPopup();
+    }
+
+    if (!m_SceneActionError.empty()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.30f, 1.0f), "%s",
+                           m_SceneActionError.c_str());
+    }
+    ImGui::EndPopup();
+}
+
+void EditorView::RenderSceneRenameModal(float scale) {
+    constexpr const char* popupId = "Renomear cena";
+    if (m_OpenSceneRenameModalRequested) {
+        ImGui::OpenPopup(popupId);
+        m_OpenSceneRenameModalRequested = false;
+    }
+
+    if (!ImGui::BeginPopupModal(popupId, &m_ShowSceneRenameModal,
+                                ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+
+    ImGui::TextUnformatted("Novo nome da cena");
+    ImGui::SetNextItemWidth(300.0f * scale);
+    ImGui::InputText("##SceneRename", m_SceneRenameBuffer, sizeof(m_SceneRenameBuffer));
+    if (!m_SceneActionError.empty()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.30f, 1.0f), "%s",
+                           m_SceneActionError.c_str());
+    }
+
+    if (ImGui::Button("Confirmar", ImVec2(130.0f * scale, 0.0f))) {
+        std::string name(m_SceneRenameBuffer);
+        const size_t first = name.find_first_not_of(" \t\r\n");
+        const size_t last = name.find_last_not_of(" \t\r\n");
+        if (first == std::string::npos) {
+            m_SceneActionError = "Informe um nome para a cena.";
+        } else {
+            name = name.substr(first, last - first + 1);
+            std::string error;
+            const bool renamingActiveScene =
+                NormalizeScenePath(m_Functions.GetCurrentScenePath()) == m_SceneTabActionPath;
+            if (!m_Functions.RenameScene(m_SceneTabActionPath, name, &error)) {
+                m_SceneActionError = error;
+            } else {
+                m_ScrollToActiveScene = renamingActiveScene;
+                SetModified(true);
+                m_SceneActionError.clear();
+                m_SceneTabActionPath.clear();
+                m_ShowSceneRenameModal = false;
+                ImGui::CloseCurrentPopup();
+            }
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancelar", ImVec2(110.0f * scale, 0.0f))) {
+        m_SceneActionError.clear();
+        m_SceneTabActionPath.clear();
+        m_ShowSceneRenameModal = false;
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
@@ -1506,6 +1675,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             std::strncpy(m_SceneNodeRenameBuffer, node->name.c_str(),
                                          sizeof(m_SceneNodeRenameBuffer) - 1);
                             m_SceneNodeRenameBuffer[sizeof(m_SceneNodeRenameBuffer) - 1] = '\0';
+                            m_SceneNodeRenameError.clear();
                         }
 
                         ImGui::TextUnformatted(label.c_str());
@@ -1555,10 +1725,27 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             "##SceneNodeRename", "Novo nome...", m_SceneNodeRenameBuffer,
                             sizeof(m_SceneNodeRenameBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
                         const bool clickRename = ImGui::Button("Renomear");
-                        if ((submitRename || clickRename) &&
-                            m_Functions.RenameNode(node->id, m_SceneNodeRenameBuffer)) {
-                            SetModified(true);
-                            ImGui::CloseCurrentPopup();
+                        if (!m_SceneNodeRenameError.empty()) {
+                            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.30f, 1.0f), "%s",
+                                               m_SceneNodeRenameError.c_str());
+                        }
+                        if (submitRename || clickRename) {
+                            bool renamed = false;
+                            if (node == root) {
+                                renamed = m_Functions.RenameScene(
+                                    m_Functions.GetCurrentScenePath(),
+                                    m_SceneNodeRenameBuffer,
+                                    &m_SceneNodeRenameError);
+                            } else {
+                                renamed = m_Functions.RenameNode(
+                                    node->id, m_SceneNodeRenameBuffer);
+                            }
+                            if (renamed) {
+                                SetModified(true);
+                                m_SceneNodeRenameError.clear();
+                                m_ScrollToActiveScene = true;
+                                ImGui::CloseCurrentPopup();
+                            }
                         }
                         ImGui::EndPopup();
                     }
@@ -1911,6 +2098,10 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             ImGui::Spacing();
 
             auto scripts = m_Functions.GetProjectScripts();
+            if (!m_CurrentEditingScript.empty() &&
+                std::find(scripts.begin(), scripts.end(), m_CurrentEditingScript) == scripts.end()) {
+                scripts.insert(scripts.begin(), m_CurrentEditingScript);
+            }
             if (scripts.empty()) {
                 ImGui::TextDisabled("Nenhum script encontrado no projeto.");
                 if (ImGui::Button("Criar Novo Script (Main.sharp)")) {
@@ -2226,12 +2417,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 ImVec2 cardScreenPos = ImGui::GetCursorScreenPos();
                 bool clicked = ImGui::InvisibleButton("##ItemCardBtn", ImVec2(cardWidth, cardHeight));
                 bool hovered = ImGui::IsItemHovered();
-                bool doubleClicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hovered;
                 bool isSelected = (m_SelectedBrowserItem == entry.relativePath);
-
-                if (clicked) {
-                    m_SelectedBrowserItem = entry.relativePath;
-                }
 
                 if (clicked) {
                     m_SelectedBrowserItem = entry.relativePath;
@@ -2240,17 +2426,22 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                         m_SelectedBrowserItem.clear();
                     } else if (IsModel3DFile(entry.name)) {
                         OpenMeshPreview(entry.relativePath);
-                    }
-                }
-
-                if (doubleClicked && !entry.isDirectory) {
-                    if (entry.name.rfind(".sharp") != std::string::npos ||
-                        entry.name.rfind(".shscripts") != std::string::npos ||
-                        entry.name.rfind(".cs") != std::string::npos) {
-                        m_CurrentEditingScript = entry.relativePath;
-                        m_Functions.LoadScriptFile(entry.relativePath, m_ScriptBuffer);
-                        m_ScriptEditorLoadedPath.clear();
-                        SetWorkspaceMode(WorkspaceMode::Scripts);
+                    } else if (entry.name.size() >= 5 &&
+                               entry.name.compare(entry.name.size() - 5, 5, ".shcn") == 0) {
+                        OpenSceneInEditor(entry.relativePath);
+                    } else if (entry.name.rfind(".sharp") != std::string::npos ||
+                               entry.name.rfind(".shscripts") != std::string::npos ||
+                               entry.name.rfind(".cs") != std::string::npos) {
+                        std::string content;
+                        if (m_Functions.LoadScriptFile(entry.relativePath, content)) {
+                            m_CurrentEditingScript = entry.relativePath;
+                            m_ScriptBuffer = std::move(content);
+                            m_ScriptEditorLoadedPath.clear();
+                            SetWorkspaceMode(WorkspaceMode::Scripts);
+                        } else {
+                            m_Functions.AddLog("[ERROR] Não foi possível abrir o script: " +
+                                               entry.relativePath);
+                        }
                     }
                 }
 
