@@ -172,6 +172,7 @@ private:
     void RenderTopBar(float scale, float& outTopBarH);
     void RenderSceneTabs(float scale, float& outTabsH);
     void RenderSceneCreationHub(float scale);
+    void RenderScriptCreationModal(float scale);
     void OpenSceneInEditor(const std::string& scenePath);
     void RenderHamburgerMenuModal(float scale);
     void RenderProjectHub(float scale);
@@ -223,6 +224,12 @@ private:
     uint32_t m_PressedSceneNodeId = 0;
     float m_SceneNodePressDuration = 0.0f;
     char m_SceneNodeRenameBuffer[128] = {};
+    std::shared_ptr<Functions::SceneNode> m_CutSceneNode;
+    bool m_ShowScriptCreationModal = false;
+    bool m_OpenScriptCreationModalRequested = false;
+    char m_NewScriptName[128] = "NovoScript";
+    std::string m_ScriptCreateError;
+    uint32_t m_ScriptTargetNodeId = 0;
     bool m_NewSceneIs3D = false;
     char m_NewSceneName[128] = "NovaCena";
     std::string m_SceneCreateError;
@@ -324,6 +331,8 @@ private:
     // Viewport workspace UI states
     std::string m_CurrentEditingScript;
     std::string m_ScriptBuffer;
+    std::string m_ScriptEditorLoadedPath;
+    char m_ScriptEditorBuffer[4096] = {};
     std::vector<std::pair<std::string, std::string>> m_AIChatMessages;
     char m_AIPromptBuffer[256] = {0};
 };

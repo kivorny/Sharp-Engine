@@ -725,13 +725,87 @@ bool EditorFunctions::RemoveNode(uint32_t nodeId) {
 
     bool removed = m_RootNode->RemoveChild(nodeId);
     if (removed) {
-        if (m_SelectedNodeId == nodeId) {
+        if (!m_RootNode->FindById(m_SelectedNodeId)) {
             m_SelectedNode = m_RootNode;
             m_SelectedNodeId = m_RootNode->id;
         }
         AddLog("[INFO] Nó ID " + std::to_string(nodeId) + " removido.");
     }
     return removed;
+}
+
+std::shared_ptr<SceneNode> EditorFunctions::CutNode(uint32_t nodeId) {
+    if (!m_RootNode || m_RootNode->id == nodeId) {
+        AddLog("[WARN] Não é possível recortar o nó raiz da cena.");
+        return nullptr;
+    }
+
+    auto node = m_RootNode->FindById(nodeId);
+    auto parent = node ? node->parent.lock() : nullptr;
+    if (!node || !parent || !parent->RemoveChild(nodeId)) {
+        return nullptr;
+    }
+
+    node->parent.reset();
+    if (!m_RootNode->FindById(m_SelectedNodeId)) {
+        m_SelectedNode = m_RootNode;
+        m_SelectedNodeId = m_RootNode->id;
+    }
+    AddLog("[INFO] Nó recortado: " + node->name);
+    return node;
+}
+
+std::shared_ptr<SceneNode> EditorFunctions::PasteNode(
+    const std::shared_ptr<SceneNode>& parentNode,
+    const std::shared_ptr<SceneNode>& node
+) {
+    if (!m_RootNode || !node) return nullptr;
+
+    auto parent = parentNode ? parentNode : m_RootNode;
+    if (m_RootNode->FindById(parent->id) != parent) {
+        AddLog("[WARN] O destino da colagem não pertence à cena atual.");
+        return nullptr;
+    }
+    if (!node->parent.expired()) {
+        AddLog("[WARN] O nó precisa ser recortado antes de ser colado.");
+        return nullptr;
+    }
+    if (node->type == EditorTools::kSky3DType &&
+        parent->type != EditorTools::kCena3DType) {
+        AddLog("[WARN] Sky3D só pode ser filho de Cena3D.");
+        return nullptr;
+    }
+    if ((node->type == EditorTools::kSun3DType || node->type == EditorTools::kClouds3DType) &&
+        parent->type != EditorTools::kSky3DType) {
+        AddLog("[WARN] Sun3D e Clouds3D só podem ser filhos de Sky3D.");
+        return nullptr;
+    }
+
+    std::function<bool(const std::shared_ptr<SceneNode>&)> containsParent;
+    containsParent = [&](const std::shared_ptr<SceneNode>& current) {
+        if (current == parent) return true;
+        for (const auto& child : current->children) {
+            if (containsParent(child)) return true;
+        }
+        return false;
+    };
+    if (containsParent(node)) {
+        AddLog("[WARN] Não é possível colar um nó dentro da própria subárvore.");
+        return nullptr;
+    }
+
+    std::function<void(const std::shared_ptr<SceneNode>&)> assignFreshIds;
+    assignFreshIds = [&](const std::shared_ptr<SceneNode>& current) {
+        current->id = m_NextNodeId++;
+        for (const auto& child : current->children) {
+            assignFreshIds(child);
+        }
+    };
+    assignFreshIds(node);
+    parent->AddChild(node);
+    SelectNode(node->id);
+    AddLog("[INFO] Nó colado: " + node->name);
+    return node;
 }
 
 bool EditorFunctions::RenameNode(uint32_t nodeId, const std::string& newName) {
@@ -817,17 +891,27 @@ bool EditorFunctions::CreateScriptFile(const std::string& relativePath, const st
     std::string content = initialContent;
     if (content.empty()) {
         std::string className = fullPath.stem().string();
-        content =
-            "// Script Sharp Engine\n"
-            "using Sharp.Engine;\n\n"
-            "class " + className + " : Node2D {\n"
-            "    void OnReady() {\n"
-            "        Print(\"" + className + " inicializado!\");\n"
-            "    }\n\n"
-            "    void OnUpdate(float deltaTime) {\n"
-            "        // Atualização de frame\n"
-            "    }\n"
-            "}\n";
+        if (fullPath.extension() == ".shscripts") {
+            content =
+                "# Script Sharp Engine\n"
+                "fun OnReady() {\n"
+                "    print(\"Script inicializado!\");\n"
+                "}\n\n"
+                "fun OnUpdate(deltaTime) {\n"
+                "}\n";
+        } else {
+            content =
+                "// Script Sharp Engine\n"
+                "using Sharp.Engine;\n\n"
+                "class " + className + " : Node2D {\n"
+                "    void OnReady() {\n"
+                "        Print(\"" + className + " inicializado!\");\n"
+                "    }\n\n"
+                "    void OnUpdate(float deltaTime) {\n"
+                "        // Atualização de frame\n"
+                "    }\n"
+                "}\n";
+        }
     }
 
     std::ofstream os(fullPath, std::ios::trunc);
@@ -886,7 +970,8 @@ std::vector<std::string> EditorFunctions::GetProjectScripts() const {
         for (const auto& entry : fs::recursive_directory_iterator(scriptsDir, ec)) {
             if (entry.is_regular_file(ec)) {
                 std::string ext = entry.path().extension().string();
-                if (ext == ".sharp" || ext == ".cpp" || ext == ".h" || ext == ".hpp") {
+                if (ext == ".sharp" || ext == ".shscripts" || ext == ".cpp" ||
+                    ext == ".h" || ext == ".hpp") {
                     std::string rel = fs::relative(entry.path(), m_ProjectPath, ec).string();
                     scripts.push_back(rel);
                 }

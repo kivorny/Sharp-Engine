@@ -272,6 +272,12 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     m_ShowSceneCreationHub = false;
     m_OpenSceneCreationHubRequested = false;
     m_ScrollToActiveScene = false;
+    m_CutSceneNode.reset();
+    m_ShowScriptCreationModal = false;
+    m_OpenScriptCreationModalRequested = false;
+    m_CurrentEditingScript.clear();
+    m_ScriptEditorLoadedPath.clear();
+    m_ScriptEditorBuffer[0] = '\0';
     m_SaveError.clear();
     m_CurrentFileBrowserPath.clear();
     m_SelectedBrowserItem.clear();
@@ -307,6 +313,12 @@ void EditorView::CloseProject(bool saveModifications) {
     m_ShowSceneCreationHub = false;
     m_OpenSceneCreationHubRequested = false;
     m_ScrollToActiveScene = false;
+    m_CutSceneNode.reset();
+    m_ShowScriptCreationModal = false;
+    m_OpenScriptCreationModalRequested = false;
+    m_CurrentEditingScript.clear();
+    m_ScriptEditorLoadedPath.clear();
+    m_ScriptEditorBuffer[0] = '\0';
 }
 
 void EditorView::RestartEditor(bool saveModifications) {
@@ -1000,6 +1012,7 @@ void EditorView::UpdateAndRender(float deltaTime) {
     RenderExitConfirmModal(scale);
     RenderSelectMainSceneModal(scale);
     RenderSceneCreationHub(scale);
+    RenderScriptCreationModal(scale);
 
     ImGui::End();
 
@@ -1253,6 +1266,86 @@ void EditorView::RenderSceneCreationHub(float scale) {
     ImGui::EndPopup();
 }
 
+void EditorView::RenderScriptCreationModal(float scale) {
+    constexpr const char* popupId = "Adicionar script";
+    if (m_OpenScriptCreationModalRequested) {
+        ImGui::OpenPopup(popupId);
+        m_OpenScriptCreationModalRequested = false;
+    }
+
+    if (!ImGui::BeginPopupModal(popupId, &m_ShowScriptCreationModal,
+                                ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+
+    ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Novo script");
+    ImGui::Separator();
+    ImGui::TextUnformatted("Nome do script");
+    ImGui::SetNextItemWidth(300.0f * scale);
+    ImGui::InputText("##NewScriptName", m_NewScriptName, sizeof(m_NewScriptName));
+    ImGui::TextDisabled("O arquivo será criado em Scripts/ com a extensão .shscripts.");
+
+    if (!m_ScriptCreateError.empty()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.30f, 1.0f), "%s",
+                           m_ScriptCreateError.c_str());
+    }
+
+    if (ImGui::Button("Confirmar", ImVec2(130.0f * scale, 0.0f))) {
+        std::string name(m_NewScriptName);
+        const size_t first = name.find_first_not_of(" \t\r\n");
+        const size_t last = name.find_last_not_of(" \t\r\n");
+        if (first == std::string::npos) {
+            m_ScriptCreateError = "Informe um nome para o script.";
+        } else {
+            name = name.substr(first, last - first + 1);
+            const bool invalidName = std::any_of(name.begin(), name.end(), [](unsigned char ch) {
+                return ch < 32 || ch == '/' || ch == '\\' || ch == ':' || ch == '*' ||
+                       ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|';
+            });
+            if (invalidName || name == "." || name == ".." || name == ".shscripts") {
+                m_ScriptCreateError = "Use um nome válido, sem barras ou caracteres inválidos.";
+            } else {
+                constexpr const char* extension = ".shscripts";
+                const size_t extensionLength = std::strlen(extension);
+                if (name.size() < extensionLength ||
+                    name.compare(name.size() - extensionLength, extensionLength, extension) != 0) {
+                    name += extension;
+                }
+
+                const std::string relativePath = "Scripts/" + name;
+                std::string existingContent;
+                if (m_Functions.LoadScriptFile(relativePath, existingContent)) {
+                    m_ScriptCreateError = "Já existe um script com esse nome.";
+                } else if (!m_Functions.CreateScriptFile(relativePath)) {
+                    m_ScriptCreateError = "Não foi possível criar o arquivo de script.";
+                } else {
+                    m_CurrentEditingScript = relativePath;
+                    if (!m_Functions.LoadScriptFile(m_CurrentEditingScript, m_ScriptBuffer)) {
+                        m_ScriptCreateError = "O script foi criado, mas não foi possível abri-lo.";
+                    } else {
+                        auto root = m_Functions.GetRootNode();
+                        auto target = root ? root->FindById(m_ScriptTargetNodeId) : nullptr;
+                        if (target) target->scriptPath = relativePath;
+                        m_ScriptEditorLoadedPath.clear();
+                        SetWorkspaceMode(WorkspaceMode::Scripts);
+                        SetModified(true);
+                        m_ScriptCreateError.clear();
+                        m_ShowScriptCreationModal = false;
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+            }
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancelar", ImVec2(110.0f * scale, 0.0f))) {
+        m_ShowScriptCreationModal = false;
+        m_ScriptCreateError.clear();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scale, bool allowResize) {
     ImGui::SetCursorScreenPos(pos);
 
@@ -1335,6 +1428,39 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
             // \u2500\u2500 \u00c1rvore de nodes \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
             auto root = m_Functions.GetRootNode();
+            auto selectedNode = m_Functions.GetSelectedNode();
+            ImGui::TextDisabled("Ações do nó selecionado");
+            const float actionButtonWidth = std::max(1.0f, (btnW - 6.0f * scale) * 0.5f);
+            ImGui::BeginDisabled(!selectedNode || selectedNode == root);
+            if (ImGui::Button("Excluir", ImVec2(actionButtonWidth, 28.0f * scale)) &&
+                selectedNode && m_Functions.RemoveNode(selectedNode->id)) {
+                SetModified(true);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cortar", ImVec2(actionButtonWidth, 28.0f * scale)) &&
+                selectedNode) {
+                m_CutSceneNode = m_Functions.CutNode(selectedNode->id);
+                if (m_CutSceneNode) SetModified(true);
+            }
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(!m_CutSceneNode || !selectedNode);
+            if (ImGui::Button("Colar", ImVec2(actionButtonWidth, 28.0f * scale)) &&
+                selectedNode && m_CutSceneNode &&
+                m_Functions.PasteNode(selectedNode, m_CutSceneNode)) {
+                m_CutSceneNode.reset();
+                SetModified(true);
+            }
+            ImGui::EndDisabled();
+            if (ImGui::Button("Adicionar script", ImVec2(actionButtonWidth, 28.0f * scale)) &&
+                selectedNode) {
+                std::strncpy(m_NewScriptName, "NovoScript", sizeof(m_NewScriptName) - 1);
+                m_NewScriptName[sizeof(m_NewScriptName) - 1] = '\0';
+                m_ScriptCreateError.clear();
+                m_ScriptTargetNodeId = selectedNode->id;
+                m_ShowScriptCreationModal = true;
+                m_OpenScriptCreationModalRequested = true;
+            }
+            ImGui::Spacing();
             if (root) {
                 const uint32_t selectedId = m_Functions.GetSelectedNodeId();
                 std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawNode;
@@ -1821,18 +1947,21 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
 
                 // Code Editor Preview Area
                 ImGui::Text("Arquivo: %s", m_CurrentEditingScript.c_str());
-                static char editBuffer[4096] = {0};
-                if (std::strlen(editBuffer) == 0 && !m_ScriptBuffer.empty()) {
-                    std::strncpy(editBuffer, m_ScriptBuffer.c_str(), sizeof(editBuffer) - 1);
+                if (m_ScriptEditorLoadedPath != m_CurrentEditingScript) {
+                    std::strncpy(m_ScriptEditorBuffer, m_ScriptBuffer.c_str(),
+                                 sizeof(m_ScriptEditorBuffer) - 1);
+                    m_ScriptEditorBuffer[sizeof(m_ScriptEditorBuffer) - 1] = '\0';
+                    m_ScriptEditorLoadedPath = m_CurrentEditingScript;
                 }
 
                 float codeEditorH = std::max(60.0f * scale, contentSize.y - 120.0f * scale);
-                ImGui::InputTextMultiline("##CodeEditorText", editBuffer, sizeof(editBuffer),
+                ImGui::InputTextMultiline("##CodeEditorText", m_ScriptEditorBuffer,
+                                          sizeof(m_ScriptEditorBuffer),
                                           ImVec2(-1.0f, codeEditorH), ImGuiInputTextFlags_AllowTabInput);
 
                 if (ImGui::Button("Salvar Script")) {
-                    m_Functions.SaveScriptFile(m_CurrentEditingScript, editBuffer);
-                    m_ScriptBuffer = editBuffer;
+                    m_Functions.SaveScriptFile(m_CurrentEditingScript, m_ScriptEditorBuffer);
+                    m_ScriptBuffer = m_ScriptEditorBuffer;
                     SetModified(true);
                 }
             }
@@ -2115,9 +2244,12 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 }
 
                 if (doubleClicked && !entry.isDirectory) {
-                    if (entry.name.rfind(".sharp") != std::string::npos || entry.name.rfind(".cs") != std::string::npos) {
+                    if (entry.name.rfind(".sharp") != std::string::npos ||
+                        entry.name.rfind(".shscripts") != std::string::npos ||
+                        entry.name.rfind(".cs") != std::string::npos) {
                         m_CurrentEditingScript = entry.relativePath;
                         m_Functions.LoadScriptFile(entry.relativePath, m_ScriptBuffer);
+                        m_ScriptEditorLoadedPath.clear();
                         SetWorkspaceMode(WorkspaceMode::Scripts);
                     }
                 }

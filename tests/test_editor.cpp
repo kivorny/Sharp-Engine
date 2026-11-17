@@ -236,6 +236,38 @@ void TestEditorSceneHierarchyAndNodes() {
     // Root node cannot be removed
     assert(!editor.RemoveNode(root->id));
 
+    auto deleteBranch = editor.AddNode(root, "DeleteBranch", "Node2D");
+    auto deletedChild = editor.AddNode(deleteBranch, "DeletedChild", "Node2D");
+    editor.SelectNode(deletedChild->id);
+    assert(editor.RemoveNode(deleteBranch->id));
+    assert(!root->FindById(deleteBranch->id));
+    assert(editor.GetSelectedNode() == root);
+
+    auto oldSceneRoot = editor.GetRootNode();
+    auto branch = editor.AddNode(oldSceneRoot, "Branch", "Node2D");
+    auto branchChild = editor.AddNode(branch, "BranchChild", "Node2D");
+    auto branchGrandchild = editor.AddNode(branchChild, "BranchGrandchild", "Node2D");
+    const uint32_t oldBranchId = branch->id;
+    const uint32_t oldChildId = branchChild->id;
+    const uint32_t oldGrandchildId = branchGrandchild->id;
+    editor.SelectNode(branchGrandchild->id);
+
+    auto cutBranch = editor.CutNode(branch->id);
+    assert(cutBranch == branch);
+    assert(!oldSceneRoot->FindById(oldBranchId));
+    assert(editor.GetSelectedNode() == oldSceneRoot);
+
+    editor.CreateNewScene2D("OutraCena.shcn");
+    auto newSceneRoot = editor.GetRootNode();
+    auto destination = editor.AddNode(newSceneRoot, "Destination", "Node2D");
+    auto pastedBranch = editor.PasteNode(destination, cutBranch);
+    assert(pastedBranch == branch);
+    assert(pastedBranch->parent.lock() == destination);
+    assert(pastedBranch->children.front()->children.front() == branchGrandchild);
+    assert(pastedBranch->id != oldBranchId);
+    assert(pastedBranch->children.front()->id != oldChildId);
+    assert(pastedBranch->children.front()->children.front()->id != oldGrandchildId);
+
     std::cout << "  ✓ Editor Scene Hierarchy tests passed!" << std::endl;
 }
 
@@ -366,6 +398,14 @@ void TestEditorScriptManagement() {
         }
     }
     assert(foundHero);
+
+    const std::string shScriptsRel = "Scripts/Gameplay.shscripts";
+    assert(editor.CreateScriptFile(shScriptsRel));
+    std::string shScriptsContent;
+    assert(editor.LoadScriptFile(shScriptsRel, shScriptsContent));
+    assert(shScriptsContent.find("fun OnReady()") != std::string::npos);
+    scripts = editor.GetProjectScripts();
+    assert(std::find(scripts.begin(), scripts.end(), shScriptsRel) != scripts.end());
 
     editor.CloseProject();
     CleanTestDir(testDir);
