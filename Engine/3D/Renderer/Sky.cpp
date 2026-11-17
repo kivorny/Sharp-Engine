@@ -155,7 +155,7 @@ Color CloudLayer(const Math::Vector3& direction,
     }
 
     const float invY = 1.0f / std::max(direction.y, 0.025f);
-    const float cloudPlane = settings.cloudAltitude * settings.cloudScale;
+    const float cloudPlane = settings.cloudAltitude * settings.cloudScale * 1.3f;
     const float px = direction.x * invY * cloudPlane;
     const float pz = direction.z * invY * cloudPlane;
     const float wind = settings.cloudTime * settings.cloudSpeed;
@@ -164,19 +164,24 @@ Color CloudLayer(const Math::Vector3& direction,
     const float sampleZ = pz - wind * 0.63f;
     const float warpX = ValueNoise(sampleX * 0.55f + 13.7f, sampleZ * 0.55f - 9.2f);
     const float warpZ = ValueNoise(sampleX * 0.55f - 5.3f, sampleZ * 0.55f + 17.1f);
-    float f = Fbm(sampleX + (warpX - 0.5f) * 0.28f,
-                  sampleZ + (warpZ - 0.5f) * 0.28f, 5);
-    f = Clamp01((f - 0.5f) * settings.cloudSharpness + 0.5f);
+    float f = Fbm(sampleX + (warpX - 0.5f) * 0.56f,
+                  sampleZ + (warpZ - 0.5f) * 0.56f, 5);
+    f = Clamp01((f - 0.5f) * (1.8f + std::max(0.0f, settings.cloudSharpness) * 1.25f) + 0.5f);
 
     const float coverage = Clamp01(1.0f - settings.cloudCoverage);
-    float cloud = Smoothstep(coverage, coverage + 0.20f, f);
+    float cloud = Smoothstep(coverage, coverage + 0.105f, f);
     cloud *= Smoothstep(0.0f, 0.10f, direction.y);
     cloud *= 1.0f - Smoothstep(0.72f, 1.0f, direction.y) * 0.25f;
 
     const float sunAmount = std::max(0.0f, direction.Dot(sunDirection));
-    const Color cloudShadow(0.40f, 0.45f, 0.54f, 1.0f);
-    const Color cloudLight(1.0f, 0.98f, 0.95f, 1.0f);
-    Color cloudColor = ColorLerp(cloudShadow, cloudLight, Clamp01(0.25f + sunAmount * 0.85f));
+    const float phase = std::pow(sunAmount, 6.0f);
+    const float cloudInterior = Smoothstep(coverage + 0.12f, coverage + 0.36f, f);
+    const Color cloudShadow(0.28f, 0.34f, 0.43f, 1.0f);
+    const Color cloudLight = ColorLerp(Color(0.82f, 0.87f, 0.93f, 1.0f),
+                                      Color(1.0f, 0.98f, 0.95f, 1.0f), phase);
+    Color cloudColor = ColorLerp(cloudShadow, cloudLight, Clamp01(0.18f + phase * 0.82f));
+    cloudColor = ColorLerp(cloudColor, cloudShadow,
+                           cloudInterior * (0.20f + (1.0f - sunAmount) * 0.16f));
     cloudColor = ColorAdd(cloudColor, ColorScale(Color(1.0f, 0.84f, 0.62f, 1.0f),
                                                  std::pow(sunAmount, 8.0f) * 0.22f));
 
@@ -257,7 +262,7 @@ bool SkyRenderer::LutNeedsUpdate(const SkySettings& settings) const {
     if (!m_LutValid || m_Lut.empty()) {
         return true;
     }
-    if (std::abs(settings.cloudTime - m_LutTime) > 0.055f) {
+    if (std::abs(settings.cloudTime - m_LutTime) > 0.12f) {
         return true;
     }
     const Math::Vector3 normalizedSun = settings.sunDirection.Normalized();

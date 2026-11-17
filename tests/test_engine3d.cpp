@@ -600,6 +600,47 @@ void TestSkyRenderer() {
     }
     assert(hasVariation);
 
+    Renderer::SkySettings clearSky = sky;
+    clearSky.enableClouds = false;
+    Renderer::SkyRenderer clearRenderer;
+    constexpr int cloudRows = 24;
+    constexpr int cloudColumns = 64;
+    float cloudSignal[cloudRows][cloudColumns]{};
+    int cloudSamples = 0;
+    float maxCloudSignal = 0.0f;
+    float maxCloudEdge = 0.0f;
+    for (int row = 0; row < cloudRows; ++row) {
+        const float elevation = 0.08f + 0.84f * static_cast<float>(row) /
+                                             static_cast<float>(cloudRows - 1);
+        const float horizontal = std::sqrt(1.0f - elevation * elevation);
+        for (int column = 0; column < cloudColumns; ++column) {
+            const float longitude = 6.28318530718f * static_cast<float>(column) /
+                                    static_cast<float>(cloudColumns);
+            const Math::Vector3 direction(horizontal * std::sin(longitude), elevation,
+                                          horizontal * std::cos(longitude));
+            const Renderer::Color withClouds = renderer.Sample(direction, sky);
+            const Renderer::Color withoutClouds = clearRenderer.Sample(direction, clearSky);
+            const float signal = std::abs(withClouds.r - withoutClouds.r) +
+                                 std::abs(withClouds.g - withoutClouds.g) +
+                                 std::abs(withClouds.b - withoutClouds.b);
+            cloudSignal[row][column] = signal;
+            maxCloudSignal = std::max(maxCloudSignal, signal);
+            if (signal > 0.02f) ++cloudSamples;
+            if (column > 0) {
+                maxCloudEdge = std::max(maxCloudEdge,
+                    std::abs(signal - cloudSignal[row][column - 1]));
+            }
+            if (row > 0) {
+                maxCloudEdge = std::max(maxCloudEdge,
+                    std::abs(signal - cloudSignal[row - 1][column]));
+            }
+        }
+    }
+    assert(cloudSamples > 8);
+    assert(cloudSamples < cloudRows * cloudColumns * 95 / 100);
+    assert(maxCloudSignal > 0.05f);
+    assert(maxCloudEdge > 0.01f);
+
     // Point the camera straight at the sun: the centre must contain the sun disc.
     camera.position = Math::Vector3(0.0f, 0.0f, 0.0f);
     camera.target = sky.sunDirection.Normalized() * 10.0f;

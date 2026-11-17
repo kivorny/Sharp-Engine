@@ -343,28 +343,33 @@ void main() {
     sky = mix(sky, uSkyHorizon, horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
     sky += uSkyHorizon * uAmbient * 0.08;
 
-    // Three inexpensive octaves add natural cloud edges without ray marching.
+    // Warped multiscale density gives clouds defined contours without ray marching.
     float cloudAmount = 0.0;
     if (uCloudsEnabled != 0 && rayDir.y > 0.015) {
-        float planeScale = max(uCloudAltitude * uCloudScale, 0.001);
+        float planeScale = max(uCloudAltitude * uCloudScale * 1.3, 0.001);
         vec2 cloudUV = rayDir.xz / max(rayDir.y, 0.035) * planeScale;
         float wind = uCloudTime * uCloudSpeed;
         cloudUV += vec2(wind, -wind * 0.63);
-        float warp = valueNoise(cloudUV * 0.55);
-        cloudUV += vec2(warp - 0.5, 0.5 - warp) * 0.28;
+        vec2 warp = vec2(valueNoise(cloudUV * 0.55 + vec2(13.7, -9.2)),
+                         valueNoise(cloudUV * 0.55 + vec2(-5.3, 17.1)));
+        cloudUV += (warp - 0.5) * 0.56;
         float noise = valueNoise(cloudUV) * 0.52
                     + valueNoise(cloudUV * 2.03) * 0.31
                     + valueNoise(cloudUV * 4.11) * 0.12
                     + valueNoise(cloudUV * 8.29) * 0.05;
-        float shaped = clamp((noise - 0.5) * uCloudSharpness + 0.5, 0.0, 1.0);
+        float shaped = clamp((noise - 0.5) * (1.8 + max(uCloudSharpness, 0.0) * 1.25)
+                             + 0.5, 0.0, 1.0);
         float coverage = 1.0 - clamp(uCloudCoverage, 0.0, 1.0);
-        cloudAmount = smoothstep(coverage, coverage + 0.2, shaped);
+        cloudAmount = smoothstep(coverage, coverage + 0.105, shaped);
         cloudAmount *= smoothstep(0.015, 0.10, rayDir.y);
         float phase = pow(sunDot, 6.0);
         float sunlit = clamp(0.18 + phase * 0.82, 0.0, 1.0);
         vec3 cloudShadow = vec3(0.28, 0.34, 0.43);
         vec3 cloudLight = mix(vec3(0.82, 0.87, 0.93), vec3(1.0, 0.98, 0.95), phase);
         vec3 cloudColor = mix(cloudShadow, cloudLight, sunlit);
+        float cloudInterior = smoothstep(coverage + 0.12, coverage + 0.36, shaped);
+        cloudColor = mix(cloudColor, cloudShadow,
+                         cloudInterior * (0.20 + (1.0 - sunDot) * 0.16));
         cloudColor += vec3(1.0, 0.66, 0.40) * pow(sunDot, 10.0) * 0.18;
         cloudColor = mix(cloudColor, uSkyHorizon, horizonHaze * 0.18);
         sky = mix(sky, cloudColor, cloudAmount * clamp(uCloudOpacity, 0.0, 1.0));
