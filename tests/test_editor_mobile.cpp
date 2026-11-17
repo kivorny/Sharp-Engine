@@ -40,6 +40,21 @@ int main() {
         assert(editor.GetLeftHubSize().x > 0.0f);
         assert(editor.GetRightHubSize().x > 0.0f);
         assert(editor.GetCentralViewportSize().x > 0.0f);
+
+        editor.SetWorkspaceMode(WorkspaceMode::Mode3D);
+        RenderFrame(editor, 960, 540);
+        const auto viewportTexture = editor.GetViewportTexture();
+        assert(viewportTexture && viewportTexture->IsValid());
+        size_t visiblePreviewPixels = 0;
+        for (int y = 0; y < viewportTexture->GetHeight(); ++y) {
+            for (int x = 0; x < viewportTexture->GetWidth(); ++x) {
+                const Sharp::Renderer::Color32 pixel = viewportTexture->GetPixel(x, y);
+                if (pixel.r < 90 && pixel.g > 100 && pixel.b > 120) {
+                    ++visiblePreviewPixels;
+                }
+            }
+        }
+        assert(visiblePreviewPixels > 10);
     }
     ImGuiSoftwareRenderer::Shutdown();
     std::cout << "Mobile editor layout tests passed." << std::endl;

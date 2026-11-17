@@ -219,7 +219,7 @@ SKY ...            (apenas em nós Sky3D)
 
 ### Plataformas
 - **Android** — núcleo em C++ via `NativeActivity` (`AndroidWindow`, biblioteca `sharp_engine`, EGL + OpenGL ES 3) com estados Splash → Hub → Editor. Uma pequena `SharpActivity` em Java mantém tela cheia imersiva, tela sempre ligada, suporte a notch, pede permissões (armazenamento, acesso a todos os arquivos no Android 11+, vibração) e cria a pasta `Documents/Sharp Projects`.
-  - Pacote `com.sharpengine.app`, orientação adaptável a retrato e paisagem (`fullSensor`), ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, minSdk 21 / targetSdk 34.
+  - Pacote `com.sharpengine.app`, orientação fixa em paisagem e proporção máxima 16:9 (dispositivos mais largos recebem letterboxing), ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, minSdk 21 / targetSdk 34.
   - `Logo/` e `Saves/` são empacotados como assets do APK.
 - **Linux** — janela via X11 (detectada automaticamente pelo CMake); sem X11, roda em modo **headless**. ⚠️ Veja [Problemas Conhecidos](#️-problemas-conhecidos).
 

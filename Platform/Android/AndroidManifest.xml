@@ -36,7 +36,9 @@
             android:label="Sharp Engine"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:configChanges="orientation|keyboardHidden|screenSize"
-            android:screenOrientation="fullSensor"
+            android:screenOrientation="landscape"
+            android:maxAspectRatio="1.7777778"
+            android:resizeableActivity="false"
             android:exported="true">
             <meta-data
                 android:name="android.app.lib_name"
