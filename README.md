@@ -139,7 +139,7 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 - **Assistente de IA:** chat dentro do editor — interface pronta, respostas ainda simuladas.
 - **Barra inferior:** Gerenciador de arquivos (ícones de pasta, arquivo e **modelo 3D** para `.mesh3d`/`.sharp3d`), Opções (contador de FPS, V-Sync), Console & Logs e Linha do tempo de animação.
 - **Menu hambúrguer:** Project Hub, Export Hub, reiniciar editor e sair — com confirmação e lista de arquivos novos/modificados não salvos.
-- **Exportação C++ intermediária:** o Export Hub gera `Export/GeneratedProject.cpp` e `GeneratedProject.hpp`, convertendo hierarquias e propriedades `.shcn` em fábricas C++ e incluindo os scripts ShScripts validados.
+- **Hub de Exportação:** exibe botões Android, Windows e Linux. No momento, o alvo Linux gera e compila um executável 2D básico; os arquivos ficam em `Documents/Sharp Engine/Exports`, nunca dentro do projeto. Android/APK e Windows são informados como indisponíveis até que seus runtimes de jogo e empacotamento sejam implementados.
 - **Play / Pause / Restart** da cena.
 
 **Renderização da UI:** Dear ImGui desenhado por um renderizador por software próprio (`ImGuiSoftwareRenderer`) no Desktop; no Android usa os backends OpenGL ES 3 + Android do ImGui.
@@ -177,7 +177,7 @@ const bool ok = runtime.Run(R"(
 
 O runtime fornece `print`, `str`, `type`, `assert`, `clock` e funções matemáticas (`abs`, `sqrt`, `floor`, `ceil`, `round`, `pow`, `min`, `max`). A aplicação hospedeira pode expor APIs da engine por `ShRuntime::DefineNative`; objetos `ScriptInstance` também podem ser compartilhados com scripts e receber/consultar membros. O runtime persiste variáveis entre chamadas a `Run`; `Reset()` inicia uma sessão limpa.
 
-O `CppTranspiler` valida a sintaxe usando o mesmo lexer/parser e gera uma função C++ que incorpora o script e o executa pelo `ShRuntime`. O Export Hub usa esse caminho para scripts `.sharp`/`.shscripts` e converte as propriedades e a hierarquia de cada `.shcn` em fábricas de `SceneNode` nativas. A geração é local e determinística; não envia código a um serviço de IA. Os scripts ainda dependem do runtime ShScripts e são interpretados em execução — não são traduzidos para instruções C++ nativas. `GeneratedProject.cpp` e `GeneratedProject.hpp` são uma etapa intermediária reutilizável, não um app completo nem um APK. A integração dos bindings de cena, entry point de jogo, assets e build/empacotamento Android ainda precisa ser feita.
+O `CppTranspiler` valida a sintaxe usando o mesmo lexer/parser e gera funções C++ que executam os scripts pelo `ShRuntime`; portanto, os scripts continuam interpretados durante a execução. Cenas `.shcn` são convertidas em fábricas C++ de nós `SceneNode`. No alvo Linux, esses arquivos são compilados com o runtime da engine em um executável que abre a janela do jogo, executa os scripts e renderiza nós 2D básicos. O build requer CMake e um compilador C++ disponíveis. A saída, incluindo arquivos C++, build e assets, fica fora da pasta do projeto em `Documents/Sharp Engine/Exports/<projeto>-Linux`. Android/APK e Windows ainda não são suportados pelo exportador: o primeiro precisa de um runtime NativeActivity específico para jogo e empacotamento APK; o segundo ainda não tem backend nativo de janela.
 
 ### Formatos de arquivo
 
@@ -332,7 +332,7 @@ pull requests e execuções manuais.
 ## ⚠️ Problemas Conhecidos
 
 - Plugins e Assistente de IA no editor ainda são apenas interface (sem lógica real).
-- **Exportação:** o Export Hub gera C++ intermediário para scripts e cenas; ainda não compila nem empacota jogos ou APKs.
+- **Exportação:** apenas o alvo Linux compila um executável básico. Android/APK e Windows ainda não têm runtimes de jogo e empacotamento no Export Hub.
 
 ---
 
@@ -375,8 +375,9 @@ pull requests e execuções manuais.
 - [ ] Suporte a Windows (Win32)
 - [ ] Renderização acelerada por GPU (OpenGL/Vulkan) no Desktop
 - [ ] Integrar execução e bindings de cena do ShScripts ao editor
-- [ ] Exportação completa de jogos (entry point, bindings e assets)
-- [ ] Build e empacotamento de projetos exportados para Android/APK e Desktop
+- [x] Build de executável Linux básico para projetos exportados
+- [ ] Renderização completa de cenas, assets e bindings ShScripts no runtime exportado
+- [ ] Build e empacotamento de projetos exportados para Android/APK e Windows
 - [ ] Mini assistente integrado (versão básica)
 - [ ] Integração com LLPT (assistente local treinado para a engine)
 - [ ] Versão pública da engine

@@ -17,7 +17,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <unordered_map>
 #include <vector>
@@ -183,6 +185,105 @@ void DrawVirtualJoystick(ImDrawList* drawList,
     drawList->AddCircle(center, outerRadius, IM_COL32(255, 255, 255, 180), 32, 2.0f);
     drawList->AddCircleFilled(knobCenter, knobRadius, IM_COL32(0, 180, 216, 210), 32);
     drawList->AddCircle(knobCenter, knobRadius, IM_COL32(255, 255, 255, 230), 32, 2.0f);
+}
+
+bool ExportPlatformButton(
+    const char* id,
+    const char* label,
+    Functions::ExportPlatform platform,
+    float scale,
+    float buttonWidth
+) {
+    const ImVec2 size(buttonWidth, 76.0f * scale);
+    const ImVec2 position = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::Button(id, size);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float centerX = position.x + size.x * 0.5f;
+    const float iconTop = position.y + 8.0f * scale;
+    const ImU32 foreground = ImGui::GetColorU32(ImGuiCol_Text);
+
+    if (platform == Functions::ExportPlatform::Android) {
+        const ImU32 green = IM_COL32(61, 220, 132, 255);
+        const ImVec2 headMin(centerX - 16.0f * scale, iconTop + 3.0f * scale);
+        const ImVec2 headMax(centerX + 16.0f * scale, iconTop + 21.0f * scale);
+        draw->AddLine(ImVec2(centerX - 9.0f * scale, iconTop + 4.0f * scale),
+                      ImVec2(centerX - 15.0f * scale, iconTop - 3.0f * scale), green, 2.0f * scale);
+        draw->AddLine(ImVec2(centerX + 9.0f * scale, iconTop + 4.0f * scale),
+                      ImVec2(centerX + 15.0f * scale, iconTop - 3.0f * scale), green, 2.0f * scale);
+        draw->AddRectFilled(headMin, headMax, green, 8.0f * scale,
+                            ImDrawFlags_RoundCornersTop);
+        draw->AddCircleFilled(ImVec2(centerX - 8.0f * scale, iconTop + 12.0f * scale),
+                              1.5f * scale, IM_COL32(20, 32, 28, 255));
+        draw->AddCircleFilled(ImVec2(centerX + 8.0f * scale, iconTop + 12.0f * scale),
+                              1.5f * scale, IM_COL32(20, 32, 28, 255));
+        draw->AddRectFilled(ImVec2(centerX - 16.0f * scale, iconTop + 19.0f * scale),
+                            ImVec2(centerX + 16.0f * scale, iconTop + 34.0f * scale),
+                            green, 3.0f * scale);
+        draw->AddRectFilled(ImVec2(centerX - 22.0f * scale, iconTop + 20.0f * scale),
+                            ImVec2(centerX - 18.0f * scale, iconTop + 32.0f * scale),
+                            green, 2.0f * scale);
+        draw->AddRectFilled(ImVec2(centerX + 18.0f * scale, iconTop + 20.0f * scale),
+                            ImVec2(centerX + 22.0f * scale, iconTop + 32.0f * scale),
+                            green, 2.0f * scale);
+        draw->AddRectFilled(ImVec2(centerX - 12.0f * scale, iconTop + 32.0f * scale),
+                            ImVec2(centerX - 6.0f * scale, iconTop + 39.0f * scale),
+                            green, 2.0f * scale);
+        draw->AddRectFilled(ImVec2(centerX + 6.0f * scale, iconTop + 32.0f * scale),
+                            ImVec2(centerX + 12.0f * scale, iconTop + 39.0f * scale),
+                            green, 2.0f * scale);
+    } else if (platform == Functions::ExportPlatform::Windows) {
+        const float pane = 11.0f * scale;
+        const float gap = 2.0f * scale;
+        const float left = centerX - pane - gap * 0.5f;
+        const float top = iconTop + 4.0f * scale;
+        const ImU32 blue = IM_COL32(0, 164, 239, 255);
+        draw->AddRectFilled(ImVec2(left, top), ImVec2(left + pane, top + pane), blue);
+        draw->AddRectFilled(ImVec2(left + pane + gap, top), ImVec2(left + 2.0f * pane + gap, top + pane), blue);
+        draw->AddRectFilled(ImVec2(left, top + pane + gap), ImVec2(left + pane, top + 2.0f * pane + gap), blue);
+        draw->AddRectFilled(ImVec2(left + pane + gap, top + pane + gap),
+                            ImVec2(left + 2.0f * pane + gap, top + 2.0f * pane + gap), blue);
+    } else {
+        const float top = iconTop + 2.0f * scale;
+        const ImU32 black = IM_COL32(30, 30, 30, 255);
+        const ImU32 white = IM_COL32(245, 245, 245, 255);
+        const ImU32 orange = IM_COL32(255, 166, 35, 255);
+        draw->AddEllipseFilled(ImVec2(centerX, top + 17.0f * scale),
+                               ImVec2(13.0f * scale, 18.0f * scale), black);
+        draw->AddEllipseFilled(ImVec2(centerX, top + 20.0f * scale),
+                               ImVec2(8.0f * scale, 11.0f * scale), white);
+        draw->AddTriangleFilled(ImVec2(centerX - 4.0f * scale, top + 15.0f * scale),
+                                ImVec2(centerX + 4.0f * scale, top + 15.0f * scale),
+                                ImVec2(centerX, top + 20.0f * scale), orange);
+        draw->AddCircleFilled(ImVec2(centerX - 5.0f * scale, top + 7.0f * scale), 1.8f * scale, white);
+        draw->AddCircleFilled(ImVec2(centerX + 5.0f * scale, top + 7.0f * scale), 1.8f * scale, white);
+        draw->AddLine(ImVec2(centerX - 7.0f * scale, top + 34.0f * scale),
+                      ImVec2(centerX - 14.0f * scale, top + 37.0f * scale), orange, 3.0f * scale);
+        draw->AddLine(ImVec2(centerX + 7.0f * scale, top + 34.0f * scale),
+                      ImVec2(centerX + 14.0f * scale, top + 37.0f * scale), orange, 3.0f * scale);
+    }
+
+    const ImVec2 labelSize = ImGui::CalcTextSize(label);
+    draw->AddText(ImVec2(centerX - labelSize.x * 0.5f,
+                         position.y + size.y - labelSize.y - 7.0f * scale),
+                  foreground, label);
+    return clicked;
+}
+
+std::string DefaultExportDirectory(
+    const std::string& projectPath,
+    Functions::ExportPlatform platform
+) {
+    const char* home = std::getenv("HOME");
+#if defined(_WIN32)
+    if (!home || !*home) home = std::getenv("USERPROFILE");
+#endif
+    std::filesystem::path base = home && *home
+        ? std::filesystem::path(home)
+        : std::filesystem::temp_directory_path();
+    const char* target = platform == Functions::ExportPlatform::Android ? "Android" :
+                         platform == Functions::ExportPlatform::Windows ? "Windows" : "Linux";
+    return (base / "Documents" / "Sharp Engine" / "Exports" /
+            (std::filesystem::path(projectPath).filename().string() + "-" + target)).string();
 }
 
 } // namespace
@@ -3303,27 +3404,51 @@ void EditorView::RenderExportHub(float scale) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * scale, 12.0f * scale));
 
     if (ImGui::Begin("Export", &m_ShowExportHub, ImGuiWindowFlags_NoCollapse)) {
-        ImGui::TextUnformatted("Gerar código C++ intermediário para este projeto.");
-        ImGui::TextWrapped(
-            "Cenas .shcn viram fábricas de nós C++; scripts ShScripts são incluídos "
-            "com o runtime ShScripts."
-        );
+        ImGui::TextUnformatted("Compile seu projeto para uma plataforma:");
         ImGui::Spacing();
-        if (ImGui::Button("Gerar C++", ImVec2(150.0f * scale, 36.0f * scale))) {
+        const float buttonGap = ImGui::GetStyle().ItemSpacing.x;
+        const float buttonWidth = std::min(
+            136.0f * scale,
+            std::max(1.0f, (ImGui::GetContentRegionAvail().x - 2.0f * buttonGap) / 3.0f));
+
+        const auto buildForPlatform = [this](Functions::ExportPlatform platform) {
             if (!m_Functions.SaveProject()) {
                 m_ExportStatus = "Não foi possível salvar o projeto antes da geração.";
             } else {
                 std::string error;
-                if (Functions::CppProjectExporter::ExportProject(m_CurrentProjectPath, &error)) {
-                    m_ExportStatus = "C++ gerado em Export/GeneratedProject.cpp e GeneratedProject.hpp.";
+                std::string applicationPath;
+                const std::string outputDirectory =
+                    DefaultExportDirectory(m_CurrentProjectPath, platform);
+                if (Functions::CppProjectExporter::BuildProject(
+                        m_CurrentProjectPath, platform, outputDirectory,
+                        &applicationPath, &error)) {
+                    m_ExportStatus = "Aplicativo compilado: " + applicationPath;
                 } else {
-                    m_ExportStatus = "Falha ao gerar C++: " + error;
+                    m_ExportStatus = "Falha na exportação: " + error;
                 }
             }
+        };
+        if (ExportPlatformButton("##ExportAndroid", "Android",
+                                 Functions::ExportPlatform::Android, scale, buttonWidth)) {
+            buildForPlatform(Functions::ExportPlatform::Android);
         }
+        ImGui::SameLine();
+        if (ExportPlatformButton("##ExportWindows", "Windows",
+                                 Functions::ExportPlatform::Windows, scale, buttonWidth)) {
+            buildForPlatform(Functions::ExportPlatform::Windows);
+        }
+        ImGui::SameLine();
+        if (ExportPlatformButton("##ExportLinux", "Linux",
+                                 Functions::ExportPlatform::Linux, scale, buttonWidth)) {
+            buildForPlatform(Functions::ExportPlatform::Linux);
+        }
+        ImGui::Spacing();
         ImGui::TextWrapped(
-            "Isso ainda não gera APK: a compilação e o empacotamento Android "
-            "precisam do SDK/NDK e de uma etapa de build."
+            "Os arquivos gerados e o aplicativo ficam em Documents/Sharp Engine/Exports, "
+            "fora da pasta do projeto."
+        );
+        ImGui::TextWrapped(
+            "Linux compila as cenas e pontes C++; os scripts continuam usando o runtime ShScripts."
         );
         if (!m_ExportStatus.empty()) {
             ImGui::Spacing();

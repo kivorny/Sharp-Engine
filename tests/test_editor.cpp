@@ -4,6 +4,7 @@
 #include "Functions/Main/MainFunctions.hpp"
 #include "Engine/Platform/AndroidAssetManager.hpp"
 #include <cassert>
+#include <cstdlib>
 #include <iostream>
 #include <fstream>
 #include <filesystem>
@@ -437,10 +438,18 @@ void TestCppProjectExport() {
     ));
     assert(editor.SaveProject());
     editor.CreateNewScene3D("Cena 3D.shcn");
+    editor.SetMainScene("Scenes/Cena Principal.shcn");
     assert(editor.SaveProject());
 
-    assert(Functions::CppProjectExporter::ExportProject(projectPath.string(), &error));
-    const fs::path generatedPath = projectPath / "Export" / "GeneratedProject.cpp";
+    const fs::path exportPath = fs::path(testDir) / "BuildArtifacts" / "CppExportGame-Linux";
+    assert(!Functions::CppProjectExporter::ExportProject(
+        projectPath.string(), (projectPath / "Export").string(), &error));
+    assert(error.find("fora da pasta do projeto") != std::string::npos);
+    assert(!fs::exists(projectPath / "Export"));
+    assert(Functions::CppProjectExporter::ExportProject(
+        projectPath.string(), exportPath.string(), &error));
+    const fs::path generatedPath = exportPath / "GeneratedProject.cpp";
+    assert(!fs::exists(projectPath / "Export"));
     std::ifstream generatedFile(generatedPath, std::ios::binary);
     assert(generatedFile.is_open());
     const std::string generated((std::istreambuf_iterator<char>(generatedFile)),
@@ -451,14 +460,41 @@ void TestCppProjectExport() {
     assert(generated.find("skyCloudQuality") != std::string::npos);
     assert(generated.find("RunScript_0_Main") != std::string::npos);
     assert(generated.find("runtime.Run(source, \"Scripts/Main.sharp\")") != std::string::npos);
-    std::ifstream generatedHeader(projectPath / "Export" / "GeneratedProject.hpp");
+    std::ifstream generatedHeader(exportPath / "GeneratedProject.hpp");
     const std::string declarations((std::istreambuf_iterator<char>(generatedHeader)),
                                    std::istreambuf_iterator<char>());
     assert(declarations.find("CreateScene_") != std::string::npos);
     assert(declarations.find("RunScript_") != std::string::npos);
+    std::ifstream generatedMain(exportPath / "main.cpp", std::ios::binary);
+    const std::string appSource((std::istreambuf_iterator<char>(generatedMain)),
+                                std::istreambuf_iterator<char>());
+    assert(appSource.find("Sharp::Renderer::Window2D::Create") != std::string::npos);
+    assert(appSource.find("Sharp::Scripting::Generated::RunScript_") != std::string::npos);
+    assert(appSource.find("scenes.push_back(Sharp::GeneratedProject::CreateScene_0_Cena_Principal())") !=
+           std::string::npos);
+    assert(fs::exists(exportPath / "CMakeLists.txt"));
+
+    std::string applicationPath;
+    assert(Functions::CppProjectExporter::BuildProject(
+        projectPath.string(), Functions::ExportPlatform::Linux, exportPath.string(),
+        &applicationPath, &error));
+    assert(fs::is_regular_file(applicationPath));
+    const std::string runCommand = "\"" + applicationPath + "\" --headless";
+    assert(std::system(runCommand.c_str()) == 0);
+    assert(!Functions::CppProjectExporter::BuildProject(
+        projectPath.string(), Functions::ExportPlatform::Android,
+        (projectPath / "AndroidExport").string(), nullptr, &error));
+    assert(error.find("APK") != std::string::npos);
+    assert(!fs::exists(projectPath / "AndroidExport"));
+    assert(!Functions::CppProjectExporter::BuildProject(
+        projectPath.string(), Functions::ExportPlatform::Windows,
+        (projectPath / "WindowsExport").string(), nullptr, &error));
+    assert(error.find("runtime nativo") != std::string::npos);
+    assert(!fs::exists(projectPath / "WindowsExport"));
 
     assert(editor.SaveScriptFile("Scripts/Broken.sharp", "var invalid = ;"));
-    assert(!Functions::CppProjectExporter::ExportProject(projectPath.string(), &error));
+    assert(!Functions::CppProjectExporter::ExportProject(
+        projectPath.string(), exportPath.string(), &error));
     assert(error.find("Scripts/Broken.sharp") != std::string::npos);
     std::ifstream preservedFile(generatedPath, std::ios::binary);
     const std::string preserved((std::istreambuf_iterator<char>(preservedFile)),

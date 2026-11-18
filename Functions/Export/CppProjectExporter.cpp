@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -368,10 +369,149 @@ void SetError(std::string* outError, const std::string& message) {
     if (outError) *outError = message;
 }
 
+bool IsWithinDirectory(const fs::path& directory, const fs::path& candidate) {
+    const fs::path relative = candidate.lexically_relative(directory);
+    if (relative.empty() || relative == ".") return true;
+    return !relative.is_absolute() && *relative.begin() != "..";
+}
+
+std::string EscapeCMakeString(const std::string& value) {
+    std::string escaped;
+    escaped.reserve(value.size());
+    for (char character : value) {
+        if (character == '\\' || character == '"') escaped.push_back('\\');
+        escaped.push_back(character);
+    }
+    return escaped;
+}
+
+bool WriteTextFile(const fs::path& path, const std::string& contents) {
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    if (!output.is_open()) return false;
+    output << contents;
+    return static_cast<bool>(output);
+}
+
+std::string BuildGameMain(
+    const std::vector<std::string>& sceneFunctions,
+    const std::vector<std::string>& scriptFunctions
+) {
+    std::ostringstream source;
+    source << R"(#include "GeneratedProject.hpp"
+#include "Engine/2D/Engine2D.hpp"
+#include "Engine/2D/Renderer/SoftwareRenderer2D.hpp"
+#include "Engine/Scripting/ShScripts/Runtime/ShRuntime.hpp"
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+void RenderNode(
+    Sharp::Renderer::SoftwareRenderer2D& renderer,
+    const std::shared_ptr<Sharp::Functions::SceneNode>& node,
+    float parentX = 0.0f,
+    float parentY = 0.0f,
+    float parentRotation = 0.0f,
+    float parentScaleX = 1.0f,
+    float parentScaleY = 1.0f
+) {
+    if (!node || !node->visible) return;
+    const float x = parentX + node->position[0];
+    const float y = parentY + node->position[1];
+    const float rotation = parentRotation + node->rotation[2];
+    const float scaleX = parentScaleX * node->scale[0];
+    const float scaleY = parentScaleY * node->scale[1];
+    if (node->type == "Sprite2D" || node->type == "Button" ||
+        node->type == "Control" || node->type == "Label") {
+        const Sharp::Renderer::Color color(
+            node->color[0], node->color[1], node->color[2], node->color[3]);
+        const Sharp::Math::Vector2 center(
+            480.0f + x, 270.0f - y);
+        const Sharp::Math::Vector2 size(
+            std::max(1.0f, 64.0f * std::abs(scaleX)),
+            std::max(1.0f, 64.0f * std::abs(scaleY)));
+        renderer.DrawRotatedQuad(
+            center, size, rotation * 0.01745329251994329577f, color);
+    }
+    for (const auto& child : node->children) {
+        RenderNode(renderer, child, x, y, rotation, scaleX, scaleY);
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    bool headless = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--headless") headless = true;
+    }
+
+    Sharp::Renderer::WindowConfig config;
+    config.title = "Sharp Engine Game";
+    config.width = 960;
+    config.height = 540;
+    config.headless = headless;
+    auto window = Sharp::Renderer::Window2D::Create(config);
+    if (!window || !window->IsOpen()) {
+        std::cerr << "Não foi possível abrir a janela do jogo.\n";
+        return 1;
+    }
+
+    Sharp::Scripting::ShRuntime runtime;
+    runtime.SetOutput([](const std::string& line) { std::cout << line << '\n'; });
+)";
+    for (const auto& functionName : scriptFunctions) {
+        source << "    if (!Sharp::Scripting::Generated::" << functionName
+               << "(runtime)) {\n"
+               << "        std::cerr << \"Falha ao executar um script do projeto.\\n\";\n"
+               << "        return 1;\n"
+               << "    }\n";
+    }
+    source << R"(
+    std::vector<std::shared_ptr<Sharp::Functions::SceneNode>> scenes;
+)";
+    for (const auto& functionName : sceneFunctions) {
+        source << "    scenes.push_back(Sharp::GeneratedProject::"
+               << functionName << "());\n";
+    }
+    source << R"(
+    auto framebuffer = std::make_shared<Sharp::Renderer::Framebuffer>(
+        window->GetWidth(), window->GetHeight(),
+        Sharp::Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    Sharp::Renderer::SoftwareRenderer2D renderer(framebuffer);
+    while (window->IsOpen()) {
+        if (!window->PollEvents()) break;
+        renderer.Clear(Sharp::Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+        if (!scenes.empty()) RenderNode(renderer, scenes.front());
+        window->Present(*framebuffer);
+        if (window->IsHeadless()) break;
+    }
+    window->Close();
+    return 0;
+}
+)";
+    return source.str();
+}
+
+std::string QuoteShellArgument(const std::string& argument) {
+    std::string quoted = "'";
+    for (char character : argument) {
+        if (character == '\'') quoted += "'\\''";
+        else quoted.push_back(character);
+    }
+    quoted.push_back('\'');
+    return quoted;
+}
+
 } // namespace
 
 bool CppProjectExporter::ExportProject(
     const std::string& projectPath,
+    const std::string& outputDirectory,
     std::string* outError
 ) {
     std::error_code ec;
@@ -383,6 +523,25 @@ bool CppProjectExporter::ExportProject(
     if (!fs::is_directory(root, ec) || ec ||
         !fs::is_regular_file(root / "project.sharp", ec) || ec) {
         SetError(outError, "Selecione uma pasta válida de projeto Sharp Engine.");
+        return false;
+    }
+    const fs::path outputDir = fs::absolute(outputDirectory, ec).lexically_normal();
+    if (ec) {
+        SetError(outError, "Não foi possível resolver a pasta de saída.");
+        return false;
+    }
+    const fs::path canonicalRoot = fs::weakly_canonical(root, ec);
+    if (ec) {
+        SetError(outError, "Não foi possível resolver a pasta real do projeto.");
+        return false;
+    }
+    const fs::path canonicalOutput = fs::weakly_canonical(outputDir, ec);
+    if (ec) {
+        SetError(outError, "Não foi possível resolver a pasta real de saída.");
+        return false;
+    }
+    if (IsWithinDirectory(canonicalRoot, canonicalOutput)) {
+        SetError(outError, "A pasta de saída precisa ficar fora da pasta do projeto.");
         return false;
     }
 
@@ -428,6 +587,31 @@ bool CppProjectExporter::ExportProject(
     }
 
     std::sort(sceneFiles.begin(), sceneFiles.end());
+    std::ifstream projectConfig(root / "project.sharp");
+    if (!projectConfig.is_open()) {
+        SetError(outError, "Não foi possível ler project.sharp para localizar a cena principal.");
+        return false;
+    }
+    std::string mainScenePath;
+    std::string configLine;
+    constexpr const char* mainSceneKey = "mainScene=";
+    while (std::getline(projectConfig, configLine)) {
+        if (!configLine.empty() && configLine.back() == '\r') configLine.pop_back();
+        if (configLine.compare(0, std::char_traits<char>::length(mainSceneKey), mainSceneKey) == 0) {
+            mainScenePath = configLine.substr(std::char_traits<char>::length(mainSceneKey));
+            std::replace(mainScenePath.begin(), mainScenePath.end(), '\\', '/');
+            break;
+        }
+    }
+    if (!mainScenePath.empty()) {
+        const auto mainScene = std::find_if(sceneFiles.begin(), sceneFiles.end(),
+            [&](const fs::path& path) {
+                return fs::relative(path, root).generic_string() == mainScenePath;
+            });
+        if (mainScene != sceneFiles.end()) {
+            std::rotate(sceneFiles.begin(), mainScene, std::next(mainScene));
+        }
+    }
     std::sort(scriptFiles.begin(), scriptFiles.end());
     std::vector<std::string> sceneFunctions;
     std::vector<std::string> scriptFunctions;
@@ -480,10 +664,9 @@ bool CppProjectExporter::ExportProject(
         }
         generated << result.Source << '\n';
     }
-    const fs::path outputDir = root / "Export";
     fs::create_directories(outputDir, ec);
     if (ec) {
-        SetError(outError, "Não foi possível criar a pasta Export do projeto.");
+        SetError(outError, "Não foi possível criar a pasta externa de saída.");
         return false;
     }
     std::ostringstream header;
@@ -501,31 +684,109 @@ bool CppProjectExporter::ExportProject(
     }
     header << "}\n";
 
-    const fs::path headerPath = outputDir / "GeneratedProject.hpp";
-    std::ofstream headerOutput(headerPath, std::ios::binary | std::ios::trunc);
-    if (!headerOutput.is_open()) {
-        SetError(outError, "Não foi possível gravar Export/GeneratedProject.hpp.");
-        return false;
-    }
-    headerOutput << header.str();
-    if (!headerOutput) {
-        SetError(outError, "Falha ao gravar Export/GeneratedProject.hpp.");
+    if (!WriteTextFile(outputDir / "GeneratedProject.hpp", header.str())) {
+        SetError(outError, "Não foi possível gravar GeneratedProject.hpp na pasta de saída.");
         return false;
     }
 
-    const fs::path sourcePath = outputDir / "GeneratedProject.cpp";
-    std::ofstream sourceOutput(sourcePath, std::ios::binary | std::ios::trunc);
-    if (!sourceOutput.is_open()) {
-        SetError(outError, "Não foi possível gravar Export/GeneratedProject.cpp.");
+    if (!WriteTextFile(
+            outputDir / "GeneratedProject.cpp",
+            "#include \"GeneratedProject.hpp\"\n\n" + generated.str())) {
+        SetError(outError, "Não foi possível gravar GeneratedProject.cpp na pasta de saída.");
         return false;
     }
-    sourceOutput << "#include \"GeneratedProject.hpp\"\n\n" << generated.str();
-    if (!sourceOutput) {
-        SetError(outError, "Falha ao gravar Export/GeneratedProject.cpp.");
+
+#if defined(SHARP_ENGINE_SOURCE_DIR)
+    const fs::path engineRoot = fs::path(SHARP_ENGINE_SOURCE_DIR);
+#else
+    const fs::path engineRoot = fs::current_path();
+#endif
+    std::ostringstream cmake;
+    cmake << "cmake_minimum_required(VERSION 3.16)\n"
+          << "project(SharpGeneratedGame LANGUAGES C CXX)\n"
+          << "set(CMAKE_CXX_STANDARD 17)\n"
+          << "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n"
+          << "set(CMAKE_RUNTIME_OUTPUT_DIRECTORY \"${CMAKE_BINARY_DIR}/package\")\n"
+          << "add_subdirectory(\"" << EscapeCMakeString(engineRoot.generic_string())
+          << "\" \"${CMAKE_BINARY_DIR}/sharp-engine\")\n"
+          << "add_executable(SharpGeneratedGame main.cpp GeneratedProject.cpp)\n"
+          << "target_link_libraries(SharpGeneratedGame PRIVATE Engine2D Engine3D Functions ShScripts)\n"
+          << "target_include_directories(SharpGeneratedGame PRIVATE \""
+          << EscapeCMakeString(engineRoot.generic_string()) << "\")\n"
+          << "if(EXISTS \"${CMAKE_CURRENT_SOURCE_DIR}/Assets\")\n"
+          << "    file(COPY \"${CMAKE_CURRENT_SOURCE_DIR}/Assets\" DESTINATION \"${CMAKE_BINARY_DIR}/package\")\n"
+          << "endif()\n";
+    if (!WriteTextFile(outputDir / "CMakeLists.txt", cmake.str()) ||
+        !WriteTextFile(outputDir / "main.cpp", BuildGameMain(sceneFunctions, scriptFunctions))) {
+        SetError(outError, "Não foi possível gravar os arquivos de build do jogo.");
         return false;
+    }
+
+    const fs::path projectAssets = root / "Assets";
+    if (fs::is_directory(projectAssets, ec) && !ec) {
+        fs::copy(projectAssets, outputDir / "Assets",
+                 fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            SetError(outError, "Não foi possível copiar os assets para a pasta externa de saída.");
+            return false;
+        }
     }
     if (outError) outError->clear();
     return true;
+}
+
+bool CppProjectExporter::BuildProject(
+    const std::string& projectPath,
+    ExportPlatform platform,
+    const std::string& outputDirectory,
+    std::string* outApplicationPath,
+    std::string* outError
+) {
+    if (platform != ExportPlatform::Linux) {
+        SetError(outError, platform == ExportPlatform::Android
+            ? "A exportação Android ainda não está implementada: falta um runtime de jogo NativeActivity e empacotamento APK."
+            : "A exportação Windows ainda não está implementada: a engine ainda não possui janela/runtime nativo para Windows.");
+        return false;
+    }
+#if !defined(__linux__)
+    SetError(outError, "A compilação Linux precisa ser executada em um host Linux.");
+    return false;
+#else
+    if (!ExportProject(projectPath, outputDirectory, outError)) return false;
+
+    const fs::path outputDir = fs::absolute(outputDirectory).lexically_normal();
+    const fs::path buildDir = outputDir / "build";
+    const fs::path buildLog = buildDir / "build.log";
+    std::error_code ec;
+    fs::create_directories(buildDir, ec);
+    if (ec) {
+        SetError(outError, "Não foi possível criar a pasta de compilação externa.");
+        return false;
+    }
+
+    const std::string configureCommand =
+        "cmake -S " + QuoteShellArgument(outputDir.string()) +
+        " -B " + QuoteShellArgument(buildDir.string()) +
+        " -DCMAKE_BUILD_TYPE=Release > " + QuoteShellArgument(buildLog.string()) + " 2>&1";
+    const std::string buildCommand =
+        "cmake --build " + QuoteShellArgument(buildDir.string()) +
+        " --target SharpGeneratedGame --config Release >> " +
+        QuoteShellArgument(buildLog.string()) + " 2>&1";
+    if (std::system(configureCommand.c_str()) != 0 ||
+        std::system(buildCommand.c_str()) != 0) {
+        SetError(outError, "A compilação Linux falhou. Consulte o log: " + buildLog.string());
+        return false;
+    }
+
+    const fs::path applicationPath = buildDir / "package" / "SharpGeneratedGame";
+    if (!fs::is_regular_file(applicationPath, ec) || ec) {
+        SetError(outError, "A compilação terminou sem gerar o executável esperado.");
+        return false;
+    }
+    if (outApplicationPath) *outApplicationPath = applicationPath.string();
+    if (outError) outError->clear();
+    return true;
+#endif
 }
 
 } // namespace Sharp::Functions
