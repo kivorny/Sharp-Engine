@@ -19,10 +19,12 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 file(GLOB_RECURSE ENGINE_2D_SOURCES CONFIGURE_DEPENDS
     "Engine/2D/*.cpp"
     "Engine/Platform/*.cpp"
+    "Engine/Scene/*.cpp"
 )
 file(GLOB_RECURSE ENGINE_2D_HEADERS CONFIGURE_DEPENDS
     "Engine/2D/*.hpp"
     "Engine/Platform/*.hpp"
+    "Engine/Scene/*.hpp"
 )
 
 # Engine 3D Library
@@ -86,7 +88,7 @@ target_compile_definitions(Functions PRIVATE SHARP_ENGINE_SOURCE_DIR="${CMAKE_CU
 
 add_library(ShScripts STATIC ${SHSCRIPTS_SOURCES} ${SHSCRIPTS_HEADERS})
 target_include_directories(ShScripts PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(Functions PUBLIC ShScripts)
+target_link_libraries(Functions PUBLIC ShScripts Engine2D)
 # Quando os Bindings forem implementados, descomentar:
 # target_link_libraries(ShScripts PUBLIC Engine2D Engine3D)
 
@@ -253,6 +255,9 @@ else()
     add_executable(SharpEngineTestsShScripts tests/test_shscripts.cpp)
     target_link_libraries(SharpEngineTestsShScripts PRIVATE ShScripts)
 
+    add_executable(SharpEngineTestsExport tests/test_export.cpp)
+    target_link_libraries(SharpEngineTestsExport PRIVATE Engine2D)
+
     add_test(NAME AllTests COMMAND SharpEngineTests)
     set_tests_properties(AllTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
@@ -276,4 +281,7 @@ else()
 
     add_test(NAME ShScriptsTests COMMAND SharpEngineTestsShScripts)
     set_tests_properties(ShScriptsTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_test(NAME ExportTests COMMAND SharpEngineTestsExport)
+    set_tests_properties(ExportTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
