@@ -2192,6 +2192,50 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
     if (ImGui::BeginChild("##CentralEngineViewport", size, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ImVec2 contentSize = ImGui::GetContentRegionAvail();
         ImVec2 viewportPos = ImGui::GetCursorScreenPos();
+        const float toolbarHeight = 42.0f * scale;
+        const bool show3DTransformHub = m_WorkspaceMode == WorkspaceMode::Mode3D &&
+                                        contentSize.x > 4.0f &&
+                                        contentSize.y > toolbarHeight + 16.0f * scale;
+        if (show3DTransformHub) {
+            ImGui::SetCursorScreenPos(viewportPos);
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.086f, 0.106f, 0.137f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.188f, 0.220f, 0.263f, 1.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * scale);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f * scale, 4.0f * scale));
+            if (ImGui::BeginChild("##3DTransformHub", ImVec2(contentSize.x, toolbarHeight), true,
+                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+                auto selected = m_Functions.GetSelectedNode();
+                if (selected && (selected->type == "MeshInstance3D" || selected->type == "Node3D")) {
+                    ImGui::TextDisabled("POS");
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(std::max(100.0f * scale, ImGui::GetContentRegionAvail().x * 0.38f));
+                    bool transformChanged = ImGui::DragFloat3(
+                        "##3DPosition", selected->position, 0.05f, 0.0f, 0.0f, "%.2f");
+
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("ROT");
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(std::max(100.0f * scale, ImGui::GetContentRegionAvail().x * 0.58f));
+                    transformChanged |= ImGui::DragFloat3(
+                        "##3DRotation", selected->rotation, 0.5f, 0.0f, 0.0f, "%.2f");
+
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("LARGURA");
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(-1.0f);
+                    transformChanged |= ImGui::DragFloat(
+                        "##3DWidth", &selected->scale[0], 0.05f, 0.0f, 0.0f, "%.2f");
+                    if (transformChanged) SetModified(true);
+                } else {
+                    ImGui::TextDisabled("Selecione um objeto 3D para editar a transformação.");
+                }
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor(2);
+            contentSize = ImGui::GetContentRegionAvail();
+            viewportPos = ImGui::GetCursorScreenPos();
+        }
         int vpW = static_cast<int>(contentSize.x);
         int vpH = static_cast<int>(contentSize.y);
         const bool has3DViewport = m_WorkspaceMode == WorkspaceMode::Mode3D && vpW > 4 && vpH > 4;
