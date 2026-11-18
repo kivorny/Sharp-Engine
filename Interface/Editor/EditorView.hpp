@@ -213,6 +213,7 @@ private:
     bool m_OpenHamburgerMenuRequested = false;
     bool m_ShowProjectHub = false;
     bool m_ShowExportHub = false;
+    std::string m_ExportStatus;
     bool m_ShowRestartConfirmModal = false;
     bool m_ShowExitConfirmModal = false;
     bool m_ShowSelectMainSceneModal = false;

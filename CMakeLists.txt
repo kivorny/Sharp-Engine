@@ -85,6 +85,7 @@ target_include_directories(Functions PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_library(ShScripts STATIC ${SHSCRIPTS_SOURCES} ${SHSCRIPTS_HEADERS})
 target_include_directories(ShScripts PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(Functions PUBLIC ShScripts)
 # Quando os Bindings forem implementados, descomentar:
 # target_link_libraries(ShScripts PUBLIC Engine2D Engine3D)
 

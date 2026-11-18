@@ -1111,7 +1111,7 @@ bool EditorFunctions::CreateScriptFile(const std::string& relativePath, const st
     std::string content = initialContent;
     if (content.empty()) {
         std::string className = fullPath.stem().string();
-        if (fullPath.extension() == ".shscripts") {
+        if (fullPath.extension() == ".sharp" || fullPath.extension() == ".shscripts") {
             content =
                 "# Script Sharp Engine\n"
                 "fun OnReady() {\n"

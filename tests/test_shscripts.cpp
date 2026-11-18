@@ -1,4 +1,5 @@
 #include "Engine/Scripting/ShScripts/ShScripts.hpp"
+#include "Engine/Scripting/ShScripts/Compiler/CppTranspiler.hpp"
 #include "Engine/Scripting/ShScripts/AST/AstPrinter.hpp"
 #include "Engine/Scripting/ShScripts/Diagnostics/DiagnosticEngine.hpp"
 #include "Engine/Scripting/ShScripts/Lexer/Lexer.hpp"
@@ -138,6 +139,27 @@ void TestLexerAndPrinter() {
           "AST printer renders expression trees");
 }
 
+void TestCppTranspiler() {
+    Sharp::Scripting::CppTranspiler transpiler;
+    const auto result = transpiler.Transpile(
+        "var message = \"hello\\nworld\"; print(message);",
+        "Scripts/Main.sharp",
+        "RunMain"
+    );
+    Check(result.Success, "valid ShScripts source generates C++");
+    Check(result.Source.find("bool RunMain(Sharp::Scripting::ShRuntime& runtime)") != std::string::npos,
+          "generated C++ provides an executable runtime bridge");
+    Check(result.Source.find("\\n") != std::string::npos &&
+          result.Source.find("Scripts/Main.sharp") != std::string::npos,
+          "generated C++ safely preserves source and diagnostic filename");
+
+    const auto invalid = transpiler.Transpile("var broken = ;", "broken.sharp", "RunBroken");
+    Check(!invalid.Success && !invalid.Diagnostics.empty(),
+          "invalid ShScripts source returns parser diagnostics instead of C++");
+    const auto invalidName = transpiler.Transpile("print(1);", "name.sharp", "bad-name");
+    Check(!invalidName.Success, "invalid C++ function identifiers are rejected");
+}
+
 } // namespace
 
 int main() {
@@ -145,6 +167,7 @@ int main() {
     TestErrorsAndState();
     TestNativeAndMembers();
     TestLexerAndPrinter();
+    TestCppTranspiler();
     if (failures != 0) {
         std::cerr << failures << " ShScripts test(s) failed\n";
         return 1;

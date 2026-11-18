@@ -139,6 +139,7 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 - **Assistente de IA:** chat dentro do editor — interface pronta, respostas ainda simuladas.
 - **Barra inferior:** Gerenciador de arquivos (ícones de pasta, arquivo e **modelo 3D** para `.mesh3d`/`.sharp3d`), Opções (contador de FPS, V-Sync), Console & Logs e Linha do tempo de animação.
 - **Menu hambúrguer:** Project Hub, Export Hub, reiniciar editor e sair — com confirmação e lista de arquivos novos/modificados não salvos.
+- **Exportação C++ intermediária:** o Export Hub gera `Export/GeneratedProject.cpp` e `GeneratedProject.hpp`, convertendo hierarquias e propriedades `.shcn` em fábricas C++ e incluindo os scripts ShScripts validados.
 - **Play / Pause / Restart** da cena.
 
 **Renderização da UI:** Dear ImGui desenhado por um renderizador por software próprio (`ImGuiSoftwareRenderer`) no Desktop; no Android usa os backends OpenGL ES 3 + Android do ImGui.
@@ -174,7 +175,9 @@ const bool ok = runtime.Run(R"(
 )", "Scripts/Main.sharp");
 ```
 
-O runtime fornece `print`, `str`, `type`, `assert`, `clock` e funções matemáticas (`abs`, `sqrt`, `floor`, `ceil`, `round`, `pow`, `min`, `max`). A aplicação hospedeira pode expor APIs da engine por `ShRuntime::DefineNative`; objetos `ScriptInstance` também podem ser compartilhados com scripts e receber/consultar membros. O runtime persiste variáveis entre chamadas a `Run`; `Reset()` inicia uma sessão limpa. A execução automática dos scripts a partir do editor e os bindings específicos de cena continuam sendo integração futura.
+O runtime fornece `print`, `str`, `type`, `assert`, `clock` e funções matemáticas (`abs`, `sqrt`, `floor`, `ceil`, `round`, `pow`, `min`, `max`). A aplicação hospedeira pode expor APIs da engine por `ShRuntime::DefineNative`; objetos `ScriptInstance` também podem ser compartilhados com scripts e receber/consultar membros. O runtime persiste variáveis entre chamadas a `Run`; `Reset()` inicia uma sessão limpa.
+
+O `CppTranspiler` valida a sintaxe usando o mesmo lexer/parser e gera uma função C++ que incorpora o script e o executa pelo `ShRuntime`. O Export Hub usa esse caminho para scripts `.sharp`/`.shscripts` e converte as propriedades e a hierarquia de cada `.shcn` em fábricas de `SceneNode` nativas. A geração é local e determinística; não envia código a um serviço de IA. Os scripts ainda dependem do runtime ShScripts e são interpretados em execução — não são traduzidos para instruções C++ nativas. `GeneratedProject.cpp` e `GeneratedProject.hpp` são uma etapa intermediária reutilizável, não um app completo nem um APK. A integração dos bindings de cena, entry point de jogo, assets e build/empacotamento Android ainda precisa ser feita.
 
 ### Formatos de arquivo
 
@@ -329,7 +332,7 @@ pull requests e execuções manuais.
 ## ⚠️ Problemas Conhecidos
 
 - Plugins e Assistente de IA no editor ainda são apenas interface (sem lógica real).
-- O Export Hub ainda não exporta jogos.
+- **Exportação:** o Export Hub gera C++ intermediário para scripts e cenas; ainda não compila nem empacota jogos ou APKs.
 
 ---
 
@@ -344,8 +347,8 @@ pull requests e execuções manuais.
 | Imagens | stb_image / stb_image_write |
 | Plataformas | Android (NDK), Linux (X11/headless) — Windows planejado |
 | CI | GitHub Actions (APK Android) |
-| Scripting | Interpretador próprio C++17 para `.sharp` (ShScripts) |
-| IA integrada | Mini assistente (planejado, integração futura com LLPT) |
+| Scripting | Interpretador C++17 para `.sharp` (ShScripts), com geração de bridge C++ |
+| IA integrada | Interface do assistente (integração futura) |
 
 ---
 
@@ -364,6 +367,7 @@ pull requests e execuções manuais.
 - [x] Projetos unificados 2D + 3D em `Documents/Sharp Projects`
 - [x] Sistema de saves de projetos
 - [x] Runtime ShScripts com parser, avaliador, funções e bindings nativos extensíveis
+- [x] Geração C++ intermediária para scripts ShScripts e cenas `.shcn`
 - [x] Build Android automatizado (CI)
 - [x] Layout responsivo do editor para retrato e telas estreitas
 - [x] Colisão e física 3D básica com passo fixo
@@ -371,9 +375,9 @@ pull requests e execuções manuais.
 - [ ] Suporte a Windows (Win32)
 - [ ] Renderização acelerada por GPU (OpenGL/Vulkan) no Desktop
 - [ ] Integrar execução e bindings de cena do ShScripts ao editor
-- [ ] Export Hub funcional
+- [ ] Exportação completa de jogos (entry point, bindings e assets)
+- [ ] Build e empacotamento de projetos exportados para Android/APK e Desktop
 - [ ] Mini assistente integrado (versão básica)
-- [ ] Exportação de jogos para Android/Desktop
 - [ ] Integração com LLPT (assistente local treinado para a engine)
 - [ ] Versão pública da engine
 

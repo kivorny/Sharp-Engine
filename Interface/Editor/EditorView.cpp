@@ -13,6 +13,7 @@
 #include "Engine/2D/Input/Input.hpp"
 #include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include "Functions/Editor/Tools/3D/Scene3D.hpp"
+#include "Functions/Export/CppProjectExporter.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -277,6 +278,7 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     m_OpenHamburgerMenuRequested = false;
     m_ShowProjectHub = false;
     m_ShowExportHub = false;
+    m_ExportStatus.clear();
     m_ShowRestartConfirmModal = false;
     m_ShowExitConfirmModal = false;
     m_ShowSelectMainSceneModal = false;
@@ -326,6 +328,7 @@ void EditorView::CloseProject(bool saveModifications) {
     m_OpenHamburgerMenuRequested = false;
     m_ShowProjectHub = false;
     m_ShowExportHub = false;
+    m_ExportStatus.clear();
     m_ShowRestartConfirmModal = false;
     m_ShowExitConfirmModal = false;
     m_ShowSelectMainSceneModal = false;
@@ -3300,7 +3303,32 @@ void EditorView::RenderExportHub(float scale) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * scale, 12.0f * scale));
 
     if (ImGui::Begin("Export", &m_ShowExportHub, ImGuiWindowFlags_NoCollapse)) {
-        // Por enquanto vai ficar vazio conforme especificação
+        ImGui::TextUnformatted("Gerar código C++ intermediário para este projeto.");
+        ImGui::TextWrapped(
+            "Cenas .shcn viram fábricas de nós C++; scripts ShScripts são incluídos "
+            "com o runtime ShScripts."
+        );
+        ImGui::Spacing();
+        if (ImGui::Button("Gerar C++", ImVec2(150.0f * scale, 36.0f * scale))) {
+            if (!m_Functions.SaveProject()) {
+                m_ExportStatus = "Não foi possível salvar o projeto antes da geração.";
+            } else {
+                std::string error;
+                if (Functions::CppProjectExporter::ExportProject(m_CurrentProjectPath, &error)) {
+                    m_ExportStatus = "C++ gerado em Export/GeneratedProject.cpp e GeneratedProject.hpp.";
+                } else {
+                    m_ExportStatus = "Falha ao gerar C++: " + error;
+                }
+            }
+        }
+        ImGui::TextWrapped(
+            "Isso ainda não gera APK: a compilação e o empacotamento Android "
+            "precisam do SDK/NDK e de uma etapa de build."
+        );
+        if (!m_ExportStatus.empty()) {
+            ImGui::Spacing();
+            ImGui::TextWrapped("%s", m_ExportStatus.c_str());
+        }
     }
     ImGui::End();
 

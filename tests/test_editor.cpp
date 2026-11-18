@@ -1,4 +1,5 @@
 #include "Functions/Editor/EditorFunctions.hpp"
+#include "Functions/Export/CppProjectExporter.hpp"
 #include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include "Functions/Main/MainFunctions.hpp"
 #include "Engine/Platform/AndroidAssetManager.hpp"
@@ -376,7 +377,8 @@ void TestEditorScriptManagement() {
     // Load content
     std::string content;
     assert(editor.LoadScriptFile(scriptRel, content));
-    assert(content.find("class Hero : Node2D") != std::string::npos);
+    assert(content.find("fun OnReady()") != std::string::npos);
+    assert(content.find("print(\"Script inicializado!\")") != std::string::npos);
 
     // Modify and save script
     std::string newCode = "// Custom Hero Implementation\nclass Hero {\n    int health = 100;\n}\n";
@@ -410,6 +412,61 @@ void TestEditorScriptManagement() {
     editor.CloseProject();
     CleanTestDir(testDir);
     std::cout << "  ✓ Editor Script Management tests passed!" << std::endl;
+}
+
+void TestCppProjectExport() {
+    std::cout << "[Test] C++ project export..." << std::endl;
+    const std::string testDir = "tests/temp_cpp_export";
+    CleanTestDir(testDir);
+    std::string error;
+    assert(Functions::MainFunctions::CreateNewProject("CppExportGame", testDir, &error));
+    const fs::path projectPath = fs::path(testDir) / "CppExportGame";
+
+    Functions::EditorFunctions editor;
+    assert(editor.LoadProject(projectPath.string()));
+    editor.CreateNewScene2D("Cena Principal.shcn");
+    auto root = editor.GetRootNode();
+    assert(root);
+    auto sprite = editor.AddNode(root, "Hero \"One\"", "Sprite2D");
+    assert(sprite);
+    sprite->position[0] = 4.25f;
+    sprite->scriptPath = "Scripts/Main.sharp";
+    assert(editor.SaveScriptFile(
+        "Scripts/Main.sharp",
+        "var message = \"hello\\nworld\"; print(message);"
+    ));
+    assert(editor.SaveProject());
+    editor.CreateNewScene3D("Cena 3D.shcn");
+    assert(editor.SaveProject());
+
+    assert(Functions::CppProjectExporter::ExportProject(projectPath.string(), &error));
+    const fs::path generatedPath = projectPath / "Export" / "GeneratedProject.cpp";
+    std::ifstream generatedFile(generatedPath, std::ios::binary);
+    assert(generatedFile.is_open());
+    const std::string generated((std::istreambuf_iterator<char>(generatedFile)),
+                                std::istreambuf_iterator<char>());
+    assert(generated.find("Cena_Principal") != std::string::npos);
+    assert(generated.find("Hero \\\"One\\\"") != std::string::npos);
+    assert(generated.find("position[0] = 4.25f") != std::string::npos);
+    assert(generated.find("skyCloudQuality") != std::string::npos);
+    assert(generated.find("RunScript_0_Main") != std::string::npos);
+    assert(generated.find("runtime.Run(source, \"Scripts/Main.sharp\")") != std::string::npos);
+    std::ifstream generatedHeader(projectPath / "Export" / "GeneratedProject.hpp");
+    const std::string declarations((std::istreambuf_iterator<char>(generatedHeader)),
+                                   std::istreambuf_iterator<char>());
+    assert(declarations.find("CreateScene_") != std::string::npos);
+    assert(declarations.find("RunScript_") != std::string::npos);
+
+    assert(editor.SaveScriptFile("Scripts/Broken.sharp", "var invalid = ;"));
+    assert(!Functions::CppProjectExporter::ExportProject(projectPath.string(), &error));
+    assert(error.find("Scripts/Broken.sharp") != std::string::npos);
+    std::ifstream preservedFile(generatedPath, std::ios::binary);
+    const std::string preserved((std::istreambuf_iterator<char>(preservedFile)),
+                                std::istreambuf_iterator<char>());
+    assert(preserved == generated);
+
+    CleanTestDir(testDir);
+    std::cout << "  ✓ C++ project export passed!" << std::endl;
 }
 
 void TestEditorNewScenesInMemory() {
@@ -1521,6 +1578,7 @@ int main() {
     TestEditorSceneHierarchyAndNodes();
     TestEditorScenePersistence();
     TestEditorScriptManagement();
+    TestCppProjectExport();
     TestEditorNewScenesInMemory();
     TestEditorModesAndPlayState();
     TestProjectMainSceneSerialization();
