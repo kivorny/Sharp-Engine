@@ -21,6 +21,8 @@ const std::unordered_map<std::string, TokenType> Lexer::s_keywords = {
     {"not",      TokenType::Not},
     {"fun",      TokenType::Fun},
     {"self",     TokenType::Self},
+    {"class",    TokenType::Class},
+    {"import",   TokenType::Import},
 };
 
 Lexer::Lexer(std::string fileName,
@@ -125,14 +127,25 @@ Token Lexer::ScanToken() {
         case ')': return MakeToken(TokenType::RightParen, loc);
         case '{': return MakeToken(TokenType::LeftBrace, loc);
         case '}': return MakeToken(TokenType::RightBrace, loc);
+        case '[': return MakeToken(TokenType::LeftBracket, loc);
+        case ']': return MakeToken(TokenType::RightBracket, loc);
         case ',': return MakeToken(TokenType::Comma, loc);
         case '.': return MakeToken(TokenType::Dot, loc);
         case ';': return MakeToken(TokenType::Semicolon, loc);
         case ':': return MakeToken(TokenType::Colon, loc);
-        case '+': return MakeToken(TokenType::Plus, loc);
-        case '-': return MakeToken(TokenType::Minus, loc);
-        case '*': return MakeToken(TokenType::Star, loc);
-        case '/': return MakeToken(TokenType::Slash, loc);
+        case '?': return MakeToken(TokenType::Question, loc);
+        case '+':
+            return Match('=') ? MakeToken(TokenType::PlusEqual, loc)
+                              : MakeToken(TokenType::Plus, loc);
+        case '-':
+            return Match('=') ? MakeToken(TokenType::MinusEqual, loc)
+                              : MakeToken(TokenType::Minus, loc);
+        case '*':
+            return Match('=') ? MakeToken(TokenType::StarEqual, loc)
+                              : MakeToken(TokenType::Star, loc);
+        case '/':
+            return Match('=') ? MakeToken(TokenType::SlashEqual, loc)
+                              : MakeToken(TokenType::Slash, loc);
         case '%': return MakeToken(TokenType::Percent, loc);
 
         case '=':

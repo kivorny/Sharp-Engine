@@ -67,6 +67,9 @@ void Parser::Synchronize() {
 
         switch (Current().Type) {
             case TokenType::Var:
+            case TokenType::Class:
+            case TokenType::Import:
+            case TokenType::Fun:
             case TokenType::If:
             case TokenType::While:
             case TokenType::For:
@@ -107,10 +110,12 @@ std::vector<std::unique_ptr<Stmt>> Parser::Parse() {
 std::unique_ptr<Stmt> Parser::Declaration() {
     if (Match(TokenType::Fun)) return FunctionDeclaration();
     if (Match(TokenType::Var)) return VarDeclaration();
+    if (Match(TokenType::Class)) return ClassDeclaration();
+    if (Match(TokenType::Import)) return ImportStatement();
     return Statement();
 }
 
-std::unique_ptr<Stmt> Parser::FunctionDeclaration() {
+std::unique_ptr<FunctionStmt> Parser::FunctionDeclaration() {
     const SourceLocation loc = Previous().Location;
     Token name = Consume(TokenType::Identifier, "esperado nome da função");
     Consume(TokenType::LeftParen, "esperado '(' após nome da função");
@@ -139,6 +144,33 @@ std::unique_ptr<Stmt> Parser::FunctionDeclaration() {
     auto body = BlockStatement();
     return std::make_unique<FunctionStmt>(loc, name.Lexeme,
                                           std::move(parameters), std::move(body));
+}
+
+std::unique_ptr<Stmt> Parser::ClassDeclaration() {
+    const SourceLocation loc = Previous().Location;
+    Token name = Consume(TokenType::Identifier, "esperado nome da classe");
+    Consume(TokenType::LeftBrace, "esperado '{' antes dos métodos da classe");
+    std::vector<std::unique_ptr<FunctionStmt>> methods;
+    std::unordered_set<std::string> methodNames;
+    while (!Check(TokenType::RightBrace) && !IsAtEnd()) {
+        Consume(TokenType::Fun, "esperado 'fun' antes do método");
+        auto method = FunctionDeclaration();
+        if (!methodNames.insert(method->GetName()).second) {
+            m_diagnostics.ReportError(method->Location(),
+                "método duplicado na classe: '" + method->GetName() + "'");
+            throw ParseError{};
+        }
+        methods.push_back(std::move(method));
+    }
+    Consume(TokenType::RightBrace, "esperado '}' após métodos da classe");
+    return std::make_unique<ClassStmt>(loc, name.Lexeme, std::move(methods));
+}
+
+std::unique_ptr<Stmt> Parser::ImportStatement() {
+    const SourceLocation loc = Previous().Location;
+    const Token path = Consume(TokenType::String, "esperado caminho entre aspas após 'import'");
+    Match(TokenType::Semicolon);
+    return std::make_unique<ImportStmt>(loc, path.AsString());
 }
 
 std::unique_ptr<Stmt> Parser::Statement() {
@@ -276,25 +308,54 @@ std::unique_ptr<Expr> Parser::Expression() {
 }
 
 std::unique_ptr<Expr> Parser::Assignment() {
-    auto expr = Or();
+    auto expr = Conditional();
 
+    AssignOp assignOp = AssignOp::Set;
+    bool isAssignment = true;
     if (Match(TokenType::Equal)) {
-        SourceLocation loc = Previous().Location;  // token '='
-        auto value = Assignment();  // right-associative
+        assignOp = AssignOp::Set;
+    } else if (Match(TokenType::PlusEqual)) {
+        assignOp = AssignOp::Add;
+    } else if (Match(TokenType::MinusEqual)) {
+        assignOp = AssignOp::Subtract;
+    } else if (Match(TokenType::StarEqual)) {
+        assignOp = AssignOp::Multiply;
+    } else if (Match(TokenType::SlashEqual)) {
+        assignOp = AssignOp::Divide;
+    } else {
+        isAssignment = false;
+    }
 
-        // Target válido: VariableExpr ou MemberExpr
-        bool validTarget = dynamic_cast<VariableExpr*>(expr.get()) != nullptr ||
-                           dynamic_cast<MemberExpr*>(expr.get()) != nullptr;
-
-        if (!validTarget) {
-            m_diagnostics.ReportError(loc, "alvo de atribuição inválido");
-            throw ParseError{};
+    if (isAssignment) {
+        const SourceLocation loc = Previous().Location;
+        auto value = Assignment();
+        if (dynamic_cast<VariableExpr*>(expr.get()) ||
+            dynamic_cast<MemberExpr*>(expr.get())) {
+            return std::make_unique<AssignExpr>(
+                std::move(loc), std::move(expr), std::move(value), assignOp);
         }
-
-        return std::make_unique<AssignExpr>(std::move(loc), std::move(expr), std::move(value));
+        if (dynamic_cast<IndexExpr*>(expr.get())) {
+            std::unique_ptr<IndexExpr> target(
+                static_cast<IndexExpr*>(expr.release()));
+            return std::make_unique<IndexAssignExpr>(
+                std::move(loc), std::move(target), std::move(value), assignOp);
+        }
+        m_diagnostics.ReportError(loc, "alvo de atribuição inválido");
+        throw ParseError{};
     }
 
     return expr;
+}
+
+std::unique_ptr<Expr> Parser::Conditional() {
+    auto condition = Or();
+    if (!Match(TokenType::Question)) return condition;
+    const SourceLocation loc = Previous().Location;
+    auto thenBranch = Assignment();
+    Consume(TokenType::Colon, "esperado ':' após o ramo verdadeiro do ternário");
+    auto elseBranch = Assignment();
+    return std::make_unique<ConditionalExpr>(
+        loc, std::move(condition), std::move(thenBranch), std::move(elseBranch));
 }
 
 std::unique_ptr<Expr> Parser::Or() {
@@ -410,6 +471,11 @@ std::unique_ptr<Expr> Parser::Call() {
         } else if (Match(TokenType::Dot)) {
             Token name = Consume(TokenType::Identifier, "esperado nome de membro após '.'");
             expr = std::make_unique<MemberExpr>(name.Location, std::move(expr), name.Lexeme);
+        } else if (Match(TokenType::LeftBracket)) {
+            const SourceLocation loc = Previous().Location;
+            auto index = Expression();
+            Consume(TokenType::RightBracket, "esperado ']' após índice");
+            expr = std::make_unique<IndexExpr>(loc, std::move(expr), std::move(index));
         } else {
             break;
         }
@@ -444,6 +510,17 @@ std::unique_ptr<Expr> Parser::Primary() {
         auto expr = Expression();
         Consume(TokenType::RightParen, "esperado ')' após expressão");
         return expr;
+    }
+    if (Match(TokenType::LeftBracket)) {
+        const SourceLocation loc = Previous().Location;
+        std::vector<std::unique_ptr<Expr>> elements;
+        if (!Check(TokenType::RightBracket)) {
+            do {
+                elements.push_back(Expression());
+            } while (Match(TokenType::Comma) && !Check(TokenType::RightBracket));
+        }
+        Consume(TokenType::RightBracket, "esperado ']' após elementos do array");
+        return std::make_unique<ArrayExpr>(loc, std::move(elements));
     }
 
     m_diagnostics.ReportError(Current().Location, "expressão esperada");

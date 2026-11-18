@@ -6,6 +6,7 @@
 #include "../Diagnostics/Diagnostic.hpp"
 #include "Environment.hpp"
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -18,9 +19,13 @@ struct ScriptFunction {
     std::shared_ptr<Environment> Closure;
 };
 
+struct ImportFailureSignal {};
+
 class Evaluator final : public AstVisitor {
 public:
-    explicit Evaluator(std::shared_ptr<Environment> globals);
+    using ImportHandler = std::function<bool(const std::string&, const SourceLocation&)>;
+    explicit Evaluator(std::shared_ptr<Environment> globals,
+                       ImportHandler importHandler = {});
 
     void Interpret(const std::vector<std::unique_ptr<Stmt>>& statements);
     Value Evaluate(Expr& expression);
@@ -30,11 +35,17 @@ public:
     void VisitAssignExpr(AssignExpr&) override;
     void VisitUnaryExpr(UnaryExpr&) override;
     void VisitBinaryExpr(BinaryExpr&) override;
+    void VisitConditionalExpr(ConditionalExpr&) override;
+    void VisitArrayExpr(ArrayExpr&) override;
+    void VisitIndexExpr(IndexExpr&) override;
+    void VisitIndexAssignExpr(IndexAssignExpr&) override;
     void VisitCallExpr(CallExpr&) override;
     void VisitMemberExpr(MemberExpr&) override;
     void VisitExpressionStmt(ExpressionStmt&) override;
     void VisitVarStmt(VarStmt&) override;
     void VisitFunctionStmt(FunctionStmt&) override;
+    void VisitClassStmt(ClassStmt&) override;
+    void VisitImportStmt(ImportStmt&) override;
     void VisitBlockStmt(BlockStmt&) override;
     void VisitIfStmt(IfStmt&) override;
     void VisitWhileStmt(WhileStmt&) override;
@@ -50,8 +61,11 @@ private:
     Value CallFunction(const std::shared_ptr<ScriptFunction>& function,
                        const std::vector<Value>& arguments,
                        const SourceLocation& location);
+    std::string InterpolateString(const std::string& value,
+                                  const SourceLocation& location);
 
     std::shared_ptr<Environment> m_environment;
+    ImportHandler m_importHandler;
     Value m_result;
     std::size_t m_loopDepth = 0;
     std::size_t m_functionDepth = 0;

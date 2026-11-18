@@ -43,7 +43,15 @@ void AstPrinter::VisitVariableExpr(VariableExpr& node) {
 }
 
 void AstPrinter::VisitAssignExpr(AssignExpr& node) {
-    m_output << "(= ";
+    const char* op = "=";
+    switch (node.GetOp()) {
+        case AssignOp::Set: break;
+        case AssignOp::Add: op = "+="; break;
+        case AssignOp::Subtract: op = "-="; break;
+        case AssignOp::Multiply: op = "*="; break;
+        case AssignOp::Divide: op = "/="; break;
+    }
+    m_output << '(' << op << ' ';
     PrintNode(node.GetTarget());
     m_output << ' ';
     PrintNode(node.GetValue());
@@ -61,6 +69,41 @@ void AstPrinter::VisitBinaryExpr(BinaryExpr& node) {
     PrintNode(node.GetLeft());
     m_output << ' ';
     PrintNode(node.GetRight());
+    m_output << ')';
+}
+
+void AstPrinter::VisitConditionalExpr(ConditionalExpr& node) {
+    m_output << "(?: ";
+    PrintNode(node.GetCondition());
+    m_output << ' ';
+    PrintNode(node.GetThen());
+    m_output << ' ';
+    PrintNode(node.GetElse());
+    m_output << ')';
+}
+
+void AstPrinter::VisitArrayExpr(ArrayExpr& node) {
+    m_output << "(array";
+    for (const auto& element : node.GetElements()) {
+        m_output << ' ';
+        PrintNode(element.get());
+    }
+    m_output << ')';
+}
+
+void AstPrinter::VisitIndexExpr(IndexExpr& node) {
+    m_output << "(index ";
+    PrintNode(node.GetObject());
+    m_output << ' ';
+    PrintNode(node.GetIndex());
+    m_output << ')';
+}
+
+void AstPrinter::VisitIndexAssignExpr(IndexAssignExpr& node) {
+    m_output << "(index-assign ";
+    PrintNode(node.GetTarget());
+    m_output << ' ';
+    PrintNode(node.GetValue());
     m_output << ')';
 }
 
@@ -104,6 +147,19 @@ void AstPrinter::VisitFunctionStmt(FunctionStmt& node) {
     m_output << ") ";
     PrintNode(node.GetBody());
     m_output << ')';
+}
+
+void AstPrinter::VisitClassStmt(ClassStmt& node) {
+    m_output << "(class " << node.GetName();
+    for (const auto& method : node.GetMethods()) {
+        m_output << ' ';
+        PrintNode(method.get());
+    }
+    m_output << ')';
+}
+
+void AstPrinter::VisitImportStmt(ImportStmt& node) {
+    m_output << "(import \"" << node.GetPath() << "\")";
 }
 
 void AstPrinter::VisitBlockStmt(BlockStmt& node) {

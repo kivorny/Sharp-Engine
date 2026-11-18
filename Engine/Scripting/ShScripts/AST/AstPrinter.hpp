@@ -17,11 +17,17 @@ public:
     void VisitAssignExpr(AssignExpr&) override;
     void VisitUnaryExpr(UnaryExpr&) override;
     void VisitBinaryExpr(BinaryExpr&) override;
+    void VisitConditionalExpr(ConditionalExpr&) override;
+    void VisitArrayExpr(ArrayExpr&) override;
+    void VisitIndexExpr(IndexExpr&) override;
+    void VisitIndexAssignExpr(IndexAssignExpr&) override;
     void VisitCallExpr(CallExpr&) override;
     void VisitMemberExpr(MemberExpr&) override;
     void VisitExpressionStmt(ExpressionStmt&) override;
     void VisitVarStmt(VarStmt&) override;
     void VisitFunctionStmt(FunctionStmt&) override;
+    void VisitClassStmt(ClassStmt&) override;
+    void VisitImportStmt(ImportStmt&) override;
     void VisitBlockStmt(BlockStmt&) override;
     void VisitIfStmt(IfStmt&) override;
     void VisitWhileStmt(WhileStmt&) override;

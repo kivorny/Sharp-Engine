@@ -33,7 +33,9 @@ private:
     // ---- Statements ----
     std::unique_ptr<Stmt> Declaration();
     std::unique_ptr<Stmt> Statement();
-    std::unique_ptr<Stmt> FunctionDeclaration();
+    std::unique_ptr<FunctionStmt> FunctionDeclaration();
+    std::unique_ptr<Stmt> ClassDeclaration();
+    std::unique_ptr<Stmt> ImportStatement();
     std::unique_ptr<Stmt> VarDeclaration();
     std::unique_ptr<Stmt> IfStatement();
     std::unique_ptr<Stmt> WhileStatement();
@@ -47,6 +49,7 @@ private:
     // ---- Expressions (precedência crescente) ----
     std::unique_ptr<Expr> Expression();
     std::unique_ptr<Expr> Assignment();
+    std::unique_ptr<Expr> Conditional();
     std::unique_ptr<Expr> Or();
     std::unique_ptr<Expr> And();
     std::unique_ptr<Expr> Equality();

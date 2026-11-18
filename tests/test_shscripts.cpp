@@ -2,10 +2,15 @@
 #include "Engine/Scripting/ShScripts/Compiler/CppTranspiler.hpp"
 #include "Engine/Scripting/ShScripts/AST/AstPrinter.hpp"
 #include "Engine/Scripting/ShScripts/Diagnostics/DiagnosticEngine.hpp"
+#include "Engine/Scripting/ShScripts/Export/CodeGen/ScriptCodeGen.hpp"
 #include "Engine/Scripting/ShScripts/Lexer/Lexer.hpp"
 #include "Engine/Scripting/ShScripts/Parser/Parser.hpp"
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -114,6 +119,204 @@ void TestNativeAndMembers() {
           "native type errors become source-located runtime diagnostics");
 }
 
+void TestArraysStringsAndExpressions() {
+    Sharp::Scripting::ShRuntime runtime;
+    const std::string source = R"(
+        var lista = [1, 2, "texto", true,];
+        lista[0] = 99;
+        lista[1] += 3;
+        push(lista, "fim");
+        insert(lista, 1, 7);
+        var removed = remove(lista, 1);
+        var popped = pop(lista);
+        var nome = "Ana";
+        var mensagem = "Olá {nome}, vida: {lista[0]}";
+        var escaped = "chaves {{nome}}";
+        var score = 10;
+        score += 5;
+        score -= 2;
+        score *= 2;
+        score /= 2;
+        var categoria = score >= 13 ? "alta" : "baixa";
+        var lazy = true ? 42 : undefinedName;
+        var capitalizada = maiusculo("Sharp");
+        var minuscula = minusculo("SCRIPT");
+        var capitalizadaUtf8 = maiusculo("ação");
+        var minusculaUtf8 = minusculo("AÇÃO");
+        var substituida = substituir("abracadabra", "abra", "X");
+        var contains = contem(mensagem, "Ana");
+        var stringSize = tamanho("sharp");
+        var unicodeSize = tamanho("ação");
+        var unicodeLen = len("ação");
+        var arraySize = len(lista);
+    )";
+    Check(runtime.Run(source, "arrays.shscripts"),
+          "arrays, interpolation, compound assignments, and ternary execute");
+    const auto array = runtime.GetGlobal("lista").AsArray();
+    Check(array && array->Elements.size() == 4 &&
+          array->Elements[0].AsNumber() == 99 &&
+          array->Elements[1].AsNumber() == 5,
+          "array indexing and assignment mutate the original array");
+    Check(runtime.GetGlobal("removed").AsNumber() == 7 &&
+          runtime.GetGlobal("popped").AsString() == "fim",
+          "array insert/remove/pop return the expected values");
+    Check(runtime.GetGlobal("arraySize").AsNumber() == 4 &&
+          runtime.GetGlobal("stringSize").AsNumber() == 5 &&
+          runtime.GetGlobal("unicodeSize").AsNumber() == 4 &&
+          runtime.GetGlobal("unicodeLen").AsNumber() == 4,
+          "array and string lengths are available");
+    Check(runtime.GetGlobal("mensagem").AsString() == "Olá Ana, vida: 99" &&
+          runtime.GetGlobal("escaped").AsString() == "chaves {nome}",
+          "string interpolation evaluates expressions and escaped braces stay literal");
+    Check(runtime.GetGlobal("score").AsNumber() == 13 &&
+          runtime.GetGlobal("categoria").AsString() == "alta" &&
+          runtime.GetGlobal("lazy").AsNumber() == 42,
+          "compound assignment and lazy ternary select the right result");
+    Check(runtime.GetGlobal("capitalizada").AsString() == "SHARP" &&
+          runtime.GetGlobal("minuscula").AsString() == "script" &&
+          runtime.GetGlobal("capitalizadaUtf8").AsString() == "AÇÃO" &&
+          runtime.GetGlobal("minusculaUtf8").AsString() == "ação" &&
+          runtime.GetGlobal("substituida").AsString() == "XcadX" &&
+          runtime.GetGlobal("contains").AsBool(),
+          "string utility functions return expected values");
+
+    Check(!runtime.Run("var valores = [1]; valores[1];", "bad-index.shscripts"),
+          "out-of-range array access reports a runtime diagnostic");
+    Check(!runtime.Run("var valores = []; pop(valores);", "empty-pop.shscripts"),
+          "popping an empty array reports a runtime diagnostic");
+}
+
+void TestClassesAndBoundMethods() {
+    Sharp::Scripting::ShRuntime runtime;
+    const std::string source = R"(
+        class Jogador {
+            fun init(nome, vida) {
+                self.nome = nome;
+                self.vida = vida;
+            }
+            fun atacar(dano) {
+                self.vida -= dano;
+            }
+            fun descricao() {
+                return "{self.nome}: {self.vida}";
+            }
+        }
+        var jogador = Jogador("Hero", 100);
+        var ataque = jogador.atacar;
+        ataque(30);
+        var descricao = jogador.descricao();
+    )";
+    Check(runtime.Run(source, "classes.shscripts"),
+          "classes construct instances, initialize fields, and bind methods");
+    const auto instance = runtime.GetGlobal("jogador").AsInstance();
+    Check(instance && instance->TypeName() == "Jogador" &&
+          instance->Get("nome") && instance->Get("nome")->AsString() == "Hero" &&
+          instance->Get("vida") && instance->Get("vida")->AsNumber() == 70,
+          "class fields and self assignment are stored in ScriptInstance");
+    Check(runtime.GetGlobal("descricao").AsString() == "Hero: 70",
+          "bound methods keep self when stored in a variable");
+    Check(!runtime.Run(
+              "class SemInit { fun executar() { return 1; } } SemInit(1);",
+              "class-arity.shscripts"),
+          "classes without init reject constructor arguments");
+    Check(!runtime.Run(
+              "class ComInit { fun init(valor) { self.valor = valor; } } ComInit();",
+              "init-arity.shscripts"),
+          "init argument count is checked");
+}
+
+void TestImportsAndDiagnostics() {
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::current_path() / "tests" / "temp_shscripts_import";
+    std::error_code ec;
+    fs::remove_all(directory, ec);
+    fs::create_directories(directory / "Nested");
+    {
+        std::ofstream(directory / "Utils.shscripts")
+            << "fun soma(a, b) { return a + b; }\n"
+               "import \"Nested/Inner.shscripts\";\n";
+        std::ofstream(directory / "Nested" / "Inner.shscripts")
+            << "var nested = 40;\n";
+        std::ofstream(directory / "CycleA.shscripts")
+            << "var cycleA = 10;\nimport \"CycleB.shscripts\";\n";
+        std::ofstream(directory / "CycleB.shscripts")
+            << "var cycleB = 20;\nimport \"CycleA.shscripts\";\n";
+    }
+
+    Sharp::Scripting::ShRuntime runtime;
+    const std::string source =
+        "import \"Utils.shscripts\";\n"
+        "import \"Utils.shscripts\";\n"
+        "import \"CycleA.shscripts\";\n"
+        "var result = soma(2, 3) + nested + cycleA + cycleB;\n";
+    Check(runtime.Run(source, (directory / "Main.shscripts").string()),
+          "imports resolve relative paths, share globals, and break cycles");
+    Check(runtime.GetGlobal("result").AsNumber() == 75,
+          "imported declarations execute in the same global environment");
+    Check(runtime.Diagnostics().WarningCount() >= 2,
+          "duplicate and circular imports produce warnings without failing");
+    Check(!runtime.Run("import \"Missing.shscripts\";",
+                       (directory / "Main.shscripts").string()),
+          "missing imports produce an error");
+    Check(!runtime.Run("import \"Legacy.sharp\";",
+                       (directory / "Main.shscripts").string()),
+          "imports reject extensions other than .shscripts");
+
+    Check(!runtime.Run("pront(\"typo\");", "suggestion.shscripts"),
+          "undefined variable remains a runtime error");
+    Check(!runtime.Diagnostics().All().empty() &&
+          runtime.Diagnostics().All().front().Message.find("Você quis dizer 'print'?") !=
+              std::string::npos,
+          "undefined-variable diagnostics suggest a similar global name");
+
+    Check(!runtime.Run(
+              "fun outer() { inner(); } "
+              "fun inner() { var value = 1 / 0; } outer();",
+              "stack.shscripts"),
+          "nested runtime failures remain errors");
+    const std::string stackMessage = runtime.Diagnostics().All().front().Message;
+    Check(stackMessage.find("at outer") != std::string::npos &&
+          stackMessage.find("at inner") != std::string::npos,
+          "runtime diagnostics include the function call stack");
+    fs::remove_all(directory, ec);
+}
+
+void TestCppEmitter() {
+    namespace fs = std::filesystem;
+    Sharp::Scripting::CppEmitter emitter;
+    const auto result = emitter.Generate(
+        "var values = [1, 2]; values[0] += 3; "
+        "class Counter { fun init(value) { self.value = value; } } "
+        "fun twice(n) { return n * 2; }",
+        "Generated.shscripts",
+        "RunGenerated"
+    );
+    Check(result.Success, "CppEmitter accepts valid ShScripts source");
+    Check(result.Source.find("static bool RunGenerated") != std::string::npos &&
+          result.Source.find("values[0] += 3") != std::string::npos &&
+          result.Source.find("class Counter") != std::string::npos,
+          "CppEmitter emits a static C++ bridge containing the complete AST source");
+
+    const fs::path directory = fs::current_path() / "tests" / "temp_shscripts_codegen";
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    const fs::path cppPath = directory / "Generated.cpp";
+    const fs::path objectPath = directory / "Generated.o";
+    {
+        std::ofstream output(cppPath, std::ios::binary);
+        output << result.Source;
+    }
+    const std::string command =
+        "c++ -std=c++17 -I\"" + fs::current_path().string() +
+        "\" -c \"" + cppPath.string() + "\" -o \"" + objectPath.string() + "\"";
+    Check(std::system(command.c_str()) == 0 && fs::is_regular_file(objectPath),
+          "CppEmitter output compiles as valid C++17");
+    const auto invalid = emitter.Generate("var broken = ;", "broken.shscripts");
+    Check(!invalid.Success && !invalid.Diagnostics.empty(),
+          "CppEmitter returns syntax diagnostics for invalid scripts");
+    fs::remove_all(directory, ec);
+}
+
 void TestLexerAndPrinter() {
     Sharp::Scripting::ShRuntime runtime;
     std::vector<std::string> output;
@@ -166,6 +369,10 @@ int main() {
     TestExecutionAndFunctions();
     TestErrorsAndState();
     TestNativeAndMembers();
+    TestArraysStringsAndExpressions();
+    TestClassesAndBoundMethods();
+    TestImportsAndDiagnostics();
+    TestCppEmitter();
     TestLexerAndPrinter();
     TestCppTranspiler();
     if (failures != 0) {

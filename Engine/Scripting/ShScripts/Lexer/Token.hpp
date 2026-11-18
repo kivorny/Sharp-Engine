@@ -18,10 +18,11 @@ enum class TokenType {
     Return, Break, Continue,
     True, False, Nil,
     And, Or, Not,
-    Fun, Self,
+    Fun, Self, Class, Import,
 
     // Operadores
     Plus, Minus, Star, Slash, Percent,
+    PlusEqual, MinusEqual, StarEqual, SlashEqual,
     Equal, EqualEqual,
     Bang, BangEqual,
     Less, LessEqual,
@@ -30,7 +31,9 @@ enum class TokenType {
     // Pontuação
     LeftParen, RightParen,
     LeftBrace, RightBrace,
+    LeftBracket, RightBracket,
     Comma, Dot, Semicolon, Colon,
+    Question,
 
     // Especiais
     Invalid,

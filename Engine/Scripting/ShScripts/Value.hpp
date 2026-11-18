@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -13,11 +14,13 @@ namespace Sharp::Scripting {
 
 struct NativeFunction;
 struct ScriptFunction;
+struct ShClass;
+struct ScriptArray;
 class  ScriptInstance;
 
 enum class ValueType : std::uint8_t {
     Nil, Bool, Number, String,
-    NativeFunction, Function, Instance
+    NativeFunction, Function, Instance, Array, Class
 };
 
 class Value {
@@ -32,6 +35,8 @@ public:
     Value(std::shared_ptr<NativeFunction> fn) : m_data(std::move(fn)) {}
     Value(std::shared_ptr<ScriptFunction> fn) : m_data(std::move(fn)) {}
     Value(std::shared_ptr<ScriptInstance> inst) : m_data(std::move(inst)) {}
+    Value(std::shared_ptr<ScriptArray> array) : m_data(std::move(array)) {}
+    Value(std::shared_ptr<ShClass> klass) : m_data(std::move(klass)) {}
 
     ValueType Type() const noexcept;
     const char* TypeName() const noexcept;
@@ -43,7 +48,9 @@ public:
     bool IsNativeFunction() const noexcept { return std::holds_alternative<std::shared_ptr<NativeFunction>>(m_data); }
     bool IsFunction()       const noexcept { return std::holds_alternative<std::shared_ptr<ScriptFunction>>(m_data); }
     bool IsInstance()       const noexcept { return std::holds_alternative<std::shared_ptr<ScriptInstance>>(m_data); }
-    bool IsCallable()       const noexcept { return IsNativeFunction() || IsFunction(); }
+    bool IsArray()          const noexcept { return std::holds_alternative<std::shared_ptr<ScriptArray>>(m_data); }
+    bool IsClass()          const noexcept { return std::holds_alternative<std::shared_ptr<ShClass>>(m_data); }
+    bool IsCallable()       const noexcept { return IsNativeFunction() || IsFunction() || IsClass(); }
 
     bool AsBool()    const;
     double AsNumber() const;
@@ -52,6 +59,8 @@ public:
     std::shared_ptr<NativeFunction> AsNativeFunction() const;
     std::shared_ptr<ScriptFunction> AsFunction()       const;
     std::shared_ptr<ScriptInstance> AsInstance()       const;
+    std::shared_ptr<ScriptArray> AsArray() const;
+    std::shared_ptr<ShClass> AsClass() const;
 
     bool Truthy() const noexcept;
     bool Equals(const Value& other) const;
@@ -65,7 +74,9 @@ private:
         std::string,
         std::shared_ptr<NativeFunction>,
         std::shared_ptr<ScriptFunction>,
-        std::shared_ptr<ScriptInstance>
+        std::shared_ptr<ScriptInstance>,
+        std::shared_ptr<ScriptArray>,
+        std::shared_ptr<ShClass>
     > m_data;
 };
 
@@ -73,6 +84,15 @@ struct NativeFunction {
     std::string Name;
     int Arity = -1;
     std::function<Value(const std::vector<Value>&)> Call;
+};
+
+struct ScriptArray {
+    std::vector<Value> Elements;
+};
+
+struct ShClass {
+    std::string Name;
+    std::unordered_map<std::string, std::shared_ptr<ScriptFunction>> Methods;
 };
 
 } // namespace Sharp::Scripting

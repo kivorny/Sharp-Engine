@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace Sharp::Scripting {
 
@@ -45,9 +46,16 @@ public:
         : std::runtime_error(message), m_location(std::move(loc)) {}
 
     const SourceLocation& Location() const noexcept { return m_location; }
+    void AddFrame(std::string functionName, SourceLocation callLocation) {
+        m_stackTrace.emplace_back(std::move(functionName), std::move(callLocation));
+    }
+    const std::vector<std::pair<std::string, SourceLocation>>& StackTrace() const noexcept {
+        return m_stackTrace;
+    }
 
 private:
     SourceLocation m_location;
+    std::vector<std::pair<std::string, SourceLocation>> m_stackTrace;
 };
 
 } // namespace Sharp::Scripting

@@ -4,6 +4,9 @@
 #include "../Evaluator/Evaluator.hpp"
 #include "../Lexer/Lexer.hpp"
 #include "../Parser/Parser.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -22,21 +25,111 @@ ShRuntime::~ShRuntime() {
 
 bool ShRuntime::Run(const std::string& source, std::string fileName) {
     m_diagnostics.Clear();
-    Lexer lexer(std::move(fileName), source, m_diagnostics);
+    std::string loadingKey;
+    if (!fileName.empty() && fileName.front() != '<') {
+        std::error_code ec;
+        auto entryPath = std::filesystem::weakly_canonical(fileName, ec);
+        if (!ec) {
+            loadingKey = entryPath.generic_string();
+            m_loadingImports.insert(loadingKey);
+        }
+    }
+    const bool success = RunInternal(source, fileName);
+    if (!loadingKey.empty()) {
+        m_loadingImports.erase(loadingKey);
+        if (success) m_loadedImports.insert(loadingKey);
+    }
+    return success;
+}
+
+bool ShRuntime::RunInternal(const std::string& source, std::string fileName) {
+    Lexer lexer(fileName, source, m_diagnostics);
     auto tokens = lexer.Tokenize();
     Parser parser(std::move(tokens), m_diagnostics);
     auto statements = parser.Parse();
     if (m_diagnostics.HasErrors()) return false;
 
     m_programs.push_back(std::move(statements));
-    Evaluator evaluator(m_globals);
+    Evaluator evaluator(m_globals,
+        [this, &fileName](const std::string& path, const SourceLocation& location) {
+            return ImportFile(path, fileName, location);
+        });
     try {
         evaluator.Interpret(m_programs.back());
+    } catch (const ImportFailureSignal&) {
+        return false;
     } catch (const RuntimeError& error) {
-        m_diagnostics.ReportError(error.Location(), error.what());
+        std::string message = error.what();
+        const auto& stack = error.StackTrace();
+        for (auto frame = stack.rbegin(); frame != stack.rend(); ++frame) {
+            message += "\n  at " + frame->first + " (" + frame->second.ToString() + ")";
+        }
+        m_diagnostics.ReportError(error.Location(), std::move(message));
         return false;
     }
     return !m_diagnostics.HasErrors();
+}
+
+bool ShRuntime::ImportFile(
+    const std::string& importPath,
+    const std::string& importerFile,
+    const SourceLocation& location
+) {
+    const std::filesystem::path requested(importPath);
+    if (requested.extension() != ".shscripts") {
+        m_diagnostics.ReportError(location,
+            "imports devem apontar para arquivos com extensão .shscripts");
+        return false;
+    }
+
+    std::filesystem::path base = std::filesystem::current_path();
+    if (!importerFile.empty() && importerFile.front() != '<') {
+        const std::filesystem::path importer(importerFile);
+        if (!importer.parent_path().empty()) {
+            base = importer.is_absolute()
+                ? importer.parent_path()
+                : base / importer.parent_path();
+        }
+    }
+    std::error_code ec;
+    const std::filesystem::path resolved = std::filesystem::weakly_canonical(
+        requested.is_absolute() ? requested : base / requested, ec);
+    if (ec) {
+        m_diagnostics.ReportError(location,
+            "não foi possível resolver o arquivo importado: '" + importPath + "'");
+        return false;
+    }
+    const std::string key = resolved.generic_string();
+    if (m_loadingImports.find(key) != m_loadingImports.end()) {
+        m_diagnostics.ReportWarning(location,
+            "importação circular ignorada: '" + resolved.string() + "'");
+        return true;
+    }
+    if (m_loadedImports.find(key) != m_loadedImports.end()) {
+        m_diagnostics.ReportWarning(location,
+            "arquivo já importado; execução duplicada ignorada: '" + resolved.string() + "'");
+        return true;
+    }
+
+    std::ifstream input(resolved, std::ios::binary);
+    if (!input.is_open()) {
+        m_diagnostics.ReportError(location,
+            "não foi possível abrir o arquivo importado: '" + resolved.string() + "'");
+        return false;
+    }
+    const std::string importedSource(
+        (std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    if (input.bad()) {
+        m_diagnostics.ReportError(location,
+            "falha ao ler o arquivo importado: '" + resolved.string() + "'");
+        return false;
+    }
+
+    m_loadingImports.insert(key);
+    const bool success = RunInternal(importedSource, resolved.string());
+    m_loadingImports.erase(key);
+    if (success) m_loadedImports.insert(key);
+    return success;
 }
 
 void ShRuntime::DefineNative(
@@ -65,6 +158,8 @@ void ShRuntime::SetOutput(Output output) {
 void ShRuntime::Reset() {
     m_globals->Clear();
     m_programs.clear();
+    m_loadedImports.clear();
+    m_loadingImports.clear();
     m_globals = std::make_shared<Environment>();
     InstallBuiltins();
 }

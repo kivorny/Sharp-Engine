@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace Sharp::Scripting {
@@ -32,10 +33,16 @@ public:
 
 private:
     void InstallBuiltins();
+    bool RunInternal(const std::string& source, std::string fileName);
+    bool ImportFile(const std::string& importPath,
+                    const std::string& importerFile,
+                    const SourceLocation& location);
 
     DiagnosticEngine m_diagnostics;
     std::shared_ptr<Environment> m_globals;
     std::vector<std::vector<std::unique_ptr<Stmt>>> m_programs;
+    std::unordered_set<std::string> m_loadedImports;
+    std::unordered_set<std::string> m_loadingImports;
     Output m_output;
 };
 

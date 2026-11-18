@@ -60,6 +60,36 @@ private:
     std::unique_ptr<Stmt> m_body;
 };
 
+class ClassStmt : public Stmt {
+public:
+    ClassStmt(SourceLocation loc, std::string name,
+              std::vector<std::unique_ptr<FunctionStmt>> methods)
+        : Stmt(std::move(loc)), m_name(std::move(name)),
+          m_methods(std::move(methods)) {}
+
+    void Accept(AstVisitor& v) override;
+    const std::string& GetName() const noexcept { return m_name; }
+    const std::vector<std::unique_ptr<FunctionStmt>>& GetMethods() const noexcept {
+        return m_methods;
+    }
+
+private:
+    std::string m_name;
+    std::vector<std::unique_ptr<FunctionStmt>> m_methods;
+};
+
+class ImportStmt : public Stmt {
+public:
+    ImportStmt(SourceLocation loc, std::string path)
+        : Stmt(std::move(loc)), m_path(std::move(path)) {}
+
+    void Accept(AstVisitor& v) override;
+    const std::string& GetPath() const noexcept { return m_path; }
+
+private:
+    std::string m_path;
+};
+
 class BlockStmt : public Stmt {
 public:
     BlockStmt(SourceLocation loc, std::vector<std::unique_ptr<Stmt>> statements)

@@ -8,6 +8,7 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace Sharp::Scripting {
 
@@ -20,6 +21,8 @@ ValueType Value::Type() const noexcept {
         case 4: return ValueType::NativeFunction;
         case 5: return ValueType::Function;
         case 6: return ValueType::Instance;
+        case 7: return ValueType::Array;
+        case 8: return ValueType::Class;
         default: return ValueType::Nil;
     }
 }
@@ -33,6 +36,8 @@ const char* Value::TypeName() const noexcept {
         case ValueType::NativeFunction:
         case ValueType::Function: return "function";
         case ValueType::Instance: return "instance";
+        case ValueType::Array: return "array";
+        case ValueType::Class: return "class";
     }
     return "unknown";
 }
@@ -77,6 +82,16 @@ std::shared_ptr<ScriptInstance> Value::AsInstance() const {
     return std::get<std::shared_ptr<ScriptInstance>>(m_data);
 }
 
+std::shared_ptr<ScriptArray> Value::AsArray() const {
+    if (!IsArray()) throw std::logic_error("value is not an array");
+    return std::get<std::shared_ptr<ScriptArray>>(m_data);
+}
+
+std::shared_ptr<ShClass> Value::AsClass() const {
+    if (!IsClass()) throw std::logic_error("value is not a class");
+    return std::get<std::shared_ptr<ShClass>>(m_data);
+}
+
 bool Value::Truthy() const noexcept {
     if (IsNil()) return false;
     if (IsBool()) return std::get<bool>(m_data);
@@ -96,37 +111,62 @@ bool Value::Equals(const Value& other) const {
             return AsFunction() == other.AsFunction();
         case ValueType::Instance:
             return AsInstance() == other.AsInstance();
+        case ValueType::Array:
+            return AsArray() == other.AsArray();
+        case ValueType::Class:
+            return AsClass() == other.AsClass();
     }
     return false;
 }
 
 std::string Value::ToString() const {
-    switch (Type()) {
-        case ValueType::Nil: return "nil";
-        case ValueType::Bool: return AsBool() ? "true" : "false";
-        case ValueType::Number: {
-            std::ostringstream stream;
-            stream << std::setprecision(15) << AsNumber();
-            return stream.str();
-        }
-        case ValueType::String: return AsString();
-        case ValueType::NativeFunction: {
-            const auto function = AsNativeFunction();
-            return function ? "<native " + function->Name + ">" : "<native function>";
-        }
-        case ValueType::Function: {
-            const auto function = AsFunction();
-            if (function && function->Declaration) {
-                return "<fun " + function->Declaration->GetName() + ">";
+    std::unordered_set<const ScriptArray*> visiting;
+    const auto stringify = [&visiting](const auto& self, const Value& value) -> std::string {
+        switch (value.Type()) {
+            case ValueType::Nil: return "nil";
+            case ValueType::Bool: return value.AsBool() ? "true" : "false";
+            case ValueType::Number: {
+                std::ostringstream stream;
+                stream << std::setprecision(15) << value.AsNumber();
+                return stream.str();
             }
-            return "<function>";
+            case ValueType::String: return value.AsString();
+            case ValueType::NativeFunction: {
+                const auto function = value.AsNativeFunction();
+                return function ? "<native " + function->Name + ">" : "<native function>";
+            }
+            case ValueType::Function: {
+                const auto function = value.AsFunction();
+                if (function && function->Declaration) {
+                    return "<fun " + function->Declaration->GetName() + ">";
+                }
+                return "<function>";
+            }
+            case ValueType::Instance: {
+                const auto instance = value.AsInstance();
+                return instance ? "<" + instance->TypeName() + " instance>" : "<instance>";
+            }
+            case ValueType::Array: {
+                const auto array = value.AsArray();
+                if (!array) return "[]";
+                if (!visiting.insert(array.get()).second) return "[...]";
+                std::string result = "[";
+                for (std::size_t i = 0; i < array->Elements.size(); ++i) {
+                    if (i) result += ", ";
+                    result += self(self, array->Elements[i]);
+                }
+                result += "]";
+                visiting.erase(array.get());
+                return result;
+            }
+            case ValueType::Class: {
+                const auto klass = value.AsClass();
+                return klass ? "<class " + klass->Name + ">" : "<class>";
+            }
         }
-        case ValueType::Instance: {
-            const auto instance = AsInstance();
-            return instance ? "<" + instance->TypeName() + " instance>" : "<instance>";
-        }
-    }
-    return "nil";
+        return "nil";
+    };
+    return stringify(stringify, *this);
 }
 
 } // namespace Sharp::Scripting
