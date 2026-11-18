@@ -6,6 +6,7 @@
 
 #if defined(__ANDROID__)
 #include <android/asset_manager.h>
+#include <android/native_activity.h>
 #endif
 
 namespace Sharp::Platform {
@@ -17,9 +18,15 @@ public:
         s_AssetManager = manager;
     }
 
+    static void SetActivity(ANativeActivity* activity) {
+        s_Activity = activity;
+    }
+
     static AAssetManager* GetAssetManager() {
         return s_AssetManager;
     }
+
+    [[nodiscard]] static std::string GetExternalDocumentsDirectory();
 #endif
 
     // Reads full asset content into a buffer
@@ -28,6 +35,7 @@ public:
 private:
 #if defined(__ANDROID__)
     inline static AAssetManager* s_AssetManager = nullptr;
+    inline static ANativeActivity* s_Activity = nullptr;
 #endif
 };
 

@@ -475,22 +475,38 @@ void TestCppProjectExport() {
     assert(fs::exists(exportPath / "CMakeLists.txt"));
 
     std::string applicationPath;
+    const fs::path fakePlayers = fs::path(testDir) / "players";
+    fs::create_directories(fakePlayers);
+    {
+        std::ofstream fakePlayer(fakePlayers / "SharpPlayer-linux-x86_64", std::ios::binary);
+        fakePlayer << "#!/bin/sh\nexit 0\n";
+        assert(fakePlayer.good());
+    }
+    fs::permissions(fakePlayers / "SharpPlayer-linux-x86_64",
+                    fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
+                    fs::perm_options::replace);
+    setenv("SHARP_PLAYER_ASSET_DIR", fakePlayers.c_str(), 1);
     assert(Functions::CppProjectExporter::BuildProject(
         projectPath.string(), Functions::ExportPlatform::Linux, exportPath.string(),
         &applicationPath, &error));
     assert(fs::is_regular_file(applicationPath));
-    const std::string runCommand = "\"" + applicationPath + "\" --headless";
+    assert(fs::is_regular_file(exportPath.parent_path() / "CppExportGame-Linux.zip"));
+    assert(fs::is_regular_file(exportPath / "game" / "Scenes" / "Cena Principal.shcn"));
+    const std::string runCommand = "\"" + (exportPath / "run.sh").string() + "\" --headless";
     assert(std::system(runCommand.c_str()) == 0);
+    unsetenv("SHARP_PLAYER_ASSET_DIR");
+    const fs::path androidExportPath = fs::path(testDir) / "BuildArtifacts" / "AndroidExport";
     assert(!Functions::CppProjectExporter::BuildProject(
         projectPath.string(), Functions::ExportPlatform::Android,
-        (projectPath / "AndroidExport").string(), nullptr, &error));
-    assert(error.find("APK") != std::string::npos);
-    assert(!fs::exists(projectPath / "AndroidExport"));
+        androidExportPath.string(), nullptr, &error));
+    assert(error.find("assinatura") != std::string::npos);
+    assert(fs::is_regular_file(androidExportPath / "export.log"));
+    const fs::path windowsExportPath = fs::path(testDir) / "BuildArtifacts" / "WindowsExport";
     assert(!Functions::CppProjectExporter::BuildProject(
         projectPath.string(), Functions::ExportPlatform::Windows,
-        (projectPath / "WindowsExport").string(), nullptr, &error));
-    assert(error.find("runtime nativo") != std::string::npos);
-    assert(!fs::exists(projectPath / "WindowsExport"));
+        windowsExportPath.string(), nullptr, &error));
+    assert(error.find("SharpPlayer-windows-x64.exe") != std::string::npos);
+    assert(fs::is_regular_file(windowsExportPath / "export.log"));
 
     assert(editor.SaveScriptFile("Scripts/Broken.sharp", "var invalid = ;"));
     assert(!Functions::CppProjectExporter::ExportProject(

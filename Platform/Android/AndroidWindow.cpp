@@ -219,6 +219,9 @@ bool AndroidWindow::Init() {
     if (m_AppState->activity && m_AppState->activity->assetManager) {
         Sharp::Platform::AndroidAssetManager::SetAssetManager(m_AppState->activity->assetManager);
     }
+    if (m_AppState->activity) {
+        Sharp::Platform::AndroidAssetManager::SetActivity(m_AppState->activity);
+    }
 
     // Configure Fullscreen and Keep Screen On flags for Android NativeActivity
     if (m_AppState->activity) {

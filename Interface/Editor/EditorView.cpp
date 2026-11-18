@@ -14,6 +14,7 @@
 #include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include "Functions/Editor/Tools/3D/Scene3D.hpp"
 #include "Functions/Export/CppProjectExporter.hpp"
+#include "Engine/Platform/AndroidAssetManager.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -273,6 +274,16 @@ std::string DefaultExportDirectory(
     const std::string& projectPath,
     Functions::ExportPlatform platform
 ) {
+#if defined(__ANDROID__)
+    const std::string documentsDirectory =
+        Platform::AndroidAssetManager::GetExternalDocumentsDirectory();
+    if (!documentsDirectory.empty()) {
+        const char* target = platform == Functions::ExportPlatform::Android ? "Android" :
+                             platform == Functions::ExportPlatform::Windows ? "Windows" : "Linux";
+        return (std::filesystem::path(documentsDirectory) / "Sharp Engine" / "Exports" /
+                (std::filesystem::path(projectPath).filename().string() + "-" + target)).string();
+    }
+#endif
     const char* home = std::getenv("HOME");
 #if defined(_WIN32)
     if (!home || !*home) home = std::getenv("USERPROFILE");
@@ -3404,7 +3415,7 @@ void EditorView::RenderExportHub(float scale) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * scale, 12.0f * scale));
 
     if (ImGui::Begin("Export", &m_ShowExportHub, ImGuiWindowFlags_NoCollapse)) {
-        ImGui::TextUnformatted("Compile seu projeto para uma plataforma:");
+        ImGui::TextUnformatted("Empacote seu projeto para uma plataforma:");
         ImGui::Spacing();
         const float buttonGap = ImGui::GetStyle().ItemSpacing.x;
         const float buttonWidth = std::min(
@@ -3422,7 +3433,7 @@ void EditorView::RenderExportHub(float scale) {
                 if (Functions::CppProjectExporter::BuildProject(
                         m_CurrentProjectPath, platform, outputDirectory,
                         &applicationPath, &error)) {
-                    m_ExportStatus = "Aplicativo compilado: " + applicationPath;
+                    m_ExportStatus = "Aplicativo empacotado: " + applicationPath;
                 } else {
                     m_ExportStatus = "Falha na exportação: " + error;
                 }
@@ -3448,7 +3459,8 @@ void EditorView::RenderExportHub(float scale) {
             "fora da pasta do projeto."
         );
         ImGui::TextWrapped(
-            "Linux compila as cenas e pontes C++; os scripts continuam usando o runtime ShScripts."
+            "A exportação usa um player pré-compilado e inclui Scenes, Scripts e Assets em game/. "
+            "Nenhum compilador ou CMake é executado no aparelho. O log fica em export.log."
         );
         if (!m_ExportStatus.empty()) {
             ImGui::Spacing();

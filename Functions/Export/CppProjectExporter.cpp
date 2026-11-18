@@ -1,8 +1,10 @@
 #include "CppProjectExporter.hpp"
 
 #include "Engine/Scene/SceneLoader.hpp"
+#include "Engine/Platform/AndroidAssetManager.hpp"
 #include "Functions/Editor/EditorProject.hpp"
 #include "Engine/Scripting/ShScripts/Compiler/CppTranspiler.hpp"
+#include "Functions/Export/ZipArchive.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -341,6 +343,85 @@ bool WriteTextFile(const fs::path& path, const std::string& contents) {
     std::ofstream output(path, std::ios::binary | std::ios::trunc);
     if (!output.is_open()) return false;
     output << contents;
+    return static_cast<bool>(output);
+}
+
+bool CopyProjectTree(const fs::path& source, const fs::path& destination,
+                     std::string& error) {
+    std::error_code ec;
+    if (!fs::is_directory(source, ec)) {
+        if (ec == std::errc::no_such_file_or_directory || !ec) return true;
+        error = "Não foi possível acessar " + source.filename().string() + ".";
+        return false;
+    }
+    for (fs::recursive_directory_iterator it(source, fs::directory_options::skip_permission_denied, ec), end;
+         it != end; it.increment(ec)) {
+        if (ec) {
+            error = "Não foi possível listar " + source.filename().string() + ".";
+            return false;
+        }
+        if (it->is_symlink(ec)) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (!it->is_regular_file(ec) || ec) continue;
+        const fs::path target = destination / it->path().lexically_relative(source);
+        fs::create_directories(target.parent_path(), ec);
+        if (ec) {
+            error = "Não foi possível criar a estrutura de dados do jogo.";
+            return false;
+        }
+        fs::copy_file(it->path(), target, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            error = "Não foi possível copiar o arquivo " +
+                    it->path().filename().string() + " para os dados do jogo.";
+            return false;
+        }
+    }
+    if (ec) {
+        error = "Não foi possível concluir a cópia dos dados do jogo.";
+        return false;
+    }
+    return true;
+}
+
+bool ReadPlayerArtifact(const std::string& fileName, std::vector<uint8_t>& bytes,
+                        fs::path& sourcePath) {
+#if defined(__ANDROID__)
+    if (Platform::AndroidAssetManager::ReadAsset("players/" + fileName, bytes)) return true;
+#endif
+    std::vector<fs::path> candidates;
+    if (const char* assetDirectory = std::getenv("SHARP_PLAYER_ASSET_DIR")) {
+        if (*assetDirectory) candidates.emplace_back(fs::path(assetDirectory) / fileName);
+    }
+    candidates.emplace_back(fs::current_path() / "assets" / "players" / fileName);
+#if defined(SHARP_ENGINE_SOURCE_DIR) && !defined(__ANDROID__)
+    candidates.emplace_back(fs::path(SHARP_ENGINE_SOURCE_DIR) / "assets" / "players" / fileName);
+#endif
+    for (const auto& candidate : candidates) {
+        std::ifstream input(candidate, std::ios::binary);
+        if (!input) continue;
+        input.seekg(0, std::ios::end);
+        const auto length = input.tellg();
+        if (length <= 0) continue;
+        bytes.resize(static_cast<std::size_t>(length));
+        input.seekg(0, std::ios::beg);
+        input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!input) {
+            bytes.clear();
+            continue;
+        }
+        sourcePath = candidate;
+        return true;
+    }
+    return false;
+}
+
+bool WriteBinaryFile(const fs::path& path, const std::vector<uint8_t>& bytes) {
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    if (!output) return false;
+    output.write(reinterpret_cast<const char*>(bytes.data()),
+                 static_cast<std::streamsize>(bytes.size()));
     return static_cast<bool>(output);
 }
 
@@ -694,51 +775,131 @@ bool CppProjectExporter::BuildProject(
     std::string* outApplicationPath,
     std::string* outError
 ) {
-    if (platform != ExportPlatform::Linux) {
-        SetError(outError, platform == ExportPlatform::Android
-            ? "A exportação Android ainda não está implementada: falta um runtime de jogo NativeActivity e empacotamento APK."
-            : "A exportação Windows ainda não está implementada: a engine ainda não possui janela/runtime nativo para Windows.");
-        return false;
-    }
-#if !defined(__linux__)
-    SetError(outError, "A compilação Linux precisa ser executada em um host Linux.");
-    return false;
-#else
-    if (!ExportProject(projectPath, outputDirectory, outError)) return false;
-
-    const fs::path outputDir = fs::absolute(outputDirectory).lexically_normal();
-    const fs::path buildDir = outputDir / "build";
-    const fs::path buildLog = buildDir / "build.log";
     std::error_code ec;
-    fs::create_directories(buildDir, ec);
+    const fs::path root = fs::absolute(projectPath, ec).lexically_normal();
+    if (ec || !fs::is_directory(root, ec) ||
+        !fs::is_regular_file(root / "project.sharp", ec) || ec) {
+        SetError(outError, "Selecione uma pasta válida de projeto Sharp Engine.");
+        return false;
+    }
+
+    const fs::path outputDir = fs::absolute(outputDirectory, ec).lexically_normal();
     if (ec) {
-        SetError(outError, "Não foi possível criar a pasta de compilação externa.");
+        SetError(outError, "Não foi possível resolver a pasta de saída.");
         return false;
+    }
+    if (IsWithinDirectory(root, outputDir)) {
+        SetError(outError, "A pasta de saída precisa ficar fora da pasta do projeto.");
+        return false;
+    }
+    fs::create_directories(outputDir, ec);
+    if (ec) {
+        SetError(outError, "Não foi possível criar a pasta de saída do aplicativo.");
+        return false;
+    }
+    const auto failExport = [&](const std::string& message) {
+        WriteTextFile(outputDir / "export.log", message + "\n");
+        SetError(outError, message);
+        return false;
+    };
+
+    const std::string projectName = root.filename().string();
+    const char* playerName = nullptr;
+    std::string applicationName;
+    if (platform == ExportPlatform::Linux) {
+        playerName = "SharpPlayer-linux-x86_64";
+        applicationName = projectName;
+    } else if (platform == ExportPlatform::Windows) {
+        playerName = "SharpPlayer-windows-x64.exe";
+        applicationName = projectName + ".exe";
+    } else {
+        return failExport(
+            "A exportação Android exige o player-template.apk e a assinatura local do APK; "
+            "esses artefatos ainda não estão disponíveis nesta versão.");
     }
 
-    const std::string configureCommand =
-        "cmake -S " + QuoteShellArgument(outputDir.string()) +
-        " -B " + QuoteShellArgument(buildDir.string()) +
-        " -DCMAKE_BUILD_TYPE=Release > " + QuoteShellArgument(buildLog.string()) + " 2>&1";
-    const std::string buildCommand =
-        "cmake --build " + QuoteShellArgument(buildDir.string()) +
-        " --target SharpGeneratedGame --config Release >> " +
-        QuoteShellArgument(buildLog.string()) + " 2>&1";
-    if (std::system(configureCommand.c_str()) != 0 ||
-        std::system(buildCommand.c_str()) != 0) {
-        SetError(outError, "A compilação Linux falhou. Consulte o log: " + buildLog.string());
-        return false;
+    std::vector<uint8_t> playerBytes;
+    fs::path playerSource;
+    if (!ReadPlayerArtifact(playerName, playerBytes, playerSource)) {
+        return failExport("Player pré-compilado ausente: " + std::string(playerName) +
+            ". Inclua o artefato em assets/players/ ou defina SHARP_PLAYER_ASSET_DIR.");
     }
 
-    const fs::path applicationPath = buildDir / "package" / "SharpGeneratedGame";
-    if (!fs::is_regular_file(applicationPath, ec) || ec) {
-        SetError(outError, "A compilação terminou sem gerar o executável esperado.");
-        return false;
+    const fs::path gameDir = outputDir / "game";
+    fs::create_directories(gameDir, ec);
+    if (ec) {
+        return failExport("Não foi possível criar a pasta de dados do jogo.");
     }
+    fs::copy_file(root / "project.sharp", gameDir / "project.sharp",
+                  fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        return failExport("Não foi possível copiar project.sharp para os dados do jogo.");
+    }
+    for (const char* folder : {"Scenes", "Scripts", "Assets"}) {
+        std::string copyError;
+        if (!CopyProjectTree(root / folder, gameDir / folder, copyError)) {
+            return failExport(copyError);
+        }
+    }
+
+    const fs::path applicationPath = outputDir / applicationName;
+    if (!WriteBinaryFile(applicationPath, playerBytes)) {
+        return failExport("Não foi possível gravar o player pré-compilado na pasta de saída.");
+    }
+    if (platform == ExportPlatform::Linux) {
+        fs::permissions(applicationPath,
+            fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec |
+            fs::perms::group_read | fs::perms::group_exec |
+            fs::perms::others_read | fs::perms::others_exec,
+            fs::perm_options::replace, ec);
+        if (ec) {
+            return failExport("Não foi possível marcar o player Linux como executável.");
+        }
+        if (!WriteTextFile(outputDir / "run.sh",
+                "#!/bin/sh\ncd \"$(dirname \"$0\")\"\nexec " +
+                QuoteShellArgument("./" + applicationName) + " \"$@\"\n")) {
+            return failExport("Não foi possível gravar run.sh.");
+        }
+        fs::permissions(outputDir / "run.sh",
+            fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec |
+            fs::perms::group_read | fs::perms::group_exec |
+            fs::perms::others_read | fs::perms::others_exec,
+            fs::perm_options::replace, ec);
+        if (ec) {
+            return failExport("Não foi possível tornar run.sh executável.");
+        }
+    } else {
+        std::error_code sourceError;
+        const fs::path dependencyDirectory = playerSource.parent_path();
+        if (!dependencyDirectory.empty() && fs::is_directory(dependencyDirectory, sourceError)) {
+            for (fs::directory_iterator it(dependencyDirectory, sourceError), end;
+                 it != end && !sourceError; it.increment(sourceError)) {
+                if (it->is_regular_file(sourceError) && it->path().extension() == ".dll") {
+                    fs::copy_file(it->path(), outputDir / it->path().filename(),
+                                  fs::copy_options::overwrite_existing, ec);
+                    if (ec) {
+                        return failExport("Não foi possível copiar uma DLL do player Windows.");
+                    }
+                }
+            }
+            if (sourceError) {
+                return failExport("Não foi possível listar as dependências do player Windows.");
+            }
+        }
+    }
+
+    const fs::path archivePath = outputDir.parent_path() /
+        (outputDir.filename().string() + ".zip");
+    std::string zipError;
+    if (!CreateZipFromDirectory(outputDir.string(), archivePath.string(), &zipError)) {
+        return failExport("Não foi possível criar o pacote ZIP: " + zipError);
+    }
+    WriteTextFile(outputDir / "export.log",
+        "Exportação concluída.\nAplicativo: " + applicationPath.string() +
+        "\nPacote: " + archivePath.string() + "\n");
     if (outApplicationPath) *outApplicationPath = applicationPath.string();
     if (outError) outError->clear();
     return true;
-#endif
 }
 
 } // namespace Sharp::Functions

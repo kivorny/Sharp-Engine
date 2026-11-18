@@ -256,7 +256,7 @@ else()
     target_link_libraries(SharpEngineTestsShScripts PRIVATE ShScripts)
 
     add_executable(SharpEngineTestsExport tests/test_export.cpp)
-    target_link_libraries(SharpEngineTestsExport PRIVATE Engine2D)
+    target_link_libraries(SharpEngineTestsExport PRIVATE Functions Engine2D)
 
     add_test(NAME AllTests COMMAND SharpEngineTests)
     set_tests_properties(AllTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

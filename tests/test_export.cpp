@@ -1,8 +1,12 @@
 #include "Engine/Scene/SceneLoader.hpp"
+#include "Functions/Export/ZipArchive.hpp"
 
 #include <cassert>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
+#include <vector>
 
 int main() {
     std::istringstream input(
@@ -35,6 +39,25 @@ int main() {
     std::istringstream invalid("NODE 1 2 Sprite2D Orphan\n");
     assert(!Sharp::Engine::Scene::ParseScene(invalid, scene, error));
     assert(error.find("pai inexistente") != std::string::npos);
+
+    const std::filesystem::path tempRoot = "tests/temp_export_zip";
+    std::filesystem::remove_all(tempRoot);
+    std::filesystem::create_directories(tempRoot / "game" / "Scenes");
+    {
+        std::ofstream gameFile(tempRoot / "game" / "Scenes" / "main.shcn", std::ios::binary);
+        gameFile << "scene data";
+        assert(gameFile.good());
+    }
+    assert(Sharp::Functions::CreateZipFromDirectory(
+        tempRoot.string(), (tempRoot.parent_path() / "export-test.zip").string(), &error));
+    {
+        std::ifstream zip(tempRoot.parent_path() / "export-test.zip", std::ios::binary);
+        std::vector<unsigned char> signature(4);
+        zip.read(reinterpret_cast<char*>(signature.data()), 4);
+        assert(signature == std::vector<unsigned char>({0x50, 0x4b, 0x03, 0x04}));
+    }
+    std::filesystem::remove_all(tempRoot);
+    std::filesystem::remove(tempRoot.parent_path() / "export-test.zip");
 
     std::cout << "Scene loader export tests passed\n";
     return 0;

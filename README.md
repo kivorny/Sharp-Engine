@@ -139,7 +139,7 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 - **Assistente de IA:** chat dentro do editor — interface pronta, respostas ainda simuladas.
 - **Barra inferior:** Gerenciador de arquivos (ícones de pasta, arquivo e **modelo 3D** para `.mesh3d`/`.sharp3d`), Opções (contador de FPS, V-Sync), Console & Logs e Linha do tempo de animação.
 - **Menu hambúrguer:** Project Hub, Export Hub, reiniciar editor e sair — com confirmação e lista de arquivos novos/modificados não salvos.
-- **Hub de Exportação:** exibe botões Android, Windows e Linux. No momento, o alvo Linux gera e compila um executável 2D básico; os arquivos ficam em `Documents/Sharp Engine/Exports`, nunca dentro do projeto. Android/APK e Windows são informados como indisponíveis até que seus runtimes de jogo e empacotamento sejam implementados.
+- **Hub de Exportação:** exibe botões Android, Windows e Linux. Os alvos desktop empacotam um player pré-compilado localizado em `assets/players/` junto com `project.sharp`, `Scenes/`, `Scripts/` e `Assets/`, sem executar CMake nem compilador durante a exportação. Linux e Windows ainda dependem da entrega desses players pela CI; o fluxo de APK Android ainda depende do template e da assinatura do APK.
 - **Play / Pause / Restart** da cena.
 
 **Renderização da UI:** Dear ImGui desenhado por um renderizador por software próprio (`ImGuiSoftwareRenderer`) no Desktop; no Android usa os backends OpenGL ES 3 + Android do ImGui.
@@ -177,7 +177,7 @@ const bool ok = runtime.Run(R"(
 
 O runtime fornece `print`, `str`, `type`, `assert`, `clock` e funções matemáticas (`abs`, `sqrt`, `floor`, `ceil`, `round`, `pow`, `min`, `max`). A aplicação hospedeira pode expor APIs da engine por `ShRuntime::DefineNative`; objetos `ScriptInstance` também podem ser compartilhados com scripts e receber/consultar membros. O runtime persiste variáveis entre chamadas a `Run`; `Reset()` inicia uma sessão limpa.
 
-O `CppTranspiler` valida a sintaxe usando o mesmo lexer/parser e gera funções C++ que executam os scripts pelo `ShRuntime`; portanto, os scripts continuam interpretados durante a execução. Cenas `.shcn` são convertidas em fábricas C++ de nós `SceneNode`. No alvo Linux, esses arquivos são compilados com o runtime da engine em um executável que abre a janela do jogo, executa os scripts e renderiza nós 2D básicos. O build requer CMake e um compilador C++ disponíveis. A saída, incluindo arquivos C++, build e assets, fica fora da pasta do projeto em `Documents/Sharp Engine/Exports/<projeto>-Linux`. Android/APK e Windows ainda não são suportados pelo exportador: o primeiro precisa de um runtime NativeActivity específico para jogo e empacotamento APK; o segundo ainda não tem backend nativo de janela.
+`CppTranspiler` e `ExportProject` continuam disponíveis para gerar código C++ sob demanda. O fluxo padrão do Hub não usa esse código: ele copia os dados do jogo e empacota um player pré-compilado; nenhuma chamada a CMake ou compilador é feita durante a exportação. `Engine/Scene/SceneLoader` compartilha o parser `.shcn` entre o exportador e os futuros players. Os pacotes Linux/Windows ficam em ZIP ao lado da pasta do aplicativo. A CI ainda precisa fornecer os binários em `assets/players/`; o APK Android ainda requer o player NativeActivity, inclusão dos assets, alinhamento e assinatura no aparelho.
 
 ### Formatos de arquivo
 
@@ -332,7 +332,7 @@ pull requests e execuções manuais.
 ## ⚠️ Problemas Conhecidos
 
 - Plugins e Assistente de IA no editor ainda são apenas interface (sem lógica real).
-- **Exportação:** apenas o alvo Linux compila um executável básico. Android/APK e Windows ainda não têm runtimes de jogo e empacotamento no Export Hub.
+- **Exportação:** o código não compila mais C++ durante o fluxo de BuildProject. Players Linux/Windows pré-compilados e o template/assinatura de APK Android ainda precisam ser ligados à CI antes que os três botões gerem aplicativos instaláveis.
 
 ---
 
@@ -345,7 +345,7 @@ pull requests e execuções manuais.
 | UI do Editor | Dear ImGui |
 | Renderização | OpenGL ES 3.0 (viewport 3D, Android); software renderer próprio (2D, UI no Desktop, fallback 3D) |
 | Imagens | stb_image / stb_image_write |
-| Plataformas | Android (NDK), Linux (X11/headless) — Windows planejado |
+| Plataformas | Android (NDK), Linux (X11/headless), Windows (planejado) |
 | CI | GitHub Actions (APK Android) |
 | Scripting | Interpretador C++17 para `.sharp` (ShScripts), com geração de bridge C++ |
 | IA integrada | Interface do assistente (integração futura) |
@@ -375,7 +375,8 @@ pull requests e execuções manuais.
 - [ ] Suporte a Windows (Win32)
 - [ ] Renderização acelerada por GPU (OpenGL/Vulkan) no Desktop
 - [ ] Integrar execução e bindings de cena do ShScripts ao editor
-- [x] Build de executável Linux básico para projetos exportados
+- [x] Parser `.shcn` compartilhado e empacotamento desktop a partir de players pré-compilados
+- [ ] Geração dos players Android/Linux/Windows e exportação APK assinado
 - [ ] Renderização completa de cenas, assets e bindings ShScripts no runtime exportado
 - [ ] Build e empacotamento de projetos exportados para Android/APK e Windows
 - [ ] Mini assistente integrado (versão básica)
