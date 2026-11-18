@@ -1,5 +1,6 @@
 #include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include <functional>
+#include <vector>
 
 namespace Sharp::Functions::EditorTools {
 
@@ -21,6 +22,45 @@ std::shared_ptr<SceneNode> EnsureChild(
 }
 
 } // namespace
+
+std::vector<EditorNodeTemplate3D> GetEditorNodeTemplates3D() {
+    return {
+        {"Node3D", "Node3D"},
+        {"MeshInstance3D", "MeshInstance3D"},
+        {"Camera3D", "Camera3D"},
+        {"DirectionalLight", "Light3D"},
+        {"Sky3D", kSky3DType},
+        {"Sun3D", kSun3DType},
+        {"Clouds3D", kClouds3DType},
+    };
+}
+
+std::shared_ptr<SceneNode> CreateEditorNode3D(
+    uint32_t& nextNodeId,
+    const std::string& name,
+    const std::string& type
+) {
+    if (type == kCena3DType || type == "Cena3D") {
+        auto cena = CreateCena3DScene(nextNodeId);
+        cena->name = name;
+        return cena;
+    }
+    if (type == kSky3DType) {
+        auto sky = std::make_shared<SceneNode>(nextNodeId++, name, kSky3DType);
+        ApplySkySettingsToNode(*sky, DefaultSkySettings());
+        EnsureSky3DComponents(sky, nextNodeId);
+        return sky;
+    }
+    if (type == kSun3DType || type == kClouds3DType ||
+        type == "Node3D" || type == "MeshInstance3D" ||
+        type == "Camera3D" || type == "Light3D" || type == "DirectionalLight") {
+        const char* nodeName = name.c_str();
+        if (type == "DirectionalLight") nodeName = "DirectionalLight";
+        const std::string nodeType = type == "DirectionalLight" ? "Light3D" : type;
+        return std::make_shared<SceneNode>(nextNodeId++, nodeName, nodeType);
+    }
+    return nullptr;
+}
 
 Renderer::SkySettings DefaultSkySettings() {
     Renderer::SkySettings sky;

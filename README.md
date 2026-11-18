@@ -21,6 +21,7 @@ Engine de jogos proprietária escrita em **C++17**, voltada para **Android e Des
 
 - [Proposta Central](#-proposta-central)
 - [Visão Geral da Arquitetura](#-visão-geral-da-arquitetura)
+- [Nodes do Editor](#-nodes-do-editor)
 - [O que já existe](#-o-que-já-existe)
   - [Engine 2D](#engine-2d-engine2d)
   - [Engine 3D](#engine-3d-engine3d)
@@ -43,6 +44,24 @@ A maioria das engines tem tudo que você precisa — mas você passa mais tempo 
 
 > *"Quero adicionar gravidade no meu personagem"*
 > → Assistente abre o componente certo, mostra os parâmetros e explica cada um
+
+---
+
+## 🧭 Nodes do Editor
+
+Todos os nodes disponíveis nas scenes 2D e 3D são centralizados na pasta
+[`Functions/Editor/Tools`](Functions/Editor/Tools):
+
+| Área | Pasta | Responsabilidade |
+|---|---|---|
+| **2D** | [`Tools/2D`](Functions/Editor/Tools/2D) | Catálogo e criação de `Node2D`, `Sprite2D`, `Camera2D`, `RigidBody2D`, `CollisionShape`, `Control`, `Label` e `Button` |
+| **3D** | [`Tools/3D`](Functions/Editor/Tools/3D) | Catálogo e criação de `Node3D`, `MeshInstance3D`, `Camera3D`, `Light3D`, `Cena3D`, `Sky3D`, `Sun3D` e `Clouds3D` |
+
+Os nomes dos nodes, seus tipos internos e as regras de criação ficam nas fábricas
+de `Tools`. A interface do editor (`EditorView`) consome esse catálogo para montar
+o menu **Adicionar filho**, evitando definições duplicadas. Regras especiais —
+como `Sky3D` dentro de `Cena3D` e `Sun3D`/`Clouds3D` dentro de `Sky3D` — são
+aplicadas pela camada `EditorTools` e pelo `EditorFunctions`.
 
 ---
 
@@ -243,7 +262,10 @@ Sharp-Engine/
 │   └── Vendor/           — stb_image, stb_image_write
 ├── Export/               — Exportação para plataformas (reservado)
 ├── Functions/
-│   ├── Editor/           — EditorFunctions, EditorProject (SceneNode), Tools/ (SceneTools, Scene3D)
+│   ├── Editor/           — EditorFunctions, EditorProject (SceneNode)
+│   │   └── Tools/
+│   │       ├── 2D/       — catálogo e fábrica dos nodes 2D
+│   │       └── 3D/       — catálogo e fábrica dos nodes 3D, cena, céu, sol e nuvens
 │   ├── Main/             — MainFunctions, ProjectData (ProjectInfo)
 │   └── Splash/           — SplashFunctions
 ├── Interface/

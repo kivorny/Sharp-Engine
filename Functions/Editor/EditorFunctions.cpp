@@ -915,20 +915,28 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
         return nullptr;
     }
 
-    if (type == "Cena3D" || type == EditorTools::kCena3DType) {
-        auto cena = EditorTools::CreateCena3DScene(m_NextNodeId);
-        cena->name = name;
-        parent->AddChild(cena);
-        SelectNode(cena->id);
-        AddLog("[INFO] Cena3D adicionada à árvore da cena.");
-        return cena;
+    auto newNode = EditorTools::CreateEditorNode2D(m_NextNodeId, name, type);
+    if (!newNode) {
+        newNode = EditorTools::CreateEditorNode3D(m_NextNodeId, name, type);
     }
 
-    auto newNode = std::make_shared<SceneNode>(m_NextNodeId++, name, type);
-    if (type == EditorTools::kSky3DType) {
-        EditorTools::ApplySkySettingsToNode(*newNode, EditorTools::DefaultSkySettings());
-        EditorTools::EnsureSky3DComponents(newNode, m_NextNodeId);
+    if (newNode) {
+        if (type == EditorTools::kSky3DType && parent->type != EditorTools::kCena3DType) {
+            AddLog("[WARN] Sky3D só pode ser filho de Cena3D.");
+            return nullptr;
+        }
+        if ((type == EditorTools::kSun3DType || type == EditorTools::kClouds3DType) &&
+            parent->type != EditorTools::kSky3DType) {
+            AddLog("[WARN] Sun3D e Clouds3D só podem ser filhos de Sky3D.");
+            return nullptr;
+        }
+        parent->AddChild(newNode);
+        SelectNode(newNode->id);
+        AddLog("[INFO] Nó adicionado: " + name + " (" + newNode->type + ")");
+        return newNode;
     }
+
+    newNode = std::make_shared<SceneNode>(m_NextNodeId++, name, type);
     parent->AddChild(newNode);
     SelectNode(newNode->id);
 

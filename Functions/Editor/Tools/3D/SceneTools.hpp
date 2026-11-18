@@ -4,6 +4,7 @@
 #include "Engine/3D/Renderer/Sky.hpp"
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace Sharp::Functions::EditorTools {
 
@@ -15,6 +16,17 @@ inline constexpr const char* kSun3DType = "Sun3D";
 inline constexpr const char* kClouds3DName = "clouds3D";
 inline constexpr const char* kClouds3DType = "Clouds3D";
 
+struct EditorNodeTemplate3D {
+    const char* name;
+    const char* type;
+};
+
+std::vector<EditorNodeTemplate3D> GetEditorNodeTemplates3D();
+std::shared_ptr<SceneNode> CreateEditorNode3D(
+    uint32_t& nextNodeId,
+    const std::string& name,
+    const std::string& type
+);
 Renderer::SkySettings DefaultSkySettings();
 void ApplySkySettingsToNode(SceneNode& node, const Renderer::SkySettings& settings);
 Renderer::SkySettings SkySettingsFromNode(const SceneNode& node);

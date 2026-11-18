@@ -1,5 +1,6 @@
 #include "Functions/Editor/EditorFunctions.hpp"
 #include "Functions/Export/CppProjectExporter.hpp"
+#include "Functions/Editor/Tools/2D/Scene2D.hpp"
 #include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include "Functions/Main/MainFunctions.hpp"
 #include "Engine/Platform/AndroidAssetManager.hpp"
@@ -150,6 +151,15 @@ void TestEditorSceneHierarchyAndNodes() {
     assert(defaultSky->children.size() == 2);
     assert(defaultSky->children[0]->type == Functions::EditorTools::kSun3DType);
     assert(defaultSky->children[1]->type == Functions::EditorTools::kClouds3DType);
+    const auto nodes2D = Functions::EditorTools::GetEditorNodeTemplates2D();
+    const auto nodes3D = Functions::EditorTools::GetEditorNodeTemplates3D();
+    assert(nodes2D.size() >= 8);
+    assert(nodes3D.size() >= 5);
+    uint32_t nextNodeId = 100;
+    auto factorySprite = Functions::EditorTools::CreateEditorNode2D(nextNodeId, "Sprite", "Sprite2D");
+    assert(factorySprite && factorySprite->type == "Sprite2D");
+    auto factoryLight = Functions::EditorTools::CreateEditorNode3D(nextNodeId, "Luz", "Light3D");
+    assert(factoryLight && factoryLight->type == "Light3D");
     assert(editor.AddNode(root, "SkyInválido", Functions::EditorTools::kSky3DType) == nullptr);
     assert(editor.AddNode(defaultScene3D, "SolInválido", Functions::EditorTools::kSun3DType) == nullptr);
 

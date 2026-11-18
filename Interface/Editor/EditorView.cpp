@@ -11,6 +11,7 @@
 #include "Interface/Icons/EmbeddedIcons.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include "Engine/2D/Input/Input.hpp"
+#include "Functions/Editor/Tools/2D/Scene2D.hpp"
 #include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include "Functions/Editor/Tools/3D/Scene3D.hpp"
 #include "Functions/Export/CppProjectExporter.hpp"
@@ -1804,30 +1805,40 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
                         if (ImGui::BeginMenu("Adicionar filho")) {
                             if (node->type == Functions::EditorTools::kSky3DType) {
-                                if (ImGui::MenuItem("Sun3D"))
-                                    addChild(Functions::EditorTools::kSun3DName, Functions::EditorTools::kSun3DType);
-                                if (ImGui::MenuItem("Clouds3D"))
-                                    addChild(Functions::EditorTools::kClouds3DName, Functions::EditorTools::kClouds3DType);
+                                if (ImGui::MenuItem("Sun3D")) addChild("sun3D", "Sun3D");
+                                if (ImGui::MenuItem("Clouds3D")) addChild("clouds3D", "Clouds3D");
                             } else if (node->type == Functions::EditorTools::kCena3DType ||
                                        node->type == Functions::EditorTools::kScene3DType) {
-                                if (ImGui::MenuItem("Node3D")) addChild("Node3D", "Node3D");
-                                if (ImGui::MenuItem("MeshInstance3D")) addChild("Mesh", "MeshInstance3D");
-                                if (ImGui::MenuItem("Camera3D")) addChild("Camera3D", "Camera3D");
-                                if (ImGui::MenuItem("DirectionalLight")) addChild("DirectionalLight", "DirectionalLight");
+                                for (const auto& templateItem : Functions::EditorTools::GetEditorNodeTemplates3D()) {
+                                    if (templateItem.type == Functions::EditorTools::kSky3DType) continue;
+                                    if (templateItem.type == Functions::EditorTools::kSun3DType ||
+                                        templateItem.type == Functions::EditorTools::kClouds3DType) continue;
+                                    if (ImGui::MenuItem(templateItem.name)) {
+                                        const char* name = templateItem.name;
+                                        if (std::string(templateItem.type) == "MeshInstance3D") name = "Mesh";
+                                        addChild(name, templateItem.type);
+                                    }
+                                }
                                 if (node->type == Functions::EditorTools::kCena3DType &&
                                     ImGui::MenuItem("Sky3D"))
                                     addChild(Functions::EditorTools::kSky3DName, Functions::EditorTools::kSky3DType);
                             } else if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
-                                if (ImGui::MenuItem("Node3D")) addChild("Node3D", "Node3D");
-                                if (ImGui::MenuItem("MeshInstance3D")) addChild("Mesh", "MeshInstance3D");
-                                if (ImGui::MenuItem("Camera3D")) addChild("Camera3D", "Camera3D");
-                                if (ImGui::MenuItem("DirectionalLight")) addChild("DirectionalLight", "DirectionalLight");
+                                for (const auto& templateItem : Functions::EditorTools::GetEditorNodeTemplates3D()) {
+                                    if (templateItem.type == Functions::EditorTools::kSky3DType) continue;
+                                    if (templateItem.type == Functions::EditorTools::kSun3DType ||
+                                        templateItem.type == Functions::EditorTools::kClouds3DType) continue;
+                                    if (ImGui::MenuItem(templateItem.name)) {
+                                        const char* name = templateItem.name;
+                                        if (std::string(templateItem.type) == "MeshInstance3D") name = "Mesh";
+                                        addChild(name, templateItem.type);
+                                    }
+                                }
                             } else {
-                                if (ImGui::MenuItem("Node2D")) addChild("Node2D", "Node2D");
-                                if (ImGui::MenuItem("Sprite2D")) addChild("Sprite2D", "Sprite2D");
-                                if (ImGui::MenuItem("Camera2D")) addChild("Camera2D", "Camera2D");
-                                if (ImGui::MenuItem("Label")) addChild("Label", "Label");
-                                if (ImGui::MenuItem("CollisionShape")) addChild("CollisionShape", "CollisionShape");
+                                for (const auto& templateItem : Functions::EditorTools::GetEditorNodeTemplates2D()) {
+                                    if (ImGui::MenuItem(templateItem.name)) {
+                                        addChild(templateItem.name, templateItem.type);
+                                    }
+                                }
                                 if (ImGui::MenuItem("Cena3D")) addChild("Cena3D", "Cena3D");
                             }
                             ImGui::EndMenu();
