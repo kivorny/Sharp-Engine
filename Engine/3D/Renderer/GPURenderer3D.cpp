@@ -337,10 +337,6 @@ float perlin3D(vec3 point) {
     return clamp(0.5 + z0 * 1.35, 0.0, 1.0);
 }
 
-float perlinFbm(vec3 point) {
-    return perlin3D(point) * 0.68 + perlin3D(point * 2.03) * 0.32;
-}
-
 float worley3D(vec3 point) {
     ivec3 cell = ivec3(floor(point));
     float nearest = 1.7320508;
@@ -356,20 +352,40 @@ float worley3D(vec3 point) {
     return nearest;
 }
 
-// Low-frequency weather groups clouds into banks; detail only erodes their edges.
+// Large-scale clustering breaks the layer into isolated cumulus banks with
+// real sky between them, and a flat base / fluffy eroded crown gives each
+// bank the puffy, voluminous cauliflower silhouette of real cumulus.
 float cloudDensity(vec3 p, float height, float coverage, float edgeWidth) {
     if (height <= 0.0 || height >= 1.0 || coverage <= 0.0) return 0.0;
-    float weather = perlin3D(vec3(p.x * 0.65, 0.37, p.z * 0.65));
-    float broad = perlinFbm(p * 1.8);
-    float billows = 1.0 - clamp(worley3D(p * 3.6), 0.0, 1.0);
-    float shape = broad * 0.72 + billows * 0.28 + (weather - 0.5) * 0.32;
+
+    // Large-scale "weather" field: slow regional coverage variation.
+    float weather = perlin3D(vec3(p.x * 0.5, 0.37, p.z * 0.5));
+
+    // Low-frequency clustering: isolated cloud banks instead of one sheet.
+    float cluster = 1.0 - clamp(worley3D(p * 0.42), 0.0, 1.0);
+    float clusterMask = cluster * cluster;
+
+    // Mid/high-frequency shape: bulk silhouette and cauliflower detail.
+    float broad = perlin3D(p * 1.55) * 0.58 +
+                  perlin3D(p * 3.1) * 0.30 +
+                  perlin3D(p * 6.4) * 0.12;
+    float billows = 1.0 - clamp(worley3D(p * 4.2), 0.0, 1.0);
+
+    float shape = clusterMask * 0.5 + broad * 0.34 + billows * 0.16 +
+                  (weather - 0.5) * 0.28;
+
     float threshold = mix(0.82, 0.25, coverage);
-    float profile = smoothstep(0.0, 0.12, height) *
+
+    // A sharply flat condensation-level base with a softer, taller crown.
+    float profile = smoothstep(0.0, 0.06, height) *
         (1.0 - smoothstep(mix(0.55, 0.94, weather), 1.0, height));
+
     float body = smoothstep(threshold, threshold + edgeWidth, shape);
-    // Fine breakup is strongest at the boundary, not throughout the cloud mass.
+    // Cauliflower breakup is strongest near the crown, almost absent at the
+    // flat base, matching real cumulus silhouettes.
     if (body > 0.0 && body < 0.95) {
-        float erosion = (1.0 - perlin3D(p * 9.0)) * 0.065 * (1.0 - body);
+        float erosionStrength = mix(0.4, 1.7, height);
+        float erosion = (1.0 - perlin3D(p * 9.0)) * 0.07 * (1.0 - body) * erosionStrength;
         body = smoothstep(threshold, threshold + edgeWidth, shape - erosion);
     }
     return body * profile;
@@ -453,7 +469,7 @@ void main() {
                 float occupancy = cloudDensity(cloudPos, height, localCoverage, edgeWidth);
                 if (occupancy <= 0.0001) continue;
 
-                float alpha = 1.0 - exp(-occupancy * opticalStep * 4.0);
+                float alpha = 1.0 - exp(-occupancy * opticalStep * 4.2);
                 // Sample toward the sun: dense neighbours cast internal shadows.
                 vec3 lightStep = vec3(sunDirection.x * safeScale,
                     sunDirection.y * 0.65 / thickness, sunDirection.z * safeScale) *
@@ -465,12 +481,21 @@ void main() {
                         height + sunDirection.y * 528.0 / thickness, localCoverage, edgeWidth) * 0.7;
                 }
                 float sunlight = exp(-shadowDensity * 1.8);
-                float silver = pow(sunDot, 12.0) * (1.0 - occupancy) * sunlight * 0.55;
+                // Wide, soft rim-light along backlit edges — the "silver
+                // lining" that makes puffy cumulus read as bright masses.
+                float silver = pow(sunDot, 6.0) * (1.0 - occupancy) * sunlight * 0.7;
                 float day = smoothstep(-0.12, 0.25, sunDirection.y);
-                vec3 ambient = mix(vec3(0.035, 0.045, 0.075), vec3(0.23, 0.29, 0.38), day);
+                vec3 ambient = mix(vec3(0.05, 0.06, 0.095), vec3(0.34, 0.40, 0.48), day);
+                // Cool light bounced up from the sky/haze keeps shaded
+                // undersides from ever reading flat black.
+                vec3 skyBounce = vec3(0.40, 0.52, 0.72) * (0.11 * day);
                 vec3 warmLight = mix(vec3(1.0, 0.58, 0.32), vec3(1.0, 0.97, 0.91),
                     smoothstep(0.0, 0.5, sunDirection.y));
-                vec3 cloudColor = ambient * (0.65 + height * 0.35) + warmLight *
+                // Base-to-crown gradient: shaded, cool-tinted underside
+                // rising into a bright, warmly lit, sunlit top gives the
+                // clouds real volume instead of a flat haze sheet.
+                vec3 shaded = ambient * (0.68 + height * 0.55) + skyBounce;
+                vec3 cloudColor = shaded + warmLight *
                     (sunlight * 0.85 + silver) * day * clamp(uSunIntensity / 3.0, 0.0, 2.0);
                 float distanceFade = 1.0 - smoothstep(8000.0, 22000.0, distanceAlongRay);
                 float coverage = alpha * clamp(uCloudOpacity, 0.0, 1.0) * distanceFade;

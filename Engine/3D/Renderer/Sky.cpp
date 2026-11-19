@@ -114,10 +114,6 @@ float Perlin3D(const Math::Vector3& point) {
     return Clamp01(0.5f + z0 * 1.35f);
 }
 
-float PerlinFbm(const Math::Vector3& point) {
-    return Perlin3D(point) * 0.68f + Perlin3D(point * 2.03f) * 0.32f;
-}
-
 float Worley3D(const Math::Vector3& point) {
     const int x = static_cast<int>(std::floor(point.x));
     const int y = static_cast<int>(std::floor(point.y));
@@ -142,16 +138,40 @@ float Worley3D(const Math::Vector3& point) {
 
 float CloudDensity(const Math::Vector3& p, float height, float coverage, float edgeWidth) {
     if (height <= 0.0f || height >= 1.0f || coverage <= 0.0f) return 0.0f;
-    const float weather = Perlin3D({p.x * 0.65f, 0.37f, p.z * 0.65f});
-    const float broad = PerlinFbm(p * 1.8f);
-    const float billows = 1.0f - Clamp01(Worley3D(p * 3.6f));
-    const float shape = broad * 0.72f + billows * 0.28f + (weather - 0.5f) * 0.32f;
+
+    // Large-scale "weather" field: slow regional coverage variation.
+    const float weather = Perlin3D({p.x * 0.5f, 0.37f, p.z * 0.5f});
+
+    // Low-frequency clustering breaks the layer into isolated cumulus banks
+    // separated by real sky, instead of one continuous haze sheet — the
+    // scattered, chunky cloud banks seen in GTA-style skies.
+    const float cluster = 1.0f - Clamp01(Worley3D(p * 0.42f));
+    const float clusterMask = cluster * cluster;
+
+    // Mid/high-frequency shape: the bulk silhouette and cauliflower surface
+    // detail of each individual cloud bank.
+    const float broad = Perlin3D(p * 1.55f) * 0.58f +
+                         Perlin3D(p * 3.1f) * 0.30f +
+                         Perlin3D(p * 6.4f) * 0.12f;
+    const float billows = 1.0f - Clamp01(Worley3D(p * 4.2f));
+
+    const float shape = clusterMask * 0.5f + broad * 0.34f + billows * 0.16f +
+                         (weather - 0.5f) * 0.28f;
+
     const float threshold = Mix(0.82f, 0.25f, coverage);
-    const float profile = Smoothstep(0.0f, 0.12f, height) *
+
+    // A sharply flat condensation-level base with a softer, taller crown is
+    // what makes cumulus read as solid and voluminous rather than a haze.
+    const float profile = Smoothstep(0.0f, 0.06f, height) *
         (1.0f - Smoothstep(Mix(0.55f, 0.94f, weather), 1.0f, height));
+
     float body = Smoothstep(threshold, threshold + edgeWidth, shape);
     if (body > 0.0f && body < 0.95f) {
-        const float erosion = (1.0f - Perlin3D(p * 9.0f)) * 0.065f * (1.0f - body);
+        // Cauliflower breakup is strongest near the crown and almost absent
+        // at the flat base, matching real cumulus silhouettes.
+        const float erosionStrength = Mix(0.4f, 1.7f, height);
+        const float erosion =
+            (1.0f - Perlin3D(p * 9.0f)) * 0.07f * (1.0f - body) * erosionStrength;
         body = Smoothstep(threshold, threshold + edgeWidth, shape - erosion);
     }
     return body * profile;
@@ -267,7 +287,7 @@ Color CloudLayer(const Math::Vector3& direction,
             const float localCoverage = cloudiness * (layer == 0 ? 1.0f : 0.72f);
             const float occupancy = CloudDensity(position, height, localCoverage, edgeWidth);
             if (occupancy <= 1e-4f) continue;
-            const float alpha = 1.0f - std::exp(-occupancy * opticalStep * 4.0f);
+            const float alpha = 1.0f - std::exp(-occupancy * opticalStep * 4.2f);
             const Math::Vector3 lightStep = Math::Vector3(sunDirection.x * scale,
                 sunDirection.y * 0.65f / thickness, sunDirection.z * scale) * (layerScale * 220.0f);
             float shadowDensity = CloudDensity(position + lightStep,
@@ -277,12 +297,21 @@ Color CloudLayer(const Math::Vector3& direction,
                     height + sunDirection.y * 528.0f / thickness, localCoverage, edgeWidth) * 0.7f;
             }
             const float sunlight = std::exp(-shadowDensity * 1.8f);
-            const float silver = std::pow(sunDot, 12.0f) * (1.0f - occupancy) * sunlight * 0.55f;
+            // Wide, soft rim-light along backlit edges — the "silver lining"
+            // that makes puffy cumulus read as bright, voluminous masses.
+            const float silver = std::pow(sunDot, 6.0f) * (1.0f - occupancy) * sunlight * 0.7f;
             const float day = Smoothstep(-0.12f, 0.25f, sunDirection.y);
-            const Color ambient = ColorLerp(Color(0.035f, 0.045f, 0.075f), Color(0.23f, 0.29f, 0.38f), day);
+            const Color ambient = ColorLerp(Color(0.05f, 0.06f, 0.095f), Color(0.34f, 0.40f, 0.48f), day);
+            // Cool light bounced up from the sky/haze keeps shaded undersides
+            // from ever reading flat black, matching real cloud bottoms.
+            const Color skyBounce = ColorScale(Color(0.40f, 0.52f, 0.72f), 0.11f * day);
             const Color warmLight = ColorLerp(Color(1.0f, 0.58f, 0.32f), Color(1.0f, 0.97f, 0.91f),
                 Smoothstep(0.0f, 0.5f, sunDirection.y));
-            const Color cloudColor = ColorAdd(ColorScale(ambient, 0.65f + height * 0.35f),
+            // Base-to-crown gradient: softly shaded, cool-tinted underside
+            // rising into a bright, warmly lit, sunlit top gives the clouds
+            // real volume instead of a flat haze sheet.
+            const Color shaded = ColorAdd(ColorScale(ambient, 0.68f + height * 0.55f), skyBounce);
+            const Color cloudColor = ColorAdd(shaded,
                 ColorScale(warmLight, (sunlight * 0.85f + silver) * day *
                     std::clamp(settings.sunIntensity / 3.0f, 0.0f, 2.0f)));
 
