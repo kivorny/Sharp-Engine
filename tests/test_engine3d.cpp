@@ -963,6 +963,38 @@ void TestSoftwareRenderer3DShadows() {
     std::cout << "  ✓ Directional shadows rasterize on the receiver plane!" << std::endl;
 }
 
+void TestCloudLightingAndTransparency() {
+    Renderer::SkySettings sky;
+    sky.cloudCoverage = 0.7f;
+    sky.enableStars = false;
+    Renderer::SkySettings clear = sky;
+    clear.enableClouds = false;
+    Renderer::SkySettings transparent = sky;
+    transparent.cloudOpacity = 0.0f;
+    Renderer::SkySettings oppositeSun = sky;
+    oppositeSun.sunDirection.x = -sky.sunDirection.x;
+    oppositeSun.sunDirection.z = -sky.sunDirection.z;
+    Renderer::SkySettings clearOpposite = oppositeSun;
+    clearOpposite.enableClouds = false;
+    float lightingResponse = 0.0f;
+    for (int y = 1; y <= 6; ++y) {
+        for (int x = 0; x < 16; ++x) {
+            const float angle = x * 6.2831853f / 16.0f;
+            const Math::Vector3 dir(std::sin(angle), y * 0.16f, std::cos(angle));
+            const auto base = Renderer::SampleSky(dir, clear);
+            const auto invisible = Renderer::SampleSky(dir, transparent);
+            assert(std::abs(base.r - invisible.r) < 0.00001f);
+            assert(std::abs(base.g - invisible.g) < 0.00001f);
+            assert(std::abs(base.b - invisible.b) < 0.00001f);
+            const auto lit = Renderer::SampleSky(dir, sky);
+            const auto opposite = Renderer::SampleSky(dir, oppositeSun);
+            const auto oppositeBase = Renderer::SampleSky(dir, clearOpposite);
+            lightingResponse += std::abs((lit.r - base.r) - (opposite.r - oppositeBase.r));
+        }
+    }
+    assert(lightingResponse > 0.1f);
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
@@ -978,6 +1010,7 @@ void RunEngine3DTests() {
     TestMaterialFogAndTonemap();
     TestMeshTangentsAndLOD();
     TestSkyRenderer();
+    TestCloudLightingAndTransparency();
     TestSkyGroundWithoutHaze();
     TestSunDiscReadableOnMobile();
     TestCollision3DAndPhysicsWorld();

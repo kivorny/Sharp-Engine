@@ -140,12 +140,29 @@ float Worley3D(const Math::Vector3& point) {
     return nearest;
 }
 
+float CloudDensity(const Math::Vector3& p, float height, float coverage, float edgeWidth) {
+    if (height <= 0.0f || height >= 1.0f || coverage <= 0.0f) return 0.0f;
+    const float weather = Perlin3D({p.x * 0.65f, 0.37f, p.z * 0.65f});
+    const float broad = PerlinFbm(p * 1.8f);
+    const float billows = 1.0f - Clamp01(Worley3D(p * 3.6f));
+    const float shape = broad * 0.72f + billows * 0.28f + (weather - 0.5f) * 0.32f;
+    const float threshold = Mix(0.82f, 0.25f, coverage);
+    const float profile = Smoothstep(0.0f, 0.12f, height) *
+        (1.0f - Smoothstep(Mix(0.55f, 0.94f, weather), 1.0f, height));
+    float body = Smoothstep(threshold, threshold + edgeWidth, shape);
+    if (body > 0.0f && body < 0.95f) {
+        const float erosion = (1.0f - Perlin3D(p * 9.0f)) * 0.065f * (1.0f - body);
+        body = Smoothstep(threshold, threshold + edgeWidth, shape - erosion);
+    }
+    return body * profile;
+}
+
 int CloudMarchSteps(CloudQuality quality) {
     switch (quality) {
-    case CloudQuality::Low: return 3;
-    case CloudQuality::High: return 6;
+    case CloudQuality::Low: return 4;
+    case CloudQuality::High: return 10;
     case CloudQuality::Balanced:
-    default: return 4;
+    default: return 7;
     }
 }
 
@@ -225,8 +242,7 @@ Color CloudLayer(const Math::Vector3& direction,
     const float edgeWidth = 0.13f / sharpness;
     const float wind = settings.cloudTime * settings.cloudSpeed;
     const float sunDot = std::max(0.0f, direction.Dot(sunDirection));
-    const float sunHeight = std::max(0.0f, sunDirection.y);
-    Color result = skyColor;
+    Color radiance(0.0f, 0.0f, 0.0f, 0.0f);
     float transmittance = 1.0f;
 
     for (int layer = 0; layer < 2 && transmittance > 0.025f; ++layer) {
@@ -234,8 +250,6 @@ Color CloudLayer(const Math::Vector3& direction,
         const float thickness = layer == 0 ? 850.0f : 1100.0f;
         const float layerScale = layer == 0 ? 1.0f : 0.76f;
         const float densityWeight = layer == 0 ? 1.0f : 0.68f;
-        const float threshold = 1.0f - cloudiness + 0.18f +
-                                (layer == 0 ? 0.0f : 0.12f);
         const float segmentLength = thickness / (static_cast<float>(steps) * direction.y);
         const float opticalStep = segmentLength / 900.0f * densityWeight;
 
@@ -247,41 +261,40 @@ Color CloudLayer(const Math::Vector3& direction,
             const Math::Vector3 position(
                 (direction.x * rayDistance * scale + wind * (layer == 0 ? 1.0f : 0.62f) +
                  layerOffset) * layerScale,
-                (height * 1.55f + layerOffset * 0.071f) * layerScale,
+                (height * 0.65f + layerOffset * 0.071f) * layerScale,
                 (direction.z * rayDistance * scale - wind * (layer == 0 ? 0.63f : 0.38f) -
                  layerOffset * 0.53f) * layerScale);
-            const float broadShape = PerlinFbm(position * 4.2f);
-            const float cellErosion = Worley3D(position * 8.0f);
-            const float shape = broadShape + (0.42f - cellErosion) * 0.19f;
-            const float topLimit = Mix(0.66f, 0.98f, broadShape);
-            const float verticalProfile = Smoothstep(0.0f, 0.10f, height) *
-                                          (1.0f - Smoothstep(topLimit, 1.0f, height));
-            const float occupancy = Smoothstep(threshold, threshold + edgeWidth, shape) *
-                                    verticalProfile;
-            if (occupancy <= 1e-4f) {
-                continue;
+            const float localCoverage = cloudiness * (layer == 0 ? 1.0f : 0.72f);
+            const float occupancy = CloudDensity(position, height, localCoverage, edgeWidth);
+            if (occupancy <= 1e-4f) continue;
+            const float alpha = 1.0f - std::exp(-occupancy * opticalStep * 4.0f);
+            const Math::Vector3 lightStep = Math::Vector3(sunDirection.x * scale,
+                sunDirection.y * 0.65f / thickness, sunDirection.z * scale) * (layerScale * 220.0f);
+            float shadowDensity = CloudDensity(position + lightStep,
+                height + sunDirection.y * 220.0f / thickness, localCoverage, edgeWidth);
+            if (settings.cloudQuality != CloudQuality::Low) {
+                shadowDensity += CloudDensity(position + lightStep * 2.4f,
+                    height + sunDirection.y * 528.0f / thickness, localCoverage, edgeWidth) * 0.7f;
             }
+            const float sunlight = std::exp(-shadowDensity * 1.8f);
+            const float silver = std::pow(sunDot, 12.0f) * (1.0f - occupancy) * sunlight * 0.55f;
+            const float day = Smoothstep(-0.12f, 0.25f, sunDirection.y);
+            const Color ambient = ColorLerp(Color(0.035f, 0.045f, 0.075f), Color(0.23f, 0.29f, 0.38f), day);
+            const Color warmLight = ColorLerp(Color(1.0f, 0.58f, 0.32f), Color(1.0f, 0.97f, 0.91f),
+                Smoothstep(0.0f, 0.5f, sunDirection.y));
+            const Color cloudColor = ColorAdd(ColorScale(ambient, 0.65f + height * 0.35f),
+                ColorScale(warmLight, (sunlight * 0.85f + silver) * day *
+                    std::clamp(settings.sunIntensity / 3.0f, 0.0f, 2.0f)));
 
-            const float alpha = 1.0f - std::exp(-occupancy * opticalStep * 2.25f);
-            const float topLight = Smoothstep(0.35f, 0.95f, height) * (0.42f + sunHeight * 0.58f);
-            const float forwardScatter = std::pow(sunDot, 3.0f) * 0.28f;
-            const float light = Clamp01(0.22f + sunHeight * 0.36f + topLight * 0.34f +
-                                        forwardScatter);
-            const Color shade(0.30f, 0.36f, 0.44f, 1.0f);
-            const Color sunlit(0.91f, 0.94f, 0.98f, 1.0f);
-            Color cloudColor = ColorLerp(shade, sunlit, light);
-            const float internalShadow = 1.0f - (1.0f - transmittance) * 0.25f -
-                                         occupancy * (1.0f - topLight) * 0.12f;
-            cloudColor = ColorScale(cloudColor, std::max(0.55f, internalShadow));
-            cloudColor = ColorAdd(cloudColor,
-                ColorScale(Color(1.0f, 0.79f, 0.58f, 1.0f),
-                           std::pow(sunDot, 8.0f) * topLight * 0.12f));
-
-            const float covered = alpha * Clamp01(settings.cloudOpacity) * transmittance;
-            result = ColorLerp(result, cloudColor, covered);
-            transmittance *= 1.0f - alpha * Clamp01(settings.cloudOpacity);
+            const float distanceFade = 1.0f - Smoothstep(8000.0f, 22000.0f, rayDistance);
+            const float coverage = alpha * Clamp01(settings.cloudOpacity) * distanceFade;
+            const float covered = coverage * transmittance;
+            radiance = ColorAdd(radiance, ColorScale(cloudColor, covered));
+            transmittance *= 1.0f - coverage;
         }
     }
+    Color result = ColorAdd(ColorScale(skyColor, transmittance), radiance);
+    result.a = 1.0f;
     return result;
 }
 
