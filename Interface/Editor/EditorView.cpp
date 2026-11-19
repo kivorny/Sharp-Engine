@@ -3099,7 +3099,7 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         ImGuiWindowFlags_NoMove          |
         ImGuiWindowFlags_NoScrollbar     |
         ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoBringToDisplayOnFocus |
+        ImGuiWindowFlags_NoBringToFrontOnFocus |
         ImGuiWindowFlags_NoNav           |
         ImGuiWindowFlags_NoTitleBar      |
         ImGuiWindowFlags_NoResize);
