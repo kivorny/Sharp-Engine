@@ -274,6 +274,7 @@ private:
     float m_CameraPitch = -0.16f;
     float m_FrameDeltaTime = 0.0f;
     float m_SkyTime = 0.0f;
+    float m_Mobile3DRenderAccumulator = 1.0f / 30.0f;
     int m_LeftTouchId = -1;
     int m_RightTouchId = -1;
     bool m_JoystickOverride = false;

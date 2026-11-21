@@ -900,6 +900,20 @@ void EditorView::EnsureEditorMeshes() {
 void EditorView::RenderEngineScene3D(int width, int height) {
     if (width <= 0 || height <= 0) return;
 
+#if SHARP_EDITOR_HAS_GPU_3D
+    // Android GPUs work much faster with an internally scaled viewport while
+    // the final framebuffer is stretched to the editor panel.
+    constexpr float kMobileRenderScale = 0.72f;
+    constexpr int kMobileMaxDimension = 720;
+    const float dimensionScale = std::min(
+        kMobileRenderScale,
+        static_cast<float>(kMobileMaxDimension) /
+            static_cast<float>(std::max(width, height))
+    );
+    width = std::max(1, static_cast<int>(width * dimensionScale));
+    height = std::max(1, static_cast<int>(height * dimensionScale));
+#endif
+
     EnsureEditorMeshes();
 
     const float deltaTime = m_FrameDeltaTime;
@@ -907,6 +921,11 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     UpdateCamera(deltaTime);
 
     Renderer::SkySettings sky = m_Functions.GetSky3DSettings();
+#if SHARP_EDITOR_HAS_GPU_3D
+    // Ray-marching in the sky is especially expensive on mobile. Keep the
+    // atmospheric clouds visible, but use an adaptive low-cost cloud pass.
+    sky.cloudQuality = Renderer::CloudQuality::Low;
+#endif
     sky.cloudTime = m_SkyTime;
 
 #if SHARP_EDITOR_HAS_GPU_3D
@@ -933,8 +952,8 @@ void EditorView::RenderEngineScene3D(int width, int height) {
         renderer->SetSky(sky);
     }
     renderer->SetLightDirection(-sky.sunDirection);
-    renderer->SetLightColor(Renderer::Color(1.0f, 0.95f, 0.86f, 1.0f));
-    renderer->SetAmbientIntensity(0.26f);
+    renderer->SetLightColor(Renderer::Color(1.0f, 0.93f, 0.78f, 1.0f));
+    renderer->SetAmbientIntensity(0.32f);
     renderer->SetDiffuseStrength(0.88f);
     renderer->SetSpecularStrength(0.35f);
     renderer->SetShininess(56.0f);
@@ -2253,7 +2272,15 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 UpdateViewportTexture(vpW, vpH);
 
                 if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
+#if SHARP_EDITOR_HAS_GPU_3D
+                    m_Mobile3DRenderAccumulator += m_FrameDeltaTime;
+                    if (m_Mobile3DRenderAccumulator >= (1.0f / 30.0f)) {
+                        m_Mobile3DRenderAccumulator = 0.0f;
+                        RenderEngineScene3D(vpW, vpH);
+                    }
+#else
                     RenderEngineScene3D(vpW, vpH);
+#endif
 #if SHARP_EDITOR_HAS_GPU_3D
                     if (m_GPURenderer3D) {
                         const uint32_t fboTex = m_GPURenderer3D->GetOutputTexture();

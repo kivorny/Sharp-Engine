@@ -244,9 +244,8 @@ void SoftwareRenderer3D::DrawShadow(const Geometry::Mesh3D& mesh,
         return;
     }
 
-    Geometry::Mesh3D shadowMesh;
-    shadowMesh.vertices.reserve(mesh.vertices.size());
-    shadowMesh.indices.reserve(mesh.indices.size());
+    std::vector<Math::Vector3> projectedPositions;
+    projectedPositions.reserve(mesh.vertices.size());
     std::vector<Math::Vector3> worldPositions;
     worldPositions.reserve(mesh.vertices.size());
 
@@ -261,10 +260,24 @@ void SoftwareRenderer3D::DrawShadow(const Geometry::Mesh3D& mesh,
             }
         }
         projectedPosition.y = receiverHeight + 0.003f;
-        shadowMesh.vertices.emplace_back(projectedPosition, Math::Vector3::Up,
-                                         vertex.uv, vertex.color);
+        projectedPositions.push_back(projectedPosition);
     }
 
+    if (projectedPositions.empty()) return;
+    Math::Vector3 shadowCenter{0.0f, 0.0f, 0.0f};
+    for (const auto& position : projectedPositions) {
+        shadowCenter = shadowCenter + position;
+    }
+    shadowCenter = shadowCenter * (1.0f / static_cast<float>(projectedPositions.size()));
+
+    Geometry::Mesh3D shadowMesh;
+    shadowMesh.vertices.reserve(mesh.vertices.size());
+    shadowMesh.indices.reserve(mesh.indices.size());
+    for (size_t i = 0; i < projectedPositions.size(); ++i) {
+        const auto& vertex = mesh.vertices[i];
+        shadowMesh.vertices.emplace_back(projectedPositions[i], Math::Vector3::Up,
+                                         vertex.uv, vertex.color);
+    }
     for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
         const uint32_t i0 = mesh.indices[i];
         const uint32_t i1 = mesh.indices[i + 1];
@@ -282,11 +295,28 @@ void SoftwareRenderer3D::DrawShadow(const Geometry::Mesh3D& mesh,
     }
     if (shadowMesh.indices.empty()) return;
 
-    Material3D shadowMaterial;
-    shadowMaterial.albedo = Color(0.035f, 0.045f, 0.06f, std::clamp(opacity, 0.0f, 1.0f));
     const CullMode originalCullMode = m_CullMode;
     m_CullMode = CullMode::None;
-    DrawMesh(shadowMesh, Math::Matrix4x4::Identity(), camera, shadowMaterial);
+    constexpr float passScale[3] = {1.00f, 1.10f, 1.22f};
+    constexpr float passWeight[3] = {0.58f, 0.28f, 0.14f};
+    for (int pass = 0; pass < 3; ++pass) {
+        Geometry::Mesh3D softMesh;
+        softMesh.vertices.reserve(projectedPositions.size());
+        softMesh.indices = shadowMesh.indices;
+        for (size_t i = 0; i < projectedPositions.size(); ++i) {
+            const Math::Vector3 scaled =
+                shadowCenter + (projectedPositions[i] - shadowCenter) * passScale[pass];
+            const auto& vertex = mesh.vertices[i];
+            softMesh.vertices.emplace_back(scaled, Math::Vector3::Up,
+                                           vertex.uv, vertex.color);
+        }
+        Material3D shadowMaterial;
+        const float passOpacity =
+            std::clamp(opacity, 0.0f, 1.0f) * passWeight[pass];
+        shadowMaterial.albedo =
+            Color(0.035f, 0.045f, 0.055f, passOpacity);
+        DrawMesh(softMesh, Math::Matrix4x4::Identity(), camera, shadowMaterial);
+    }
     m_CullMode = originalCullMode;
 }
 
@@ -681,12 +711,26 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                         m_AmbientIntensity + m_DiffuseStrength * diffuse *
                             (1.0f - fresnel) * (1.0f - metallic),
                         0.0f, 1.0f);
+                    const float hemiWeight = std::clamp(normal.y * 0.5f + 0.5f, 0.0f, 1.0f);
+                    const Color skyAmbient(0.72f, 0.82f, 1.0f, 1.0f);
+                    const Color groundAmbient(0.10f, 0.09f, 0.07f, 1.0f);
+                    const float hemiR = groundAmbient.r + (skyAmbient.r - groundAmbient.r) * hemiWeight;
+                    const float hemiG = groundAmbient.g + (skyAmbient.g - groundAmbient.g) * hemiWeight;
+                    const float hemiB = groundAmbient.b + (skyAmbient.b - groundAmbient.b) * hemiWeight;
+                    const float rim = std::pow(1.0f - nDotV, 3.0f) *
+                                      m_AmbientIntensity * 0.18f;
                     Color litColor(
-                        baseColor.r * diffuseLighting * m_LightColor.r + specular * m_LightColor.r +
+                        baseColor.r * (diffuseLighting * m_LightColor.r +
+                                       m_AmbientIntensity * hemiR * 0.22f + rim) +
+                            specular * m_LightColor.r +
                             baseColor.r * material.emissive,
-                        baseColor.g * diffuseLighting * m_LightColor.g + specular * m_LightColor.g +
+                        baseColor.g * (diffuseLighting * m_LightColor.g +
+                                       m_AmbientIntensity * hemiG * 0.22f + rim) +
+                            specular * m_LightColor.g +
                             baseColor.g * material.emissive,
-                        baseColor.b * diffuseLighting * m_LightColor.b + specular * m_LightColor.b +
+                        baseColor.b * (diffuseLighting * m_LightColor.b +
+                                       m_AmbientIntensity * hemiB * 0.22f + rim) +
+                            specular * m_LightColor.b +
                             baseColor.b * material.emissive,
                         baseColor.a
                     );

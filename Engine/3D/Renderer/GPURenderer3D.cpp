@@ -101,7 +101,6 @@ out vec4 vColor;
 
 void main() {
     vec4 worldPos = uModel * vec4(aPosition, 1.0);
-    vWorldPos = worldPos.xyz;
     vNormal   = normalize(mat3(uNormalMat) * aNormal);
     vColor    = aColor;
     if (uShadowPass != 0 && abs(uLightDir.y) > 0.0001) {
@@ -110,8 +109,10 @@ void main() {
             worldPos.xyz += uLightDir * distanceToPlane;
         }
         worldPos.y = uShadowPlane + 0.003;
+        vWorldPos = worldPos.xyz;
         gl_Position = uVP * worldPos;
     } else {
+        vWorldPos = worldPos.xyz;
         gl_Position = uMVP * vec4(aPosition, 1.0);
     }
 }
@@ -151,6 +152,8 @@ uniform int   uGammaEnabled;
 uniform float uGamma;
 uniform highp int uShadowPass;
 uniform float uShadowOpacity;
+uniform vec2 uShadowCenter;
+uniform float uShadowExtent;
 
 out vec4 fragColor;
 
@@ -162,7 +165,14 @@ float aces(float x) {
 
 void main() {
     if (uShadowPass != 0) {
-        fragColor = vec4(vec3(0.035, 0.045, 0.06), uShadowOpacity);
+        float distanceToCenter = uShadowExtent > 0.001
+            ? length((vWorldPos.xz - uShadowCenter) / uShadowExtent)
+            : 0.0;
+        float penumbra = 1.0 - smoothstep(0.18, 1.0, distanceToCenter);
+        float contact = 1.0 - smoothstep(0.0, 0.34, abs(distanceToCenter - 0.18));
+        float shadowAlpha = uShadowOpacity *
+            clamp(penumbra * 0.82 + contact * 0.18, 0.0, 1.0);
+        fragColor = vec4(vec3(0.035, 0.045, 0.055), shadowAlpha);
         return;
     }
 
@@ -197,9 +207,16 @@ void main() {
         max(4.0 * nDotV * max(nDotL, 0.001), 0.001);
     vec3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * base.rgb / 3.14159265;
 
-    vec3 lit = base.rgb * uAmbient
-             + (diffuse + specular * uSpecStr) * nDotL * uDiffuse * uLightColor
-             + base.rgb * uEmissive;
+    float hemiWeight = smoothstep(-1.0, 1.0, N.y);
+    vec3 skyAmbient = vec3(0.72, 0.82, 1.0);
+    vec3 groundAmbient = vec3(0.10, 0.09, 0.07);
+    vec3 hemisphere = mix(groundAmbient, skyAmbient, hemiWeight);
+    vec3 ambient = base.rgb * uAmbient * hemisphere * 1.22;
+    vec3 direct = (diffuse + specular * uSpecStr) *
+                  nDotL * uDiffuse * uLightColor;
+    vec3 rim = base.rgb * pow(1.0 - nDotV, 3.0) *
+               hemisphere * uAmbient * 0.18;
+    vec3 lit = ambient + direct + rim + base.rgb * uEmissive;
 
     // Fog
     if (uFogEnabled != 0) {
@@ -686,6 +703,8 @@ bool GPURenderer3D::CompileShaders() {
         m_uShadowPass   = glGetUniformLocation(m_MeshProg, "uShadowPass");
         m_uShadowPlane  = glGetUniformLocation(m_MeshProg, "uShadowPlane");
         m_uShadowOpacity = glGetUniformLocation(m_MeshProg, "uShadowOpacity");
+        m_uShadowCenter = glGetUniformLocation(m_MeshProg, "uShadowCenter");
+        m_uShadowExtent = glGetUniformLocation(m_MeshProg, "uShadowExtent");
     }
 
     // ── Grid program ──────────────────────────────────────────
@@ -1068,6 +1087,38 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniform1i(m_uShadowPass, shadowPass ? 1 : 0);
     glUniform1f(m_uShadowPlane, receiverHeight);
     glUniform1f(m_uShadowOpacity, shadowOpacity);
+    if (shadowPass) {
+        Math::Vector3 center{0.0f, 0.0f, 0.0f};
+        for (const auto& vertex : mesh.vertices) {
+            center = center + modelMatrix.MultiplyPoint(vertex.position);
+        }
+        if (!mesh.vertices.empty()) {
+            center = center * (1.0f / static_cast<float>(mesh.vertices.size()));
+        }
+        if (std::abs(m_LightDirection.y) > 1e-4f) {
+            const float distanceToPlane =
+                (receiverHeight - center.y) / m_LightDirection.y;
+            if (distanceToPlane > 0.0f) {
+                center = center + m_LightDirection * distanceToPlane;
+            }
+        }
+        float extent = 0.01f;
+        for (const auto& vertex : mesh.vertices) {
+            Math::Vector3 projected = modelMatrix.MultiplyPoint(vertex.position);
+            if (std::abs(m_LightDirection.y) > 1e-4f) {
+                const float distanceToPlane =
+                    (receiverHeight - projected.y) / m_LightDirection.y;
+                if (distanceToPlane > 0.0f) {
+                    projected = projected + m_LightDirection * distanceToPlane;
+                }
+            }
+            const float dx = projected.x - center.x;
+            const float dz = projected.z - center.z;
+            extent = std::max(extent, std::sqrt(dx * dx + dz * dz));
+        }
+        glUniform2f(m_uShadowCenter, center.x, center.z);
+        glUniform1f(m_uShadowExtent, std::max(0.05f, extent));
+    }
 
     glUniform4f(m_uAlbedo,    material.albedo.r, material.albedo.g,
                                material.albedo.b, material.albedo.a);

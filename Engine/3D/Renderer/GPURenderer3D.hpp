@@ -182,6 +182,8 @@ private:
     GLint m_uShadowPass     = -1;
     GLint m_uShadowPlane    = -1;
     GLint m_uShadowOpacity  = -1;
+    GLint m_uShadowCenter   = -1;
+    GLint m_uShadowExtent   = -1;
 
     // ── Grid/Line uniform locations ───────────────────────────
     GLint m_gVP             = -1;
