@@ -626,6 +626,7 @@ void TestSkyRenderer() {
     int cloudSamples = 0;
     float maxCloudSignal = 0.0f;
     float maxCloudEdge = 0.0f;
+    bool cloudSectors[8]{};
     for (int row = 0; row < cloudRows; ++row) {
         const float elevation = 0.08f + 0.84f * static_cast<float>(row) /
                                              static_cast<float>(cloudRows - 1);
@@ -649,7 +650,10 @@ void TestSkyRenderer() {
                                  std::abs(withClouds.b - withoutClouds.b);
             cloudSignal[row][column] = signal;
             maxCloudSignal = std::max(maxCloudSignal, signal);
-            if (signal > 0.02f) ++cloudSamples;
+            if (signal > 0.02f) {
+                ++cloudSamples;
+                cloudSectors[column * 8 / cloudColumns] = true;
+            }
             if (column > 0) {
                 maxCloudEdge = std::max(maxCloudEdge,
                     std::abs(signal - cloudSignal[row][column - 1]));
@@ -664,6 +668,11 @@ void TestSkyRenderer() {
     assert(cloudSamples < cloudRows * cloudColumns * 95 / 100);
     assert(maxCloudSignal > 0.05f);
     assert(maxCloudEdge > 0.01f);
+    int populatedCloudSectors = 0;
+    for (const bool populated : cloudSectors) {
+        if (populated) ++populatedCloudSectors;
+    }
+    assert(populatedCloudSectors >= 6);
 
     float qualityDifference = 0.0f;
     float motionDifference = 0.0f;

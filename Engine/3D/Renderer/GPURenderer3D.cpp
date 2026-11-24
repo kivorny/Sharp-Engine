@@ -374,37 +374,40 @@ float cloudDensity(vec3 p, float height, float coverage, float edgeWidth,
                    int quality, float detailFade) {
     if (height <= 0.0 || height >= 1.0 || coverage <= 0.0) return 0.0;
 
-    float weather = perlin3D(vec3(p.x * 0.14, 0.23, p.z * 0.14)) * 0.7 +
-                    perlin3D(vec3(p.x * 0.31 + 9.0, 0.41,
-                                  p.z * 0.31 - 13.0)) * 0.3;
-    float regionalCoverage = clamp(coverage * mix(0.38, 1.62, weather), 0.0, 1.0);
+    float weather = perlin3D(vec3(p.x * 0.09, 0.19, p.z * 0.09)) * 0.65 +
+                    perlin3D(vec3(p.x * 0.22 + 9.0, 0.37,
+                                  p.z * 0.22 - 13.0)) * 0.35;
+    float regionalCoverage = clamp(coverage * mix(0.48, 1.68, weather), 0.0, 1.0);
     if (regionalCoverage <= 0.025) return 0.0;
 
-    float warp = perlin3D(vec3(p.x * 0.17 + 17.0, 0.29,
-                               p.z * 0.17 - 11.0)) - 0.5;
-    vec3 warped = vec3(p.x + warp * 0.52, p.y, p.z - warp * 0.52);
+    float warp = perlin3D(vec3(p.x * 0.12 + 17.0, 0.29,
+                               p.z * 0.12 - 11.0)) - 0.5;
+    vec3 warped = vec3(p.x + warp * 0.68, p.y, p.z - warp * 0.68);
 
-    float cluster = quality == 0 ? 0.5 :
-                    1.0 - clamp(worley3D(warped * 0.27), 0.0, 1.0);
-    float clusterMask = cluster * cluster * (0.65 + 0.35 * cluster);
+    vec3 cellPosition = vec3(warped.x * 0.58, warped.y * 0.92,
+                             warped.z * 0.58);
+    float lobes = 1.0 - smoothstep(0.48, 1.08, worley3D(cellPosition));
+    float broad = perlin3D(vec3(warped.x * 0.26, warped.y * 0.48,
+                                warped.z * 0.26)) * 0.56 +
+                  perlin3D(vec3(warped.x * 0.92, warped.y * 1.55,
+                                warped.z * 0.92)) * 0.30 +
+                  perlin3D(vec3(warped.x * 2.2, warped.y * 3.1,
+                                warped.z * 2.2)) * 0.14;
+    float shape = lobes * 0.52 + broad * 0.36 +
+                  (weather - 0.5) * 0.12;
 
-    float broad = perlin3D(warped * 0.82) * 0.52 +
-                  perlin3D(warped * 1.85) * 0.30 +
-                  perlin3D(warped * 3.9) * 0.18;
-    float shape = clusterMask * 0.52 + broad * 0.36 +
-                  (weather - 0.5) * 0.24;
-
-    float threshold = mix(0.84, 0.23, regionalCoverage) +
-                      smoothstep(0.48, 0.96, height) * 0.06;
-    float top = mix(0.58, 0.98, clamp(weather * 0.68 + broad * 0.32, 0.0, 1.0));
-    float base = smoothstep(0.018, 0.085, height);
+    float threshold = mix(0.79, 0.34, regionalCoverage) +
+                      smoothstep(0.48, 0.96, height) * 0.025;
+    float top = mix(0.58, 0.99,
+                    clamp(weather * 0.30 + broad * 0.25 + lobes * 0.45, 0.0, 1.0));
+    float base = smoothstep(0.035, 0.12, height);
     float profile = base *
-                    (1.0 - smoothstep(top - 0.06, top + 0.02, height));
+                    (1.0 - smoothstep(top - 0.08, top + 0.015, height));
 
     float body = smoothstep(threshold, threshold + edgeWidth, shape);
     if (detailFade > 0.01 && body > 0.0 && body < 0.95) {
         float detailScale = quality == 2 ? 10.5 : (quality == 0 ? 6.0 : 8.0);
-        float detailAmount = quality == 0 ? 0.045 : (quality == 2 ? 0.14 : 0.085);
+        float detailAmount = quality == 0 ? 0.045 : (quality == 2 ? 0.14 : 0.095);
         float erosionStrength = mix(0.35, 1.65, height);
         float detail = perlin3D(warped * detailScale);
         if (quality == 2 && detailFade > 0.45) {
@@ -462,7 +465,7 @@ void main() {
     vec3 cloudRadiance = vec3(0.0);
     float highestCloud = max(0.0, uCloudAltitude + 3600.0);
     if (uCloudsEnabled != 0 && rayDir.y > max(0.015, highestCloud / 22000.0)) {
-        int stepCount = uCloudQuality == 0 ? 4 : (uCloudQuality == 2 ? 10 : 7);
+        int stepCount = uCloudQuality == 0 ? 5 : (uCloudQuality == 2 ? 13 : 9);
         float safeScale = max(uCloudScale, 0.000001);
         float cloudiness = clamp(uCloudCoverage, 0.0, 1.0);
         float edgeWidth = 0.13 / clamp(uCloudSharpness, 0.1, 4.0);
@@ -529,7 +532,7 @@ void main() {
                     shadowDensity += cloudDensity(shadowPosition, shadowHeight,
                         localCoverage, edgeWidth, 0, 0.0) * weight;
                 }
-                float sunlight = exp(-shadowDensity * 1.55);
+                float sunlight = exp(-shadowDensity * 1.85);
                 float edgeRim = 4.0 * occupancy * (1.0 - occupancy);
                 float silver = pow(sunDot, 8.0) * edgeRim * sunlight * 1.05;
                 float day = smoothstep(-0.12, 0.25, sunDirection.y);
@@ -537,12 +540,15 @@ void main() {
                 vec3 skyBounce = vec3(0.40, 0.52, 0.72) * (0.11 * day);
                 vec3 warmLight = mix(vec3(1.0, 0.58, 0.32), vec3(1.0, 0.97, 0.91),
                     smoothstep(0.0, 0.5, sunDirection.y));
-                float underside = 1.0 - smoothstep(0.05, 0.52, height);
+                float underside = 1.0 - smoothstep(0.06, 0.58, height);
+                float upperIllumination = smoothstep(0.12, 0.82, height) *
+                                          (0.55 + 0.45 * day);
                 float scatteringPhase = 0.35 + 0.65 * pow(sunDot, 4.0);
-                vec3 shaded = ambient * (0.68 + height * 0.55) *
-                              (1.0 - underside * 0.28) + skyBounce;
+                vec3 shaded = ambient * (0.62 + height * 0.45) *
+                              (1.0 - underside * 0.40) + skyBounce;
                 vec3 cloudColor = shaded + warmLight *
-                    (sunlight * scatteringPhase + silver) * day *
+                    (sunlight * (0.25 + 0.75 * upperIllumination) *
+                     scatteringPhase + silver) * day *
                     clamp(uSunIntensity / 3.0, 0.0, 2.0);
                 float distanceFade = 1.0 - smoothstep(18000.0, 55000.0, distanceAlongRay);
                 float coverage = alpha * clamp(uCloudOpacity, 0.0, 1.0) * distanceFade;
