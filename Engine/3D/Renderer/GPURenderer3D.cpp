@@ -393,10 +393,10 @@ float cloudDensity(vec3 p, float height, float coverage, float edgeWidth,
                                 warped.z * 0.92)) * 0.30 +
                   perlin3D(vec3(warped.x * 2.2, warped.y * 3.1,
                                 warped.z * 2.2)) * 0.14;
-    float shape = lobes * 0.52 + broad * 0.36 +
-                  (weather - 0.5) * 0.12;
+    float shape = lobes * 0.58 + broad * 0.32 +
+                  (weather - 0.5) * 0.10;
 
-    float threshold = mix(0.79, 0.34, regionalCoverage) +
+    float threshold = mix(0.76, 0.30, regionalCoverage) +
                       smoothstep(0.48, 0.96, height) * 0.025;
     float top = mix(0.58, 0.99,
                     clamp(weather * 0.30 + broad * 0.25 + lobes * 0.45, 0.0, 1.0));
@@ -444,28 +444,38 @@ void main() {
     vec3 sunDirection = length(uSunDir) > 0.0001
         ? normalize(uSunDir) : vec3(0.35, 0.62, 0.42);
     float sunDot = max(dot(rayDir, sunDirection), 0.0);
-    float horizonHaze = exp(-max(rayDir.y, 0.0) * 5.0);
     float rayleighPhase = 0.75 * (1.0 + sunDot * sunDot);
     float mieG = clamp(uMieG, 0.0, 0.98);
     float mieDenom = max(1.0 + mieG * mieG - 2.0 * mieG * sunDot, 0.01);
-    float miePhase = (1.0 - mieG * mieG) / pow(mieDenom, 1.5);
-    float scatteringDepth = clamp(0.18 / max(rayDir.y, 0.025), 0.18, 7.2);
+    float miePhase = (1.0 - mieG * mieG) /
+                     (12.5663706 * pow(mieDenom, 1.5));
+    float zenithAngle = acos(clamp(rayDir.y, 0.0, 1.0));
+    float zenithDegrees = zenithAngle * 57.2957795;
+    float opticalDepth = 1.0 /
+        (max(rayDir.y, 0.0) +
+         0.15 * pow(max(1.0, 93.885 - zenithDegrees), -1.253));
     float daylight = smoothstep(-0.15, 0.32, sunDirection.y);
     vec3 atmosphericSun = mix(vec3(1.0, 0.42, 0.24), vec3(1.0, 0.94, 0.84), daylight);
-    sky += vec3(0.42, 0.68, 1.0) * rayleighPhase * uRayleigh *
-           uSunIntensity * scatteringDepth * 0.012;
-    sky += atmosphericSun * miePhase * uMie * uTurbidity *
-           uSunIntensity * scatteringDepth * 0.0015;
+    vec3 betaRayleigh = vec3(5.5e-6, 13.0e-6, 22.4e-6) * max(uRayleigh, 0.0);
+    vec3 betaMie = vec3(21.0e-6) * max(uMie, 0.0) * max(uTurbidity, 0.0);
+    vec3 scattering =
+        (betaRayleigh * 8000.0 * rayleighPhase +
+         betaMie * 1.2 * miePhase) *
+        atmosphericSun * max(uSunIntensity, 0.0) * opticalDepth;
+    vec3 extinction = exp(-(betaRayleigh + betaMie) * opticalDepth);
+    float horizonHaze = exp(-abs(rayDir.y) * 7.0);
+    sky = mix(scattering * extinction, sky, 0.65 + 0.18 * horizonHaze);
+    sky += uSkyHorizon * uAmbient;
+    sky += uSkyHorizon * horizonHaze * 0.08;
     sky = mix(sky, uSkyHorizon,
-              horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
-    sky += uSkyHorizon * uAmbient * 0.08;
+              horizonHaze * clamp(uTurbidity * 0.015, 0.0, 0.24));
 
     // Two altitude bands are integrated front-to-back for volumetric depth.
     float cloudAmount = 0.0;
     vec3 cloudRadiance = vec3(0.0);
     float highestCloud = max(0.0, uCloudAltitude + 3600.0);
     if (uCloudsEnabled != 0 && rayDir.y > max(0.015, highestCloud / 22000.0)) {
-        int stepCount = uCloudQuality == 0 ? 5 : (uCloudQuality == 2 ? 13 : 9);
+        int stepCount = uCloudQuality == 0 ? 6 : (uCloudQuality == 2 ? 13 : 9);
         float safeScale = max(uCloudScale, 0.000001);
         float cloudiness = clamp(uCloudCoverage, 0.0, 1.0);
         float edgeWidth = 0.13 / clamp(uCloudSharpness, 0.1, 4.0);
@@ -513,7 +523,7 @@ void main() {
                                                edgeWidth, uCloudQuality, detailFade);
                 if (occupancy <= 0.0001) continue;
 
-                float alpha = 1.0 - exp(-occupancy * opticalStep * 4.2);
+                float alpha = 1.0 - exp(-occupancy * opticalStep * 5.0);
                 int shadowSamples = sunDirection.y <= 0.0 ? 0 :
                                     (uCloudQuality == 0 ? 1 :
                                      (uCloudQuality == 2 ? 3 : 2));

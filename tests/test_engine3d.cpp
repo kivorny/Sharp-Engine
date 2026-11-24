@@ -708,6 +708,34 @@ void TestSkyRenderer() {
     assert(qualityDifference > 0.002f);
     assert(motionDifference > 0.01f);
 
+    Renderer::SkySettings cloudless = sky;
+    cloudless.enableClouds = false;
+    for (const Renderer::CloudQuality quality : {
+             Renderer::CloudQuality::Low,
+             Renderer::CloudQuality::Balanced,
+             Renderer::CloudQuality::High}) {
+        Renderer::SkySettings qualitySky = sky;
+        qualitySky.cloudQuality = quality;
+        float visibleCloudSignal = 0.0f;
+        for (int row = 0; row < 8; ++row) {
+            const float elevation = 0.08f + 0.84f * static_cast<float>(row) / 7.0f;
+            const float horizontal = std::sqrt(1.0f - elevation * elevation);
+            for (int column = 0; column < 16; ++column) {
+                const float longitude = 6.2831853f * static_cast<float>(column) / 16.0f;
+                const Math::Vector3 direction(horizontal * std::sin(longitude), elevation,
+                                              horizontal * std::cos(longitude));
+                const Renderer::Color withClouds =
+                    Renderer::SampleSky(direction, qualitySky);
+                const Renderer::Color withoutClouds =
+                    Renderer::SampleSky(direction, cloudless);
+                visibleCloudSignal += std::abs(withClouds.r - withoutClouds.r) +
+                                      std::abs(withClouds.g - withoutClouds.g) +
+                                      std::abs(withClouds.b - withoutClouds.b);
+            }
+        }
+        assert(visibleCloudSignal > 0.1f);
+    }
+
     // Point the camera straight at the sun: the centre must contain the sun disc.
     camera.position = Math::Vector3(0.0f, 0.0f, 0.0f);
     camera.target = sky.sunDirection.Normalized() * 10.0f;

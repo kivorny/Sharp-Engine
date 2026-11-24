@@ -163,10 +163,10 @@ float CloudDensity(const Math::Vector3& p, float height, float coverage,
                                   warped.z * 0.92f}) * 0.30f +
                         Perlin3D({warped.x * 2.2f, warped.y * 3.1f,
                                   warped.z * 2.2f}) * 0.14f;
-    const float shape = lobes * 0.52f + broad * 0.36f +
-                        (weather - 0.5f) * 0.12f;
+    const     float shape = lobes * 0.58f + broad * 0.32f +
+                        (weather - 0.5f) * 0.10f;
 
-    const float threshold = Mix(0.79f, 0.34f, regionalCoverage) +
+    const float threshold = Mix(0.76f, 0.30f, regionalCoverage) +
                             Smoothstep(0.48f, 0.96f, height) * 0.025f;
     const float top = Mix(0.58f, 0.99f,
                           Clamp01(weather * 0.30f + broad * 0.25f + lobes * 0.45f));
@@ -195,7 +195,7 @@ float CloudDensity(const Math::Vector3& p, float height, float coverage,
 
 int CloudMarchSteps(CloudQuality quality) {
     switch (quality) {
-    case CloudQuality::Low: return 5;
+    case CloudQuality::Low: return 6;
     case CloudQuality::High: return 13;
     case CloudQuality::Balanced:
     default: return 9;
@@ -323,7 +323,7 @@ Color CloudLayer(const Math::Vector3& direction,
             const float occupancy = CloudDensity(position, height, localCoverage,
                                                   edgeWidth, settings.cloudQuality, detailFade);
             if (occupancy <= 1e-4f) continue;
-            const float alpha = 1.0f - std::exp(-occupancy * opticalStep * 4.2f);
+            const float alpha = 1.0f - std::exp(-occupancy * opticalStep * 5.0f);
             const int shadowSamples = sunDirection.y <= 0.0f ? 0 :
                 (settings.cloudQuality == CloudQuality::Low ? 1 :
                  (settings.cloudQuality == CloudQuality::High ? 3 : 2));

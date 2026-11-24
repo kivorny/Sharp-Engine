@@ -921,11 +921,6 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     UpdateCamera(deltaTime);
 
     Renderer::SkySettings sky = m_Functions.GetSky3DSettings();
-#if SHARP_EDITOR_HAS_GPU_3D
-    // Ray-marching in the sky is especially expensive on mobile. Keep the
-    // atmospheric clouds visible, but use an adaptive low-cost cloud pass.
-    sky.cloudQuality = Renderer::CloudQuality::Low;
-#endif
     sky.cloudTime = m_SkyTime;
 
 #if SHARP_EDITOR_HAS_GPU_3D
