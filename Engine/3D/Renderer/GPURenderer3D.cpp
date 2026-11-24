@@ -373,31 +373,40 @@ float worley3D(vec3 point) {
 float cloudDensity(vec3 p, float height, float coverage, float edgeWidth, int quality) {
     if (height <= 0.0 || height >= 1.0 || coverage <= 0.0) return 0.0;
 
-    float weather = perlin3D(vec3(p.x * 0.5, 0.37, p.z * 0.5));
-    vec3 warped = vec3(p.x + (weather - 0.5) * 0.32, p.y,
-                       p.z - (weather - 0.5) * 0.32);
+    float weather = perlin3D(vec3(p.x * 0.32, 0.37, p.z * 0.32));
+    float regionalCoverage = clamp(coverage * mix(0.52, 1.48, weather), 0.0, 1.0);
+    if (regionalCoverage <= 0.025) return 0.0;
 
-    float cluster = 1.0 - clamp(worley3D(warped * 0.42), 0.0, 1.0);
-    float clusterMask = cluster * cluster;
+    float warp = perlin3D(vec3(p.x * 0.18 + 17.0, 0.29,
+                               p.z * 0.18 - 11.0)) - 0.5;
+    vec3 warped = vec3(p.x + warp * 0.44, p.y, p.z - warp * 0.44);
 
-    float broad = perlin3D(warped * 1.35) * 0.58 +
-                  perlin3D(warped * 2.8) * 0.30 +
-                  perlin3D(warped * 5.7) * 0.12;
-    float shape = clusterMask * 0.50 + broad * 0.36 +
-                  (weather - 0.5) * 0.26;
+    float cluster = 1.0 - clamp(worley3D(warped * 0.36), 0.0, 1.0);
+    float clusterMask = cluster * cluster * (0.65 + 0.35 * cluster);
 
-    float threshold = mix(0.82, 0.25, coverage) +
+    float broad = perlin3D(warped * 0.95) * 0.52 +
+                  perlin3D(warped * 2.1) * 0.30 +
+                  perlin3D(warped * 4.6) * 0.18;
+    float shape = clusterMask * 0.55 + broad * 0.34 +
+                  (weather - 0.5) * 0.22;
+
+    float threshold = mix(0.88, 0.25, regionalCoverage) +
                       smoothstep(0.48, 0.96, height) * 0.055;
-    float top = mix(0.58, 0.97, weather);
-    float profile = smoothstep(0.0, 0.045, height) *
-                    (1.0 - smoothstep(top, 1.0, height));
+    float top = mix(0.62, 0.97, clamp(weather * 0.68 + broad * 0.32, 0.0, 1.0));
+    float base = smoothstep(0.025, 0.105, height);
+    float profile = base *
+                    (1.0 - smoothstep(top - 0.045, top + 0.015, height));
 
     float body = smoothstep(threshold, threshold + edgeWidth, shape);
     if (body > 0.0 && body < 0.95) {
-        float detailScale = quality == 2 ? 9.0 : 7.0;
-        float detailAmount = quality == 0 ? 0.055 : (quality == 2 ? 0.13 : 0.09);
+        float detailScale = quality == 2 ? 10.5 : (quality == 0 ? 6.0 : 8.0);
+        float detailAmount = quality == 0 ? 0.045 : (quality == 2 ? 0.14 : 0.085);
         float erosionStrength = mix(0.35, 1.65, height);
         float detail = perlin3D(warped * detailScale);
+        if (quality == 2) {
+            detail = detail * 0.72 +
+                (1.0 - clamp(worley3D(warped * (detailScale * 0.68)), 0.0, 1.0)) * 0.28;
+        }
         float erosion = max(0.0, 0.5 - detail) * detailAmount *
                         (1.0 - body) * erosionStrength;
         body = smoothstep(threshold, threshold + edgeWidth, shape - erosion);
@@ -520,9 +529,12 @@ void main() {
                 vec3 cloudColor = shaded + warmLight *
                     (sunlight * scatteringPhase + silver) * day *
                     clamp(uSunIntensity / 3.0, 0.0, 2.0);
-                float distanceFade = 1.0 - smoothstep(8000.0, 22000.0, distanceAlongRay);
+                float distanceFade = 1.0 - smoothstep(12000.0, 42000.0, distanceAlongRay);
                 float coverage = alpha * clamp(uCloudOpacity, 0.0, 1.0) * distanceFade;
-                cloudRadiance += cloudColor * coverage * transmittance;
+                float aerialFade = smoothstep(7000.0, 38000.0, distanceAlongRay);
+                vec3 distantCloud = mix(cloudColor, sky,
+                    aerialFade * (0.28 + 0.34 * (1.0 - rayDir.y)));
+                cloudRadiance += distantCloud * coverage * transmittance;
                 cloudAmount += coverage * transmittance;
                 transmittance *= 1.0 - coverage;
             }

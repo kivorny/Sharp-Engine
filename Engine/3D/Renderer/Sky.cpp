@@ -11,6 +11,7 @@ namespace {
 constexpr float Pi = 3.14159265358979323846f;
 constexpr float TwoPi = 6.28318530717958647692f;
 constexpr float HalfPi = 1.57079632679489661923f;
+constexpr float CloudLutCameraMoveThreshold = 8.0f;
 
 float Clamp01(float value) {
     return std::clamp(value, 0.0f, 1.0f);
@@ -141,33 +142,46 @@ float CloudDensity(const Math::Vector3& p, float height, float coverage,
                    float edgeWidth, CloudQuality quality) {
     if (height <= 0.0f || height >= 1.0f || coverage <= 0.0f) return 0.0f;
 
-    const float weather = Perlin3D({p.x * 0.5f, 0.37f, p.z * 0.5f});
+    const float weather = Perlin3D({p.x * 0.32f, 0.37f, p.z * 0.32f});
+    const float regionalCoverage =
+        Clamp01(coverage * Mix(0.52f, 1.48f, weather));
+    if (regionalCoverage <= 0.025f) return 0.0f;
+
+    const float warp = Perlin3D({p.x * 0.18f + 17.0f, 0.29f,
+                                 p.z * 0.18f - 11.0f}) - 0.5f;
     const Math::Vector3 warped(
-        p.x + (weather - 0.5f) * 0.32f, p.y,
-        p.z - (weather - 0.5f) * 0.32f);
+        p.x + warp * 0.44f, p.y,
+        p.z - warp * 0.44f);
 
-    const float cluster = 1.0f - Clamp01(Worley3D(warped * 0.42f));
-    const float clusterMask = cluster * cluster;
+    const float cluster = 1.0f - Clamp01(Worley3D(warped * 0.36f));
+    const float clusterMask = cluster * cluster * (0.65f + 0.35f * cluster);
 
-    const float broad = Perlin3D(warped * 1.35f) * 0.58f +
-                        Perlin3D(warped * 2.8f) * 0.30f +
-                        Perlin3D(warped * 5.7f) * 0.12f;
-    const float shape = clusterMask * 0.50f + broad * 0.36f +
-                        (weather - 0.5f) * 0.26f;
+    const float broad = Perlin3D(warped * 0.95f) * 0.52f +
+                        Perlin3D(warped * 2.1f) * 0.30f +
+                        Perlin3D(warped * 4.6f) * 0.18f;
+    const float shape = clusterMask * 0.55f + broad * 0.34f +
+                        (weather - 0.5f) * 0.22f;
 
-    const float threshold = Mix(0.82f, 0.25f, coverage) +
+    const float threshold = Mix(0.88f, 0.25f, regionalCoverage) +
                             Smoothstep(0.48f, 0.96f, height) * 0.055f;
-    const float top = Mix(0.58f, 0.97f, weather);
-    const float profile = Smoothstep(0.0f, 0.045f, height) *
-                          (1.0f - Smoothstep(top, 1.0f, height));
+    const float top = Mix(0.62f, 0.97f,
+                          Clamp01(weather * 0.68f + broad * 0.32f));
+    const float base = Smoothstep(0.025f, 0.105f, height);
+    const float profile = base *
+                          (1.0f - Smoothstep(top - 0.045f, top + 0.015f, height));
 
     float body = Smoothstep(threshold, threshold + edgeWidth, shape);
     if (body > 0.0f && body < 0.95f) {
-        const float detailScale = quality == CloudQuality::High ? 9.0f : 7.0f;
-        const float detailAmount = quality == CloudQuality::Low ? 0.055f :
-            (quality == CloudQuality::High ? 0.13f : 0.09f);
+        const float detailScale = quality == CloudQuality::High ? 10.5f :
+            (quality == CloudQuality::Low ? 6.0f : 8.0f);
+        const float detailAmount = quality == CloudQuality::Low ? 0.045f :
+            (quality == CloudQuality::High ? 0.14f : 0.085f);
         const float erosionStrength = Mix(0.35f, 1.65f, height);
-        const float detail = Perlin3D(warped * detailScale);
+        float detail = Perlin3D(warped * detailScale);
+        if (quality == CloudQuality::High) {
+            detail = detail * 0.72f +
+                (1.0f - Clamp01(Worley3D(warped * (detailScale * 0.68f)))) * 0.28f;
+        }
         const float erosion = std::max(0.0f, 0.5f - detail) * detailAmount *
                               (1.0f - body) * erosionStrength;
         body = Smoothstep(threshold, threshold + edgeWidth, shape - erosion);
@@ -246,6 +260,7 @@ Color Atmosphere(const Math::Vector3& direction,
 }
 
 Color CloudLayer(const Math::Vector3& direction,
+                 const Math::Vector3& cameraPosition,
                  const Math::Vector3& sunDirection,
                  const SkySettings& settings,
                  const Color& skyColor) {
@@ -270,7 +285,12 @@ Color CloudLayer(const Math::Vector3& direction,
         const float thickness = layer == 0 ? 850.0f : 1100.0f;
         const float layerScale = layer == 0 ? 1.0f : 0.76f;
         const float densityWeight = layer == 0 ? 1.0f : 0.68f;
-        const float segmentLength = thickness / (static_cast<float>(steps) * direction.y);
+        const float layerTop = altitude + thickness;
+        if (cameraPosition.y >= layerTop) continue;
+        const float startHeight = std::clamp(
+            (std::max(altitude, cameraPosition.y) - altitude) / thickness, 0.0f, 1.0f);
+        const float segmentLength = thickness * (1.0f - startHeight) /
+                                    (static_cast<float>(steps) * direction.y);
         const float opticalStep = segmentLength / 900.0f * densityWeight;
         const float sampleJitter = RandomCell(
             static_cast<int>(std::floor(direction.x * 4096.0f)),
@@ -278,15 +298,17 @@ Color CloudLayer(const Math::Vector3& direction,
             static_cast<int>(std::floor(direction.z * 4096.0f)) + layer * 31);
 
         for (int step = 0; step < steps && transmittance > 0.025f; ++step) {
-            const float height = (static_cast<float>(step) + sampleJitter) /
-                                static_cast<float>(steps);
-            const float rayDistance = (altitude + height * thickness) / direction.y;
+            const float height = startHeight + (1.0f - startHeight) *
+                (static_cast<float>(step) + sampleJitter) / static_cast<float>(steps);
+            const float rayDistance =
+                (altitude + height * thickness - cameraPosition.y) / direction.y;
             const float layerOffset = static_cast<float>(layer) * 19.7f;
+            const Math::Vector3 worldPosition = cameraPosition + direction * rayDistance;
             const Math::Vector3 position(
-                (direction.x * rayDistance * scale + wind * (layer == 0 ? 1.0f : 0.62f) +
+                (worldPosition.x * scale + wind * (layer == 0 ? 1.0f : 0.62f) +
                  layerOffset) * layerScale,
                 (height * 0.65f + layerOffset * 0.071f) * layerScale,
-                (direction.z * rayDistance * scale - wind * (layer == 0 ? 0.63f : 0.38f) -
+                (worldPosition.z * scale - wind * (layer == 0 ? 0.63f : 0.38f) -
                  layerOffset * 0.53f) * layerScale);
             const float localCoverage = cloudiness * (layer == 0 ? 1.0f : 0.72f);
             const float occupancy = CloudDensity(position, height, localCoverage,
@@ -328,10 +350,13 @@ Color CloudLayer(const Math::Vector3& direction,
                 ColorScale(warmLight, (sunlight * scatteringPhase + silver) * day *
                     std::clamp(settings.sunIntensity / 3.0f, 0.0f, 2.0f)));
 
-            const float distanceFade = 1.0f - Smoothstep(8000.0f, 22000.0f, rayDistance);
+            const float distanceFade = 1.0f - Smoothstep(12000.0f, 42000.0f, rayDistance);
             const float coverage = alpha * Clamp01(settings.cloudOpacity) * distanceFade;
             const float covered = coverage * transmittance;
-            radiance = ColorAdd(radiance, ColorScale(cloudColor, covered));
+            const float aerialFade = Smoothstep(7000.0f, 38000.0f, rayDistance);
+            const Color distantCloud = ColorLerp(cloudColor, skyColor,
+                aerialFade * (0.28f + 0.34f * (1.0f - direction.y)));
+            radiance = ColorAdd(radiance, ColorScale(distantCloud, covered));
             transmittance *= 1.0f - coverage;
         }
     }
@@ -366,6 +391,29 @@ bool SameColor(const Color& a, const Color& b) {
            NearlyEqual(a.b, b.b) && NearlyEqual(a.a, b.a);
 }
 
+Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings,
+                  const Math::Vector3& cameraPosition) {
+    Math::Vector3 dir = direction.Normalized();
+    if (dir.LengthSquared() < 0.5f) {
+        dir = Math::Vector3(0.0f, 1.0f, 0.0f);
+    }
+
+    Math::Vector3 sun = settings.sunDirection.Normalized();
+    if (sun.LengthSquared() < 0.5f) {
+        sun = Math::Vector3(0.35f, 0.62f, 0.42f).Normalized();
+    }
+
+    Color color = Atmosphere(dir, sun, settings);
+    color = CloudLayer(dir, cameraPosition, sun, settings, color);
+    color = ColorAdd(color, StarLayer(dir, settings));
+
+    if (dir.y < 0.0f) {
+        const float below = Smoothstep(0.0f, 0.035f, -dir.y);
+        color = ColorLerp(color, settings.groundColor, below);
+    }
+    return color;
+}
+
 } // namespace
 
 Color TonemapColor(const Color& linear, float exposure, bool enableGamma) {
@@ -388,30 +436,17 @@ Color TonemapColor(const Color& linear, float exposure, bool enableGamma) {
 }
 
 Color SampleSky(const Math::Vector3& direction, const SkySettings& settings) {
-    Math::Vector3 dir = direction.Normalized();
-    if (dir.LengthSquared() < 0.5f) {
-        dir = Math::Vector3(0.0f, 1.0f, 0.0f);
-    }
-
-    Math::Vector3 sun = settings.sunDirection.Normalized();
-    if (sun.LengthSquared() < 0.5f) {
-        sun = Math::Vector3(0.35f, 0.62f, 0.42f).Normalized();
-    }
-
-    Color color = Atmosphere(dir, sun, settings);
-    color = CloudLayer(dir, sun, settings, color);
-    color = ColorAdd(color, StarLayer(dir, settings));
-
-    if (dir.y < 0.0f) {
-        const float below = Smoothstep(0.0f, 0.035f, -dir.y);
-        color = ColorLerp(color, settings.groundColor, below);
-    }
-
-    return color;
+    return SampleSkyAt(direction, settings, Math::Vector3::Zero);
 }
 
-bool SkyRenderer::LutNeedsUpdate(const SkySettings& settings) const {
+bool SkyRenderer::LutNeedsUpdate(const SkySettings& settings,
+                                 const Math::Vector3& cameraPosition) const {
     if (!m_LutValid || m_Lut.empty()) {
+        return true;
+    }
+    if (settings.enableClouds &&
+        (cameraPosition - m_LutCameraPosition).LengthSquared() >
+            CloudLutCameraMoveThreshold * CloudLutCameraMoveThreshold) {
         return true;
     }
     const bool animatedClouds = settings.enableClouds &&
@@ -448,7 +483,8 @@ bool SkyRenderer::LutNeedsUpdate(const SkySettings& settings) const {
            !SameColor(settings.groundColor, old.groundColor);
 }
 
-void SkyRenderer::UpdateLut(const SkySettings& settings) const {
+void SkyRenderer::UpdateLut(const SkySettings& settings,
+                            const Math::Vector3& cameraPosition) const {
     const int width = std::max(64, m_LutWidth);
     const int height = std::max(32, m_LutHeight);
     m_Lut.assign(static_cast<size_t>(width) * static_cast<size_t>(height), Color::Black);
@@ -466,19 +502,26 @@ void SkyRenderer::UpdateLut(const SkySettings& settings) const {
                                           sinLat,
                                           cosLat * std::cos(longitude));
             m_Lut[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)] =
-                SampleSky(direction, settings);
+                SampleSkyAt(direction, settings, cameraPosition);
         }
     }
 
     m_LutValid = true;
     m_LutTime = settings.cloudTime;
     m_LutSunDirection = settings.sunDirection.Normalized();
+    m_LutCameraPosition = cameraPosition;
     m_LutSettings = settings;
 }
 
 Color SkyRenderer::Sample(const Math::Vector3& direction, const SkySettings& settings) const {
-    if (LutNeedsUpdate(settings)) {
-        UpdateLut(settings);
+    return SampleAt(direction, settings, Math::Vector3::Zero);
+}
+
+Color SkyRenderer::SampleAt(const Math::Vector3& direction,
+                            const SkySettings& settings,
+                            const Math::Vector3& cameraPosition) const {
+    if (LutNeedsUpdate(settings, cameraPosition)) {
+        UpdateLut(settings, cameraPosition);
     }
     if (m_Lut.empty()) {
         return Color::Black;
@@ -521,8 +564,8 @@ void SkyRenderer::Render(const Camera3D& camera,
         return;
     }
 
-    if (LutNeedsUpdate(settings)) {
-        UpdateLut(settings);
+    if (LutNeedsUpdate(settings, camera.position)) {
+        UpdateLut(settings, camera.position);
     }
 
     Math::Vector3 forward = (camera.target - camera.position).Normalized();
@@ -548,7 +591,7 @@ void SkyRenderer::Render(const Camera3D& camera,
             const Math::Vector3 direction = (forward +
                                              right * (ndcX * tanHalfFov * aspect) +
                                              up * (ndcY * tanHalfFov)).Normalized();
-            Color color = Sample(direction, settings);
+            Color color = SampleAt(direction, settings, camera.position);
 
             if (settings.enableSunDisc && sun.LengthSquared() > 0.5f) {
                 const float angle = std::acos(std::clamp(direction.Dot(sun), -1.0f, 1.0f));

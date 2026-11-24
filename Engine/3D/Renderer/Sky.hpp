@@ -59,9 +59,9 @@ struct SkySettings {
     Color groundColor{0.10f, 0.13f, 0.09f, 1.0f};
 };
 
-// CPU sky renderer.  The expensive procedural part is cached in a small
-// equirectangular lookup table and refreshed only when the sun/clouds change;
-// per-pixel work is a bilinear lookup plus a cheap sun disc.
+// CPU sky renderer. The procedural sky is cached in a small equirectangular
+// lookup table and refreshed when lighting, clouds, or the camera's world
+// position changes; per-pixel work is a bilinear lookup plus a sun disc.
 class SkyRenderer {
 public:
     // Render the sky into every pixel of the framebuffer.  The depth buffer is
@@ -79,11 +79,18 @@ public:
         m_Lut.clear();
         m_LutValid = false;
         m_LutTime = -1.0f;
+        m_LutCameraPosition = Math::Vector3::Zero;
     }
 
 private:
-    void UpdateLut(const SkySettings& settings) const;
-    [[nodiscard]] bool LutNeedsUpdate(const SkySettings& settings) const;
+    void UpdateLut(const SkySettings& settings,
+                   const Math::Vector3& cameraPosition = Math::Vector3::Zero) const;
+    [[nodiscard]] bool LutNeedsUpdate(
+        const SkySettings& settings,
+        const Math::Vector3& cameraPosition = Math::Vector3::Zero) const;
+    [[nodiscard]] Color SampleAt(const Math::Vector3& direction,
+                                 const SkySettings& settings,
+                                 const Math::Vector3& cameraPosition) const;
 
     mutable std::vector<Color> m_Lut;
     mutable int m_LutWidth = 256;
@@ -91,6 +98,7 @@ private:
     mutable bool m_LutValid = false;
     mutable float m_LutTime = -1.0f;
     mutable Math::Vector3 m_LutSunDirection{0.0f, 0.0f, 0.0f};
+    mutable Math::Vector3 m_LutCameraPosition = Math::Vector3::Zero;
     mutable SkySettings m_LutSettings;
 };
 

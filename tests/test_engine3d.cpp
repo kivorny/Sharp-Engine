@@ -2,6 +2,7 @@
 #include <iostream>
 #include <cassert>
 #include <cmath>
+#include <vector>
 
 using namespace Sharp;
 
@@ -599,9 +600,26 @@ void TestSkyRenderer() {
     }
     assert(hasVariation);
 
+    const std::vector<uint32_t> firstView = framebuffer->GetBuffer();
+    const Math::Vector3 cameraOffset(2500.0f, 0.0f, 0.0f);
+    camera.position = camera.position + cameraOffset;
+    camera.target = camera.target + cameraOffset;
+    renderer.Render(camera, *framebuffer, sky);
+    float cameraTranslationDifference = 0.0f;
+    for (size_t i = 0; i < firstView.size(); ++i) {
+        const Renderer::Color before = Renderer::Color::FromRGBA8(firstView[i]);
+        const Renderer::Color after =
+            Renderer::Color::FromRGBA8(framebuffer->GetBuffer()[i]);
+        cameraTranslationDifference += std::abs(before.r - after.r) +
+            std::abs(before.g - after.g) + std::abs(before.b - after.b);
+    }
+    assert(cameraTranslationDifference > 1.0f);
+
     Renderer::SkySettings clearSky = sky;
     clearSky.enableClouds = false;
     Renderer::SkyRenderer clearRenderer;
+    Renderer::SkySettings cloudlessCoverage = sky;
+    cloudlessCoverage.cloudCoverage = 0.0f;
     constexpr int cloudRows = 24;
     constexpr int cloudColumns = 64;
     float cloudSignal[cloudRows][cloudColumns]{};
@@ -619,6 +637,13 @@ void TestSkyRenderer() {
                                           horizontal * std::cos(longitude));
             const Renderer::Color withClouds = renderer.Sample(direction, sky);
             const Renderer::Color withoutClouds = clearRenderer.Sample(direction, clearSky);
+            const Renderer::Color zeroCoverage =
+                Renderer::SampleSky(direction, cloudlessCoverage);
+            const Renderer::Color proceduralClear =
+                Renderer::SampleSky(direction, clearSky);
+            assert(std::abs(zeroCoverage.r - proceduralClear.r) < 1e-5f);
+            assert(std::abs(zeroCoverage.g - proceduralClear.g) < 1e-5f);
+            assert(std::abs(zeroCoverage.b - proceduralClear.b) < 1e-5f);
             const float signal = std::abs(withClouds.r - withoutClouds.r) +
                                  std::abs(withClouds.g - withoutClouds.g) +
                                  std::abs(withClouds.b - withoutClouds.b);
