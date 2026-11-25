@@ -447,28 +447,18 @@ void main() {
     float rayleighPhase = 0.75 * (1.0 + sunDot * sunDot);
     float mieG = clamp(uMieG, 0.0, 0.98);
     float mieDenom = max(1.0 + mieG * mieG - 2.0 * mieG * sunDot, 0.01);
-    float miePhase = (1.0 - mieG * mieG) /
-                     (12.5663706 * pow(mieDenom, 1.5));
-    float zenithAngle = acos(clamp(rayDir.y, 0.0, 1.0));
-    float zenithDegrees = zenithAngle * 57.2957795;
-    float opticalDepth = 1.0 /
-        (max(rayDir.y, 0.0) +
-         0.15 * pow(max(1.0, 93.885 - zenithDegrees), -1.253));
+    float miePhase = (1.0 - mieG * mieG) / pow(mieDenom, 1.5);
+    float horizonHaze = exp(-max(rayDir.y, 0.0) * 5.0);
+    float scatteringDepth = clamp(0.18 / max(rayDir.y, 0.025), 0.18, 7.2);
     float daylight = smoothstep(-0.15, 0.32, sunDirection.y);
     vec3 atmosphericSun = mix(vec3(1.0, 0.42, 0.24), vec3(1.0, 0.94, 0.84), daylight);
-    vec3 betaRayleigh = vec3(5.5e-6, 13.0e-6, 22.4e-6) * max(uRayleigh, 0.0);
-    vec3 betaMie = vec3(21.0e-6) * max(uMie, 0.0) * max(uTurbidity, 0.0);
-    vec3 scattering =
-        (betaRayleigh * 8000.0 * rayleighPhase +
-         betaMie * 1.2 * miePhase) *
-        atmosphericSun * max(uSunIntensity, 0.0) * opticalDepth;
-    vec3 extinction = exp(-(betaRayleigh + betaMie) * opticalDepth);
-    float horizonHaze = exp(-abs(rayDir.y) * 7.0);
-    sky = mix(scattering * extinction, sky, 0.65 + 0.18 * horizonHaze);
-    sky += uSkyHorizon * uAmbient;
-    sky += uSkyHorizon * horizonHaze * 0.08;
+    sky += vec3(0.42, 0.68, 1.0) * rayleighPhase * uRayleigh *
+           uSunIntensity * scatteringDepth * 0.012;
+    sky += atmosphericSun * miePhase * uMie * uTurbidity *
+           uSunIntensity * scatteringDepth * 0.0015;
     sky = mix(sky, uSkyHorizon,
-              horizonHaze * clamp(uTurbidity * 0.015, 0.0, 0.24));
+              horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
+    sky += uSkyHorizon * uAmbient * 0.08;
 
     // Two altitude bands are integrated front-to-back for volumetric depth.
     float cloudAmount = 0.0;

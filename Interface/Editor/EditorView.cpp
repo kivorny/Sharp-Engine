@@ -30,6 +30,8 @@ namespace Sharp::Interface {
 
 namespace {
 
+constexpr float kDegToRad = 0.01745329252f;
+
 std::string NormalizeScenePath(std::string path) {
     for (char& c : path) {
         if (c == '\\') c = '/';
@@ -921,6 +923,11 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     UpdateCamera(deltaTime);
 
     Renderer::SkySettings sky = m_Functions.GetSky3DSettings();
+#if SHARP_EDITOR_HAS_GPU_3D
+    // Ray-marching in the sky is especially expensive on mobile. Keep the
+    // atmospheric clouds visible, but use an adaptive low-cost cloud pass.
+    sky.cloudQuality = Renderer::CloudQuality::Low;
+#endif
     sky.cloudTime = m_SkyTime;
 
 #if SHARP_EDITOR_HAS_GPU_3D
@@ -988,7 +995,10 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             if (node->type == "MeshInstance3D" || node->type == "Node3D") {
                 const Math::Transform3D nodeTransform(
                     Math::Vector3(node->position[0], node->position[1], node->position[2]),
-                    Math::Quaternion::FromEuler(node->rotation[0], node->rotation[1], node->rotation[2]),
+                    // Inspector rotation is edited in degrees; the quaternion expects radians.
+                    Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
+                                                node->rotation[1] * kDegToRad,
+                                                node->rotation[2] * kDegToRad),
                     Math::Vector3(node->scale[0], node->scale[1], node->scale[2])
                 );
                 if (node->type == "MeshInstance3D") {
