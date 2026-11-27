@@ -256,7 +256,7 @@ Color Atmosphere(const Math::Vector3& direction,
     const float heightBlend = std::pow(1.0f - zenith, 3.0f);
     const Color gradient = ColorLerp(settings.zenithColor, settings.horizonColor, heightBlend);
     const float horizon = std::exp(-std::abs(direction.y) * 7.0f);
-    color = ColorLerp(color, gradient, 0.65f + 0.18f * horizon);
+    color = ColorLerp(color, gradient, 0.40f + 0.10f * horizon);
     color = ColorAdd(color, ColorScale(gradient, settings.ambientIntensity));
 
     // Aerial perspective: the horizon is brighter and hazier than the zenith.
@@ -586,11 +586,14 @@ void SkyRenderer::Render(const Camera3D& camera,
     if (forward.LengthSquared() < 0.5f) {
         forward = Math::Vector3(0.0f, 0.0f, -1.0f);
     }
-    Math::Vector3 right = forward.Cross(camera.up).Normalized();
-    if (right.LengthSquared() < 0.5f) {
+    const Math::Vector3 crossProd = camera.up.Cross(forward);
+    Math::Vector3 right;
+    if (crossProd.LengthSquared() < 1e-6f) {
         right = Math::Vector3(1.0f, 0.0f, 0.0f);
+    } else {
+        right = crossProd.Normalized();
     }
-    const Math::Vector3 up = right.Cross(forward).Normalized();
+    const Math::Vector3 up = forward.Cross(right).Normalized();
 
     const float tanHalfFov = std::tan(camera.fov * 0.5f);
     const float aspect = camera.aspectRatio > 1e-5f ? camera.aspectRatio : 1.0f;

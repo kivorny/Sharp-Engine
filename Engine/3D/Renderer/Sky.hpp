@@ -32,8 +32,8 @@ struct SkySettings {
     float mieDirectionalG = 0.82f;
 
     // Exposure / display
-    float exposure = 0.55f;
-    float sunIntensity = 3.0f;
+    float exposure = 0.75f;
+    float sunIntensity = 5.0f;
     float sunDiscIntensity = 3.5f;
     float ambientIntensity = 0.10f;
     bool enableSunDisc = true;
@@ -54,8 +54,8 @@ struct SkySettings {
     float starIntensity = 0.0f;
 
     // Fallback colours (also used below the horizon)
-    Color zenithColor{0.06f, 0.22f, 0.72f, 1.0f};
-    Color horizonColor{0.66f, 0.80f, 0.94f, 1.0f};
+    Color zenithColor{0.04f, 0.16f, 0.65f, 1.0f};
+    Color horizonColor{0.52f, 0.72f, 0.92f, 1.0f};
     Color groundColor{0.10f, 0.13f, 0.09f, 1.0f};
 };
 
