@@ -592,6 +592,11 @@ void main() {
                 vec3(0.0), vec3(1.0));
     sky = pow(sky, vec3(1.0 / 2.2));
 
+    // Below the horizon show the exact "Chão" colour chosen in the inspector,
+    // untouched by scattering, tone mapping or gamma.
+    float groundMix = t < 0.0 ? smoothstep(0.0, 0.035, -t) : 0.0;
+    sky = mix(sky, uSkyBottom, groundMix);
+
     fragColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
 }
 )GLSL";
