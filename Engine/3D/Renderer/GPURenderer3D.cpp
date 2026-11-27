@@ -453,9 +453,9 @@ void main() {
     float daylight = smoothstep(-0.15, 0.32, sunDirection.y);
     vec3 atmosphericSun = mix(vec3(1.0, 0.42, 0.24), vec3(1.0, 0.94, 0.84), daylight);
     sky += vec3(0.42, 0.68, 1.0) * rayleighPhase * uRayleigh *
-           uSunIntensity * scatteringDepth * 0.012;
+           uSunIntensity * scatteringDepth * 0.040;
     sky += atmosphericSun * miePhase * uMie * uTurbidity *
-           uSunIntensity * scatteringDepth * 0.0015;
+           uSunIntensity * scatteringDepth * 0.005;
     sky = mix(sky, uSkyHorizon,
               horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
     sky += uSkyHorizon * uAmbient * 0.08;
