@@ -74,7 +74,10 @@ Matrix4x4 Matrix4x4::LookAt(const Vector3& eye, const Vector3& target, const Vec
     // right / xAxis = normalize(cross(up, forward))
     // trueUp / yAxis = cross(forward, right)
     Vector3 f = (eye - target).Normalized(); // zAxis
-    Vector3 r = Vector3::Cross(up, f).Normalized(); // xAxis
+    Vector3 rRaw = Vector3::Cross(up, f);
+    Vector3 r = rRaw.LengthSquared() > 1e-6f
+                    ? rRaw.Normalized()
+                    : Vector3::Cross(Vector3(0.0f, 0.0f, 1.0f), f).Normalized(); // fallback when looking straight up/down
     Vector3 u = Vector3::Cross(f, r); // yAxis
 
     Matrix4x4 mat;
