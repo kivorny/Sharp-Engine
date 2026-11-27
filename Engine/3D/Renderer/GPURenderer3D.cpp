@@ -464,7 +464,11 @@ void main() {
     float cloudAmount = 0.0;
     vec3 cloudRadiance = vec3(0.0);
     float highestCloud = max(0.0, uCloudAltitude + 3600.0);
-    if (uCloudsEnabled != 0 && rayDir.y > max(0.015, highestCloud / 22000.0)) {
+    float cloudStartY = max(0.015, highestCloud / 22000.0);
+    // Fade clouds in above the start elevation instead of switching them on
+    // abruptly, which drew a hard curved band across the editor sky.
+    float cloudFade = smoothstep(cloudStartY, cloudStartY + 0.12, rayDir.y);
+    if (uCloudsEnabled != 0 && cloudFade > 0.0) {
         int stepCount = uCloudQuality == 0 ? 6 : (uCloudQuality == 2 ? 13 : 9);
         float safeScale = max(uCloudScale, 0.000001);
         float cloudiness = clamp(uCloudCoverage, 0.0, 1.0);
@@ -560,8 +564,9 @@ void main() {
                 transmittance *= 1.0 - coverage;
             }
         }
-        cloudAmount = clamp(cloudAmount, 0.0, 1.0);
-        sky = sky * transmittance + cloudRadiance;
+        cloudAmount = clamp(cloudAmount, 0.0, 1.0) * cloudFade;
+        transmittance = mix(1.0, transmittance, cloudFade);
+        sky = sky * transmittance + cloudRadiance * cloudFade;
     }
 
     if (uStarsEnabled != 0 && uStarIntensity > 0.001 && rayDir.y > 0.0) {
@@ -852,7 +857,10 @@ bool GPURenderer3D::Begin(int width, int height) {
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // Keep the FBO alpha opaque: blending alpha with SRC_ALPHA made grid/shadow
+    // pixels translucent, so the viewport image looked washed out and showed
+    // ghosts of the UI behind it when ImGui composited the texture.
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
 
@@ -1199,7 +1207,7 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
         glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendSrcAlpha);
         glGetIntegerv(GL_BLEND_DST_ALPHA, &blendDstAlpha);
         glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
     }
 
