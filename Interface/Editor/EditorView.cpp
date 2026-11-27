@@ -984,6 +984,22 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->Clear(Renderer::Color(0.07f, 0.09f, 0.12f, 1.0f));
     renderer->DrawSky(camera);
 
+    // Solid editor ground so the viewport has a visible floor instead of
+    // showing only sky below the horizon. Slightly below y=0 to avoid
+    // z-fighting with the grid lines.
+    {
+        Renderer::Material3D groundMaterial;
+        groundMaterial.albedo = Renderer::Color(1.0f, 1.0f, 1.0f, 1.0f);
+        groundMaterial.roughness = 0.92f;
+        groundMaterial.specular = 0.05f;
+        const Math::Transform3D groundTransform(
+            Math::Vector3(0.0f, -0.01f, 0.0f),
+            Math::Quaternion::FromEuler(0.0f, 0.0f, 0.0f),
+            Math::Vector3(1.0f, 1.0f, 1.0f)
+        );
+        renderer->DrawMesh(m_GroundMesh, groundTransform.GetWorldMatrix(), camera, groundMaterial);
+    }
+
     renderer->DrawGrid(camera, 1.0f, Renderer::Color(1.0f, 1.0f, 1.0f, 0.16f));
 
     // Scene nodes authored in the project.
@@ -2313,7 +2329,9 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
 
             // Viewport Overlay Indicator (shows current scene and engine mode: 2D / 3D)
             ImDrawList* dl = ImGui::GetWindowDrawList();
-            ImVec2 tagPos(pos.x + 10.0f * scale, pos.y + 10.0f * scale);
+            // Anchor to the viewport area (below the 3D transform bar) so the
+            // tag is not hidden behind it.
+            ImVec2 tagPos(viewportPos.x + 10.0f * scale, viewportPos.y + 10.0f * scale);
             std::string overlayText;
             const std::string& scenePath = m_Functions.GetCurrentScenePath();
             if (!scenePath.empty()) {
