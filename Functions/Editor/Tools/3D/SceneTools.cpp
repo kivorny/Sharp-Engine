@@ -69,10 +69,10 @@ Renderer::SkySettings DefaultSkySettings() {
     sky.cloudSharpness = 1.55f;
     sky.cloudScale = 0.0005f;
     sky.cloudOpacity = 0.96f;
-    sky.exposure = 0.55f;
+    sky.exposure = 0.75f;
     sky.ambientIntensity = 0.12f;
-    sky.zenithColor = Renderer::Color(0.06f, 0.22f, 0.72f, 1.0f);
-    sky.horizonColor = Renderer::Color(0.66f, 0.80f, 0.94f, 1.0f);
+    sky.zenithColor = Renderer::Color(0.04f, 0.16f, 0.65f, 1.0f);
+    sky.horizonColor = Renderer::Color(0.52f, 0.72f, 0.92f, 1.0f);
     sky.groundColor = Renderer::Color(0.10f, 0.13f, 0.09f, 1.0f);
     return sky;
 }
