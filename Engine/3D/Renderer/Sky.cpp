@@ -17,6 +17,12 @@ float Clamp01(float value) {
     return std::clamp(value, 0.0f, 1.0f);
 }
 
+// Wind direction in the compass convention used by the Sky3D plugin:
+// 0 rad = north (-Z), 90 deg = east (+X), 180 deg = south, 270 deg = west.
+Math::Vector3 WindVector(float radians) {
+    return Math::Vector3(std::sin(radians), 0.0f, -std::cos(radians));
+}
+
 float Fract(float value) {
     return value - std::floor(value);
 }
@@ -281,14 +287,18 @@ Color CloudLayer(const Math::Vector3& direction,
     const float sharpness = std::clamp(settings.cloudSharpness, 0.1f, 4.0f);
     const float edgeWidth = 0.13f / sharpness;
     const float wind = settings.cloudTime * settings.cloudSpeed;
-    const Math::Vector3 windDirection(0.8f, 0.0f, 0.6f);
+    const Math::Vector3 windDirection = WindVector(settings.cloudWindDirection);
+    // The layer depth is scaled by the user facing thickness setting.
+    const float thicknessScale = std::max(settings.cloudThickness, 0.05f);
+    const float absorption = std::max(settings.cloudAbsorption, 0.0f);
+    const float intensity = std::max(settings.cloudIntensity, 0.0f);
     const float sunDot = std::max(0.0f, direction.Dot(sunDirection));
     Color radiance(0.0f, 0.0f, 0.0f, 0.0f);
     float transmittance = 1.0f;
 
     for (int layer = 0; layer < 2 && transmittance > 0.025f; ++layer) {
-        const float altitude = settings.cloudAltitude + (layer == 0 ? 0.0f : 1900.0f);
-        const float thickness = layer == 0 ? 1050.0f : 1450.0f;
+        const float altitude = settings.cloudAltitude + (layer == 0 ? 0.0f : 1900.0f * thicknessScale);
+        const float thickness = (layer == 0 ? 1050.0f : 1450.0f) * thicknessScale;
         const float layerScale = layer == 0 ? 1.0f : 0.68f;
         const float densityWeight = layer == 0 ? 1.0f : 0.58f;
         const float layerTop = altitude + thickness;
@@ -322,7 +332,7 @@ Color CloudLayer(const Math::Vector3& direction,
             const float occupancy = CloudDensity(position, height, localCoverage,
                                                   edgeWidth, settings.cloudQuality, detailFade);
             if (occupancy <= 1e-4f) continue;
-            const float alpha = 1.0f - std::exp(-occupancy * opticalStep * 5.0f);
+            const float alpha = 1.0f - std::exp(-occupancy * opticalStep * 5.0f * absorption);
             const int shadowSamples = sunDirection.y <= 0.0f ? 0 :
                 (settings.cloudQuality == CloudQuality::Low ? 1 :
                  (settings.cloudQuality == CloudQuality::High ? 3 : 2));
@@ -360,7 +370,7 @@ Color CloudLayer(const Math::Vector3& direction,
                 skyBounce);
             const Color cloudColor = ColorAdd(shaded,
                 ColorScale(warmLight, (sunlight * (0.45f + 0.75f * upperIllumination) *
-                    scatteringPhase + silver) * day *
+                    scatteringPhase + silver) * day * intensity *
                     std::clamp(settings.sunIntensity / 3.0f, 0.0f, 2.0f)));
 
             const float distanceFade = 1.0f - Smoothstep(25000.0f, 70000.0f, rayDistance);
@@ -374,6 +384,56 @@ Color CloudLayer(const Math::Vector3& direction,
         }
     }
     Color result = ColorAdd(ColorScale(skyColor, transmittance), radiance);
+    result.a = 1.0f;
+    return result;
+}
+
+// Cirrus veil, ported from the Sky3D plugin: a thin high layer projected on
+// the view direction, sampled twice with different phases and scales so the
+// veil has depth instead of reading as a flat sheet.
+Color CirrusLayer(const Math::Vector3& direction,
+                  const Math::Vector3& cameraPosition,
+                  const Math::Vector3& sunDirection,
+                  const SkySettings& settings,
+                  const Color& skyColor) {
+    (void)cameraPosition;
+    if (!settings.enableCirrus || direction.y <= 0.02f) {
+        return skyColor;
+    }
+
+    // Project the view ray onto a plane at infinity (Sky3D: pos.xz / pos.y).
+    const float invHeight = 1.0f / direction.y;
+    const float scale = settings.cirrusScale;
+    const float projectedX = direction.x * invHeight * scale;
+    const float projectedZ = direction.z * invHeight * scale;
+
+    // The veil drifts slower than the cumulus, which is what makes it read as
+    // a much higher layer.
+    const Math::Vector3 wind = WindVector(settings.cloudWindDirection);
+    const float driftAmount = settings.cloudTime * settings.cloudSpeed * settings.cirrusSpeed;
+    const float driftX = wind.x * driftAmount;
+    const float driftZ = wind.z * driftAmount;
+
+    const float first = Perlin3D({projectedX + driftX, 0.37f, projectedZ + driftZ});
+    const float second = Perlin3D({projectedX * 2.13f + driftX * 1.7f + 11.3f, 0.71f,
+                                   projectedZ * 2.13f + driftZ * 1.7f - 7.1f});
+    const float noiseValue = (first + second) * 0.5f;
+
+    // Sky3D: density = noise - (1 - coverage).
+    const float density = Clamp01(noiseValue - (1.0f - Clamp01(settings.cirrusCoverage)));
+    if (density <= 0.001f) {
+        return skyColor;
+    }
+
+    const float shadow = std::exp(-std::max(settings.cirrusAbsorption, 0.0f) * density);
+    const float alpha = Clamp01(density * settings.cirrusThickness);
+
+    const float day = Smoothstep(-0.12f, 0.25f, sunDirection.y);
+    const Color tint = ColorLerp(Color(0.46f, 0.50f, 0.62f), Color(1.0f, 0.98f, 0.95f), day);
+    const Color veil = ColorScale(tint, density * shadow * std::max(settings.cirrusIntensity, 0.0f));
+
+    // Part of the sky keeps shining through the veil.
+    Color result = ColorLerp(skyColor, ColorAdd(veil, ColorScale(skyColor, 0.5f)), alpha);
     result.a = 1.0f;
     return result;
 }
@@ -418,6 +478,7 @@ Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings,
 
     Color color = Atmosphere(dir, sun, settings);
     color = CloudLayer(dir, cameraPosition, sun, settings, color);
+    color = CirrusLayer(dir, cameraPosition, sun, settings, color);
     color = ColorAdd(color, StarLayer(dir, settings));
 
     if (dir.y < 0.0f) {

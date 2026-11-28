@@ -216,6 +216,17 @@ private:
     GLint m_sCloudAltitude  = -1;
     GLint m_sCloudTime      = -1;
     GLint m_sCloudQuality   = -1;
+    GLint m_sCloudWind      = -1;
+    GLint m_sCloudThickness = -1;
+    GLint m_sCloudAbsorption = -1;
+    GLint m_sCloudIntensity = -1;
+    GLint m_sCirrusEnabled  = -1;
+    GLint m_sCirrusCoverage = -1;
+    GLint m_sCirrusThickness = -1;
+    GLint m_sCirrusAbsorption = -1;
+    GLint m_sCirrusIntensity = -1;
+    GLint m_sCirrusScale    = -1;
+    GLint m_sCirrusSpeed    = -1;
     GLint m_sStarsEnabled   = -1;
     GLint m_sStarIntensity  = -1;
 

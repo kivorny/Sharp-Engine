@@ -300,6 +300,17 @@ uniform float uCloudOpacity;
 uniform float uCloudAltitude;
 uniform float uCloudTime;
 uniform int uCloudQuality;
+uniform vec2 uCloudWind;
+uniform float uCloudThickness;
+uniform float uCloudAbsorption;
+uniform float uCloudIntensity;
+uniform int uCirrusEnabled;
+uniform float uCirrusCoverage;
+uniform float uCirrusThickness;
+uniform float uCirrusAbsorption;
+uniform float uCirrusIntensity;
+uniform float uCirrusScale;
+uniform float uCirrusSpeed;
 uniform int uStarsEnabled;
 uniform float uStarIntensity;
 
@@ -460,131 +471,148 @@ void main() {
               horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
     sky += uSkyHorizon * uAmbient * 0.08;
 
-    // ── Cumulus cloud layer ──────────────────────────────────────────────────
-    // Target: fluffy isolated white cumulus puffs on a blue sky (see refs/).
-    //
-    // Technique: plain isotropic zero-centred FBM — no domain warp.
-    // Domain warp was causing "jet-trail" streaks because the warp vector had
-    // a preferred direction that the FBM reinforced across octaves.
-    //
-    // Key design choices:
-    //   • Each octave adds a LARGE, UNIQUE, asymmetric UV offset so it samples
-    //     a different region of the noise field → breaks all directional bias.
-    //   • Base frequency safeScale * 0.7: blobs are wide (~2-3 perlin cells).
-    //   • Lacunarity 1.90, amp decay 0.50: classic 1/f, isotropic blobs.
-    //   • edgeWidth 0.18/sharpness: soft cumulus-style borders.
-    //   • Zero-centred accumulation keeps mean = 0; threshold set well above
-    //     zero so only the top fraction of peaks produce clouds.
-    // ─────────────────────────────────────────────────────────────────────────
+    // ── Cumulus cloud layer (Sky3D volumetric model) ─────────────────────────
+    // The Sky3D Godot plugin marches a slab of fBm noise along the view ray
+    // and accumulates the result with an absorption term, which gives the
+    // clouds real volume and a dark base. The noise itself stays the
+    // zero-centred isotropic FBM used by the previous implementation (it has
+    // no directional bias, so it does not streak) but it is now evaluated on a
+    // true 3D point instead of a flat plane.
     float cloudAmount = 0.0;
     if (uCloudsEnabled != 0 && rayDir.y > 0.01) {
         float safeScale  = max(uCloudScale, 1e-7);
         float cloudiness = clamp(uCloudCoverage, 0.0, 1.0);
         float sharpness  = clamp(uCloudSharpness, 0.1, 4.0);
-        // Wider edge = softer, cumulus-style borders
         float edgeWidth  = 0.18 / sharpness;
-        float wind       = uCloudTime * uCloudSpeed;
+        float thickness  = max(uCloudThickness, 0.05);
+        float absorption = max(uCloudAbsorption, 0.0);
+        float intensity  = max(uCloudIntensity, 0.0);
 
-        // Ray-plane intersection at cloud altitude
-        float planeHeight      = max(uCloudAltitude + 800.0 - uCameraPos.y, 200.0);
-        float distanceAlongRay = planeHeight / rayDir.y;
-        vec2  hit = uCameraPos.xz + rayDir.xz * distanceAlongRay;
+        // Slab of cloud between the base and the top of the layer.
+        float layerBase = uCloudAltitude;
+        float layerTop  = uCloudAltitude + thickness * 900.0;
+        float tTop   = (layerTop  - uCameraPos.y) / rayDir.y;
+        float tBase  = (layerBase - uCameraPos.y) / rayDir.y;
+        if (tTop > 0.0) {
+            float tStart = max(tBase, 0.0);
+            float tEnd   = tTop;
+            float stepLen = (tEnd - tStart) / float(uCloudQuality == 0 ? 3 :
+                                                    (uCloudQuality == 2 ? 8 : 5));
+            vec2 wind = uCloudWind * (uCloudTime * uCloudSpeed);
 
-        // Base UV — safeScale * 0.7 gives blobs ~2-3 perlin-cells wide.
-        // Wind scrolls linearly in both axes to avoid directional drift.
-        vec2 uv  = hit * safeScale * 0.7 + vec2(0.6, 0.45) * wind;
-        // Shadow sample: offset toward sun for self-shadowing
-        vec2 uvs = uv + normalize(sunDirection.xz + vec2(1e-4)) * 0.11;
+            // Jitter the slice offsets so the layers do not band.
+            float jitter = randomCell(ivec3(floor(rayDir * 1024.0)));
 
-        int octaves = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 5 : 4);
+            int octaves = uCloudQuality == 0 ? 2 : (uCloudQuality == 2 ? 4 : 3);
+            float threshold = mix(0.22, 0.03, cloudiness);
 
-        // ── Zero-centred isotropic FBM ────────────────────────────────────────
-        // Per-octave offsets are large and mutually asymmetric so each octave
-        // samples an independent-looking part of the noise field.
-        // This is the critical fix: a single shared offset like vec2(8.3,4.7)
-        // applied every iteration aligns all octaves in one direction → streaks.
-        // Different large offsets per octave → no preferred direction → blobs.
-        // amp starts at 0.56, decays by 0.50 each octave → classic 1/f spectrum.
-        float n    = 0.0;
-        float nSun = 0.0;
-        float amp  = 0.56;
+            float transmittance = 1.0;
+            vec3  radiance = vec3(0.0);
+            float previousNoise = 0.0;
+            bool  havePrevious = false;
 
-        // Octave 0
-        if (octaves > 0) {
-            vec2 q0  = uv;
-            vec2 qs0 = uvs;
-            n    += (perlin3D(vec3(q0.x,   0.31, q0.y )) - 0.5) * amp;
-            nSun += (perlin3D(vec3(qs0.x,  0.31, qs0.y)) - 0.5) * amp;
-        }
-        amp *= 0.50;
-        // Octave 1 — large unique offset breaks directional correlation
-        if (octaves > 1) {
-            vec2 q1  = uv  * 1.90 + vec2(17.3, -31.7);
-            vec2 qs1 = uvs * 1.90 + vec2(17.3, -31.7);
-            n    += (perlin3D(vec3(q1.x,   0.73, q1.y )) - 0.5) * amp;
-            nSun += (perlin3D(vec3(qs1.x,  0.73, qs1.y)) - 0.5) * amp;
-        }
-        amp *= 0.50;
-        // Octave 2
-        if (octaves > 2) {
-            vec2 q2  = uv  * 1.90 * 1.90 + vec2(-43.1, 22.9);
-            vec2 qs2 = uvs * 1.90 * 1.90 + vec2(-43.1, 22.9);
-            n    += (perlin3D(vec3(q2.x,   1.19, q2.y )) - 0.5) * amp;
-            nSun += (perlin3D(vec3(qs2.x,  1.19, qs2.y)) - 0.5) * amp;
-        }
-        amp *= 0.50;
-        // Octave 3 (Balanced / High only)
-        if (octaves > 3) {
-            vec2 q3  = uv  * 1.90 * 1.90 * 1.90 + vec2(61.4, -11.3);
-            vec2 qs3 = uvs * 1.90 * 1.90 * 1.90 + vec2(61.4, -11.3);
-            n    += (perlin3D(vec3(q3.x,   1.67, q3.y )) - 0.5) * amp;
-            nSun += (perlin3D(vec3(qs3.x,  1.67, qs3.y)) - 0.5) * amp;
-        }
-        amp *= 0.50;
-        // Octave 4 (High only)
-        if (octaves > 4) {
-            vec2 q4  = uv  * 1.90 * 1.90 * 1.90 * 1.90 + vec2(-29.8, 54.2);
-            vec2 qs4 = uvs * 1.90 * 1.90 * 1.90 * 1.90 + vec2(-29.8, 54.2);
-            n    += (perlin3D(vec3(q4.x,   2.11, q4.y )) - 0.5) * amp;
-            nSun += (perlin3D(vec3(qs4.x,  2.11, qs4.y)) - 0.5) * amp;
-        }
-        // n is in roughly [-0.70, +0.70], mean ~0.
+            for (int slice = 0; slice < 8; slice++) {
+                if (slice >= (uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 8 : 5))) break;
+                if (transmittance < 0.02) break;
 
-        // ── Threshold ────────────────────────────────────────────────────────
-        // cloudiness=0 -> 0.22: only the sharpest peaks -> few isolated puffs
-        // cloudiness=1 -> 0.03: generous but never a solid sheet
-        float threshold = mix(0.22, 0.03, cloudiness);
-        float density   = smoothstep(threshold, threshold + edgeWidth, n);
+                float travel = (float(slice) + 0.35 + 0.3 * jitter) * stepLen;
+                float t = tStart + travel;
+                vec3 worldPos = uCameraPos + rayDir * t;
 
-        if (density > 0.0) {
-            // ── Lighting ─────────────────────────────────────────────────────
-            // nSun offset toward sun; where nSun < n the cloud is in its own shadow
-            float lit = clamp(0.55 + (nSun - n) * 3.5, 0.0, 1.0);
+                // Height inside the layer, 0 at the base and 1 at the top.
+                float h = clamp((worldPos.y - layerBase) /
+                                max(layerTop - layerBase, 1.0), 0.0, 1.0);
+                // Vertical profile: dense at the base, eroded towards the top.
+                float profile = smoothstep(0.0, 0.14, h) *
+                                (1.0 - smoothstep(0.58, 1.0, h));
+                if (profile <= 0.002) { havePrevious = false; continue; }
 
-            float day      = smoothstep(-0.12, 0.25, sunDirection.y);
-            vec3 shadowCol = mix(vec3(0.10, 0.12, 0.18), vec3(0.65, 0.73, 0.85), day);
-            vec3 litCol    = mix(vec3(0.97, 0.63, 0.42), vec3(1.00, 0.99, 0.97),
-                                 smoothstep(0.0, 0.5, sunDirection.y)) * max(day, 0.15);
+                vec2 uv = worldPos.xz * safeScale + wind;
 
-            float thickness = clamp((n - threshold) / max(edgeWidth * 3.5, 0.001),
-                                    0.0, 1.0);
-            vec3 cloudColor = mix(shadowCol, litCol, lit * (1.0 - 0.26 * thickness));
-            // Subtle silver lining on sunward edges
-            cloudColor += litCol * pow(max(sunDot, 0.0), 10.0) * (1.0 - thickness) * 0.28;
+                // Zero-centred isotropic FBM on a real 3D point: the third
+                // axis is the height inside the layer, so the cloud has shape.
+                float n = 0.0;
+                float amp = 0.56;
+                vec3 q = vec3(uv.x, h * 3.4, uv.y);
+                for (int o = 0; o < 4; ++o) {
+                    if (o >= octaves) break;
+                    n += (perlin3D(q) - 0.5) * amp;
+                    q *= 1.90;
+                    q += vec3(17.3, -31.7, 11.9);
+                    amp *= 0.50;
+                }
 
-            // ── Horizon & distance fade ───────────────────────────────────────
-            float horizonFade = smoothstep(0.015, 0.13, rayDir.y);
-            float distFade    = 1.0 - smoothstep(28000.0, 65000.0, distanceAlongRay);
-            float opacity     = density * clamp(uCloudOpacity, 0.0, 1.0)
-                                * horizonFade * distFade;
+                float density = smoothstep(threshold, threshold + edgeWidth, n) * profile;
+                if (density <= 0.002) { havePrevious = false; continue; }
 
-            cloudAmount = opacity;
-            // Clear sky shows through wherever opacity < 1
-            sky = mix(sky, cloudColor, opacity);
+                // Self shadowing for free: compare with the slice below.
+                float lit = havePrevious ? clamp(0.55 + (previousNoise - n) * 3.5, 0.0, 1.0)
+                                         : clamp(0.62, 0.0, 1.0);
+                previousNoise = n;
+                havePrevious = true;
+
+                float day      = smoothstep(-0.12, 0.25, sunDirection.y);
+                vec3 shadowCol = mix(vec3(0.10, 0.12, 0.18), vec3(0.65, 0.73, 0.85), day);
+                vec3 litCol    = mix(vec3(0.97, 0.63, 0.42), vec3(1.00, 0.99, 0.97),
+                                     smoothstep(0.0, 0.5, sunDirection.y)) * max(day, 0.15);
+
+                float thicknessFactor = clamp((n - threshold) / max(edgeWidth * 3.5, 0.001),
+                                               0.0, 1.0);
+                vec3 cloudColor = mix(shadowCol, litCol, lit * (1.0 - 0.26 * thicknessFactor));
+                // Silver lining on the sunward edges.
+                cloudColor += litCol * pow(max(sunDot, 0.0), 10.0) *
+                              (1.0 - thicknessFactor) * 0.28;
+
+                // Absorption: dense clouds swallow the light of the ones behind.
+                float alpha = 1.0 - exp(-density * absorption * stepLen * 0.0022);
+                alpha *= clamp(uCloudOpacity, 0.0, 1.0);
+                // Horizon and distance fade.
+                alpha *= smoothstep(0.015, 0.13, rayDir.y);
+                alpha *= 1.0 - smoothstep(28000.0, 65000.0, t);
+
+                radiance += cloudColor * (alpha * transmittance) * intensity;
+                transmittance *= 1.0 - alpha;
+                cloudAmount = max(cloudAmount, alpha);
+            }
+
+            sky = sky * transmittance + radiance;
         }
     }
 
-        if (uStarsEnabled != 0 && uStarIntensity > 0.001 && rayDir.y > 0.0) {
+    // ── Cirrus veil (Sky3D model) ───────────────────────────────────────────
+    // A thin high layer drawn on top of the cumulus. The view ray is
+    // projected onto a plane at infinity and sampled twice with different
+    // phases and scales, which gives the veil depth instead of a flat sheet.
+    if (uCirrusEnabled != 0 && rayDir.y > 0.02) {
+        float invHeight = 1.0 / rayDir.y;
+        vec2 projected = vec2(rayDir.x, rayDir.z) * invHeight * uCirrusScale;
+        // The veil drifts slower than the cumulus: it reads as a higher layer.
+        vec2 drift = uCloudWind * (uCloudTime * uCloudSpeed * uCirrusSpeed);
+
+        float first  = perlin3D(vec3(projected.x + drift.x, 0.37,
+                                     projected.y + drift.y));
+        float second = perlin3D(vec3(projected.x * 2.13 + drift.x * 1.7 + 11.3, 0.71,
+                                     projected.y * 2.13 + drift.y * 1.7 - 7.1));
+        float noiseValue = (first + second) * 0.5;
+
+        // Sky3D: density = noise - (1 - coverage).
+        float density = clamp(noiseValue - (1.0 - clamp(uCirrusCoverage, 0.0, 1.0)),
+                              0.0, 1.0);
+        if (density > 0.001) {
+            float shadow = exp(-max(uCirrusAbsorption, 0.0) * density);
+            float alpha  = clamp(density * uCirrusThickness, 0.0, 1.0);
+
+            float day = smoothstep(-0.12, 0.25, sunDirection.y);
+            vec3 tint = mix(vec3(0.46, 0.50, 0.62), vec3(1.0, 0.98, 0.95), day);
+            vec3 veil = tint * (density * shadow * max(uCirrusIntensity, 0.0));
+
+            // Part of the sky keeps shining through the veil.
+            sky = mix(sky, veil + sky * 0.5, alpha);
+            cloudAmount = max(cloudAmount, alpha * 0.6);
+        }
+    }
+
+    if (uStarsEnabled != 0 && uStarIntensity > 0.001 && rayDir.y > 0.0) {
         vec3 starCell = floor(rayDir * 620.0);
         float star = randomCell(ivec3(starCell));
         float horizonFade = smoothstep(0.0, 0.22, rayDir.y);
@@ -819,6 +847,17 @@ bool GPURenderer3D::CompileShaders() {
         m_sCloudAltitude = glGetUniformLocation(m_SkyProg, "uCloudAltitude");
         m_sCloudTime = glGetUniformLocation(m_SkyProg, "uCloudTime");
         m_sCloudQuality = glGetUniformLocation(m_SkyProg, "uCloudQuality");
+    m_sCloudWind = glGetUniformLocation(m_SkyProg, "uCloudWind");
+    m_sCloudThickness = glGetUniformLocation(m_SkyProg, "uCloudThickness");
+    m_sCloudAbsorption = glGetUniformLocation(m_SkyProg, "uCloudAbsorption");
+    m_sCloudIntensity = glGetUniformLocation(m_SkyProg, "uCloudIntensity");
+    m_sCirrusEnabled = glGetUniformLocation(m_SkyProg, "uCirrusEnabled");
+    m_sCirrusCoverage = glGetUniformLocation(m_SkyProg, "uCirrusCoverage");
+    m_sCirrusThickness = glGetUniformLocation(m_SkyProg, "uCirrusThickness");
+    m_sCirrusAbsorption = glGetUniformLocation(m_SkyProg, "uCirrusAbsorption");
+    m_sCirrusIntensity = glGetUniformLocation(m_SkyProg, "uCirrusIntensity");
+    m_sCirrusScale = glGetUniformLocation(m_SkyProg, "uCirrusScale");
+    m_sCirrusSpeed = glGetUniformLocation(m_SkyProg, "uCirrusSpeed");
         m_sStarsEnabled = glGetUniformLocation(m_SkyProg, "uStarsEnabled");
         m_sStarIntensity = glGetUniformLocation(m_SkyProg, "uStarIntensity");
     }
@@ -1001,6 +1040,22 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     glUniform1f(m_sCloudAltitude, m_SkySettings.cloudAltitude);
     glUniform1f(m_sCloudTime, m_SkySettings.cloudTime);
     glUniform1i(m_sCloudQuality, static_cast<int>(m_SkySettings.cloudQuality));
+    // Wind direction uses the compass convention of the Sky3D plugin:
+    // 0 rad = north (-Z), 90 deg = east (+X).
+    {
+        const float windAngle = m_SkySettings.cloudWindDirection;
+        glUniform2f(m_sCloudWind, std::sin(windAngle), -std::cos(windAngle));
+    }
+    glUniform1f(m_sCloudThickness, m_SkySettings.cloudThickness);
+    glUniform1f(m_sCloudAbsorption, m_SkySettings.cloudAbsorption);
+    glUniform1f(m_sCloudIntensity, m_SkySettings.cloudIntensity);
+    glUniform1i(m_sCirrusEnabled, m_SkySettings.enableCirrus ? 1 : 0);
+    glUniform1f(m_sCirrusCoverage, m_SkySettings.cirrusCoverage);
+    glUniform1f(m_sCirrusThickness, m_SkySettings.cirrusThickness);
+    glUniform1f(m_sCirrusAbsorption, m_SkySettings.cirrusAbsorption);
+    glUniform1f(m_sCirrusIntensity, m_SkySettings.cirrusIntensity);
+    glUniform1f(m_sCirrusScale, m_SkySettings.cirrusScale);
+    glUniform1f(m_sCirrusSpeed, m_SkySettings.cirrusSpeed);
     glUniform1i(m_sStarsEnabled, m_SkySettings.enableStars ? 1 : 0);
     glUniform1f(m_sStarIntensity, m_SkySettings.starIntensity);
 

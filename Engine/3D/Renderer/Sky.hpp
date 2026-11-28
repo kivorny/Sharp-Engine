@@ -49,6 +49,28 @@ struct SkySettings {
     float cloudOpacity = 0.92f;
     CloudQuality cloudQuality = CloudQuality::Balanced;
 
+    // Wind direction in radians, compass style: 0 = north, 90 = east,
+    // 180 = south, 270 = west. cloudSpeed is the drift magnitude.
+    float cloudWindDirection = 0.0f;
+
+    // Vertical structure of the cumulus layer (Godot Sky3D model).
+    // cloudThickness is the layer depth in units of 900 m, cloudAbsorption
+    // controls how quickly the layer self-shadows and cloudIntensity scales
+    // the light the clouds receive from the sun.
+    float cloudThickness = 1.0f;
+    float cloudAbsorption = 2.0f;
+    float cloudIntensity = 1.0f;
+
+    // Cirrus layer (Godot Sky3D model): a thin, high, fast-dispersing veil
+    // drawn on top of the cumulus.
+    bool enableCirrus = true;
+    float cirrusCoverage = 0.45f;
+    float cirrusThickness = 1.7f;
+    float cirrusAbsorption = 2.0f;
+    float cirrusIntensity = 1.6f;
+    float cirrusScale = 0.11f;
+    float cirrusSpeed = 0.2f;
+
     // Night / extras
     bool enableStars = true;
     float starIntensity = 0.0f;
