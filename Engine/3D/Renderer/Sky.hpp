@@ -68,7 +68,7 @@ struct SkySettings {
     float cirrusThickness = 1.7f;
     float cirrusAbsorption = 2.0f;
     float cirrusIntensity = 1.6f;
-    float cirrusScale = 0.11f;
+    float cirrusScale = 1.2f;
     float cirrusSpeed = 0.2f;
 
     // Night / extras

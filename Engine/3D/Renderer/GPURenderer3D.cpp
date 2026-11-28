@@ -472,12 +472,25 @@ void main() {
     sky += uSkyHorizon * uAmbient * 0.08;
 
     // ── Cumulus cloud layer (Sky3D volumetric model) ─────────────────────────
-    // The Sky3D Godot plugin marches a slab of fBm noise along the view ray
-    // and accumulates the result with an absorption term, which gives the
-    // clouds real volume and a dark base. The noise itself stays the
-    // zero-centred isotropic FBM used by the previous implementation (it has
-    // no directional bias, so it does not streak) but it is now evaluated on a
-    // true 3D point instead of a flat plane.
+    // The Sky3D Godot plugin marches a slab of noise along the view ray and
+    // accumulates the result with an absorption term, which gives the clouds
+    // real volume and a dark base.
+    //
+    // Two details decide whether this looks right or turns into streaks:
+    //
+    //  1. The march is parameterised by HEIGHT, not by distance along the ray
+    //     (the plugin uses dir_step = rd / rd.y * march_step).  Marching by
+    //     ray distance spreads the samples over tens of kilometres at grazing
+    //     angles, so each slice lands in an unrelated part of the noise field
+    //     and the layer tears into sheets.
+    //  2. The FBM keeps the zero-centred isotropic recipe of the previous
+    //     implementation: a LARGE and MUTUALLY ASYMMETRIC offset per octave.
+    //     A shared offset aligns every octave in one direction and brings the
+    //     streaks straight back.
+    //
+    // The sample is never jittered per pixel: moving the sample height moves
+    // the horizontal position by kilometres at grazing angles, which shows up
+    // as vertical streaks.
     float cloudAmount = 0.0;
     if (uCloudsEnabled != 0 && rayDir.y > 0.01) {
         float safeScale  = max(uCloudScale, 1e-7);
@@ -487,75 +500,123 @@ void main() {
         float thickness  = max(uCloudThickness, 0.05);
         float absorption = max(uCloudAbsorption, 0.0);
         float intensity  = max(uCloudIntensity, 0.0);
+        float wind       = uCloudTime * uCloudSpeed;
 
-        // Slab of cloud between the base and the top of the layer.
-        float layerBase = uCloudAltitude;
-        float layerTop  = uCloudAltitude + thickness * 900.0;
-        float tTop   = (layerTop  - uCameraPos.y) / rayDir.y;
-        float tBase  = (layerBase - uCameraPos.y) / rayDir.y;
-        if (tTop > 0.0) {
-            float tStart = max(tBase, 0.0);
-            float tEnd   = tTop;
-            float stepLen = (tEnd - tStart) / float(uCloudQuality == 0 ? 3 :
-                                                    (uCloudQuality == 2 ? 8 : 5));
-            vec2 wind = uCloudWind * (uCloudTime * uCloudSpeed);
+        // The layer sits on the same reference height the old flat layer used.
+        float layerBase  = uCloudAltitude + 800.0;
+        float layerDepth = thickness * 3000.0;
+        float layerTop   = layerBase + layerDepth;
+        float yEnter = max(layerBase, uCameraPos.y);
+        float yExit  = layerTop;
 
-            // Jitter the slice offsets so the layers do not band.
-            float jitter = randomCell(ivec3(floor(rayDir * 1024.0)));
+        if (yExit > yEnter) {
+            int sliceCount = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 6 : 4);
+            int octaves    = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 5 : 4);
+            int shadowOct  = uCloudQuality == 0 ? 2 : 3;
+            float stepV    = (yExit - yEnter) / float(sliceCount);
 
-            int octaves = uCloudQuality == 0 ? 2 : (uCloudQuality == 2 ? 4 : 3);
+            // Base frequency: safeScale * 0.7 keeps the blob size the previous
+            // implementation used.
+            float uvScale   = safeScale * 0.7;
+            vec2  windOffset = vec2(0.6, 0.45) * wind;
             float threshold = mix(0.22, 0.03, cloudiness);
+
+            // Shadow direction on the ground plane.
+            vec2 sunXZ = vec2(0.0);
+            float sunLen = length(sunDirection.xz);
+            if (sunLen > 1e-4) sunXZ = sunDirection.xz / sunLen;
 
             float transmittance = 1.0;
             vec3  radiance = vec3(0.0);
-            float previousNoise = 0.0;
-            bool  havePrevious = false;
 
-            for (int slice = 0; slice < 8; slice++) {
-                if (slice >= (uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 8 : 5))) break;
+            // The sample walks the ray; the horizontal advance per slice is
+            // soft limited so the slices stay correlated at grazing angles.
+            vec2 prevXZ = uCameraPos.xz +
+                          rayDir.xz * ((yEnter - uCameraPos.y) / rayDir.y);
+
+            for (int slice = 0; slice < 6; ++slice) {
+                if (slice >= sliceCount) break;
                 if (transmittance < 0.02) break;
 
-                float travel = (float(slice) + 0.35 + 0.3 * jitter) * stepLen;
-                float t = tStart + travel;
-                vec3 worldPos = uCameraPos + rayDir * t;
+                float h = (float(slice) + 0.35) / float(sliceCount);
+                float y = yEnter + h * (yExit - yEnter);
 
-                // Height inside the layer, 0 at the base and 1 at the top.
-                float h = clamp((worldPos.y - layerBase) /
-                                max(layerTop - layerBase, 1.0), 0.0, 1.0);
+                vec2 wantXZ = uCameraPos.xz +
+                              rayDir.xz * ((y - uCameraPos.y) / rayDir.y);
+                vec2 stepXZ = wantXZ - prevXZ;
+                float stepCells = length(stepXZ) * uvScale;
+                float limiter = 0.45 / (0.45 + stepCells);
+                prevXZ += stepXZ * limiter;
+                vec3 worldPos = vec3(prevXZ.x, y, prevXZ.y);
+
                 // Vertical profile: dense at the base, eroded towards the top.
-                float profile = smoothstep(0.0, 0.14, h) *
-                                (1.0 - smoothstep(0.58, 1.0, h));
-                if (profile <= 0.002) { havePrevious = false; continue; }
+                float profile = smoothstep(0.0, 0.12, h) *
+                                (1.0 - smoothstep(0.55, 1.0, h));
+                if (profile <= 0.002) continue;
 
-                vec2 uv = worldPos.xz * safeScale + wind;
+                vec2 uv = worldPos.xz * uvScale + windOffset;
+                // Vertical coordinate in the same units as uv, so the noise
+                // cells stay cubic and the field keeps no preferred direction.
+                float v = worldPos.y * uvScale;
 
-                // Zero-centred isotropic FBM on a real 3D point: the third
-                // axis is the height inside the layer, so the cloud has shape.
-                float n = 0.0;
-                float amp = 0.56;
-                vec3 q = vec3(uv.x, h * 3.4, uv.y);
-                for (int o = 0; o < 4; ++o) {
-                    if (o >= octaves) break;
-                    n += (perlin3D(q) - 0.5) * amp;
-                    q *= 1.90;
-                    q += vec3(17.3, -31.7, 11.9);
-                    amp *= 0.50;
+                // ── Zero-centred isotropic FBM ───────────────────────────────
+                // Large, mutually asymmetric offset per octave; a shared
+                // offset aligns the octaves and produces streaks.
+                float n    = 0.0;
+                float nSun = 0.0;
+                float amp  = 0.56;
+
+                if (octaves > 0) {
+                    vec2 q0 = uv;
+                    n    += (perlin3D(vec3(q0.x, v + 0.31, q0.y)) - 0.5) * amp;
+                    if (shadowOct > 0) {
+                        vec2 s0 = q0 + sunXZ * 0.11;
+                        nSun += (perlin3D(vec3(s0.x, v + 0.31, s0.y)) - 0.5) * amp;
+                    }
+                }
+                amp *= 0.50;
+                if (octaves > 1) {
+                    vec2 q1 = uv * 1.90 + vec2(17.3, -31.7);
+                    n    += (perlin3D(vec3(q1.x, v * 1.90 + 0.73, q1.y)) - 0.5) * amp;
+                    if (shadowOct > 1) {
+                        vec2 s1 = (uv + sunXZ * 0.11) * 1.90 + vec2(17.3, -31.7);
+                        nSun += (perlin3D(vec3(s1.x, v * 1.90 + 0.73, s1.y)) - 0.5) * amp;
+                    }
+                }
+                amp *= 0.50;
+                if (octaves > 2) {
+                    vec2 q2 = uv * 1.90 * 1.90 + vec2(-43.1, 22.9);
+                    n    += (perlin3D(vec3(q2.x, v * 3.61 + 1.19, q2.y)) - 0.5) * amp;
+                    if (shadowOct > 2) {
+                        vec2 s2 = (uv + sunXZ * 0.11) * 3.61 + vec2(-43.1, 22.9);
+                        nSun += (perlin3D(vec3(s2.x, v * 3.61 + 1.19, s2.y)) - 0.5) * amp;
+                    }
+                }
+                amp *= 0.50;
+                if (octaves > 3) {
+                    vec2 q3 = uv * 6.859 + vec2(61.4, -11.3);
+                    n    += (perlin3D(vec3(q3.x, v * 6.859 + 1.67, q3.y)) - 0.5) * amp;
+                }
+                amp *= 0.50;
+                if (octaves > 4) {
+                    vec2 q4 = uv * 13.0321 + vec2(-29.8, 54.2);
+                    n    += (perlin3D(vec3(q4.x, v * 13.0321 + 2.11, q4.y)) - 0.5) * amp;
                 }
 
                 float density = smoothstep(threshold, threshold + edgeWidth, n) * profile;
-                if (density <= 0.002) { havePrevious = false; continue; }
+                if (density <= 0.002) continue;
 
-                // Self shadowing for free: compare with the slice below.
-                float lit = havePrevious ? clamp(0.55 + (previousNoise - n) * 3.5, 0.0, 1.0)
-                                         : clamp(0.62, 0.0, 1.0);
-                previousNoise = n;
-                havePrevious = true;
+                // ── Lighting ─────────────────────────────────────────────────
+                // nSun is sampled towards the sun; where nSun < n the cloud is
+                // in its own shadow.  The base of the layer also sits in the
+                // shadow of the cloud above it.
+                float lit = clamp(0.55 + (nSun - n) * 3.5, 0.0, 1.0);
+                lit *= 0.30 + 0.70 * h;
 
                 float day      = smoothstep(-0.12, 0.25, sunDirection.y);
-                vec3 shadowCol = mix(vec3(0.10, 0.12, 0.18), vec3(0.65, 0.73, 0.85), day);
+                vec3 shadowCol = mix(vec3(0.10, 0.12, 0.18), vec3(0.47, 0.53, 0.63), day);
                 vec3 litCol    = mix(vec3(0.97, 0.63, 0.42), vec3(1.00, 0.99, 0.97),
                                      smoothstep(0.0, 0.5, sunDirection.y)) * max(day, 0.15);
-
                 float thicknessFactor = clamp((n - threshold) / max(edgeWidth * 3.5, 0.001),
                                                0.0, 1.0);
                 vec3 cloudColor = mix(shadowCol, litCol, lit * (1.0 - 0.26 * thicknessFactor));
@@ -563,12 +624,13 @@ void main() {
                 cloudColor += litCol * pow(max(sunDot, 0.0), 10.0) *
                               (1.0 - thicknessFactor) * 0.28;
 
-                // Absorption: dense clouds swallow the light of the ones behind.
-                float alpha = 1.0 - exp(-density * absorption * stepLen * 0.0022);
+                // ── Absorption ───────────────────────────────────────────────
+                float alpha = 1.0 - exp(-density * absorption * 0.004 * stepV);
                 alpha *= clamp(uCloudOpacity, 0.0, 1.0);
                 // Horizon and distance fade.
                 alpha *= smoothstep(0.015, 0.13, rayDir.y);
-                alpha *= 1.0 - smoothstep(28000.0, 65000.0, t);
+                float dist = (y - uCameraPos.y) / rayDir.y;
+                alpha *= 1.0 - smoothstep(28000.0, 65000.0, dist);
 
                 radiance += cloudColor * (alpha * transmittance) * intensity;
                 transmittance *= 1.0 - alpha;
@@ -584,7 +646,9 @@ void main() {
     // projected onto a plane at infinity and sampled twice with different
     // phases and scales, which gives the veil depth instead of a flat sheet.
     if (uCirrusEnabled != 0 && rayDir.y > 0.02) {
-        float invHeight = 1.0 / rayDir.y;
+        // The projection blows up towards the horizon; capping it keeps the
+        // veil from aliasing into noise, and the fade below hides the cap.
+        float invHeight = min(1.0 / rayDir.y, 8.0);
         vec2 projected = vec2(rayDir.x, rayDir.z) * invHeight * uCirrusScale;
         // The veil drifts slower than the cumulus: it reads as a higher layer.
         vec2 drift = uCloudWind * (uCloudTime * uCloudSpeed * uCirrusSpeed);
@@ -606,7 +670,9 @@ void main() {
             vec3 tint = mix(vec3(0.46, 0.50, 0.62), vec3(1.0, 0.98, 0.95), day);
             vec3 veil = tint * (density * shadow * max(uCirrusIntensity, 0.0));
 
-            // Part of the sky keeps shining through the veil.
+            // Part of the sky keeps shining through the veil.  The veil fades
+            // out towards the horizon, where the projection is compressed.
+            alpha *= smoothstep(0.02, 0.16, rayDir.y);
             sky = mix(sky, veil + sky * 0.5, alpha);
             cloudAmount = max(cloudAmount, alpha * 0.6);
         }

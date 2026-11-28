@@ -308,18 +308,33 @@ Color CloudLayer(const Math::Vector3& direction,
         const float segmentLength = thickness * (1.0f - startHeight) /
                                     (static_cast<float>(steps) * direction.y);
         const float opticalStep = segmentLength / 900.0f * densityWeight;
-        const float sampleJitter = RandomCell(
-            static_cast<int>(std::floor(direction.x * 4096.0f)),
-            static_cast<int>(std::floor(direction.y * 4096.0f)),
-            static_cast<int>(std::floor(direction.z * 4096.0f)) + layer * 31);
+
+        // The sample walks the ray; the horizontal advance per step is soft
+        // limited so the steps stay correlated at grazing angles.  Without the
+        // limit the layer tears into sheets near the horizon.
+        const float startRayDistance =
+            (altitude + startHeight * thickness - cameraPosition.y) / direction.y;
+        float sampleX = cameraPosition.x + direction.x * startRayDistance;
+        float sampleZ = cameraPosition.z + direction.z * startRayDistance;
 
         for (int step = 0; step < steps && transmittance > 0.025f; ++step) {
+            // The height is never jittered per pixel: moving the sample height
+            // moves the horizontal position by kilometres at grazing angles,
+            // which shows up as vertical streaks.
             const float height = startHeight + (1.0f - startHeight) *
-                (static_cast<float>(step) + sampleJitter) / static_cast<float>(steps);
+                (static_cast<float>(step) + 0.35f) / static_cast<float>(steps);
             const float rayDistance =
                 (altitude + height * thickness - cameraPosition.y) / direction.y;
             const float layerOffset = static_cast<float>(layer) * 37.43f;
-            const Math::Vector3 worldPosition = cameraPosition + direction * rayDistance;
+
+            float stepX = (cameraPosition.x + direction.x * rayDistance) - sampleX;
+            float stepZ = (cameraPosition.z + direction.z * rayDistance) - sampleZ;
+            const float stepCells = std::sqrt(stepX * stepX + stepZ * stepZ) * scale;
+            const float limiter = 0.45f / (0.45f + stepCells);
+            sampleX += stepX * limiter;
+            sampleZ += stepZ * limiter;
+
+            const Math::Vector3 worldPosition(sampleX, altitude + height * thickness, sampleZ);
             const Math::Vector3 position(
                 (worldPosition.x * scale + wind * windDirection.x *
                  (layer == 0 ? 1.0f : 0.48f) +
@@ -402,7 +417,9 @@ Color CirrusLayer(const Math::Vector3& direction,
     }
 
     // Project the view ray onto a plane at infinity (Sky3D: pos.xz / pos.y).
-    const float invHeight = 1.0f / direction.y;
+    // The projection blows up towards the horizon; capping it keeps the veil
+    // from aliasing into noise, and the fade below hides the cap.
+    const float invHeight = std::min(1.0f / direction.y, 8.0f);
     const float scale = settings.cirrusScale;
     const float projectedX = direction.x * invHeight * scale;
     const float projectedZ = direction.z * invHeight * scale;
@@ -426,13 +443,15 @@ Color CirrusLayer(const Math::Vector3& direction,
     }
 
     const float shadow = std::exp(-std::max(settings.cirrusAbsorption, 0.0f) * density);
-    const float alpha = Clamp01(density * settings.cirrusThickness);
+    float alpha = Clamp01(density * settings.cirrusThickness);
 
     const float day = Smoothstep(-0.12f, 0.25f, sunDirection.y);
     const Color tint = ColorLerp(Color(0.46f, 0.50f, 0.62f), Color(1.0f, 0.98f, 0.95f), day);
     const Color veil = ColorScale(tint, density * shadow * std::max(settings.cirrusIntensity, 0.0f));
 
-    // Part of the sky keeps shining through the veil.
+    // Part of the sky keeps shining through the veil.  The veil fades out
+    // towards the horizon, where the projection is compressed.
+    alpha *= Smoothstep(0.02f, 0.16f, direction.y);
     Color result = ColorLerp(skyColor, ColorAdd(veil, ColorScale(skyColor, 0.5f)), alpha);
     result.a = 1.0f;
     return result;
