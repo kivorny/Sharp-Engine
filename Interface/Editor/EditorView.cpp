@@ -2144,11 +2144,35 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                                 selectedChanged |= ImGui::DragFloat("Escala", &settings.cloudScale, 0.00001f, 0.00001f, 0.01f, "%.5f");
                                 selectedChanged |= ImGui::DragFloat("Velocidade", &settings.cloudSpeed, 0.0001f, 0.0f, 0.1f, "%.4f");
                                 selectedChanged |= ImGui::DragFloat("Opacidade", &settings.cloudOpacity, 0.01f, 0.0f, 1.0f);
+                                // Direção do vento em graus (0 = norte, 90 = leste).
+                                float windDegrees = settings.cloudWindDirection * 180.0f / 3.14159265358979323846f;
+                                if (ImGui::DragFloat("Direção do vento", &windDegrees, 1.0f, -360.0f, 360.0f, "%.0f °")) {
+                                    settings.cloudWindDirection = windDegrees * 3.14159265358979323846f / 180.0f;
+                                    selectedChanged = true;
+                                }
+                                selectedChanged |= ImGui::DragFloat("Espessura", &settings.cloudThickness, 0.01f, 0.05f, 4.0f);
+                                selectedChanged |= ImGui::DragFloat("Absorção", &settings.cloudAbsorption, 0.01f, 0.0f, 8.0f);
+                                selectedChanged |= ImGui::DragFloat("Intensidade", &settings.cloudIntensity, 0.01f, 0.0f, 4.0f);
                                 const char* qualityLabels[] = {"Baixa", "Balanceada", "Alta"};
                                 int quality = static_cast<int>(settings.cloudQuality);
                                 if (ImGui::Combo("Qualidade", &quality, qualityLabels, 3)) {
                                     settings.cloudQuality = static_cast<Renderer::CloudQuality>(quality);
                                     selectedChanged = true;
+                                }
+                            }
+
+                            if (ImGui::CollapsingHeader("Cirros", ImGuiTreeNodeFlags_DefaultOpen)) {
+                                selectedChanged |= ImGui::Checkbox("Ativar cirros", &settings.enableCirrus);
+                                if (settings.enableCirrus) {
+                                    selectedChanged |= ImGui::DragFloat("Cobertura", &settings.cirrusCoverage, 0.01f, 0.0f, 1.0f);
+                                    selectedChanged |= ImGui::DragFloat("Espessura", &settings.cirrusThickness, 0.01f, 0.0f, 8.0f);
+                                    selectedChanged |= ImGui::DragFloat("Absorção", &settings.cirrusAbsorption, 0.01f, 0.0f, 8.0f);
+                                    selectedChanged |= ImGui::DragFloat("Intensidade", &settings.cirrusIntensity, 0.01f, 0.0f, 8.0f);
+                                    selectedChanged |= ImGui::DragFloat("Escala", &settings.cirrusScale, 0.005f, 0.01f, 1.0f, "%.3f");
+                                    selectedChanged |= ImGui::DragFloat("Deriva", &settings.cirrusSpeed, 0.01f, 0.0f, 1.0f, "%.2f");
+                                    if (ImGui::IsItemHovered()) {
+                                        ImGui::SetTooltip("Quanta mais baixo o valor, mais alto o cirros parece.");
+                                    }
                                 }
                             }
                         }
