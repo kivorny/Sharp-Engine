@@ -113,7 +113,7 @@ Header agregador: `#include "Engine/2D/Engine2D.hpp"`.
 | **Geometry** | `Vertex3D` (posição, normal, UV, cor, tangente e bitangente) e `Mesh3D` com `CalculateTangents()`, **LODs** (`AddLOD`, `SelectLOD`, `GenerateAutoLODs`) e primitivas: `CreateCube`, `CreatePlane`, `CreateSphere`, `CreateCylinder`, `CreateCone`, `CreateCapsule`, `CreateTorus`, `CreateDisc`, `CreateCheckerboard` |
 | **Camera** | `Camera3D` com órbita por mouse/toque e conversões `ScreenToRay` / `WorldToScreen` |
 | **Material** | `Material3D` estilo **PBR**: albedo, metallic, roughness, specular, emissive, AO, IOR, subsurface, mapas (albedo, normal, metallic, roughness, AO, emissive) e tiling/offset de UV. `FogSettings` para névoa por distância |
-| **Sky** | `SkyRenderer` / `SkySettings`: espalhamento Rayleigh/Mie, disco solar, estrelas e nuvens volumétricas animadas em duas altitudes. Perlin 3D organiza as massas meteorológicas e os detalhes em múltiplas escalas; Worley 3D forma protuberâncias arredondadas sobre bases achatadas; raymarching aproxima volume, sombras internas e luz solar. CPU mantém a LUT em cache; GPU usa shader OpenGL ES 3.0. Qualidade Baixa/Balanceada/Alta controla 5/9/13 passos por camada para adequar o custo à GPU |
+| **Sky** | `SkyRenderer` / `SkySettings`: espalhamento Rayleigh/Mie, disco solar, estrelas e nuvens Cumulus procedurais animadas. GPU (`GPURenderer3D`): shader GLSL ES 3.0 com FBM zero-centrado em dois passes — primeiro um campo de deslocamento de baixa frequência (domain warp) curva as bordas dos tufos de forma orgânica; depois um FBM de baixa lacunaridade (1.80) sobre as coords warped gera massas volumosas separadas por amplas janelas de céu azul. O threshold dinâmico (`uCloudCoverage`) vai de poucos tufos esparsos até cobertura generosa sem jamais virar uma manta cinza contínua. CPU mantém a LUT em cache; Qualidade Baixa/Balanceada/Alta controla 3/4/5 oitavas do FBM |
 | **Colisão** | `Collision3D`: testes esfera-esfera, AABB-AABB e esfera-AABB, além de raycasts contra esferas e AABBs |
 | **Física** | `PhysicsWorld3D` com passo fixo e subpassos, gravidade, corpos esféricos dinâmicos/estáticos/cinemáticos, plano de chão e resposta de colisão com restituição e atrito |
 | **Renderers** | Três caminhos de renderização — veja abaixo |
@@ -122,7 +122,7 @@ Header agregador: `#include "Engine/2D/Engine2D.hpp"`.
 
 | Renderer | Onde roda | Destaques |
 |---|---|---|
-| `GPURenderer3D` | **Usado pelo editor no Android** — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL com iluminação GGX aproximada, fog exponencial, tone mapping ACES, gamma, céu na GPU e sombras direcionais projetadas no plano do chão |
+| `GPURenderer3D` | **Usado pelo editor no Android** — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL com iluminação GGX aproximada, fog exponencial, tone mapping ACES, gamma, sombras direcionais no plano do chão e céu atmosférico procedural com nuvens Cumulus por FBM domain-warped (shader `kSkyFrag`) |
 | `GLES3Renderer3D` | OpenGL ES 3.0 (Android ou `SHARP_HAS_GLES3`) | Renderer com suporte a texturas PBR (normal map, cache de texturas), grade do editor (`DrawGrid`) e céu. Sem GLES, compila como stub e `Initialize()` retorna `false` |
 | `SoftwareRenderer3D` | CPU (qualquer plataforma; usado na viewport desktop) | Interpolação perspectiva, near-plane clipping, iluminação por material roughness/metallic, fog, ACES, gamma, alpha blending, `DepthBuffer` e sombras direcionais aproximadas no plano do chão |
 
@@ -355,6 +355,7 @@ pull requests e execuções manuais.
 
 - Plugins e Assistente de IA no editor ainda são apenas interface (sem lógica real).
 - **Exportação:** o código não compila mais C++ durante o fluxo de BuildProject. Players Linux/Windows pré-compilados e o template/assinatura de APK Android ainda precisam ser ligados à CI antes que os três botões gerem aplicativos instaláveis.
+- **Shader de nuvens** ✅ Corrigido: o FBM anterior produzia uma manta cinza contínua cobrindo todo o céu. O `kSkyFrag` em `GPURenderer3D.cpp` foi reescrito com FBM zero-centrado + domain warp de baixa frequência; nuvens Cumulus orgânicas agora aparecem como tufos isolados sobre céu azul limpo.
 
 ---
 
@@ -381,7 +382,7 @@ pull requests e execuções manuais.
 - [x] Renderização 2D por software, câmera, texturas e sprites
 - [x] Física e colisão 2D
 - [x] Base 3D (matemática, mesh com LODs e tangentes, câmera, renderer com depth buffer)
-- [x] Céu atmosférico procedural (sol, nuvens, estrelas)
+- [x] Céu atmosférico procedural (sol, nuvens Cumulus orgânicas, estrelas)
 - [x] Renderer 3D por GPU (OpenGL ES 3) com materiais PBR
 - [x] Splash Screen e Project Hub (busca, ordenação, favoritos, renomear)
 - [x] Editor com árvore de cena, inspetor, viewport 2D/3D, console e gerenciador de arquivos
@@ -421,6 +422,6 @@ Desenvolvida por um desenvolvedor solo (**CEO e diretor técnico**) com apoio de
 
 ## 📌 Status
 
-**Alpha (`0.1.0-alpha`)** — núcleo 2D funcional, base 3D com renderer por GPU no Android, céu atmosférico, Splash, Project Hub e Editor com criação de cenas prontos, runtime ShScripts e build Android automatizado. Próximo foco: restaurar o build Desktop, integrar scripts à cena, exportação e assistente integrado.
+**Alpha (`0.1.0-alpha`)** — núcleo 2D funcional, base 3D com renderer por GPU no Android, céu atmosférico, Splash, Project Hub e Editor com criação de cenas prontos, runtime ShScripts e build Android automatizado. O shader de nuvens do `GPURenderer3D` foi reescrito: FBM zero-centrado com domain warp de baixa frequência substitui a abordagem anterior (que produzia uma manta cinza contínua), entregando nuvens Cumulus orgânicas com amplo céu azul visível entre os tufos e suporte total aos uniforms de cobertura, escala, opacidade e velocidade. Próximo foco: restaurar o build Desktop, integrar scripts à cena, exportação e assistente integrado.
 
 A Sharp Engine substitui o projeto anterior **ZHE Engine** (Zone Hero Engine), com escopo expandido para múltiplas plataformas e qualquer tipo de jogo.
