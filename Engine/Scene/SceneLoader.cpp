@@ -112,6 +112,24 @@ bool ParseScene(std::istream& input, SceneData& scene, std::string& error) {
             for (float& value : node.skyGroundColor) valid = valid && ReadFloat(row, value);
             if (valid && !(row >> node.skyCloudQuality)) node.skyCloudQuality = 1;
             node.skyCloudQuality = std::clamp(node.skyCloudQuality, 0, 2);
+
+            // Cloud + cirrus parameters (Sky3D port). Optional so that scene
+            // files written before the port still load.
+            if (valid) {
+                if (!(row >> node.skyCloudWindDirection)) node.skyCloudWindDirection = 0.0f;
+                if (!(row >> node.skyCloudThickness)) node.skyCloudThickness = 1.0f;
+                if (!(row >> node.skyCloudAbsorption)) node.skyCloudAbsorption = 2.0f;
+                if (!(row >> node.skyCloudIntensity)) node.skyCloudIntensity = 1.0f;
+                int cirrusEnabled = 1;
+                if (!(row >> cirrusEnabled)) cirrusEnabled = 1;
+                node.skyEnableCirrus = (cirrusEnabled != 0);
+                if (!(row >> node.skyCirrusCoverage)) node.skyCirrusCoverage = 0.45f;
+                if (!(row >> node.skyCirrusThickness)) node.skyCirrusThickness = 1.7f;
+                if (!(row >> node.skyCirrusAbsorption)) node.skyCirrusAbsorption = 2.0f;
+                if (!(row >> node.skyCirrusIntensity)) node.skyCirrusIntensity = 1.6f;
+                if (!(row >> node.skyCirrusScale)) node.skyCirrusScale = 0.11f;
+                if (!(row >> node.skyCirrusSpeed)) node.skyCirrusSpeed = 0.2f;
+            }
             node.hasSky = true;
         } else {
             error = "Registro de cena desconhecido: " + tag;

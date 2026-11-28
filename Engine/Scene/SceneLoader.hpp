@@ -48,6 +48,17 @@ struct SceneNodeData {
     float skyCloudSpeed = 0.0045f;
     float skyCloudOpacity = 0.92f;
     int skyCloudQuality = 1;
+    float skyCloudWindDirection = 0.0f;
+    float skyCloudThickness = 1.0f;
+    float skyCloudAbsorption = 2.0f;
+    float skyCloudIntensity = 1.0f;
+    bool skyEnableCirrus = true;
+    float skyCirrusCoverage = 0.45f;
+    float skyCirrusThickness = 1.7f;
+    float skyCirrusAbsorption = 2.0f;
+    float skyCirrusIntensity = 1.6f;
+    float skyCirrusScale = 0.11f;
+    float skyCirrusSpeed = 0.2f;
     bool skyEnableStars = true;
     float skyStarIntensity = 0.0f;
     float skyZenithColor[4] = {0.06f, 0.22f, 0.72f, 1.0f};
