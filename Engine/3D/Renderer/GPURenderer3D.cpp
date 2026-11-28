@@ -461,24 +461,28 @@ void main() {
     sky += uSkyHorizon * uAmbient * 0.08;
 
     // ── Cumulus cloud layer ──────────────────────────────────────────────────
-    // Target: large fluffy white cumulus puffs, lots of blue sky between them.
-    // All UV coordinates use  hit * safeScale  as the base unit so the result
-    // is consistent across any value of uCloudScale (default 0.00042).
-    // At default scale,  hit * safeScale  reaches ~0..8 for typical view rays,
-    // which is a well-behaved range for perlin3D.
+    // Target: fluffy isolated white cumulus puffs on a blue sky (see refs/).
     //
-    // FBM: zero-centred (perlin-0.5)*amp, low lacunarity (1.80) and slow amp
-    // decay (0.55) keeps low-frequency blobs dominant => large puffy masses.
-    // Warp: runs at 0.38x the main FBM frequency => broad smooth displacement
-    // that breaks grid regularity without shearing blobs into streaks.
+    // Technique: plain isotropic zero-centred FBM — no domain warp.
+    // Domain warp was causing "jet-trail" streaks because the warp vector had
+    // a preferred direction that the FBM reinforced across octaves.
+    //
+    // Key design choices:
+    //   • Each octave adds a LARGE, UNIQUE, asymmetric UV offset so it samples
+    //     a different region of the noise field → breaks all directional bias.
+    //   • Base frequency safeScale * 0.7: blobs are wide (~2-3 perlin cells).
+    //   • Lacunarity 1.90, amp decay 0.50: classic 1/f, isotropic blobs.
+    //   • edgeWidth 0.18/sharpness: soft cumulus-style borders.
+    //   • Zero-centred accumulation keeps mean = 0; threshold set well above
+    //     zero so only the top fraction of peaks produce clouds.
     // ─────────────────────────────────────────────────────────────────────────
     float cloudAmount = 0.0;
     if (uCloudsEnabled != 0 && rayDir.y > 0.01) {
         float safeScale  = max(uCloudScale, 1e-7);
         float cloudiness = clamp(uCloudCoverage, 0.0, 1.0);
         float sharpness  = clamp(uCloudSharpness, 0.1, 4.0);
-        // Wide soft edge gives cumulus their fluffy look
-        float edgeWidth  = 0.14 / sharpness;
+        // Wider edge = softer, cumulus-style borders
+        float edgeWidth  = 0.18 / sharpness;
         float wind       = uCloudTime * uCloudSpeed;
 
         // Ray-plane intersection at cloud altitude
@@ -486,50 +490,75 @@ void main() {
         float distanceAlongRay = planeHeight / rayDir.y;
         vec2  hit = uCameraPos.xz + rayDir.xz * distanceAlongRay;
 
-        // ── Warp field (low frequency) ────────────────────────────────────────
-        // Runs at 0.38x the main FBM scale.  Two perlin samples displaced by
-        // different offsets produce a smooth 2-D vector field.
-        // Magnitude 0.55 shifts UV by ~half a "cloud unit", curving blob edges
-        // without slicing them into lines.
-        vec2 wUV = hit * safeScale * 0.38;
-        float wx = (perlin3D(vec3(wUV.x,       0.13, wUV.y      )) - 0.5) * 0.55;
-        float wy = (perlin3D(vec3(wUV.x + 4.1, 0.57, wUV.y - 3.2)) - 0.5) * 0.55;
-
-        // ── Main UV (wind + warp) ─────────────────────────────────────────────
-        // Scale factor 1.0 on safeScale: at default cloudScale=0.00042,
-        // hit*safeScale ~ 0..8, which gives blobs ~1-2 "perlin cells" wide.
-        vec2 uv  = hit * safeScale + vec2(0.7, 0.5) * wind + vec2(wx, wy);
-        vec2 uvs = uv + normalize(sunDirection.xz + vec2(1e-4)) * 0.09;
+        // Base UV — safeScale * 0.7 gives blobs ~2-3 perlin-cells wide.
+        // Wind scrolls linearly in both axes to avoid directional drift.
+        vec2 uv  = hit * safeScale * 0.7 + vec2(0.6, 0.45) * wind;
+        // Shadow sample: offset toward sun for self-shadowing
+        vec2 uvs = uv + normalize(sunDirection.xz + vec2(1e-4)) * 0.11;
 
         int octaves = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 5 : 4);
 
-        // ── Zero-centred coarse FBM ───────────────────────────────────────────
-        // lacunarity 1.80  =>  each octave is 1.8x finer (not 2x), so masses
-        // stay large.  amp decay 0.55  =>  low-freq octaves stay dominant.
+        // ── Zero-centred isotropic FBM ────────────────────────────────────────
+        // Per-octave offsets are large and mutually asymmetric so each octave
+        // samples an independent-looking part of the noise field.
+        // This is the critical fix: a single shared offset like vec2(8.3,4.7)
+        // applied every iteration aligns all octaves in one direction → streaks.
+        // Different large offsets per octave → no preferred direction → blobs.
+        // amp starts at 0.56, decays by 0.50 each octave → classic 1/f spectrum.
         float n    = 0.0;
         float nSun = 0.0;
-        float amp  = 0.58;
-        vec2  q    = uv;
-        vec2  qs   = uvs;
-        for (int o = 0; o < 5; ++o) {
-            if (o >= octaves) break;
-            n    += (perlin3D(vec3(q.x,  float(o) * 1.7 + 0.4, q.y )) - 0.5) * amp;
-            if (o < 3)
-                nSun += (perlin3D(vec3(qs.x, float(o) * 1.7 + 0.4, qs.y)) - 0.5) * amp;
-            q  = q  * 1.80 + vec2(8.3, 4.7);
-            qs = qs * 1.80 + vec2(8.3, 4.7);
-            amp *= 0.55;
+        float amp  = 0.56;
+
+        // Octave 0
+        if (octaves > 0) {
+            vec2 q0  = uv;
+            vec2 qs0 = uvs;
+            n    += (perlin3D(vec3(q0.x,   0.31, q0.y )) - 0.5) * amp;
+            nSun += (perlin3D(vec3(qs0.x,  0.31, qs0.y)) - 0.5) * amp;
+        }
+        amp *= 0.50;
+        // Octave 1 — large unique offset breaks directional correlation
+        if (octaves > 1) {
+            vec2 q1  = uv  * 1.90 + vec2(17.3, -31.7);
+            vec2 qs1 = uvs * 1.90 + vec2(17.3, -31.7);
+            n    += (perlin3D(vec3(q1.x,   0.73, q1.y )) - 0.5) * amp;
+            nSun += (perlin3D(vec3(qs1.x,  0.73, qs1.y)) - 0.5) * amp;
+        }
+        amp *= 0.50;
+        // Octave 2
+        if (octaves > 2) {
+            vec2 q2  = uv  * 1.90 * 1.90 + vec2(-43.1, 22.9);
+            vec2 qs2 = uvs * 1.90 * 1.90 + vec2(-43.1, 22.9);
+            n    += (perlin3D(vec3(q2.x,   1.19, q2.y )) - 0.5) * amp;
+            nSun += (perlin3D(vec3(qs2.x,  1.19, qs2.y)) - 0.5) * amp;
+        }
+        amp *= 0.50;
+        // Octave 3 (Balanced / High only)
+        if (octaves > 3) {
+            vec2 q3  = uv  * 1.90 * 1.90 * 1.90 + vec2(61.4, -11.3);
+            vec2 qs3 = uvs * 1.90 * 1.90 * 1.90 + vec2(61.4, -11.3);
+            n    += (perlin3D(vec3(q3.x,   1.67, q3.y )) - 0.5) * amp;
+            nSun += (perlin3D(vec3(qs3.x,  1.67, qs3.y)) - 0.5) * amp;
+        }
+        amp *= 0.50;
+        // Octave 4 (High only)
+        if (octaves > 4) {
+            vec2 q4  = uv  * 1.90 * 1.90 * 1.90 * 1.90 + vec2(-29.8, 54.2);
+            vec2 qs4 = uvs * 1.90 * 1.90 * 1.90 * 1.90 + vec2(-29.8, 54.2);
+            n    += (perlin3D(vec3(q4.x,   2.11, q4.y )) - 0.5) * amp;
+            nSun += (perlin3D(vec3(qs4.x,  2.11, qs4.y)) - 0.5) * amp;
         }
         // n is in roughly [-0.70, +0.70], mean ~0.
 
         // ── Threshold ────────────────────────────────────────────────────────
-        // cloudiness=0 -> 0.20: only sharp peaks pass   -> very few puffs
-        // cloudiness=1 -> 0.02: generous coverage        -> still separate puffs
-        float threshold = mix(0.20, 0.02, cloudiness);
+        // cloudiness=0 -> 0.22: only the sharpest peaks -> few isolated puffs
+        // cloudiness=1 -> 0.03: generous but never a solid sheet
+        float threshold = mix(0.22, 0.03, cloudiness);
         float density   = smoothstep(threshold, threshold + edgeWidth, n);
 
         if (density > 0.0) {
             // ── Lighting ─────────────────────────────────────────────────────
+            // nSun offset toward sun; where nSun < n the cloud is in its own shadow
             float lit = clamp(0.55 + (nSun - n) * 3.5, 0.0, 1.0);
 
             float day      = smoothstep(-0.12, 0.25, sunDirection.y);
@@ -540,6 +569,7 @@ void main() {
             float thickness = clamp((n - threshold) / max(edgeWidth * 3.5, 0.001),
                                     0.0, 1.0);
             vec3 cloudColor = mix(shadowCol, litCol, lit * (1.0 - 0.26 * thickness));
+            // Subtle silver lining on sunward edges
             cloudColor += litCol * pow(max(sunDot, 0.0), 10.0) * (1.0 - thickness) * 0.28;
 
             // ── Horizon & distance fade ───────────────────────────────────────
@@ -549,6 +579,7 @@ void main() {
                                 * horizonFade * distFade;
 
             cloudAmount = opacity;
+            // Clear sky shows through wherever opacity < 1
             sky = mix(sky, cloudColor, opacity);
         }
     }
