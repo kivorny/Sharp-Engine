@@ -477,7 +477,14 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << node->skyZenithColor[0] << " " << node->skyZenithColor[1] << " " << node->skyZenithColor[2] << " " << node->skyZenithColor[3] << " "
            << node->skyHorizonColor[0] << " " << node->skyHorizonColor[1] << " " << node->skyHorizonColor[2] << " " << node->skyHorizonColor[3] << " "
            << node->skyGroundColor[0] << " " << node->skyGroundColor[1] << " " << node->skyGroundColor[2] << " " << node->skyGroundColor[3] << " "
-           << node->skyCloudQuality
+           << node->skyCloudQuality << " "
+           // Cloud + cirrus parameters (Sky3D port).
+           << node->skyCloudWindDirection << " "
+           << node->skyCloudThickness << " " << node->skyCloudAbsorption << " " << node->skyCloudIntensity << " "
+           << (node->skyEnableCirrus ? 1 : 0) << " "
+           << node->skyCirrusCoverage << " " << node->skyCirrusThickness << " "
+           << node->skyCirrusAbsorption << " " << node->skyCirrusIntensity << " "
+           << node->skyCirrusScale << " " << node->skyCirrusSpeed
            << "\n";
     }
 
@@ -627,6 +634,12 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float skyCloudCoverage = 0.44f, skyCloudSharpness = 1.25f, skyCloudAltitude = 1200.0f;
         float skyCloudScale = 0.00042f, skyCloudSpeed = 0.0045f, skyCloudOpacity = 0.92f, skyStarIntensity = 0.0f;
         int skyCloudQuality = 1;
+        float skyCloudWindDirection = 0.0f, skyCloudThickness = 1.0f;
+        float skyCloudAbsorption = 2.0f, skyCloudIntensity = 1.0f;
+        bool skyEnableCirrus = true;
+        float skyCirrusCoverage = 0.45f, skyCirrusThickness = 1.7f;
+        float skyCirrusAbsorption = 2.0f, skyCirrusIntensity = 1.6f;
+        float skyCirrusScale = 0.11f, skyCirrusSpeed = 0.2f;
         float skyZenithColor[4]{0.06f, 0.22f, 0.72f, 1.0f};
         float skyHorizonColor[4]{0.66f, 0.80f, 0.94f, 1.0f};
         float skyGroundColor[4]{0.10f, 0.13f, 0.09f, 1.0f};
@@ -703,6 +716,21 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
                 nd.skyCloudQuality = 1;
             }
             nd.skyCloudQuality = std::clamp(nd.skyCloudQuality, 0, 2);
+            // Cloud + cirrus parameters: optional, so scenes saved before the
+            // Sky3D port still load with the defaults.
+            if (!(iss >> nd.skyCloudWindDirection)) nd.skyCloudWindDirection = 0.0f;
+            if (!(iss >> nd.skyCloudThickness)) nd.skyCloudThickness = 1.0f;
+            if (!(iss >> nd.skyCloudAbsorption)) nd.skyCloudAbsorption = 2.0f;
+            if (!(iss >> nd.skyCloudIntensity)) nd.skyCloudIntensity = 1.0f;
+            int cirrusEnabled = 1;
+            if (!(iss >> cirrusEnabled)) cirrusEnabled = 1;
+            nd.skyEnableCirrus = (cirrusEnabled != 0);
+            if (!(iss >> nd.skyCirrusCoverage)) nd.skyCirrusCoverage = 0.45f;
+            if (!(iss >> nd.skyCirrusThickness)) nd.skyCirrusThickness = 1.7f;
+            if (!(iss >> nd.skyCirrusAbsorption)) nd.skyCirrusAbsorption = 2.0f;
+            if (!(iss >> nd.skyCirrusIntensity)) nd.skyCirrusIntensity = 1.6f;
+            if (!(iss >> nd.skyCirrusScale)) nd.skyCirrusScale = 0.11f;
+            if (!(iss >> nd.skyCirrusSpeed)) nd.skyCirrusSpeed = 0.2f;
             nd.hasSky = true;
             nd.skyEnabled = (en != 0);
             nd.skyEnableSunDisc = (sunDisc != 0);
@@ -754,6 +782,17 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             node->skyCloudSpeed = nd.skyCloudSpeed;
             node->skyCloudOpacity = nd.skyCloudOpacity;
             node->skyCloudQuality = nd.skyCloudQuality;
+            node->skyCloudWindDirection = nd.skyCloudWindDirection;
+            node->skyCloudThickness = nd.skyCloudThickness;
+            node->skyCloudAbsorption = nd.skyCloudAbsorption;
+            node->skyCloudIntensity = nd.skyCloudIntensity;
+            node->skyEnableCirrus = nd.skyEnableCirrus;
+            node->skyCirrusCoverage = nd.skyCirrusCoverage;
+            node->skyCirrusThickness = nd.skyCirrusThickness;
+            node->skyCirrusAbsorption = nd.skyCirrusAbsorption;
+            node->skyCirrusIntensity = nd.skyCirrusIntensity;
+            node->skyCirrusScale = nd.skyCirrusScale;
+            node->skyCirrusSpeed = nd.skyCirrusSpeed;
             node->skyEnableStars = nd.skyEnableStars;
             node->skyStarIntensity = nd.skyStarIntensity;
             for (int i = 0; i < 4; ++i) {
