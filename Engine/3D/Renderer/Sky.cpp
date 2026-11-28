@@ -142,9 +142,9 @@ float CloudDensity(const Math::Vector3& p, float height, float coverage,
                    float edgeWidth, CloudQuality quality, float detailFade = 1.0f) {
     if (height <= 0.0f || height >= 1.0f || coverage <= 0.0f) return 0.0f;
 
-    const float weather = Perlin3D({p.x * 0.09f, 0.19f, p.z * 0.09f}) * 0.65f +
-                          Perlin3D({p.x * 0.22f + 9.0f, 0.37f,
-                                    p.z * 0.22f - 13.0f}) * 0.35f;
+    const float weather = Perlin3D({p.x * 0.31f, 0.19f, p.z * 0.31f}) * 0.65f +
+                          Perlin3D({p.x * 0.67f + 9.0f, 0.37f,
+                                    p.z * 0.67f - 13.0f}) * 0.35f;
     const float regionalCoverage = Clamp01(coverage * Mix(0.48f, 1.68f, weather));
     if (regionalCoverage <= 0.025f) return 0.0f;
 
@@ -270,14 +270,13 @@ Color CloudLayer(const Math::Vector3& direction,
                  const Math::Vector3& sunDirection,
                  const SkySettings& settings,
                  const Color& skyColor) {
-    const float highestCloud = std::max(0.0f, settings.cloudAltitude + 3600.0f);
-    if (!settings.enableClouds || direction.y <= 0.025f ||
-        direction.y <= highestCloud / 22000.0f) {
+    if (!settings.enableClouds || direction.y <= 0.02f) {
         return skyColor;
     }
 
     const int steps = CloudMarchSteps(settings.cloudQuality);
-    const float scale = std::max(settings.cloudScale, 1e-6f);
+    // Cumulus cells about 400-900 m wide so many separate clouds fill the sky.
+    const float scale = std::max(settings.cloudScale, 1e-6f) * 2.6f;
     const float cloudiness = Clamp01(settings.cloudCoverage);
     const float sharpness = std::clamp(settings.cloudSharpness, 0.1f, 4.0f);
     const float edgeWidth = 0.13f / sharpness;
@@ -343,11 +342,11 @@ Color CloudLayer(const Math::Vector3& direction,
                 shadowDensity += CloudDensity(shadowPosition, shadowHeight, localCoverage,
                                                edgeWidth, CloudQuality::Low, 0.0f) * weight;
             }
-            const float sunlight = std::exp(-shadowDensity * 1.85f);
+            const float sunlight = std::exp(-shadowDensity * 0.95f);
             const float edgeRim = 4.0f * occupancy * (1.0f - occupancy);
             const float silver = std::pow(sunDot, 8.0f) * edgeRim * sunlight * 1.05f;
             const float day = Smoothstep(-0.12f, 0.25f, sunDirection.y);
-            const Color ambient = ColorLerp(Color(0.05f, 0.06f, 0.095f), Color(0.34f, 0.40f, 0.48f), day);
+            const Color ambient = ColorLerp(Color(0.05f, 0.06f, 0.095f), Color(0.66f, 0.71f, 0.80f), day);
             const Color skyBounce = ColorScale(Color(0.40f, 0.52f, 0.72f), 0.11f * day);
             const Color warmLight = ColorLerp(Color(1.0f, 0.58f, 0.32f), Color(1.0f, 0.97f, 0.91f),
                 Smoothstep(0.0f, 0.5f, sunDirection.y));
@@ -357,19 +356,19 @@ Color CloudLayer(const Math::Vector3& direction,
             const float scatteringPhase = 0.35f + 0.65f * std::pow(sunDot, 4.0f);
             const Color shaded = ColorAdd(
                 ColorScale(ambient, (0.62f + height * 0.45f) *
-                                    (1.0f - underside * 0.40f)),
+                                    (1.0f - underside * 0.28f)),
                 skyBounce);
             const Color cloudColor = ColorAdd(shaded,
-                ColorScale(warmLight, (sunlight * (0.25f + 0.75f * upperIllumination) *
+                ColorScale(warmLight, (sunlight * (0.45f + 0.75f * upperIllumination) *
                     scatteringPhase + silver) * day *
                     std::clamp(settings.sunIntensity / 3.0f, 0.0f, 2.0f)));
 
-            const float distanceFade = 1.0f - Smoothstep(18000.0f, 55000.0f, rayDistance);
+            const float distanceFade = 1.0f - Smoothstep(25000.0f, 70000.0f, rayDistance);
             const float coverage = alpha * Clamp01(settings.cloudOpacity) * distanceFade;
             const float covered = coverage * transmittance;
             const float aerialFade = Smoothstep(9000.0f, 48000.0f, rayDistance);
             const Color distantCloud = ColorLerp(cloudColor, skyColor,
-                aerialFade * (0.34f + 0.42f * (1.0f - direction.y)));
+                aerialFade * (0.22f + 0.30f * (1.0f - direction.y)));
             radiance = ColorAdd(radiance, ColorScale(distantCloud, covered));
             transmittance *= 1.0f - coverage;
         }
