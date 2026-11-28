@@ -460,104 +460,101 @@ void main() {
               horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
     sky += uSkyHorizon * uAmbient * 0.08;
 
-    // ── Cumulus cloud layer (organic, irregular, ref-faithful) ──────────────────────
-    // Visual target: scattered white cumulus puffs of varying sizes against a
-    // deep-blue sky (like refs/). No geometric patterns, no uniform spacing.
-    //
-    // Technique: two-pass domain-warped FBM.
-    //   Pass 1 (warp)  - low-freq Perlin builds a smooth displacement field
-    //                    that pushes sample coords, dissolving grid regularity
-    //                    and creating organic blob outlines of varying sizes.
-    //   Pass 2 (shape) - zero-centred FBM on the warped coords.  Each octave
-    //                    contributes (perlin-0.5)*amp so the mean stays at 0;
-    //                    only positive peaks exceed the threshold -> clouds.
-    //   Where density == 0 the sky colour is returned UNCHANGED.
-    // ────────────────────────────────────────────────────────────────────────────
+    // ── Cumulus cloud layer ──────────────────────────────────────────────────
+    // Target: large fluffy white cumulus puffs with lots of blue sky between
+    // them, matching refs/. Technique: coarse low-frequency FBM (3-4 octaves,
+    // low lacunarity) gives big blob masses; a single smooth warp pass with
+    // gentle magnitude breaks the grid without creating streaks or ribbons.
+    // Zero-centred accumulation keeps the mean at 0 so only the top ~25% of
+    // the field exceeds the threshold => natural sparsity.
+    // ─────────────────────────────────────────────────────────────────────────
     float cloudAmount = 0.0;
     if (uCloudsEnabled != 0 && rayDir.y > 0.01) {
         float safeScale  = max(uCloudScale, 0.000001);
         float cloudiness = clamp(uCloudCoverage, 0.0, 1.0);
         float sharpness  = clamp(uCloudSharpness, 0.1, 4.0);
-        float edgeWidth  = 0.08 / sharpness;
+        // Wider edge = softer, more cloud-like borders (cumulus are not sharp)
+        float edgeWidth  = 0.12 / sharpness;
         float wind       = uCloudTime * uCloudSpeed;
 
-        // Ray-plane intersection at cloud altitude
+        // Ray-plane intersection
         float planeHeight      = max(uCloudAltitude + 800.0 - uCameraPos.y, 200.0);
         float distanceAlongRay = planeHeight / rayDir.y;
         vec2  hit = uCameraPos.xz + rayDir.xz * distanceAlongRay;
 
-        // Base UV: moderate frequency so each puff spans several hundred metres
-        vec2 baseUV = hit * safeScale * 1.8 + vec2(0.8, 0.6) * wind;
+        // ── Domain warp: gentle, LOW frequency ───────────────────────────────
+        // Scale 0.00018 makes the warp very broad (kilometres wide) so it
+        // shifts blob centres without slicing them into thin streaks.
+        // Magnitude 0.6 is enough to break grid regularity but not so large
+        // that it shears blobs into lines.
+        vec2 wUV = hit * safeScale * 0.00018;
+        float wx = (perlin3D(vec3(wUV.x,        0.11, wUV.y       )) - 0.5) * 0.6;
+        float wy = (perlin3D(vec3(wUV.x + 3.7,  0.53, wUV.y - 2.9)) - 0.5) * 0.6;
 
-        int octaves = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 6 : 5);
+        // ── Main UV ──────────────────────────────────────────────────────────
+        // Scale 0.00055: each "blob unit" is ~1800 m wide before warp.
+        // Wind scrolls linearly.
+        vec2 uv  = hit * safeScale * 0.00055 + vec2(0.7, 0.5) * wind + vec2(wx, wy);
+        vec2 uvs = uv + normalize(sunDirection.xz + vec2(1e-4)) * 0.08; // shadow offset
 
-        // ── Pass 1: smooth domain warp ─────────────────────────────────────────
-        // Two low-frequency Perlin samples (offset from each other) form a 2-D
-        // displacement (wx, wy).  Magnitude ~1.1 shifts coords by 0.5-1.0 UV,
-        // breaking any grid regularity and varying puff sizes organically.
-        float wx = (perlin3D(vec3(baseUV * 0.9,              0.11)) - 0.5) * 1.1;
-        float wy = (perlin3D(vec3(baseUV * 0.9 + vec2(5.3, 8.7), 0.37)) - 0.5) * 1.1;
-        vec2  warpedUV  = baseUV + vec2(wx, wy);
-        vec2  sunOffset = normalize(sunDirection.xz + vec2(1e-4)) * 0.07;
-        vec2  warpedUVs = baseUV + sunOffset + vec2(wx, wy);
+        // ── Coarse zero-centred FBM ───────────────────────────────────────────
+        // LOW lacunarity (1.85 instead of 2.0+) => octaves overlap more =>
+        // larger continuous masses rather than fine-grained detail.
+        // amp starts high (0.60) and decays gently (0.52) to keep low freqs dominant.
+        // 3 octaves for Low quality, 4 for Balanced, 5 for High.
+        int octaves = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 5 : 4);
 
-        // ── Pass 2: zero-centred FBM on warped coords ────────────────────────
-        // Higher base freq (1.6) adds small-scale bumpy detail on the warped blobs.
-        // Each octave: (perlin-0.5)*amp keeps the running sum zero-mean.
         float n    = 0.0;
         float nSun = 0.0;
-        float amp  = 0.52;
-        vec2  q    = warpedUV  * 1.6;
-        vec2  qs   = warpedUVs * 1.6;
-        for (int o = 0; o < 6; ++o) {
+        float amp  = 0.60;
+        vec2  q    = uv;
+        vec2  qs   = uvs;
+        for (int o = 0; o < 5; ++o) {
             if (o >= octaves) break;
-            n    += (perlin3D(vec3(q,  0.29 + float(o) * 0.17)) - 0.5) * amp;
-            if (o < 4)
-                nSun += (perlin3D(vec3(qs, 0.29 + float(o) * 0.17)) - 0.5) * amp;
-            q  = q  * 2.07 + vec2(11.3, 6.1);
-            qs = qs * 2.07 + vec2(11.3, 6.1);
-            amp *= 0.48;
+            // Signed contribution: (perlin-0.5) is in [-0.5, +0.5]
+            n    += (perlin3D(vec3(q.x,  float(o) * 1.3 + 0.3, q.y )) - 0.5) * amp;
+            if (o < 3)
+                nSun += (perlin3D(vec3(qs.x, float(o) * 1.3 + 0.3, qs.y)) - 0.5) * amp;
+            // Low lacunarity keeps blobs fat
+            q  = q  * 1.85 + vec2(9.4, 5.3);
+            qs = qs * 1.85 + vec2(9.4, 5.3);
+            amp *= 0.52;
         }
+        // n is now roughly in [-0.65, +0.65], mean ~0.
 
-        // ── Coverage threshold ──────────────────────────────────────────────────
-        // cloudiness=0 -> threshold 0.26 -> only sharpest FBM peaks -> few puffs
-        // cloudiness=1 -> threshold 0.04 -> more area covered, still separate puffs
-        // Threshold never goes negative: sky always dominates near the FBM mean.
-        float threshold = mix(0.26, 0.04, cloudiness);
+        // ── Threshold ────────────────────────────────────────────────────────
+        // cloudiness=0 -> 0.22 : only the top ~15% of peaks -> very few puffs
+        // cloudiness=1 -> 0.02 : top ~40% -> generous but not a solid sheet
+        float threshold = mix(0.22, 0.02, cloudiness);
         float density   = smoothstep(threshold, threshold + edgeWidth, n);
 
         if (density > 0.0) {
-            // ── Lighting ────────────────────────────────────────────────────────────────
-            // nSun < n -> sun sample darker -> shadow from cloud mass above
-            float lit = clamp(0.50 + (nSun - n) * 4.0, 0.0, 1.0);
+            // ── Lighting ─────────────────────────────────────────────────────
+            float lit = clamp(0.55 + (nSun - n) * 3.5, 0.0, 1.0);
 
             float day      = smoothstep(-0.12, 0.25, sunDirection.y);
-            vec3 shadowCol = mix(vec3(0.11, 0.13, 0.19), vec3(0.68, 0.74, 0.86), day);
+            vec3 shadowCol = mix(vec3(0.10, 0.12, 0.18), vec3(0.65, 0.72, 0.84), day);
             vec3 litCol    = mix(vec3(0.97, 0.63, 0.42), vec3(1.00, 0.99, 0.97),
                                  smoothstep(0.0, 0.5, sunDirection.y)) * max(day, 0.15);
 
-            float thickness  = clamp((n - threshold) / max(edgeWidth * 4.0, 0.001),
-                                     0.0, 1.0);
-            vec3  cloudColor = mix(shadowCol, litCol, lit * (1.0 - 0.28 * thickness));
-            // Subtle silver-lining on sunward edges
-            cloudColor += litCol * pow(max(sunDot, 0.0), 12.0) * (1.0 - thickness) * 0.30;
+            float thickness = clamp((n - threshold) / max(edgeWidth * 3.5, 0.001),
+                                    0.0, 1.0);
+            vec3 cloudColor = mix(shadowCol, litCol, lit * (1.0 - 0.25 * thickness));
+            cloudColor += litCol * pow(max(sunDot, 0.0), 10.0) * (1.0 - thickness) * 0.28;
 
-            // ── Horizon fade ─────────────────────────────────────────────────────────────
-            float horizonFade = smoothstep(0.015, 0.14, rayDir.y);
+            // ── Horizon fade ─────────────────────────────────────────────────
+            float horizonFade = smoothstep(0.015, 0.13, rayDir.y);
+            float opacity     = density * clamp(uCloudOpacity, 0.0, 1.0) * horizonFade;
 
-            float opacity = density * clamp(uCloudOpacity, 0.0, 1.0) * horizonFade;
-
-            // Aerial perspective: fade to sky colour beyond 30 km
-            float distFade = 1.0 - smoothstep(30000.0, 70000.0, distanceAlongRay);
+            float distFade = 1.0 - smoothstep(28000.0, 65000.0, distanceAlongRay);
             opacity *= distFade;
 
             cloudAmount = opacity;
-            // Clear sky shows through wherever opacity < 1; no grey tint elsewhere
             sky = mix(sky, cloudColor, opacity);
         }
     }
 
-    if (uStarsEnabled != 0 && uStarIntensity > 0.001 && rayDir.y > 0.0) {
+        if (uStarsEnabled != 0 && uStarIntensity > 0.001 && rayDir.y > 0.0) {
         vec3 starCell = floor(rayDir * 620.0);
         float star = randomCell(ivec3(starCell));
         float horizonFade = smoothstep(0.0, 0.22, rayDir.y);
