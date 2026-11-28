@@ -2168,7 +2168,7 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                                     selectedChanged |= ImGui::DragFloat("Espessura", &settings.cirrusThickness, 0.01f, 0.0f, 8.0f);
                                     selectedChanged |= ImGui::DragFloat("Absorção", &settings.cirrusAbsorption, 0.01f, 0.0f, 8.0f);
                                     selectedChanged |= ImGui::DragFloat("Intensidade", &settings.cirrusIntensity, 0.01f, 0.0f, 8.0f);
-                                    selectedChanged |= ImGui::DragFloat("Escala", &settings.cirrusScale, 0.005f, 0.01f, 1.0f, "%.3f");
+                                    selectedChanged |= ImGui::DragFloat("Escala", &settings.cirrusScale, 0.01f, 0.05f, 4.0f, "%.2f");
                                     selectedChanged |= ImGui::DragFloat("Deriva", &settings.cirrusSpeed, 0.01f, 0.0f, 1.0f, "%.2f");
                                     if (ImGui::IsItemHovered()) {
                                         ImGui::SetTooltip("Quanta mais baixo o valor, mais alto o cirros parece.");
