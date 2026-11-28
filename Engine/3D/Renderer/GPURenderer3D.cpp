@@ -460,45 +460,120 @@ void main() {
               horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
     sky += uSkyHorizon * uAmbient * 0.08;
 
-    // Single flat cumulus layer: the ray hits a plane at the cloud altitude and
-    // a fractal noise field is thresholded into many separate, sunlit clouds.
-    // (The old volumetric march only produced one huge grey haze on mobile.)
+    // ── Cirrocumulus / Altocumulus cloud layer ───────────────────────────────
+    // Strategy: build a zero-centred FBM (each octave contributes a signed
+    // value in roughly [-amp, +amp]).  Only the positive peaks exceed the
+    // threshold, creating isolated puffs with large clear-sky gaps between them.
+    //
+    // Key fixes vs. the old code:
+    //   1. perlin3D returns [0,1].  We re-centre each octave contribution to
+    //      zero by subtracting 0.5 before accumulating, so the total n is
+    //      roughly in [-0.55, +0.55] with zero mean (no DC bias).
+    //   2. The threshold is set above zero (0.08 … 0.32 range driven by
+    //      cloudiness), so only the top fraction of the noise field produces
+    //      clouds.  At cloudiness=0 almost nothing passes; at cloudiness=1
+    //      the threshold drops to 0.08, giving compact but still separate puffs.
+    //   3. Cellular "lobe" structure: a Worley-based term carves the flat noise
+    //      field into small roundish cells, giving the typical sheep-cloud look.
+    //   4. Where density == 0 the sky colour is returned UNCHANGED — no grey
+    //      tinting of clear-sky pixels.
+    // ────────────────────────────────────────────────────────────────────────
     float cloudAmount = 0.0;
     if (uCloudsEnabled != 0 && rayDir.y > 0.01) {
-        float safeScale = max(uCloudScale, 0.000001);
+        float safeScale  = max(uCloudScale, 0.000001);
         float cloudiness = clamp(uCloudCoverage, 0.0, 1.0);
-        float edgeWidth = 0.10 / clamp(uCloudSharpness, 0.1, 4.0);
-        float wind = uCloudTime * uCloudSpeed;
-        float planeHeight = max(uCloudAltitude + 800.0 - uCameraPos.y, 200.0);
-        float distanceAlongRay = planeHeight / rayDir.y;
-        vec2 hit = uCameraPos.xz + rayDir.xz * distanceAlongRay;
-        vec2 uv = hit * safeScale * 2.5 + vec2(0.8, 0.6) * wind;
-        int octaves = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 6 : 5);
+        float sharpness  = clamp(uCloudSharpness, 0.1, 4.0);
+        // edgeWidth: narrower edge → crisper puffs (Altocumulus style)
+        float edgeWidth  = 0.055 / sharpness;
+        float wind       = uCloudTime * uCloudSpeed;
 
-        float n = 0.0; float amp = 0.55; vec2 q = uv;
-        float nSun = 0.0; vec2 qs = uv + normalize(sunDirection.xz + vec2(1e-4)) * 0.06;
-        for (int o = 0; o < 6; ++o) {
+        // Ray-plane intersection at cloud altitude
+        float planeHeight      = max(uCloudAltitude + 800.0 - uCameraPos.y, 200.0);
+        float distanceAlongRay = planeHeight / rayDir.y;
+        vec2  hit = uCameraPos.xz + rayDir.xz * distanceAlongRay;
+
+        // ── UV: higher base frequency → smaller, more numerous puffs ────────
+        // 4.5× scale (was 2.5) → cells roughly 200–400 m wide at default scale
+        vec2 uv  = hit * safeScale * 4.5 + vec2(0.8, 0.6) * wind;
+        // Shadow sample shifted slightly toward the sun for self-shadowing
+        vec2 uvs = uv + normalize(sunDirection.xz + vec2(1e-4)) * 0.045;
+
+        int  octaves = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 5 : 4);
+
+        // ── Zero-centred FBM ─────────────────────────────────────────────────
+        // Accumulate (perlin - 0.5) so the mean stays at 0.
+        // amp starts at 0.50; total max magnitude ≈ 0.50+0.25+0.125+... < 1.0
+        float n    = 0.0;
+        float nSun = 0.0;
+        float amp  = 0.50;
+        vec2  q    = uv;
+        vec2  qs   = uvs;
+        for (int o = 0; o < 5; ++o) {
             if (o >= octaves) break;
-            n += perlin3D(vec3(q, 0.37)) * amp;
-            if (o < 3) nSun += perlin3D(vec3(qs, 0.37)) * amp;
-            q = q * 2.03 + vec2(13.1, 7.7); qs = qs * 2.03 + vec2(13.1, 7.7);
-            amp *= 0.5;
+            n    += (perlin3D(vec3(q,  0.37)) - 0.5) * amp;
+            if (o < 3)
+                nSun += (perlin3D(vec3(qs, 0.37)) - 0.5) * amp;
+            q  = q  * 2.05 + vec2(13.1, 7.7);
+            qs = qs * 2.05 + vec2(13.1, 7.7);
+            amp *= 0.50;
         }
-        float threshold = mix(0.30, -0.20, cloudiness);
-        float density = smoothstep(threshold, threshold + edgeWidth, n);
+
+        // ── Worley cellular modulator for rounded-tuft silhouettes ──────────
+        // worley3D returns distance-to-nearest-feature; invert and remap so
+        // the interior of a cell is bright (≈1) and the gap between cells is 0.
+        float cellFreq  = safeScale * 3.2;
+        vec3  cellPoint = vec3(hit.x * cellFreq + wind * 0.4,
+                               0.5,
+                               hit.y * cellFreq - wind * 0.3);
+        float worleyDist = worley3D(cellPoint);
+        // smoothstep maps [0.30 … 0.80] to [1 … 0] → bright core, fading edge
+        float cellLobe  = 1.0 - smoothstep(0.30, 0.80, worleyDist);
+
+        // ── Composite noise: blend FBM detail with cellular structure ────────
+        // Weight: 60 % cellular lobe (gives the round tuft shape),
+        //         40 % FBM (gives organic edge variation).
+        // The result is roughly in [-0.40, +0.60]; mean well below threshold.
+        float composite = cellLobe * 0.60 + n * 0.40;
+
+        // ── Coverage threshold ───────────────────────────────────────────────
+        // cloudiness=0 → threshold=0.32  (only sharpest peaks → very few puffs)
+        // cloudiness=1 → threshold=0.08  (more area covered, still separate puffs)
+        float threshold = mix(0.32, 0.08, cloudiness);
+        float density   = smoothstep(threshold, threshold + edgeWidth, composite);
+
         if (density > 0.0) {
-            float thickness = clamp((n - threshold) * 3.0, 0.0, 1.0);
-            float lit = clamp(0.65 + (n - nSun) * 4.0, 0.0, 1.0);
-            float day = smoothstep(-0.12, 0.25, sunDirection.y);
-            vec3 shadowCol = mix(vec3(0.10, 0.11, 0.16), vec3(0.70, 0.75, 0.84), day);
-            vec3 litCol = mix(vec3(0.95, 0.60, 0.40), vec3(1.0, 0.99, 0.97),
-                              smoothstep(0.0, 0.5, sunDirection.y)) * max(day, 0.15);
-            vec3 cloudColor = mix(shadowCol, litCol, lit * (1.0 - 0.35 * thickness));
-            cloudColor += litCol * pow(max(sunDot, 0.0), 8.0) * (1.0 - thickness) * 0.4;
-            float horizonFade = smoothstep(0.01, 0.12, rayDir.y);
-            cloudColor = mix(sky, cloudColor, 0.55 + 0.45 * horizonFade);
-            cloudAmount = density * clamp(uCloudOpacity, 0.0, 1.0) * horizonFade;
-            sky = mix(sky, cloudColor, cloudAmount);
+            // ── Lighting ─────────────────────────────────────────────────────
+            // Self-shadowing: sun sample displaced → lower composite → darker base
+            float compositeSun = cellLobe * 0.60 + nSun * 0.40;
+            float lit = clamp(0.55 + (compositeSun - composite) * 3.5, 0.0, 1.0);
+
+            float day      = smoothstep(-0.12, 0.25, sunDirection.y);
+            // Underside: cooler grey-blue; sunlit top: near-white
+            vec3 shadowCol = mix(vec3(0.12, 0.13, 0.18), vec3(0.72, 0.78, 0.88), day);
+            vec3 litCol    = mix(vec3(0.96, 0.62, 0.42), vec3(1.0, 0.99, 0.97),
+                                 smoothstep(0.0, 0.5, sunDirection.y)) * max(day, 0.15);
+
+            float thickness = clamp((composite - threshold) * 4.0, 0.0, 1.0);
+            vec3  cloudColor = mix(shadowCol, litCol, lit * (1.0 - 0.30 * thickness));
+            // Silver-lining highlight at cloud edges facing the sun
+            cloudColor += litCol * pow(max(sunDot, 0.0), 10.0) * (1.0 - thickness) * 0.35;
+
+            // ── Horizon fade: clouds dissolve smoothly toward the horizon ────
+            // Uses a wider ramp (0.02 … 0.18) so puffs near the horizon fade
+            // out softly instead of cutting into the sky gradient.
+            float horizonFade = smoothstep(0.02, 0.18, rayDir.y);
+
+            // Cloud colour is a blend of pure litCloud and the sky behind it.
+            // opacity > 0 only inside the puff; clear sky is never touched.
+            float opacity = density * clamp(uCloudOpacity, 0.0, 1.0) * horizonFade;
+
+            // Distance fade: aerial perspective beyond 25 km
+            float distFade = 1.0 - smoothstep(25000.0, 65000.0, distanceAlongRay);
+            opacity *= distFade;
+
+            cloudAmount = opacity;
+            // Final composite: sky shows through wherever density < 1
+            sky = mix(sky, cloudColor, opacity);
         }
     }
 
