@@ -69,6 +69,19 @@ Renderer::SkySettings DefaultSkySettings() {
     sky.cloudSharpness = 1.55f;
     sky.cloudScale = 0.0005f;
     sky.cloudOpacity = 0.96f;
+    // Sky3D port: wind blowing from the north, a puffy layer with strong
+    // self shadowing and a thin cirrus veil on top.
+    sky.cloudWindDirection = 0.0f;
+    sky.cloudThickness = 1.0f;
+    sky.cloudAbsorption = 2.0f;
+    sky.cloudIntensity = 1.0f;
+    sky.enableCirrus = true;
+    sky.cirrusCoverage = 0.45f;
+    sky.cirrusThickness = 1.7f;
+    sky.cirrusAbsorption = 2.0f;
+    sky.cirrusIntensity = 1.6f;
+    sky.cirrusScale = 0.11f;
+    sky.cirrusSpeed = 0.2f;
     sky.exposure = 0.75f;
     sky.ambientIntensity = 0.12f;
     sky.zenithColor = Renderer::Color(0.04f, 0.16f, 0.65f, 1.0f);
@@ -100,6 +113,17 @@ void ApplySkySettingsToNode(SceneNode& node, const Renderer::SkySettings& settin
     node.skyCloudSpeed = settings.cloudSpeed;
     node.skyCloudOpacity = settings.cloudOpacity;
     node.skyCloudQuality = static_cast<int>(settings.cloudQuality);
+    node.skyCloudWindDirection = settings.cloudWindDirection;
+    node.skyCloudThickness = settings.cloudThickness;
+    node.skyCloudAbsorption = settings.cloudAbsorption;
+    node.skyCloudIntensity = settings.cloudIntensity;
+    node.skyEnableCirrus = settings.enableCirrus;
+    node.skyCirrusCoverage = settings.cirrusCoverage;
+    node.skyCirrusThickness = settings.cirrusThickness;
+    node.skyCirrusAbsorption = settings.cirrusAbsorption;
+    node.skyCirrusIntensity = settings.cirrusIntensity;
+    node.skyCirrusScale = settings.cirrusScale;
+    node.skyCirrusSpeed = settings.cirrusSpeed;
     node.skyEnableStars = settings.enableStars;
     node.skyStarIntensity = settings.starIntensity;
     node.skyZenithColor[0] = settings.zenithColor.r; node.skyZenithColor[1] = settings.zenithColor.g; node.skyZenithColor[2] = settings.zenithColor.b; node.skyZenithColor[3] = settings.zenithColor.a;
@@ -128,6 +152,17 @@ Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
     settings.cloudOpacity = node.skyCloudOpacity;
     settings.cloudQuality = static_cast<Renderer::CloudQuality>(
         std::clamp(node.skyCloudQuality, 0, 2));
+    settings.cloudWindDirection = node.skyCloudWindDirection;
+    settings.cloudThickness = node.skyCloudThickness;
+    settings.cloudAbsorption = node.skyCloudAbsorption;
+    settings.cloudIntensity = node.skyCloudIntensity;
+    settings.enableCirrus = node.skyEnableCirrus;
+    settings.cirrusCoverage = node.skyCirrusCoverage;
+    settings.cirrusThickness = node.skyCirrusThickness;
+    settings.cirrusAbsorption = node.skyCirrusAbsorption;
+    settings.cirrusIntensity = node.skyCirrusIntensity;
+    settings.cirrusScale = node.skyCirrusScale;
+    settings.cirrusSpeed = node.skyCirrusSpeed;
     settings.enableStars = node.skyEnableStars;
     settings.starIntensity = node.skyStarIntensity;
     settings.zenithColor = Renderer::Color(node.skyZenithColor[0], node.skyZenithColor[1], node.skyZenithColor[2], node.skyZenithColor[3]);
