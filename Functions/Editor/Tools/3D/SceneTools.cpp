@@ -80,7 +80,7 @@ Renderer::SkySettings DefaultSkySettings() {
     sky.cirrusThickness = 1.7f;
     sky.cirrusAbsorption = 2.0f;
     sky.cirrusIntensity = 1.6f;
-    sky.cirrusScale = 0.11f;
+    sky.cirrusScale = 1.2f;
     sky.cirrusSpeed = 0.2f;
     sky.exposure = 0.75f;
     sky.ambientIntensity = 0.12f;
