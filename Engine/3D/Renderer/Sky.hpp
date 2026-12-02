@@ -34,7 +34,7 @@ struct SkySettings {
     // Exposure / display
     float exposure = 0.75f;
     float sunIntensity = 5.0f;
-    float sunDiscIntensity = 3.5f;
+    float sunDiscIntensity = 5.0f;
     float ambientIntensity = 0.10f;
     bool enableSunDisc = true;
 

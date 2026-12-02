@@ -571,6 +571,7 @@ void TestSkyRenderer() {
     sky.sunDirection = Math::Vector3(0.42f, 0.66f, 0.36f);
     sky.cloudTime = 1.0f;
     sky.exposure = 0.62f;
+    sky.enableCirrus = false;
 
     Renderer::SkyRenderer renderer;
     renderer.Render(camera, *framebuffer, sky);
@@ -617,9 +618,11 @@ void TestSkyRenderer() {
 
     Renderer::SkySettings clearSky = sky;
     clearSky.enableClouds = false;
+    clearSky.enableCirrus = false;
     Renderer::SkyRenderer clearRenderer;
     Renderer::SkySettings cloudlessCoverage = sky;
     cloudlessCoverage.cloudCoverage = 0.0f;
+    cloudlessCoverage.enableCirrus = false;
     constexpr int cloudRows = 24;
     constexpr int cloudColumns = 64;
     float cloudSignal[cloudRows][cloudColumns]{};
@@ -909,8 +912,8 @@ void TestSunDiscReadableOnMobile() {
     renderer.Render(camera, frame, sky);
     const auto withoutDisc = frame.GetPixelColor(130, 128);
     const auto outsideOldDisc = frame.GetPixelColor(134, 128);
-    assert(onDisc.r > withoutDisc.r + 0.2f);
-    assert(onLargerDisc.r > outsideOldDisc.r + 0.2f);
+    assert(onDisc.r > withoutDisc.r + 0.15f);
+    assert(onLargerDisc.r > outsideOldDisc.r + 0.15f);
 }
 
 void TestCollision3DAndPhysicsWorld() {

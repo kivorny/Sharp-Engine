@@ -172,7 +172,7 @@ float CloudDensity(const Math::Vector3& p, float height, float coverage,
     const     float shape = lobes * 0.58f + broad * 0.32f +
                         (weather - 0.5f) * 0.10f;
 
-    const float threshold = Mix(0.76f, 0.30f, regionalCoverage) +
+    const float threshold = Mix(1.08f, 0.55f, regionalCoverage) +
                             Smoothstep(0.48f, 0.96f, height) * 0.025f;
     const float top = Mix(0.58f, 0.99f,
                           Clamp01(weather * 0.30f + broad * 0.25f + lobes * 0.45f));
@@ -560,6 +560,9 @@ bool SkyRenderer::LutNeedsUpdate(const SkySettings& settings,
            !NearlyEqual(settings.mie, old.mie) ||
            !NearlyEqual(settings.mieDirectionalG, old.mieDirectionalG) ||
            !NearlyEqual(settings.sunIntensity, old.sunIntensity) ||
+           !NearlyEqual(settings.exposure, old.exposure) ||
+           settings.enableSunDisc != old.enableSunDisc ||
+           !NearlyEqual(settings.sunDiscIntensity, old.sunDiscIntensity) ||
            !NearlyEqual(settings.ambientIntensity, old.ambientIntensity) ||
            settings.enableClouds != old.enableClouds ||
            !NearlyEqual(settings.cloudCoverage, old.cloudCoverage) ||
@@ -569,6 +572,17 @@ bool SkyRenderer::LutNeedsUpdate(const SkySettings& settings,
            !NearlyEqual(settings.cloudSpeed, old.cloudSpeed) ||
            !NearlyEqual(settings.cloudOpacity, old.cloudOpacity) ||
            settings.cloudQuality != old.cloudQuality ||
+           !NearlyEqual(settings.cloudWindDirection, old.cloudWindDirection) ||
+           !NearlyEqual(settings.cloudThickness, old.cloudThickness) ||
+           !NearlyEqual(settings.cloudAbsorption, old.cloudAbsorption) ||
+           !NearlyEqual(settings.cloudIntensity, old.cloudIntensity) ||
+           settings.enableCirrus != old.enableCirrus ||
+           !NearlyEqual(settings.cirrusCoverage, old.cirrusCoverage) ||
+           !NearlyEqual(settings.cirrusThickness, old.cirrusThickness) ||
+           !NearlyEqual(settings.cirrusAbsorption, old.cirrusAbsorption) ||
+           !NearlyEqual(settings.cirrusIntensity, old.cirrusIntensity) ||
+           !NearlyEqual(settings.cirrusScale, old.cirrusScale) ||
+           !NearlyEqual(settings.cirrusSpeed, old.cirrusSpeed) ||
            settings.enableStars != old.enableStars ||
            !NearlyEqual(settings.starIntensity, old.starIntensity) ||
            !SameColor(settings.zenithColor, old.zenithColor) ||

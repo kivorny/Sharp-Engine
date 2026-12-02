@@ -407,7 +407,7 @@ float cloudDensity(vec3 p, float height, float coverage, float edgeWidth,
     float shape = lobes * 0.58 + broad * 0.32 +
                   (weather - 0.5) * 0.10;
 
-    float threshold = mix(0.76, 0.30, regionalCoverage) +
+    float threshold = mix(1.08, 0.55, regionalCoverage) +
                       smoothstep(0.48, 0.96, height) * 0.025;
     float top = mix(0.58, 0.99,
                     clamp(weather * 0.30 + broad * 0.25 + lobes * 0.45, 0.0, 1.0));
@@ -511,21 +511,12 @@ void main() {
 
         if (yExit > yEnter) {
             int sliceCount = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 6 : 4);
-            int octaves    = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 5 : 4);
-            int shadowOct  = uCloudQuality == 0 ? 2 : 3;
             float stepV    = (yExit - yEnter) / float(sliceCount);
 
             // Base frequency: safeScale * 0.7 keeps the blob size the previous
             // implementation used.
             float uvScale   = safeScale * 0.7;
             vec2  windOffset = vec2(0.6, 0.45) * wind;
-            float threshold = mix(0.22, 0.03, cloudiness);
-
-            // Shadow direction on the ground plane.
-            vec2 sunXZ = vec2(0.0);
-            float sunLen = length(sunDirection.xz);
-            if (sunLen > 1e-4) sunXZ = sunDirection.xz / sunLen;
-
             float transmittance = 1.0;
             vec3  radiance = vec3(0.0);
 
@@ -554,71 +545,32 @@ void main() {
                                 (1.0 - smoothstep(0.55, 1.0, h));
                 if (profile <= 0.002) continue;
 
-                vec2 uv = worldPos.xz * uvScale + windOffset;
-                // Vertical coordinate in the same units as uv, so the noise
-                // cells stay cubic and the field keeps no preferred direction.
-                float v = worldPos.y * uvScale;
-
-                // ── Zero-centred isotropic FBM ───────────────────────────────
-                // Large, mutually asymmetric offset per octave; a shared
-                // offset aligns the octaves and produces streaks.
-                float n    = 0.0;
-                float nSun = 0.0;
-                float amp  = 0.56;
-
-                if (octaves > 0) {
-                    vec2 q0 = uv;
-                    n    += (perlin3D(vec3(q0.x, v + 0.31, q0.y)) - 0.5) * amp;
-                    if (shadowOct > 0) {
-                        vec2 s0 = q0 + sunXZ * 0.11;
-                        nSun += (perlin3D(vec3(s0.x, v + 0.31, s0.y)) - 0.5) * amp;
-                    }
-                }
-                amp *= 0.50;
-                if (octaves > 1) {
-                    vec2 q1 = uv * 1.90 + vec2(17.3, -31.7);
-                    n    += (perlin3D(vec3(q1.x, v * 1.90 + 0.73, q1.y)) - 0.5) * amp;
-                    if (shadowOct > 1) {
-                        vec2 s1 = (uv + sunXZ * 0.11) * 1.90 + vec2(17.3, -31.7);
-                        nSun += (perlin3D(vec3(s1.x, v * 1.90 + 0.73, s1.y)) - 0.5) * amp;
-                    }
-                }
-                amp *= 0.50;
-                if (octaves > 2) {
-                    vec2 q2 = uv * 1.90 * 1.90 + vec2(-43.1, 22.9);
-                    n    += (perlin3D(vec3(q2.x, v * 3.61 + 1.19, q2.y)) - 0.5) * amp;
-                    if (shadowOct > 2) {
-                        vec2 s2 = (uv + sunXZ * 0.11) * 3.61 + vec2(-43.1, 22.9);
-                        nSun += (perlin3D(vec3(s2.x, v * 3.61 + 1.19, s2.y)) - 0.5) * amp;
-                    }
-                }
-                amp *= 0.50;
-                if (octaves > 3) {
-                    vec2 q3 = uv * 6.859 + vec2(61.4, -11.3);
-                    n    += (perlin3D(vec3(q3.x, v * 6.859 + 1.67, q3.y)) - 0.5) * amp;
-                }
-                amp *= 0.50;
-                if (octaves > 4) {
-                    vec2 q4 = uv * 13.0321 + vec2(-29.8, 54.2);
-                    n    += (perlin3D(vec3(q4.x, v * 13.0321 + 2.11, q4.y)) - 0.5) * amp;
-                }
-
-                float density = smoothstep(threshold, threshold + edgeWidth, n) * profile;
+                vec3 cloudPosition = vec3(
+                    worldPos.x * uvScale + windOffset.x,
+                    h * 0.72,
+                    worldPos.z * uvScale + windOffset.y);
+                float detailFade = 1.0 - smoothstep(10000.0, 30000.0,
+                                                     (y - uCameraPos.y) / rayDir.y);
+                float density = cloudDensity(cloudPosition, h, cloudiness,
+                                             edgeWidth, uCloudQuality, detailFade);
                 if (density <= 0.002) continue;
 
                 // ── Lighting ─────────────────────────────────────────────────
-                // nSun is sampled towards the sun; where nSun < n the cloud is
-                // in its own shadow.  The base of the layer also sits in the
-                // shadow of the cloud above it.
-                float lit = clamp(0.55 + (nSun - n) * 3.5, 0.0, 1.0);
-                lit *= 0.30 + 0.70 * h;
+                // Dense bases stay cool and shaded; the upper surface follows
+                // the sun, with stronger silver lining on illuminated rims.
+                float edgeRim = 4.0 * density * (1.0 - density);
+                float verticalLight = smoothstep(0.05, 0.82, h);
+                float lit = clamp(0.38 + verticalLight * 0.62 +
+                                  sunDot * edgeRim * 0.34, 0.0, 1.0);
+                lit *= 0.72 + 0.28 * daylight;
 
                 float day      = smoothstep(-0.12, 0.25, sunDirection.y);
-                vec3 shadowCol = mix(vec3(0.10, 0.12, 0.18), vec3(0.47, 0.53, 0.63), day);
-                vec3 litCol    = mix(vec3(0.97, 0.63, 0.42), vec3(1.00, 0.99, 0.97),
+                vec3 shadowCol = mix(vec3(0.10, 0.12, 0.18),
+                                     vec3(0.38, 0.43, 0.52), day);
+                vec3 litCol    = mix(vec3(0.97, 0.63, 0.42), vec3(1.00, 0.995, 0.97),
                                      smoothstep(0.0, 0.5, sunDirection.y)) * max(day, 0.15);
-                float thicknessFactor = clamp((n - threshold) / max(edgeWidth * 3.5, 0.001),
-                                               0.0, 1.0);
+                float thicknessFactor = clamp(density / max(edgeWidth * 3.5, 0.001),
+                                              0.0, 1.0);
                 vec3 cloudColor = mix(shadowCol, litCol, lit * (1.0 - 0.26 * thicknessFactor));
                 // Silver lining on the sunward edges.
                 cloudColor += litCol * pow(max(sunDot, 0.0), 10.0) *
