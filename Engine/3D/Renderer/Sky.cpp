@@ -144,68 +144,143 @@ float Worley3D(const Math::Vector3& point) {
     return std::sqrt(nearestSquared);
 }
 
-float CloudDensity(const Math::Vector3& p, float height, float coverage,
-                   float edgeWidth, CloudQuality quality, float detailFade = 1.0f) {
-    if (height <= 0.0f || height >= 1.0f || coverage <= 0.0f) return 0.0f;
+// ---------------------------------------------------------------------------
+// Volumetric cumulus, ported from kotivas/skygl (shaders/clouds_pass.frag).
+// skygl samples 3D Perlin-Worley textures and a weather map on the GPU; here
+// the same signals are evaluated procedurally so the CPU sky needs no textures.
+// ---------------------------------------------------------------------------
 
-    const float weather = Perlin3D({p.x * 0.31f, 0.19f, p.z * 0.31f}) * 0.65f +
-                          Perlin3D({p.x * 0.67f + 9.0f, 0.37f,
-                                    p.z * 0.67f - 13.0f}) * 0.35f;
-    const float regionalCoverage = Clamp01(coverage * Mix(0.48f, 1.68f, weather));
-    if (regionalCoverage <= 0.025f) return 0.0f;
+constexpr float EarthRadius = 6360000.0f;
 
-    const float warp = Perlin3D({p.x * 0.12f + 17.0f, 0.29f,
-                                 p.z * 0.12f - 11.0f}) - 0.5f;
-    const Math::Vector3 warped(
-        p.x + warp * 0.68f, p.y,
-        p.z - warp * 0.68f);
-
-    const Math::Vector3 cellPosition(warped.x * 0.58f, warped.y * 0.92f,
-                                     warped.z * 0.58f);
-    const float lobes = 1.0f - Smoothstep(0.48f, 1.08f, Worley3D(cellPosition));
-    const float broad = Perlin3D({warped.x * 0.26f, warped.y * 0.48f,
-                                  warped.z * 0.26f}) * 0.56f +
-                        Perlin3D({warped.x * 0.92f, warped.y * 1.55f,
-                                  warped.z * 0.92f}) * 0.30f +
-                        Perlin3D({warped.x * 2.2f, warped.y * 3.1f,
-                                  warped.z * 2.2f}) * 0.14f;
-    const     float shape = lobes * 0.58f + broad * 0.32f +
-                        (weather - 0.5f) * 0.10f;
-
-    const float threshold = Mix(1.08f, 0.55f, regionalCoverage) +
-                            Smoothstep(0.48f, 0.96f, height) * 0.025f;
-    const float top = Mix(0.58f, 0.99f,
-                          Clamp01(weather * 0.30f + broad * 0.25f + lobes * 0.45f));
-    const float base = Smoothstep(0.035f, 0.12f, height);
-    const float profile = base *
-                          (1.0f - Smoothstep(top - 0.08f, top + 0.015f, height));
-
-    float body = Smoothstep(threshold, threshold + edgeWidth, shape);
-    if (detailFade > 0.01f && body > 0.0f && body < 0.95f) {
-        const float detailScale = quality == CloudQuality::High ? 10.5f :
-            (quality == CloudQuality::Low ? 6.0f : 8.0f);
-        const float detailAmount = quality == CloudQuality::Low ? 0.045f :
-            (quality == CloudQuality::High ? 0.14f : 0.095f);
-        const float erosionStrength = Mix(0.35f, 1.65f, height);
-        float detail = Perlin3D(warped * detailScale);
-        if (quality == CloudQuality::High && detailFade > 0.45f) {
-            detail = detail * 0.72f +
-                (1.0f - Clamp01(Worley3D(warped * (detailScale * 0.68f)))) * 0.28f;
-        }
-        const float erosion = std::max(0.0f, 0.5f - detail) * detailAmount * detailFade *
-                              (1.0f - body) * erosionStrength;
-        body = Smoothstep(threshold, threshold + edgeWidth, shape - erosion);
-    }
-    return body * profile;
+float Remap(float value, float oldMin, float oldMax, float newMin, float newMax) {
+    const float range = oldMax - oldMin;
+    if (std::abs(range) < 1e-6f) return newMin;
+    return newMin + (value - oldMin) / range * (newMax - newMin);
 }
 
-int CloudMarchSteps(CloudQuality quality) {
-    switch (quality) {
-    case CloudQuality::Low: return 6;
-    case CloudQuality::High: return 13;
-    case CloudQuality::Balanced:
-    default: return 9;
+// Inverted Worley fBm (skygl base_noise.comp G/B/A channels).
+float WorleyFbm(const Math::Vector3& p) {
+    const float w0 = 1.0f - Clamp01(Worley3D(p));
+    const float w1 = 1.0f - Clamp01(Worley3D(p * 2.0f + Math::Vector3(3.1f, 1.7f, 5.3f)));
+    return w0 * 0.75f + w1 * 0.25f;
+}
+
+// skygl HeightGradient: blends stratus, cumulus and cumulonimbus vertical
+// profiles by the weather map's cloud type.
+float HeightGradient(float h, float cloudType) {
+    const float stratus = Smoothstep(0.0f, 0.07f, h) * (1.0f - Smoothstep(0.07f, 0.2f, h));
+    const float cumulus = Smoothstep(0.0f, 0.2f, h) * (1.0f - Smoothstep(0.35f, 0.65f, h));
+    const float cumulonimbus = Smoothstep(0.0f, 0.1f, h) * (1.0f - Smoothstep(0.4f, 0.95f, h));
+    const float a = 1.0f - cloudType;
+    return a * a * stratus + 2.0f * cloudType * a * cumulus +
+           cloudType * cloudType * cumulonimbus;
+}
+
+struct CloudWeather {
+    float coverage = 0.0f;
+    float cloudType = 0.0f;
+    float precipitation = 0.0f;
+};
+
+// Procedural stand-in for skygl's weather map (R coverage, G precipitation,
+// B cloud type).  x/z are in base-noise units.
+CloudWeather SampleWeather(float x, float z, float userCoverage) {
+    const float wx = x * 0.11f;
+    const float wz = z * 0.11f;
+    const float large = Perlin3D({wx, 0.21f, wz}) * 0.65f +
+                        Perlin3D({wx * 2.3f + 7.1f, 0.53f, wz * 2.3f - 3.9f}) * 0.35f;
+    CloudWeather weather;
+    weather.coverage = Smoothstep(0.62f - userCoverage * 0.42f, 0.78f - userCoverage * 0.30f, large) *
+                       Mix(0.3f, 0.8f, userCoverage);
+    weather.cloudType = Clamp01(Perlin3D({wx * 0.7f - 13.0f, 0.77f, wz * 0.7f + 4.0f}) * 1.5f - 0.15f);
+    weather.precipitation = Clamp01((weather.coverage - 0.75f) * 2.0f);
+    return weather;
+}
+
+// skygl SampleDensity.  `p` is in base-noise units, `h` the height fraction
+// inside the layer (0 = base, 1 = top).
+float CloudDensity(const Math::Vector3& p, float h, const CloudWeather& weather,
+                   float detailStrength, bool withDetail) {
+    if (h <= 0.0f || h >= 1.0f || weather.coverage <= 0.01f) return 0.0f;
+    const float gradient = HeightGradient(h, weather.cloudType);
+    if (gradient <= 1e-3f) return 0.0f;
+
+    // === base form: Perlin-Worley ===
+    const float perlinRaw = Perlin3D(p) * 0.65f +
+                            Perlin3D(p * 2.0f + Math::Vector3(11.0f, 3.0f, 7.0f)) * 0.35f;
+    const float perlin = Clamp01((perlinRaw - 0.5f) * 2.2f + 0.5f);
+    const float lowFbm = WorleyFbm(p * 1.4f);
+    const float perlinWorley = Remap(perlin, lowFbm - 1.0f, 1.0f, 0.0f, 1.0f);
+    float baseCloud = Remap(perlinWorley, -(1.0f - lowFbm), 1.0f, 0.0f, 1.0f);
+
+    // === compose ===
+    baseCloud = Remap(baseCloud, 1.0f - weather.coverage, 1.0f, 0.0f, 1.0f);
+    baseCloud *= weather.coverage * gradient;
+    if (baseCloud <= 0.0f) return 0.0f;
+
+    // === details: erode the edges with high-frequency Worley ===
+    float density = baseCloud;
+    if (withDetail && detailStrength > 0.0f) {
+        const Math::Vector3 dp = p * 5.3f + Math::Vector3(0.0f, h * 1.7f, 0.0f);
+        const float detail = 1.0f - Clamp01(Worley3D(dp));
+        // Wispy at the base, billowy towards the top.
+        const float detailFbm = Mix(detail, 1.0f - detail, Clamp01(h * 4.0f));
+        density = Remap(baseCloud, detailFbm * detailStrength, 1.0f, 0.0f, 1.0f);
     }
+    density = std::pow(Clamp01(density), Mix(1.0f, 0.5f, weather.precipitation));
+    return Clamp01(density);
+}
+
+float HenyeyGreenstein(float g, float cosTheta) {
+    const float g2 = g * g;
+    const float denom = std::max(1.0f + g2 - 2.0f * g * cosTheta, 1e-4f);
+    return (1.0f - g2) / (4.0f * Pi * denom * std::sqrt(denom));
+}
+
+// skygl MultipleOctaveScattering (Wrenninge-style approximation).
+float MultipleOctaveScattering(float opticalDepth, float mu) {
+    float a = 1.0f;
+    float b = 1.0f;
+    float c = 1.0f;
+    float luminance = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        const float phase = Mix(HenyeyGreenstein(-0.2f * c, mu),
+                                HenyeyGreenstein(0.8f * c, mu), 0.3f);
+        luminance += b * phase * std::exp(-opticalDepth * a);
+        a *= 0.5f;
+        b *= 0.6f;
+        c *= 0.2f;
+    }
+    return luminance;
+}
+
+struct CloudQualityParams {
+    int viewSteps;
+    int lightSteps;
+    float detail;
+};
+
+CloudQualityParams CloudQualityFor(CloudQuality quality) {
+    switch (quality) {
+    case CloudQuality::Low: return {14, 2, 0.0f};
+    case CloudQuality::High: return {40, 5, 0.32f};
+    case CloudQuality::Balanced:
+    default: return {24, 3, 0.22f};
+    }
+}
+
+// Intersect a vertical ray with a shell around the Earth's centre
+// (skygl IntersectCloudLayer, specialised for a viewer near the ground).
+bool RayShell(float originHeight, float dirY, float radius, float& tNear, float& tFar) {
+    const float oy = originHeight + EarthRadius;
+    const float b = oy * dirY;
+    const float c = oy * oy - radius * radius;
+    const float disc = b * b - c;
+    if (disc < 0.0f) return false;
+    const float s = std::sqrt(disc);
+    tNear = -b - s;
+    tFar = -b + s;
+    return true;
 }
 
 float RayleighPhase(float cosTheta) {
@@ -276,183 +351,213 @@ Color CloudLayer(const Math::Vector3& direction,
                  const Math::Vector3& sunDirection,
                  const SkySettings& settings,
                  const Color& skyColor) {
-    if (!settings.enableClouds || direction.y <= 0.02f) {
+    if (!settings.enableClouds || settings.cloudCoverage <= 0.0f || direction.y <= 0.0f) {
         return skyColor;
     }
 
-    const int steps = CloudMarchSteps(settings.cloudQuality);
-    // Cumulus cells about 400-900 m wide so many separate clouds fill the sky.
-    const float scale = std::max(settings.cloudScale, 1e-6f) * 2.6f;
-    const float cloudiness = Clamp01(settings.cloudCoverage);
+    const CloudQualityParams quality = CloudQualityFor(settings.cloudQuality);
+    const float layerBottom = std::max(settings.cloudAltitude, 50.0f);
+    const float layerThickness = 2200.0f * std::max(settings.cloudThickness, 0.05f);
+    const float layerTop = layerBottom + layerThickness;
+    const float camHeight = cameraPosition.y;
+    if (camHeight >= layerTop) return skyColor;
+
+    // Spherical layer like skygl: the curvature bends the layer down to the
+    // horizon instead of stretching it into streaks.
+    float tEnter = 0.0f;
+    float tExit = 0.0f;
+    float unused = 0.0f;
+    if (!RayShell(camHeight, direction.y, EarthRadius + layerTop, unused, tExit)) return skyColor;
+    if (camHeight < layerBottom) {
+        float bottomFar = 0.0f;
+        if (!RayShell(camHeight, direction.y, EarthRadius + layerBottom, unused, bottomFar)) {
+            return skyColor;
+        }
+        tEnter = bottomFar;
+    }
+    constexpr float MaxDistance = 80000.0f;
+    if (tEnter >= MaxDistance) return skyColor;
+    tExit = std::min(tExit, std::min(MaxDistance, tEnter + layerThickness * 6.0f));
+    if (tExit <= tEnter) return skyColor;
+
+    // Base-noise frequency per metre.
+    const float baseFreq = std::max(settings.cloudScale, 1e-6f) * 3.2f;
+    const float userCoverage = Clamp01(settings.cloudCoverage);
     const float sharpness = std::clamp(settings.cloudSharpness, 0.1f, 4.0f);
-    const float edgeWidth = 0.13f / sharpness;
-    const float wind = settings.cloudTime * settings.cloudSpeed;
-    const Math::Vector3 windDirection = WindVector(settings.cloudWindDirection);
-    // The layer depth is scaled by the user facing thickness setting.
-    const float thicknessScale = std::max(settings.cloudThickness, 0.05f);
-    const float absorption = std::max(settings.cloudAbsorption, 0.0f);
-    const float intensity = std::max(settings.cloudIntensity, 0.0f);
-    const float sunDot = std::max(0.0f, direction.Dot(sunDirection));
+    const Math::Vector3 wind = WindVector(settings.cloudWindDirection);
+    const float drift = settings.cloudTime * settings.cloudSpeed;
+    const float windX = wind.x * drift;
+    const float windZ = wind.z * drift;
+
+    // skygl scattering / absorption coefficients (per metre).
+    const float sigmaS = 0.045f * std::max(settings.cloudAbsorption, 0.05f) * 0.5f * sharpness;
+    const float sigmaA = sigmaS * 0.02f;
+    const float sigmaT = sigmaS + sigmaA;
+
+    // Sun and sky light, in place of skygl's Bruneton atmosphere lookups.
+    const float day = Smoothstep(-0.12f, 0.25f, sunDirection.y);
+    const Color sunColor = ColorLerp(Color(1.0f, 0.50f, 0.26f), Color(1.0f, 0.96f, 0.90f),
+                                     Smoothstep(0.0f, 0.45f, sunDirection.y));
+    const float sunStrength = std::clamp(settings.sunIntensity / 5.0f, 0.0f, 2.0f) *
+                              std::max(settings.cloudIntensity, 0.0f) * day * 5.0f;
+    const Color sunLight = ColorScale(sunColor, sunStrength);
+    const Color skyAmbient = ColorAdd(
+        ColorScale(ColorLerp(settings.horizonColor, settings.zenithColor, 0.45f), 0.55f * day + 0.03f),
+        ColorScale(Color(0.62f, 0.66f, 0.74f), 0.32f * day + 0.02f));
+    const float mu = direction.Dot(sunDirection);
+    const float lightStepLength = layerThickness * 0.5f / static_cast<float>(quality.lightSteps);
+    const float horizontal2 = direction.x * direction.x + direction.z * direction.z;
+
+    const int steps = quality.viewSteps;
+    const float dt = (tExit - tEnter) / static_cast<float>(steps);
+    // A fixed (not random) start offset keeps the cached sky stable.
+    float t = tEnter + dt * 0.5f;
+
     Color radiance(0.0f, 0.0f, 0.0f, 0.0f);
     float transmittance = 1.0f;
+    float firstHit = -1.0f;
 
-    for (int layer = 0; layer < 2 && transmittance > 0.025f; ++layer) {
-        const float altitude = settings.cloudAltitude + (layer == 0 ? 0.0f : 1900.0f * thicknessScale);
-        const float thickness = (layer == 0 ? 1050.0f : 1450.0f) * thicknessScale;
-        const float layerScale = layer == 0 ? 1.0f : 0.68f;
-        const float densityWeight = layer == 0 ? 1.0f : 0.58f;
-        const float layerTop = altitude + thickness;
-        if (cameraPosition.y >= layerTop) continue;
-        const float startHeight = std::clamp(
-            (std::max(altitude, cameraPosition.y) - altitude) / thickness, 0.0f, 1.0f);
-        const float segmentLength = thickness * (1.0f - startHeight) /
-                                    (static_cast<float>(steps) * direction.y);
-        const float opticalStep = segmentLength / 900.0f * densityWeight;
+    for (int i = 0; i < steps && transmittance > 0.02f; ++i, t += dt) {
+        const float px = cameraPosition.x + direction.x * t;
+        const float pz = cameraPosition.z + direction.z * t;
+        // Height above the curved ground.
+        const float altitude = camHeight + direction.y * t -
+                               (horizontal2 * t * t) / (2.0f * EarthRadius);
+        const float h = (altitude - layerBottom) / layerThickness;
+        if (h <= 0.0f || h >= 1.0f) continue;
 
-        // The sample walks the ray; the horizontal advance per step is soft
-        // limited so the steps stay correlated at grazing angles.  Without the
-        // limit the layer tears into sheets near the horizon.
-        const float startRayDistance =
-            (altitude + startHeight * thickness - cameraPosition.y) / direction.y;
-        float sampleX = cameraPosition.x + direction.x * startRayDistance;
-        float sampleZ = cameraPosition.z + direction.z * startRayDistance;
+        const float bx = px * baseFreq + windX;
+        const float bz = pz * baseFreq + windZ;
+        const CloudWeather weather = SampleWeather(bx, bz, userCoverage);
+        if (weather.coverage <= 0.01f) continue;
 
-        for (int step = 0; step < steps && transmittance > 0.025f; ++step) {
-            // The height is never jittered per pixel: moving the sample height
-            // moves the horizontal position by kilometres at grazing angles,
-            // which shows up as vertical streaks.
-            const float height = startHeight + (1.0f - startHeight) *
-                (static_cast<float>(step) + 0.35f) / static_cast<float>(steps);
-            const float rayDistance =
-                (altitude + height * thickness - cameraPosition.y) / direction.y;
-            const float layerOffset = static_cast<float>(layer) * 37.43f;
+        const Math::Vector3 p(bx, altitude * baseFreq * 1.6f, bz);
+        const float detailFade = 1.0f - Smoothstep(8000.0f, 30000.0f, t);
+        const float density = CloudDensity(p, h, weather, quality.detail * detailFade,
+                                           quality.detail > 0.0f && detailFade > 0.05f);
+        if (density <= 1e-4f) continue;
+        if (firstHit < 0.0f) firstHit = t;
 
-            float stepX = (cameraPosition.x + direction.x * rayDistance) - sampleX;
-            float stepZ = (cameraPosition.z + direction.z * rayDistance) - sampleZ;
-            const float stepCells = std::sqrt(stepX * stepX + stepZ * stepZ) * scale;
-            const float limiter = 0.45f / (0.45f + stepCells);
-            sampleX += stepX * limiter;
-            sampleZ += stepZ * limiter;
-
-            const Math::Vector3 worldPosition(sampleX, altitude + height * thickness, sampleZ);
-            const Math::Vector3 position(
-                (worldPosition.x * scale + wind * windDirection.x *
-                 (layer == 0 ? 1.0f : 0.48f) +
-                 layerOffset) * layerScale,
-                (height * 0.72f + layerOffset * 0.113f) * layerScale,
-                (worldPosition.z * scale + wind * windDirection.z *
-                 (layer == 0 ? 1.0f : 0.48f) - layerOffset * 0.71f) * layerScale);
-            const float localCoverage = cloudiness * (layer == 0 ? 1.0f : 0.64f);
-            const float detailFade = 1.0f - Smoothstep(10000.0f, 30000.0f, rayDistance);
-            const float occupancy = CloudDensity(position, height, localCoverage,
-                                                  edgeWidth, settings.cloudQuality, detailFade);
-            if (occupancy <= 1e-4f) continue;
-            const float alpha = 1.0f - std::exp(-occupancy * opticalStep * 5.0f * absorption);
-            const int shadowSamples = sunDirection.y <= 0.0f ? 0 :
-                (settings.cloudQuality == CloudQuality::Low ? 1 :
-                 (settings.cloudQuality == CloudQuality::High ? 3 : 2));
-            float shadowDensity = 0.0f;
-            for (int shadowStep = 0; shadowStep < shadowSamples; ++shadowStep) {
-                const float sampleIndex = static_cast<float>(shadowStep + 1);
-                const float lightDistance = 180.0f * sampleIndex * (sampleIndex + 1.0f) * 0.5f;
-                const Math::Vector3 lightStep(
-                    sunDirection.x * scale,
-                    sunDirection.y * 0.65f / thickness,
-                    sunDirection.z * scale);
-                const Math::Vector3 shadowPosition =
-                    position + lightStep * (layerScale * lightDistance);
-                const float shadowHeight = height +
-                    sunDirection.y * lightDistance / thickness;
-                const float weight = 1.0f / (1.0f + 0.55f * static_cast<float>(shadowStep));
-                shadowDensity += CloudDensity(shadowPosition, shadowHeight, localCoverage,
-                                               edgeWidth, CloudQuality::Low, 0.0f) * weight;
+        // Light march toward the sun (skygl ComputeLightVisibility).
+        float lightDepth = 0.0f;
+        if (sunDirection.y > -0.05f) {
+            for (int s = 0; s < quality.lightSteps; ++s) {
+                const float lt = lightStepLength * (static_cast<float>(s) + 0.5f);
+                const float lAlt = altitude + sunDirection.y * lt;
+                const float lh = (lAlt - layerBottom) / layerThickness;
+                if (lh >= 1.0f) break;
+                const float lx = (px + sunDirection.x * lt) * baseFreq + windX;
+                const float lz = (pz + sunDirection.z * lt) * baseFreq + windZ;
+                const CloudWeather lw = SampleWeather(lx, lz, userCoverage);
+                lightDepth += CloudDensity(Math::Vector3(lx, lAlt * baseFreq * 1.6f, lz),
+                                           lh, lw, 0.0f, false);
             }
-            const float sunlight = std::exp(-shadowDensity * 0.95f);
-            const float edgeRim = 4.0f * occupancy * (1.0f - occupancy);
-            const float silver = std::pow(sunDot, 8.0f) * edgeRim * sunlight * 1.05f;
-            const float day = Smoothstep(-0.12f, 0.25f, sunDirection.y);
-            const Color ambient = ColorLerp(Color(0.05f, 0.06f, 0.095f), Color(0.66f, 0.71f, 0.80f), day);
-            const Color skyBounce = ColorScale(Color(0.40f, 0.52f, 0.72f), 0.11f * day);
-            const Color warmLight = ColorLerp(Color(1.0f, 0.58f, 0.32f), Color(1.0f, 0.97f, 0.91f),
-                Smoothstep(0.0f, 0.5f, sunDirection.y));
-            const float underside = 1.0f - Smoothstep(0.06f, 0.58f, height);
-            const float upperIllumination = Smoothstep(0.12f, 0.82f, height) *
-                                            (0.55f + 0.45f * day);
-            const float scatteringPhase = 0.35f + 0.65f * std::pow(sunDot, 4.0f);
-            const Color shaded = ColorAdd(
-                ColorScale(ambient, (0.62f + height * 0.45f) *
-                                    (1.0f - underside * 0.28f)),
-                skyBounce);
-            const Color cloudColor = ColorAdd(shaded,
-                ColorScale(warmLight, (sunlight * (0.45f + 0.75f * upperIllumination) *
-                    scatteringPhase + silver) * day * intensity *
-                    std::clamp(settings.sunIntensity / 3.0f, 0.0f, 2.0f)));
-
-            const float distanceFade = 1.0f - Smoothstep(25000.0f, 70000.0f, rayDistance);
-            const float coverage = alpha * Clamp01(settings.cloudOpacity) * distanceFade;
-            const float covered = coverage * transmittance;
-            const float aerialFade = Smoothstep(9000.0f, 48000.0f, rayDistance);
-            const Color distantCloud = ColorLerp(cloudColor, skyColor,
-                aerialFade * (0.22f + 0.30f * (1.0f - direction.y)));
-            radiance = ColorAdd(radiance, ColorScale(distantCloud, covered));
-            transmittance *= 1.0f - coverage;
+            lightDepth *= lightStepLength * sigmaT * 0.06f;
         }
+        const float visibility = MultipleOctaveScattering(lightDepth, mu) * Pi;
+
+        const float sampleSigmaS = sigmaS * density;
+        const float sampleSigmaT = std::max(sigmaT * density, 1e-6f);
+        // Powder effect: darker sun-facing interiors, bright edges.
+        const float powder = 1.0f - std::exp(-density * 2.0f);
+        const float powderEffect = Mix(1.0f, powder, Smoothstep(0.5f, -0.5f, mu));
+        // Sky light is brighter near the top of the layer, dim underneath.
+        const float ambientHeight = Mix(0.35f, 1.2f, Smoothstep(0.0f, 0.7f, h));
+        const Color inscatter = ColorScale(
+            ColorAdd(ColorScale(sunLight, visibility * powderEffect),
+                     ColorScale(skyAmbient, ambientHeight)),
+            sampleSigmaS);
+
+        const float stepTransmittance = std::exp(-sampleSigmaT * dt);
+        // Energy-conserving integration (Hillaire 2016), as in skygl.
+        const float integral = (1.0f - stepTransmittance) / sampleSigmaT;
+        radiance = ColorAdd(radiance, ColorScale(inscatter, transmittance * integral));
+        transmittance *= stepTransmittance;
     }
-    Color result = ColorAdd(ColorScale(skyColor, transmittance), radiance);
+
+    if (firstHit < 0.0f) return skyColor;
+
+    const float opacity = 1.0f - transmittance;
+    if (opacity <= 1e-4f) return skyColor;
+    // Aerial perspective: distant clouds melt into the sky (skygl fog).
+    const float fog = std::exp(-firstHit / (MaxDistance / 2.5f));
+    const float horizonFade = Smoothstep(0.0f, 0.06f, direction.y);
+    const Color cloudColor = ColorLerp(skyColor, ColorScale(radiance, 1.0f / opacity), fog);
+    const float alpha = opacity * Clamp01(settings.cloudOpacity) * Mix(0.35f, 1.0f, fog) * horizonFade;
+    Color result = ColorLerp(skyColor, cloudColor, alpha);
     result.a = 1.0f;
     return result;
 }
 
-// Cirrus veil, ported from the Sky3D plugin: a thin high layer projected on
-// the view direction, sampled twice with different phases and scales so the
-// veil has depth instead of reading as a flat sheet.
+// High-altitude clouds (skygl HighAltitudeCloud): cirrus and altocumulus on a
+// shell far above the cumulus.  skygl paints them from a texture; here cirrus
+// is fBm stretched along the wind and alto is a cellular field.
 Color CirrusLayer(const Math::Vector3& direction,
                   const Math::Vector3& cameraPosition,
                   const Math::Vector3& sunDirection,
                   const SkySettings& settings,
                   const Color& skyColor) {
-    (void)cameraPosition;
-    if (!settings.enableCirrus || direction.y <= 0.02f) {
+    if (!settings.enableCirrus || settings.cirrusCoverage <= 0.0f || direction.y <= 0.0f) {
         return skyColor;
     }
 
-    // Project the view ray onto a plane at infinity (Sky3D: pos.xz / pos.y).
-    // The projection blows up towards the horizon; capping it keeps the veil
-    // from aliasing into noise, and the fade below hides the cap.
-    const float invHeight = std::min(1.0f / direction.y, 8.0f);
-    const float scale = settings.cirrusScale;
-    const float projectedX = direction.x * invHeight * scale;
-    const float projectedZ = direction.z * invHeight * scale;
+    constexpr float HighCloudsHeight = 8500.0f;
+    float unused = 0.0f;
+    float t = 0.0f;
+    if (!RayShell(cameraPosition.y, direction.y, EarthRadius + HighCloudsHeight, unused, t) ||
+        t <= 0.0f) {
+        return skyColor;
+    }
 
-    // The veil drifts slower than the cumulus, which is what makes it read as
-    // a much higher layer.
     const Math::Vector3 wind = WindVector(settings.cloudWindDirection);
-    const float driftAmount = settings.cloudTime * settings.cloudSpeed * settings.cirrusSpeed;
-    const float driftX = wind.x * driftAmount;
-    const float driftZ = wind.z * driftAmount;
+    const float drift = settings.cloudTime * settings.cloudSpeed * settings.cirrusSpeed * 3.5f;
+    const float freq = 0.00011f * std::max(settings.cirrusScale, 0.05f);
+    const float x = (cameraPosition.x + direction.x * t) * freq;
+    const float z = (cameraPosition.z + direction.z * t) * freq;
 
-    const float first = Perlin3D({projectedX + driftX, 0.37f, projectedZ + driftZ});
-    const float second = Perlin3D({projectedX * 2.13f + driftX * 1.7f + 11.3f, 0.71f,
-                                   projectedZ * 2.13f + driftZ * 1.7f - 7.1f});
-    const float noiseValue = (first + second) * 0.5f;
+    // Wind space, so cirrus streaks line up with the wind.
+    const float along = x * wind.x + z * wind.z + drift;
+    const float across = -x * wind.z + z * wind.x;
 
-    // Sky3D: density = noise - (1 - coverage).
-    const float density = Clamp01(noiseValue - (1.0f - Clamp01(settings.cirrusCoverage)));
-    if (density <= 0.001f) {
-        return skyColor;
-    }
+    // === Cirrus (skygl R channel): wispy and anisotropic ===
+    const float warp = Perlin3D({along * 0.6f, 0.13f, across * 0.6f}) - 0.5f;
+    float cirrus = Perlin3D({along * 0.55f, 0.41f, (across + warp * 0.9f) * 3.2f}) * 0.6f +
+                   Perlin3D({along * 1.3f + 5.0f, 0.83f, (across + warp) * 7.5f}) * 0.4f;
+    const float coverage = Clamp01(settings.cirrusCoverage);
+    cirrus = Clamp01(Remap(cirrus, 1.0f - coverage * 0.75f, 1.0f, 0.0f, 1.0f));
+    cirrus *= Perlin3D({along * 0.18f - 3.0f, 0.57f, across * 0.18f}) * 1.4f;
 
-    const float shadow = std::exp(-std::max(settings.cirrusAbsorption, 0.0f) * density);
-    float alpha = Clamp01(density * settings.cirrusThickness);
+    // === Alto (skygl G channel): small puffs, slower than cirrus ===
+    const float altoDrift = drift * (2.0f / 3.5f);
+    const Math::Vector3 altoP((x + wind.x * altoDrift) * 6.0f, 0.3f,
+                              (z + wind.z * altoDrift) * 6.0f);
+    const float altoMask = Clamp01(Remap(Perlin3D({x * 0.45f + 9.0f, 0.61f, z * 0.45f}),
+                                         1.05f - coverage * 0.6f, 1.0f, 0.0f, 1.0f));
+    const float alto = altoMask > 0.0f
+        ? Clamp01((1.0f - Worley3D(altoP)) * 1.6f - 0.7f) * altoMask
+        : 0.0f;
 
+    const float thickness = std::max(settings.cirrusThickness, 0.0f) * 0.25f;
+    float alphaCirrus = Clamp01(cirrus * thickness);
+    float alphaAlto = Clamp01(alto * thickness * 0.9f);
+
+    // Forward-scattering phase plus sky light (skygl).
+    const float mu = direction.Dot(sunDirection);
+    const float phase = Mix(HenyeyGreenstein(-0.1f, mu), HenyeyGreenstein(0.2f, mu), 0.2f) * 4.0f * Pi;
     const float day = Smoothstep(-0.12f, 0.25f, sunDirection.y);
-    const Color tint = ColorLerp(Color(0.46f, 0.50f, 0.62f), Color(1.0f, 0.98f, 0.95f), day);
-    const Color veil = ColorScale(tint, density * shadow * std::max(settings.cirrusIntensity, 0.0f));
+    const Color sunColor = ColorLerp(Color(1.0f, 0.55f, 0.32f), Color(1.0f, 0.97f, 0.93f),
+                                     Smoothstep(0.0f, 0.4f, sunDirection.y));
+    const float shadow = std::exp(-std::max(settings.cirrusAbsorption, 0.0f) * 0.25f * (cirrus + alto));
+    const Color scatter = ColorAdd(
+        ColorScale(sunColor, phase * day * shadow * std::max(settings.cirrusIntensity, 0.0f) * 0.9f),
+        ColorScale(settings.zenithColor, 0.35f * day + 0.02f));
 
-    // Part of the sky keeps shining through the veil.  The veil fades out
-    // towards the horizon, where the projection is compressed.
-    alpha *= Smoothstep(0.02f, 0.16f, direction.y);
-    Color result = ColorLerp(skyColor, ColorAdd(veil, ColorScale(skyColor, 0.5f)), alpha);
+    const float fog = std::exp(-t / 90000.0f) * Smoothstep(0.0f, 0.12f, direction.y);
+    alphaCirrus *= fog;
+    alphaAlto *= fog;
+
+    Color result = ColorLerp(skyColor, scatter, alphaCirrus);
+    result = ColorLerp(result, ColorScale(scatter, 0.92f), alphaAlto);
     result.a = 1.0f;
     return result;
 }
