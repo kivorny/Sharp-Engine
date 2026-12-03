@@ -9,7 +9,6 @@
 
 #include "Engine/3D/Renderer/Material3D.hpp"
 #include "Engine/3D/Renderer/Sky.hpp"
-#include "Engine/3D/Renderer/Sky/SkyGLIntegration.hpp"
 #include "Engine/3D/Math/Vector3.hpp"
 #include "Engine/3D/Math/Matrix4x4.hpp"
 #include "Engine/3D/Math/Transform3D.hpp"
@@ -18,7 +17,6 @@
 #include "Engine/2D/Renderer/Color.hpp"
 
 #include <cstdint>
-#include <memory>
 #include <unordered_map>
 
 namespace Sharp::Renderer {
@@ -80,7 +78,6 @@ public:
     void ClearSky() noexcept { m_SkyEnabled = false; }
     bool HasSky() const noexcept { return m_SkyEnabled; }
     void DrawSky(const Camera3D& camera);
-    void UpdateSky(float deltaTime);
 
     // ── Geometry ──────────────────────────────────────────────
     void DrawMesh(const Geometry::Mesh3D& mesh,
@@ -268,7 +265,6 @@ private:
     // ── Sky state ─────────────────────────────────────────────
     bool        m_SkyEnabled  = false;
     SkySettings m_SkySettings;
-    std::unique_ptr<SkyGLBridge> m_SkyGLBridge;
 
     // ── Current frame size ────────────────────────────────────
     int m_Width  = 0;

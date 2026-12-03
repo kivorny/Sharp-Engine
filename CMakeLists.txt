@@ -31,6 +31,8 @@ file(GLOB_RECURSE ENGINE_2D_HEADERS CONFIGURE_DEPENDS
 file(GLOB_RECURSE ENGINE_3D_SOURCES CONFIGURE_DEPENDS
     "Engine/3D/*.cpp"
 )
+# SkyGL is a separate GLAD/GLFW module and is not compatible with this GLES renderer.
+list(FILTER ENGINE_3D_SOURCES EXCLUDE REGEX "/Renderer/Sky/")
 file(GLOB_RECURSE ENGINE_3D_HEADERS CONFIGURE_DEPENDS
     "Engine/3D/*.hpp"
 )
@@ -81,8 +83,6 @@ target_include_directories(Engine2D PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(Engine3D STATIC ${ENGINE_3D_SOURCES} ${ENGINE_3D_HEADERS})
 target_include_directories(Engine3D PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/Engine/3D/Renderer/Sky
-    ${CMAKE_CURRENT_SOURCE_DIR}/Engine/3D/Renderer/Sky/src
 )
 target_link_libraries(Engine3D PUBLIC Engine2D)
 

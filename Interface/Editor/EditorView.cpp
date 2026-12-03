@@ -934,7 +934,6 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     Renderer::GPURenderer3D* renderer = m_GPURenderer3D.get();
     if (!renderer) return;
     if (!renderer->Begin(width, height)) return;
-    renderer->UpdateSky(deltaTime);
 #else
     if (!m_ViewportDepthBuffer ||
         m_ViewportDepthBuffer->GetWidth() != width ||
