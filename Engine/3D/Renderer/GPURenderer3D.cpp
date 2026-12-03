@@ -381,55 +381,104 @@ float worley3D(vec3 point) {
     return sqrt(nearestSquared);
 }
 
-float cloudDensity(vec3 p, float height, float coverage, float edgeWidth,
-                   int quality, float detailFade) {
+float remap(float value, float oldMin, float oldMax, float newMin, float newMax) {
+    return mix(newMin, newMax, clamp((value - oldMin) / max(oldMax - oldMin, 1e-5), 0.0, 1.0));
+}
+
+float worleyFbm(vec3 p) {
+    float first = 1.0 - clamp(worley3D(p), 0.0, 1.0);
+    float second = 1.0 - clamp(worley3D(p * 2.03 + vec3(7.1, 2.8, 4.3)), 0.0, 1.0);
+    return first * 0.75 + second * 0.25;
+}
+
+float HeightGradient(float h, float cloudType) {
+    float stratus = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.08, 0.25, h));
+    float cumulus = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.32, 0.70, h));
+    float cumulonimbus = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.40, 0.95, h));
+    float a = 1.0 - cloudType;
+    return (a * a) * stratus + (2.0 * cloudType * a) * cumulus +
+           (cloudType * cloudType) * cumulonimbus;
+}
+
+float cloudDensity(vec3 p, float height, float coverage, float sharpness,
+                   bool includeDetail) {
     if (height <= 0.0 || height >= 1.0 || coverage <= 0.0) return 0.0;
 
-    float weather = perlin3D(vec3(p.x * 0.09, 0.19, p.z * 0.09)) * 0.65 +
-                    perlin3D(vec3(p.x * 0.22 + 9.0, 0.37,
-                                  p.z * 0.22 - 13.0)) * 0.35;
-    float regionalCoverage = clamp(coverage * mix(0.48, 1.68, weather), 0.0, 1.0);
-    if (regionalCoverage <= 0.025) return 0.0;
+    float weather = perlin3D(vec3(p.x * 0.10, 0.23, p.z * 0.10)) * 0.65 +
+                    perlin3D(vec3(p.x * 0.23 + 9.0, 0.41,
+                                  p.z * 0.23 - 13.0)) * 0.35;
+    float regionalCoverage = clamp(coverage * mix(0.45, 1.55, weather), 0.0, 1.0);
+    if (regionalCoverage <= 0.01) return 0.0;
 
-    float warp = perlin3D(vec3(p.x * 0.12 + 17.0, 0.29,
-                               p.z * 0.12 - 11.0)) - 0.5;
-    vec3 warped = vec3(p.x + warp * 0.68, p.y, p.z - warp * 0.68);
+    float cloudType = clamp(perlin3D(vec3(p.x * 0.055 - 13.0, 0.77,
+                                           p.z * 0.055 + 4.0)) * 1.5 - 0.15, 0.0, 1.0);
+    float gradient = HeightGradient(height, cloudType);
+    if (gradient <= 0.001) return 0.0;
 
-    vec3 cellPosition = vec3(warped.x * 0.58, warped.y * 0.92,
-                             warped.z * 0.58);
-    float lobes = 1.0 - smoothstep(0.48, 1.08, worley3D(cellPosition));
-    float broad = perlin3D(vec3(warped.x * 0.26, warped.y * 0.48,
-                                warped.z * 0.26)) * 0.56 +
-                  perlin3D(vec3(warped.x * 0.92, warped.y * 1.55,
-                                warped.z * 0.92)) * 0.30 +
-                  perlin3D(vec3(warped.x * 2.2, warped.y * 3.1,
-                                warped.z * 2.2)) * 0.14;
-    float shape = lobes * 0.58 + broad * 0.32 +
-                  (weather - 0.5) * 0.10;
+    float perlin = perlin3D(p) * 0.65 +
+                   perlin3D(p * 2.0 + vec3(11.0, 3.0, 7.0)) * 0.35;
+    perlin = clamp((perlin - 0.5) * 2.2 + 0.5, 0.0, 1.0);
+    float lowFbm = worleyFbm(p * 1.4);
+    float perlinWorley = remap(perlin, lowFbm - 1.0, 1.0, 0.0, 1.0);
+    float baseCloud = remap(perlinWorley, -(1.0 - lowFbm), 1.0, 0.0, 1.0);
+    float threshold = 1.0 - regionalCoverage;
+    float edge = mix(0.22, 0.055, clamp(sharpness / 4.0, 0.0, 1.0));
+    baseCloud = smoothstep(threshold, min(threshold + edge, 1.0), baseCloud) *
+                regionalCoverage * gradient;
+    if (baseCloud <= 0.001) return 0.0;
 
-    float threshold = mix(1.08, 0.55, regionalCoverage) +
-                      smoothstep(0.48, 0.96, height) * 0.025;
-    float top = mix(0.58, 0.99,
-                    clamp(weather * 0.30 + broad * 0.25 + lobes * 0.45, 0.0, 1.0));
-    float base = smoothstep(0.035, 0.12, height);
-    float profile = base *
-                    (1.0 - smoothstep(top - 0.08, top + 0.015, height));
-
-    float body = smoothstep(threshold, threshold + edgeWidth, shape);
-    if (detailFade > 0.01 && body > 0.0 && body < 0.95) {
-        float detailScale = quality == 2 ? 10.5 : (quality == 0 ? 6.0 : 8.0);
-        float detailAmount = quality == 0 ? 0.045 : (quality == 2 ? 0.14 : 0.095);
-        float erosionStrength = mix(0.35, 1.65, height);
-        float detail = perlin3D(warped * detailScale);
-        if (quality == 2 && detailFade > 0.45) {
-            detail = detail * 0.72 +
-                (1.0 - clamp(worley3D(warped * (detailScale * 0.68)), 0.0, 1.0)) * 0.28;
-        }
-        float erosion = max(0.0, 0.5 - detail) * detailAmount * detailFade *
-                        (1.0 - body) * erosionStrength;
-        body = smoothstep(threshold, threshold + edgeWidth, shape - erosion);
+    if (includeDetail) {
+        vec3 detailPosition = p * 3.6 + vec3(0.0, height * 2.3, 0.0);
+        float detailWorley = worleyFbm(detailPosition);
+        float detailPerlin = perlin3D(detailPosition * 1.7);
+        float detail = detailWorley * 0.72 + detailPerlin * 0.28;
+        float erosion = detail * mix(0.12, 0.34, height) * (1.0 - baseCloud * 0.35);
+        baseCloud = max(baseCloud - erosion, 0.0);
     }
-    return body * profile;
+    return clamp(baseCloud, 0.0, 1.0);
+}
+
+float HenyeyGreenstein(float g, float costh) {
+    float denominator = max(1.0 + g * g - 2.0 * g * costh, 1e-4);
+    return (1.0 - g * g) / (4.0 * 3.14159265 * pow(denominator, 1.5));
+}
+
+bool raySphere(vec3 origin, vec3 direction, vec3 center, float radius,
+               out float nearHit, out float farHit) {
+    nearHit = -1.0;
+    farHit = -1.0;
+    vec3 offset = origin - center;
+    float b = dot(offset, direction);
+    float discriminant = b * b - dot(offset, offset) + radius * radius;
+    if (discriminant < 0.0) return false;
+    float root = sqrt(discriminant);
+    nearHit = -b - root;
+    farHit = -b + root;
+    return farHit >= 0.0;
+}
+
+bool intersectCloudLayer(vec3 origin, vec3 direction, float innerRadius,
+                         float outerRadius, out float tEnter, out float tExit) {
+    const vec3 earthCenter = vec3(0.0, -6360000.0, 0.0);
+    float innerNear, innerFar, outerNear, outerFar;
+    bool hasInnerHit = raySphere(origin, direction, earthCenter, innerRadius,
+                                 innerNear, innerFar);
+    if (!raySphere(origin, direction, earthCenter, outerRadius, outerNear, outerFar)) return false;
+
+    float cameraRadius = length(origin - earthCenter);
+    if (cameraRadius < innerRadius) {
+        tEnter = innerFar;
+        tExit = outerFar;
+    } else if (cameraRadius < outerRadius) {
+        tEnter = 0.0;
+        tExit = innerNear > 0.0 ? innerNear : outerFar;
+    } else {
+        if (outerNear < 0.0) return false;
+        tEnter = outerNear;
+        tExit = hasInnerHit && innerNear > 0.0 ? innerNear : outerFar;
+    }
+    tEnter = max(tEnter, 0.0);
+    return tExit > tEnter;
 }
 
 void main() {
@@ -471,125 +520,107 @@ void main() {
               horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
     sky += uSkyHorizon * uAmbient * 0.08;
 
-    // ── Cumulus cloud layer (Sky3D volumetric model) ─────────────────────────
-    // The Sky3D Godot plugin marches a slab of noise along the view ray and
-    // accumulates the result with an absorption term, which gives the clouds
-    // real volume and a dark base.
-    //
-    // Two details decide whether this looks right or turns into streaks:
-    //
-    //  1. The march is parameterised by HEIGHT, not by distance along the ray
-    //     (the plugin uses dir_step = rd / rd.y * march_step).  Marching by
-    //     ray distance spreads the samples over tens of kilometres at grazing
-    //     angles, so each slice lands in an unrelated part of the noise field
-    //     and the layer tears into sheets.
-    //  2. The FBM keeps the zero-centred isotropic recipe of the previous
-    //     implementation: a LARGE and MUTUALLY ASYMMETRIC offset per octave.
-    //     A shared offset aligns every octave in one direction and brings the
-    //     streaks straight back.
-    //
-    // The sample is never jittered per pixel: moving the sample height moves
-    // the horizontal position by kilometres at grazing angles, which shows up
-    // as vertical streaks.
+    // ── Cumulus cloud layer: curved volumetric shell ────────────────────────
     float cloudAmount = 0.0;
-    if (uCloudsEnabled != 0 && rayDir.y > 0.01) {
+    if (uCloudsEnabled != 0 && rayDir.y > 0.0 && uCloudCoverage > 0.0) {
         float safeScale  = max(uCloudScale, 1e-7);
         float cloudiness = clamp(uCloudCoverage, 0.0, 1.0);
         float sharpness  = clamp(uCloudSharpness, 0.1, 4.0);
-        float edgeWidth  = 0.18 / sharpness;
-        float thickness  = max(uCloudThickness, 0.05);
-        float absorption = max(uCloudAbsorption, 0.0);
+        float layerBottom = max(uCloudAltitude, 50.0);
+        float layerThickness = 2200.0 * max(uCloudThickness, 0.05);
+        float innerRadius = 6360000.0 + layerBottom;
+        float outerRadius = innerRadius + layerThickness;
+        float absorption = 0.00022 * max(uCloudAbsorption, 0.05) * sharpness;
         float intensity  = max(uCloudIntensity, 0.0);
-        float wind       = uCloudTime * uCloudSpeed;
+        float uvScale = safeScale * 2.4;
+        vec2 windOffset = uCloudWind * (uCloudTime * uCloudSpeed);
+        vec3 earthCenter = vec3(0.0, -6360000.0, 0.0);
+        float tEnter, tExit;
 
-        // The layer sits on the same reference height the old flat layer used.
-        float layerBase  = uCloudAltitude + 800.0;
-        float layerDepth = thickness * 3000.0;
-        float layerTop   = layerBase + layerDepth;
-        float yEnter = max(layerBase, uCameraPos.y);
-        float yExit  = layerTop;
+        if (intersectCloudLayer(uCameraPos, rayDir, innerRadius, outerRadius,
+                                tEnter, tExit)) {
+            tExit = min(tExit, 80000.0);
+            if (tExit > tEnter) {
+                int stepCount = uCloudQuality == 0 ? 16 : (uCloudQuality == 2 ? 24 : 20);
+                float stepLength = (tExit - tEnter) / float(stepCount);
+                float jitter = randomCell(ivec3(ivec2(gl_FragCoord.xy), 37));
+                float transmittance = 1.0;
+                float lightTransmittance;
+                vec3 radiance = vec3(0.0);
+                float cloudMu = dot(rayDir, sunDirection);
+                float phaseForward = HenyeyGreenstein(0.72, cloudMu);
+                float phaseBackward = HenyeyGreenstein(-0.25, cloudMu);
+                float phase = mix(phaseBackward, phaseForward, 0.78) * (4.0 * 3.14159265);
+                float day = smoothstep(-0.12, 0.25, sunDirection.y);
+                vec3 sunLight = uSunColor * max(uSunIntensity, 0.0) * day;
+                vec3 ambientLight = mix(vec3(0.12, 0.16, 0.23),
+                                        max(uSkyHorizon, vec3(0.0)), 0.55) *
+                                    (0.28 + max(uAmbient, 0.0) * 0.55);
+                float lightPath = min(layerThickness * 4.0,
+                                      layerThickness / max(sunDirection.y, 0.15));
+                float lightStep = lightPath * 0.25;
 
-        if (yExit > yEnter) {
-            int sliceCount = uCloudQuality == 0 ? 3 : (uCloudQuality == 2 ? 6 : 4);
-            float stepV    = (yExit - yEnter) / float(sliceCount);
+                for (int sampleIndex = 0; sampleIndex < 24; ++sampleIndex) {
+                    if (sampleIndex >= stepCount || transmittance < 0.015) break;
+                    float distanceAlongRay = tEnter + (float(sampleIndex) + jitter) * stepLength;
+                    vec3 worldPos = uCameraPos + rayDir * distanceAlongRay;
+                    float altitude = length(worldPos - earthCenter) - 6360000.0;
+                    float height = (altitude - layerBottom) / layerThickness;
+                    if (height <= 0.0 || height >= 1.0) continue;
 
-            // Base frequency: safeScale * 0.7 keeps the blob size the previous
-            // implementation used.
-            float uvScale   = safeScale * 0.7;
-            vec2  windOffset = vec2(0.6, 0.45) * wind;
-            float transmittance = 1.0;
-            vec3  radiance = vec3(0.0);
+                    vec3 cloudPosition = vec3(worldPos.x * uvScale + windOffset.x,
+                                              altitude * uvScale * 1.6,
+                                              worldPos.z * uvScale + windOffset.y);
+                    float detailFade = 1.0 - smoothstep(8000.0, 30000.0, distanceAlongRay);
+                    float density = cloudDensity(cloudPosition, height, cloudiness,
+                                                 sharpness, detailFade > 0.05);
+                    if (density <= 0.001) continue;
 
-            // The sample walks the ray; the horizontal advance per slice is
-            // soft limited so the slices stay correlated at grazing angles.
-            vec2 prevXZ = uCameraPos.xz +
-                          rayDir.xz * ((yEnter - uCameraPos.y) / rayDir.y);
+                    lightTransmittance = 0.0;
+                    if (sunDirection.y > 0.0) {
+                        float lightDepth = 0.0;
+                        for (int lightIndex = 0; lightIndex < 4; ++lightIndex) {
+                            float lightDistance = lightStep * (float(lightIndex) + 0.5);
+                            vec3 lightPos = worldPos + sunDirection * lightDistance;
+                            float lightAltitude = length(lightPos - earthCenter) - 6360000.0;
+                            float lightHeight = (lightAltitude - layerBottom) / layerThickness;
+                            if (lightHeight <= 0.0 || lightHeight >= 1.0) break;
+                            vec3 lightCloudPosition = vec3(
+                                lightPos.x * uvScale + windOffset.x,
+                                lightAltitude * uvScale * 1.6,
+                                lightPos.z * uvScale + windOffset.y);
+                            lightDepth += cloudDensity(lightCloudPosition, lightHeight,
+                                                       cloudiness, sharpness, false) * lightStep;
+                        }
+                        lightTransmittance = exp(-lightDepth * absorption * 1.35);
+                    }
 
-            for (int slice = 0; slice < 6; ++slice) {
-                if (slice >= sliceCount) break;
-                if (transmittance < 0.02) break;
+                    float powder = 1.0 - exp(-density * 2.0);
+                    float powderEffect = mix(1.0, powder,
+                                             1.0 - smoothstep(-0.5, 0.5, cloudMu));
+                    float sampleSigmaS = absorption * 0.90 * density;
+                    float sampleSigmaT = max(absorption * density, 1e-6);
+                    float stepTransmittance = exp(-sampleSigmaT * stepLength);
+                    float integral = (1.0 - stepTransmittance) / sampleSigmaT;
+                    float baseLight = mix(0.24, 0.68, smoothstep(0.08, 0.72, height));
+                    float silverLining = 1.0 + 1.8 * density * (1.0 - density) *
+                                         pow(max(sunDot, 0.0), 3.0);
+                    vec3 inscatter = (sunLight * phase * lightTransmittance * powderEffect +
+                                      ambientLight * baseLight) * sampleSigmaS * silverLining;
+                    radiance += transmittance * inscatter * integral;
+                    transmittance *= stepTransmittance;
+                }
 
-                float h = (float(slice) + 0.35) / float(sliceCount);
-                float y = yEnter + h * (yExit - yEnter);
-
-                vec2 wantXZ = uCameraPos.xz +
-                              rayDir.xz * ((y - uCameraPos.y) / rayDir.y);
-                vec2 stepXZ = wantXZ - prevXZ;
-                float stepCells = length(stepXZ) * uvScale;
-                float limiter = 0.45 / (0.45 + stepCells);
-                prevXZ += stepXZ * limiter;
-                vec3 worldPos = vec3(prevXZ.x, y, prevXZ.y);
-
-                // Vertical profile: dense at the base, eroded towards the top.
-                float profile = smoothstep(0.0, 0.12, h) *
-                                (1.0 - smoothstep(0.55, 1.0, h));
-                if (profile <= 0.002) continue;
-
-                vec3 cloudPosition = vec3(
-                    worldPos.x * uvScale + windOffset.x,
-                    h * 0.72,
-                    worldPos.z * uvScale + windOffset.y);
-                float detailFade = 1.0 - smoothstep(10000.0, 30000.0,
-                                                     (y - uCameraPos.y) / rayDir.y);
-                float density = cloudDensity(cloudPosition, h, cloudiness,
-                                             edgeWidth, uCloudQuality, detailFade);
-                if (density <= 0.002) continue;
-
-                // ── Lighting ─────────────────────────────────────────────────
-                // Dense bases stay cool and shaded; the upper surface follows
-                // the sun, with stronger silver lining on illuminated rims.
-                float edgeRim = 4.0 * density * (1.0 - density);
-                float verticalLight = smoothstep(0.05, 0.82, h);
-                float lit = clamp(0.38 + verticalLight * 0.62 +
-                                  sunDot * edgeRim * 0.34, 0.0, 1.0);
-                lit *= 0.72 + 0.28 * daylight;
-
-                float day      = smoothstep(-0.12, 0.25, sunDirection.y);
-                vec3 shadowCol = mix(vec3(0.10, 0.12, 0.18),
-                                     vec3(0.38, 0.43, 0.52), day);
-                vec3 litCol    = mix(vec3(0.97, 0.63, 0.42), vec3(1.00, 0.995, 0.97),
-                                     smoothstep(0.0, 0.5, sunDirection.y)) * max(day, 0.15);
-                float thicknessFactor = clamp(density / max(edgeWidth * 3.5, 0.001),
-                                              0.0, 1.0);
-                vec3 cloudColor = mix(shadowCol, litCol, lit * (1.0 - 0.26 * thicknessFactor));
-                // Silver lining on the sunward edges.
-                cloudColor += litCol * pow(max(sunDot, 0.0), 10.0) *
-                              (1.0 - thicknessFactor) * 0.28;
-
-                // ── Absorption ───────────────────────────────────────────────
-                float alpha = 1.0 - exp(-density * absorption * 0.004 * stepV);
-                alpha *= clamp(uCloudOpacity, 0.0, 1.0);
-                // Horizon and distance fade.
-                alpha *= smoothstep(0.015, 0.13, rayDir.y);
-                float dist = (y - uCameraPos.y) / rayDir.y;
-                alpha *= 1.0 - smoothstep(28000.0, 65000.0, dist);
-
-                radiance += cloudColor * (alpha * transmittance) * intensity;
-                transmittance *= 1.0 - alpha;
-                cloudAmount = max(cloudAmount, alpha);
+                float opacity = (1.0 - transmittance) * clamp(uCloudOpacity, 0.0, 1.0);
+                float horizonFade = smoothstep(0.0, 0.06, rayDir.y);
+                float distanceFade = 1.0 - smoothstep(30000.0, 80000.0, tEnter);
+                opacity *= horizonFade * distanceFade;
+                float fog = exp(-tEnter / 32000.0);
+                vec3 cloudColor = mix(sky, radiance * intensity /
+                                      max(1.0 - transmittance, 1e-4), fog);
+                sky = mix(sky, cloudColor, opacity);
+                cloudAmount = opacity;
             }
-
-            sky = sky * transmittance + radiance;
         }
     }
 
