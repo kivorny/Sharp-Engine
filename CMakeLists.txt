@@ -31,8 +31,6 @@ file(GLOB_RECURSE ENGINE_2D_HEADERS CONFIGURE_DEPENDS
 file(GLOB_RECURSE ENGINE_3D_SOURCES CONFIGURE_DEPENDS
     "Engine/3D/*.cpp"
 )
-# SkyGL is a separate GLAD/GLFW module and is not compatible with this GLES renderer.
-list(FILTER ENGINE_3D_SOURCES EXCLUDE REGEX "/Renderer/Sky/")
 file(GLOB_RECURSE ENGINE_3D_HEADERS CONFIGURE_DEPENDS
     "Engine/3D/*.hpp"
 )
