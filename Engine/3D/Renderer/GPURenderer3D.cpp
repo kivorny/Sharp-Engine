@@ -316,173 +316,134 @@ uniform float uStarIntensity;
 
 out vec4 fragColor;
 
-const vec3 kPerlinGradients[12] = vec3[12](
-    vec3( 0.70710678,  0.70710678, 0.0), vec3(-0.70710678,  0.70710678, 0.0),
-    vec3( 0.70710678, -0.70710678, 0.0), vec3(-0.70710678, -0.70710678, 0.0),
-    vec3( 0.70710678, 0.0,  0.70710678), vec3(-0.70710678, 0.0,  0.70710678),
-    vec3( 0.70710678, 0.0, -0.70710678), vec3(-0.70710678, 0.0, -0.70710678),
-    vec3(0.0,  0.70710678,  0.70710678), vec3(0.0, -0.70710678,  0.70710678),
-    vec3(0.0,  0.70710678, -0.70710678), vec3(0.0, -0.70710678, -0.70710678)
-);
-
-uint hashCell(ivec3 cell) {
-    uvec3 p = uvec3(cell);
-    uint value = p.x * 1597334677u ^ p.y * 3812015801u ^ p.z * 2798796415u;
-    value ^= value >> 16;
-    value *= 0x7feb352du;
-    value ^= value >> 15;
-    value *= 0x846ca68bu;
-    return value ^ (value >> 16);
+// Hash rápido e sem ramificações para GPUs móveis
+float hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
 }
 
-float randomCell(ivec3 cell) {
-    return float(hashCell(cell)) * (1.0 / 4294967295.0);
+// Ruído 3D suave de baixo custo
+float noise3D(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+
+    float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+
+    float x0 = mix(n000, n100, f.x);
+    float x1 = mix(n010, n110, f.x);
+    float x2 = mix(n001, n101, f.x);
+    float x3 = mix(n011, n111, f.x);
+
+    float y0 = mix(x0, x1, f.y);
+    float y1 = mix(x2, x3, f.y);
+
+    return mix(y0, y1, f.z);
 }
 
-vec3 randomVector(ivec3 cell) {
-    float seed = randomCell(cell);
-    return vec3(seed, fract(seed * 1.2154 + 0.173),
-                fract(seed * 1.3453 + 0.417));
-}
-
-vec3 gradientAt(ivec3 cell) {
-    return kPerlinGradients[int(hashCell(cell) % 12u)];
-}
-
-float perlin3D(vec3 point) {
-    ivec3 cell = ivec3(floor(point));
-    vec3 f = fract(point);
-    vec3 blend = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    float corner[8];
-    for (int i = 0; i < 8; ++i) {
-        ivec3 offset = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-        corner[i] = dot(gradientAt(cell + offset), f - vec3(offset));
-    }
-    float z0 = mix(mix(mix(corner[0], corner[1], blend.x),
-                       mix(corner[2], corner[3], blend.x), blend.y),
-                   mix(mix(corner[4], corner[5], blend.x),
-                       mix(corner[6], corner[7], blend.x), blend.y), blend.z);
-    return clamp(0.5 + z0 * 1.35, 0.0, 1.0);
-}
-
-float worley3D(vec3 point) {
-    ivec3 cell = ivec3(floor(point));
-    float nearestSquared = 3.0;
-    for (int z = -1; z <= 1; ++z) {
-        for (int y = -1; y <= 1; ++y) {
-            for (int x = -1; x <= 1; ++x) {
-                ivec3 featureCell = cell + ivec3(x, y, z);
-                vec3 feature = vec3(featureCell) + randomVector(featureCell);
-                vec3 delta = feature - point;
-                nearestSquared = min(nearestSquared, dot(delta, delta));
+// Celular/Worley 3D otimizado (busca em 8 células em vez de 27)
+float fastWorley(vec3 p) {
+    vec3 id = floor(p);
+    vec3 fd = fract(p);
+    float minDist = 1.0;
+    for (int z = 0; z <= 1; ++z) {
+        for (int y = 0; y <= 1; ++y) {
+            for (int x = 0; x <= 1; ++x) {
+                vec3 g = vec3(float(x), float(y), float(z));
+                vec3 point = g + vec3(hash31(id + g), hash31(id + g + 13.7), hash31(id + g + 37.1)) * 0.8;
+                minDist = min(minDist, length(fd - point));
             }
         }
     }
-    return sqrt(nearestSquared);
+    return minDist;
 }
 
-float remap(float value, float oldMin, float oldMax, float newMin, float newMax) {
-    return mix(newMin, newMax, clamp((value - oldMin) / max(oldMax - oldMin, 1e-5), 0.0, 1.0));
+// FBM leve de 2 oitavas
+float fbmLow(vec3 p) {
+    return noise3D(p) * 0.65 + noise3D(p * 2.02 + 3.4) * 0.35;
 }
 
-float worleyFbm(vec3 p) {
-    float first = 1.0 - clamp(worley3D(p), 0.0, 1.0);
-    float second = 1.0 - clamp(worley3D(p * 2.03 + vec3(7.1, 2.8, 4.3)), 0.0, 1.0);
-    return first * 0.75 + second * 0.25;
+// Perfil vertical de nuvem Cumulus (base plana densa, topo fofo)
+float cumulusHeightGradient(float h) {
+    float baseGrad = smoothstep(0.0, 0.15, h);
+    float topGrad  = 1.0 - smoothstep(0.55, 1.0, h);
+    return baseGrad * topGrad;
 }
 
-float HeightGradient(float h, float cloudType) {
-    float stratus = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.08, 0.25, h));
-    float cumulus = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.32, 0.70, h));
-    float cumulonimbus = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.40, 0.95, h));
-    float a = 1.0 - cloudType;
-    return (a * a) * stratus + (2.0 * cloudType * a) * cumulus +
-           (cloudType * cloudType) * cumulonimbus;
+// Função de fase Henyey-Greenstein com duplo lobo
+float phaseHG(float cosAngle, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cosAngle, 0.01), 1.5));
 }
 
-float cloudDensity(vec3 p, float height, float coverage, float sharpness,
-                   bool includeDetail) {
-    if (height <= 0.0 || height >= 1.0 || coverage <= 0.0) return 0.0;
+// Densidade volumétrica calibrada para céu aberto
+float sampleCloudDensity(vec3 p, float height, float coverage, float sharpness) {
+    if (height <= 0.0 || height >= 1.0 || coverage <= 0.01) return 0.0;
 
-    float weather = perlin3D(vec3(p.x * 0.10, 0.23, p.z * 0.10)) * 0.65 +
-                    perlin3D(vec3(p.x * 0.23 + 9.0, 0.41,
-                                  p.z * 0.23 - 13.0)) * 0.35;
-    float regionalCoverage = clamp(coverage * mix(0.45, 1.55, weather), 0.0, 1.0);
-    if (regionalCoverage <= 0.01) return 0.0;
+    float hGrad = cumulusHeightGradient(height);
+    if (hGrad <= 0.01) return 0.0;
 
-    float cloudType = clamp(perlin3D(vec3(p.x * 0.055 - 13.0, 0.77,
-                                           p.z * 0.055 + 4.0)) * 1.5 - 0.15, 0.0, 1.0);
-    float gradient = HeightGradient(height, cloudType);
-    if (gradient <= 0.001) return 0.0;
+    // Macro-distribuição de nuvens (ilhas de nuvens)
+    float weather = noise3D(p * 0.22);
+    float localCoverage = clamp(coverage * 1.3 + (weather - 0.5) * 0.7, 0.0, 1.0);
+    if (localCoverage < 0.25) return 0.0;
 
-    float perlin = perlin3D(p) * 0.65 +
-                   perlin3D(p * 2.0 + vec3(11.0, 3.0, 7.0)) * 0.35;
-    perlin = clamp((perlin - 0.5) * 2.2 + 0.5, 0.0, 1.0);
-    float lowFbm = worleyFbm(p * 1.4);
-    float perlinWorley = remap(perlin, lowFbm - 1.0, 1.0, 0.0, 1.0);
-    float baseCloud = remap(perlinWorley, -(1.0 - lowFbm), 1.0, 0.0, 1.0);
-    float threshold = 1.0 - regionalCoverage;
-    float edge = mix(0.22, 0.055, clamp(sharpness / 4.0, 0.0, 1.0));
-    baseCloud = smoothstep(threshold, min(threshold + edge, 1.0), baseCloud) *
-                regionalCoverage * gradient;
-    if (baseCloud <= 0.001) return 0.0;
+    // Forma base
+    float shape = fbmLow(p);
+    float worley = 1.0 - fastWorley(p * 1.5);
+    float combined = mix(shape, worley, 0.35);
 
-    if (includeDetail) {
-        vec3 detailPosition = p * 3.6 + vec3(0.0, height * 2.3, 0.0);
-        float detailWorley = worleyFbm(detailPosition);
-        float detailPerlin = perlin3D(detailPosition * 1.7);
-        float detail = detailWorley * 0.72 + detailPerlin * 0.28;
-        float erosion = detail * mix(0.12, 0.34, height) * (1.0 - baseCloud * 0.35);
-        baseCloud = max(baseCloud - erosion, 0.0);
+    // Corte estrito de cobertura
+    float threshold = 1.0 - localCoverage;
+    float edge = mix(0.20, 0.05, clamp(sharpness * 0.25, 0.0, 1.0));
+    float density = smoothstep(threshold, threshold + edge, combined) * hGrad;
+
+    // Erosão fina no topo
+    if (density > 0.02 && height > 0.2) {
+        float detail = 1.0 - fastWorley(p * 3.5);
+        density = max(density - detail * 0.22 * height, 0.0);
     }
-    return clamp(baseCloud, 0.0, 1.0);
+
+    return density;
 }
 
-float HenyeyGreenstein(float g, float costh) {
-    float denominator = max(1.0 + g * g - 2.0 * g * costh, 1e-4);
-    return (1.0 - g * g) / (4.0 * 3.14159265 * pow(denominator, 1.5));
-}
-
-bool raySphere(vec3 origin, vec3 direction, vec3 center, float radius,
-               out float nearHit, out float farHit) {
-    nearHit = -1.0;
-    farHit = -1.0;
-    vec3 offset = origin - center;
-    float b = dot(offset, direction);
-    float discriminant = b * b - dot(offset, offset) + radius * radius;
-    if (discriminant < 0.0) return false;
-    float root = sqrt(discriminant);
-    nearHit = -b - root;
-    farHit = -b + root;
-    return farHit >= 0.0;
-}
-
-bool intersectCloudLayer(vec3 origin, vec3 direction, float innerRadius,
-                         float outerRadius, out float tEnter, out float tExit) {
+// Interseção com camada esférica
+bool intersectCloudShell(vec3 origin, vec3 dir, float rInner, float rOuter,
+                         out float tEnter, out float tExit) {
     const vec3 earthCenter = vec3(0.0, -6360000.0, 0.0);
-    float innerNear, innerFar, outerNear, outerFar;
-    bool hasInnerHit = raySphere(origin, direction, earthCenter, innerRadius,
-                                 innerNear, innerFar);
-    if (!raySphere(origin, direction, earthCenter, outerRadius, outerNear, outerFar)) return false;
+    vec3 oc = origin - earthCenter;
+    float b = dot(oc, dir);
+    float c = dot(oc, oc);
 
-    float cameraRadius = length(origin - earthCenter);
-    if (cameraRadius < innerRadius) {
-        tEnter = innerFar;
-        tExit = outerFar;
-    } else if (cameraRadius < outerRadius) {
-        tEnter = 0.0;
-        tExit = innerNear > 0.0 ? innerNear : outerFar;
+    float discInner = b * b - (c - rInner * rInner);
+    float discOuter = b * b - (c - rOuter * rOuter);
+
+    if (discOuter < 0.0) return false;
+
+    float tOuter = -b + sqrt(discOuter);
+    float tInner = discInner > 0.0 ? (-b + sqrt(discInner)) : -1.0;
+
+    if (tInner > 0.0) {
+        tEnter = max(tInner, 0.0);
+        tExit  = tOuter;
     } else {
-        if (outerNear < 0.0) return false;
-        tEnter = outerNear;
-        tExit = hasInnerHit && innerNear > 0.0 ? innerNear : outerFar;
+        tEnter = max(-b - sqrt(discOuter), 0.0);
+        tExit  = tOuter;
     }
-    tEnter = max(tEnter, 0.0);
-    return tExit > tEnter;
+
+    return (tExit > tEnter && tEnter >= 0.0);
 }
 
 void main() {
-    // Reconstruct world-space ray direction
+    // Reconstrução da direção do raio da câmera
     vec4 ndcNear = vec4(vUV * 2.0 - 1.0, -1.0, 1.0);
     vec4 ndcFar  = vec4(vUV * 2.0 - 1.0,  1.0, 1.0);
     vec4 worldNear = uInvVP * ndcNear;
@@ -491,205 +452,161 @@ void main() {
     worldFar  /= worldFar.w;
     vec3 rayDir = normalize(worldFar.xyz - worldNear.xyz);
 
-    // Atmospheric gradient with a low-cost Rayleigh/Mie response.
+    // Gradiente do Céu (Horizonte -> Topo)
     float t = clamp(rayDir.y, -1.0, 1.0);
     vec3 sky;
     if (t >= 0.0) {
         sky = mix(uSkyHorizon, uSkyTop, sqrt(t));
     } else {
-        // Below the horizon is the editor background, not aerial fog.
         sky = mix(uSkyHorizon, uSkyBottom, smoothstep(0.0, 0.035, -t));
     }
 
-    vec3 sunDirection = length(uSunDir) > 0.0001
-        ? normalize(uSunDir) : vec3(0.35, 0.62, 0.42);
+    vec3 sunDirection = length(uSunDir) > 0.0001 ? normalize(uSunDir) : vec3(0.35, 0.62, 0.42);
     float sunDot = max(dot(rayDir, sunDirection), 0.0);
+    float daylight = smoothstep(-0.10, 0.30, sunDirection.y);
+
+    // Espalhamento atmosférico suave
     float rayleighPhase = 0.75 * (1.0 + sunDot * sunDot);
-    float mieG = clamp(uMieG, 0.0, 0.98);
-    float mieDenom = max(1.0 + mieG * mieG - 2.0 * mieG * sunDot, 0.01);
-    float miePhase = (1.0 - mieG * mieG) / pow(mieDenom, 1.5);
-    float horizonHaze = exp(-max(rayDir.y, 0.0) * 5.0);
-    float scatteringDepth = clamp(0.18 / max(rayDir.y, 0.025), 0.18, 7.2);
-    float daylight = smoothstep(-0.15, 0.32, sunDirection.y);
-    vec3 atmosphericSun = mix(vec3(1.0, 0.42, 0.24), vec3(1.0, 0.94, 0.84), daylight);
-    sky += vec3(0.42, 0.68, 1.0) * rayleighPhase * uRayleigh *
-           uSunIntensity * scatteringDepth * 0.040;
-    sky += atmosphericSun * miePhase * uMie * uTurbidity *
-           uSunIntensity * scatteringDepth * 0.005;
-    sky = mix(sky, uSkyHorizon,
-              horizonHaze * clamp(uTurbidity * 0.025, 0.0, 0.3));
-    sky += uSkyHorizon * uAmbient * 0.08;
+    sky += vec3(0.35, 0.60, 1.0) * rayleighPhase * uRayleigh * uSunIntensity * 0.04;
 
-    // ── Cumulus cloud layer: curved volumetric shell ────────────────────────
     float cloudAmount = 0.0;
-    if (uCloudsEnabled != 0 && rayDir.y > 0.0 && uCloudCoverage > 0.0) {
-        float safeScale  = max(uCloudScale, 1e-7);
-        float cloudiness = clamp(uCloudCoverage, 0.0, 1.0);
-        float sharpness  = clamp(uCloudSharpness, 0.1, 4.0);
-        float layerBottom = max(uCloudAltitude, 50.0);
-        float layerThickness = 2200.0 * max(uCloudThickness, 0.05);
-        float innerRadius = 6360000.0 + layerBottom;
-        float outerRadius = innerRadius + layerThickness;
-        float absorption = 0.00022 * max(uCloudAbsorption, 0.05) * sharpness;
-        float intensity  = max(uCloudIntensity, 0.0);
-        float uvScale = safeScale * 2.4;
-        vec2 windOffset = uCloudWind * (uCloudTime * uCloudSpeed);
-        vec3 earthCenter = vec3(0.0, -6360000.0, 0.0);
+
+    // ── CAMADA VOLUMÉTRICA DE CUMULUS (Mobile-Optimized) ───────────────────
+    if (uCloudsEnabled != 0 && rayDir.y > 0.02 && uCloudCoverage > 0.01) {
+        float altitude = max(uCloudAltitude, 1000.0);
+        float thickness = 1800.0 * max(uCloudThickness, 0.2);
+        float rInner = 6360000.0 + altitude;
+        float rOuter = rInner + thickness;
+
         float tEnter, tExit;
+        if (intersectCloudShell(uCameraPos, rayDir, rInner, rOuter, tEnter, tExit)) {
+            tExit = min(tExit, 45000.0); // Capped para evitar banding no horizonte
 
-        if (intersectCloudLayer(uCameraPos, rayDir, innerRadius, outerRadius,
-                                tEnter, tExit)) {
-            tExit = min(tExit, 80000.0);
             if (tExit > tEnter) {
-                int stepCount = uCloudQuality == 0 ? 16 : (uCloudQuality == 2 ? 24 : 20);
-                float stepLength = (tExit - tEnter) / float(stepCount);
-                float jitter = randomCell(ivec3(ivec2(gl_FragCoord.xy), 37));
+                // Passos escalonados para mobile
+                int steps = (uCloudQuality == 0) ? 6 : ((uCloudQuality == 2) ? 14 : 10);
+                float stepSize = (tExit - tEnter) / float(steps);
+
+                // Dither para eliminar degraus de amostragem
+                float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+
+                vec3 earthCenter = vec3(0.0, -6360000.0, 0.0);
+                vec2 wind = uCloudWind * (uCloudTime * uCloudSpeed * 0.0005);
+                float uvScale = max(uCloudScale, 0.00001) * 0.0008;
+
                 float transmittance = 1.0;
-                float lightTransmittance;
-                vec3 radiance = vec3(0.0);
-                float cloudMu = dot(rayDir, sunDirection);
-                float phaseForward = HenyeyGreenstein(0.72, cloudMu);
-                float phaseBackward = HenyeyGreenstein(-0.25, cloudMu);
-                float phase = mix(phaseBackward, phaseForward, 0.78) * (4.0 * 3.14159265);
-                float day = smoothstep(-0.12, 0.25, sunDirection.y);
-                vec3 sunLight = uSunColor * max(uSunIntensity, 0.0) * day;
-                vec3 ambientLight = mix(vec3(0.12, 0.16, 0.23),
-                                        max(uSkyHorizon, vec3(0.0)), 0.55) *
-                                    (0.28 + max(uAmbient, 0.0) * 0.55);
-                float lightPath = min(layerThickness * 4.0,
-                                      layerThickness / max(sunDirection.y, 0.15));
-                float lightStep = lightPath * 0.25;
+                vec3 cloudAccum = vec3(0.0);
 
-                for (int sampleIndex = 0; sampleIndex < 24; ++sampleIndex) {
-                    if (sampleIndex >= stepCount || transmittance < 0.015) break;
-                    float distanceAlongRay = tEnter + (float(sampleIndex) + jitter) * stepLength;
-                    vec3 worldPos = uCameraPos + rayDir * distanceAlongRay;
-                    float altitude = length(worldPos - earthCenter) - 6360000.0;
-                    float height = (altitude - layerBottom) / layerThickness;
-                    if (height <= 0.0 || height >= 1.0) continue;
+                // Fase da luz solar: forward scattering brilhante (silver lining)
+                float forward = phaseHG(sunDot, 0.75);
+                float backward = phaseHG(sunDot, -0.20);
+                float dualPhase = mix(backward, forward, 0.7) * (4.0 * 3.14159265);
 
-                    vec3 cloudPosition = vec3(worldPos.x * uvScale + windOffset.x,
-                                              altitude * uvScale * 1.6,
-                                              worldPos.z * uvScale + windOffset.y);
-                    float detailFade = 1.0 - smoothstep(8000.0, 30000.0, distanceAlongRay);
-                    float density = cloudDensity(cloudPosition, height, cloudiness,
-                                                 sharpness, detailFade > 0.05);
-                    if (density <= 0.001) continue;
+                vec3 sunLightCol = uSunColor * max(uSunIntensity, 0.0) * daylight;
+                vec3 ambientCol = mix(uSkyHorizon, uSkyTop, 0.5) * (0.35 + max(uAmbient, 0.0) * 0.5);
 
-                    lightTransmittance = 0.0;
-                    if (sunDirection.y > 0.0) {
-                        float lightDepth = 0.0;
-                        for (int lightIndex = 0; lightIndex < 4; ++lightIndex) {
-                            float lightDistance = lightStep * (float(lightIndex) + 0.5);
-                            vec3 lightPos = worldPos + sunDirection * lightDistance;
-                            float lightAltitude = length(lightPos - earthCenter) - 6360000.0;
-                            float lightHeight = (lightAltitude - layerBottom) / layerThickness;
-                            if (lightHeight <= 0.0 || lightHeight >= 1.0) break;
-                            vec3 lightCloudPosition = vec3(
-                                lightPos.x * uvScale + windOffset.x,
-                                lightAltitude * uvScale * 1.6,
-                                lightPos.z * uvScale + windOffset.y);
-                            lightDepth += cloudDensity(lightCloudPosition, lightHeight,
-                                                       cloudiness, sharpness, false) * lightStep;
-                        }
-                        lightTransmittance = exp(-lightDepth * absorption * 1.35);
-                    }
+                for (int i = 0; i < 14; ++i) {
+                    if (i >= steps || transmittance < 0.03) break;
 
-                    float powder = 1.0 - exp(-density * 2.0);
-                    float powderEffect = mix(1.0, powder,
-                                             1.0 - smoothstep(-0.5, 0.5, cloudMu));
-                    float sampleSigmaS = absorption * 0.90 * density;
-                    float sampleSigmaT = max(absorption * density, 1e-6);
-                    float stepTransmittance = exp(-sampleSigmaT * stepLength);
-                    float integral = (1.0 - stepTransmittance) / sampleSigmaT;
-                    float baseLight = mix(0.24, 0.68, smoothstep(0.08, 0.72, height));
-                    float silverLining = 1.0 + 1.8 * density * (1.0 - density) *
-                                         pow(max(sunDot, 0.0), 3.0);
-                    vec3 inscatter = (sunLight * phase * lightTransmittance * powderEffect +
-                                      ambientLight * baseLight) * sampleSigmaS * silverLining;
-                    radiance += transmittance * inscatter * integral;
-                    transmittance *= stepTransmittance;
+                    float dist = tEnter + (float(i) + jitter) * stepSize;
+                    vec3 pos = uCameraPos + rayDir * dist;
+
+                    float curAlt = length(pos - earthCenter) - 6360000.0;
+                    float h = (curAlt - altitude) / thickness;
+                    if (h <= 0.0 || h >= 1.0) continue;
+
+                    vec3 samplePos = vec3(pos.x * uvScale + wind.x,
+                                          h * 2.0,
+                                          pos.z * uvScale + wind.y);
+
+                    float d = sampleCloudDensity(samplePos, h, uCloudCoverage, uCloudSharpness);
+                    if (d <= 0.005) continue;
+
+                    // ILUMINAÇÃO ANALÍTICA (Zero loops extras na GPU):
+                    // 1. Beer-Lambert interno + Powder Effect (luz atravessando a nuvem)
+                    float powder = 1.0 - exp(-d * 3.5);
+                    float directAtten = exp(-d * 2.5) * powder;
+
+                    // 2. Auto-sombreamento vertical: base mais escura, topo iluminado
+                    float heightShading = smoothstep(0.05, 0.85, h);
+
+                    // 3. Efeito de borda prateada contra o sol
+                    float silver = 1.0 + 2.0 * pow(sunDot, 4.0) * (1.0 - d);
+
+                    // Luz direta do sol vs luz ambiente difusa
+                    vec3 direct = sunLightCol * dualPhase * (directAtten * 0.7 + heightShading * 0.3) * silver;
+                    vec3 ambient = ambientCol * (0.35 + 0.65 * heightShading);
+
+                    vec3 stepRadiance = direct + ambient;
+
+                    // Acumulação volumétrica
+                    float sampleExtinction = d * uCloudAbsorption * 0.005;
+                    float stepAlpha = clamp(1.0 - exp(-sampleExtinction * stepSize), 0.0, 1.0);
+
+                    cloudAccum += transmittance * stepRadiance * stepAlpha;
+                    transmittance *= (1.0 - stepAlpha);
                 }
 
-                float opacity = (1.0 - transmittance) * clamp(uCloudOpacity, 0.0, 1.0);
-                float horizonFade = smoothstep(0.0, 0.06, rayDir.y);
-                float distanceFade = 1.0 - smoothstep(30000.0, 80000.0, tEnter);
-                opacity *= horizonFade * distanceFade;
-                float fog = exp(-tEnter / 32000.0);
-                vec3 cloudColor = mix(sky, radiance * intensity /
-                                      max(1.0 - transmittance, 1e-4), fog);
-                sky = mix(sky, cloudColor, opacity);
-                cloudAmount = opacity;
+                float alpha = (1.0 - transmittance) * clamp(uCloudOpacity, 0.0, 1.0);
+                // Suavização no horizonte para evitar corte seco
+                alpha *= smoothstep(0.02, 0.12, rayDir.y);
+
+                // Blend suave com a cor do horizonte na distância (Aerial Perspective)
+                float distFade = exp(-tEnter * 0.000035);
+                vec3 finalCloud = mix(uSkyHorizon, cloudAccum * max(uCloudIntensity, 0.8), distFade);
+
+                sky = mix(sky, finalCloud, alpha);
+                cloudAmount = alpha;
             }
         }
     }
 
-    // ── Cirrus veil (Sky3D model) ───────────────────────────────────────────
-    // A thin high layer drawn on top of the cumulus. The view ray is
-    // projected onto a plane at infinity and sampled twice with different
-    // phases and scales, which gives the veil depth instead of a flat sheet.
-    if (uCirrusEnabled != 0 && rayDir.y > 0.02) {
-        // The projection blows up towards the horizon; capping it keeps the
-        // veil from aliasing into noise, and the fade below hides the cap.
-        float invHeight = min(1.0 / rayDir.y, 8.0);
-        vec2 projected = vec2(rayDir.x, rayDir.z) * invHeight * uCirrusScale;
-        // The veil drifts slower than the cumulus: it reads as a higher layer.
-        vec2 drift = uCloudWind * (uCloudTime * uCloudSpeed * uCirrusSpeed);
+    // ── NUVENS CIRRUS ALTAS (Sky3D) ─────────────────────────────────────────
+    if (uCirrusEnabled != 0 && rayDir.y > 0.03) {
+        float invH = min(1.0 / rayDir.y, 7.0);
+        vec2 proj = vec2(rayDir.x, rayDir.z) * invH * uCirrusScale * 0.3;
+        vec2 drift = uCloudWind * (uCloudTime * uCloudSpeed * uCirrusSpeed * 0.0002);
 
-        float first  = perlin3D(vec3(projected.x + drift.x, 0.37,
-                                     projected.y + drift.y));
-        float second = perlin3D(vec3(projected.x * 2.13 + drift.x * 1.7 + 11.3, 0.71,
-                                     projected.y * 2.13 + drift.y * 1.7 - 7.1));
-        float noiseValue = (first + second) * 0.5;
+        float n1 = noise3D(vec3(proj.x + drift.x, 0.5, proj.y + drift.y));
+        float n2 = noise3D(vec3(proj.x * 2.2 + drift.x * 1.5, 1.2, proj.y * 2.2 - drift.y * 1.5));
+        float cirrusDensity = clamp((n1 * 0.65 + n2 * 0.35) - (1.0 - uCirrusCoverage), 0.0, 1.0);
 
-        // Sky3D: density = noise - (1 - coverage).
-        float density = clamp(noiseValue - (1.0 - clamp(uCirrusCoverage, 0.0, 1.0)),
-                              0.0, 1.0);
-        if (density > 0.001) {
-            float shadow = exp(-max(uCirrusAbsorption, 0.0) * density);
-            float alpha  = clamp(density * uCirrusThickness, 0.0, 1.0);
-
-            float day = smoothstep(-0.12, 0.25, sunDirection.y);
-            vec3 tint = mix(vec3(0.46, 0.50, 0.62), vec3(1.0, 0.98, 0.95), day);
-            vec3 veil = tint * (density * shadow * max(uCirrusIntensity, 0.0));
-
-            // Part of the sky keeps shining through the veil.  The veil fades
-            // out towards the horizon, where the projection is compressed.
-            alpha *= smoothstep(0.02, 0.16, rayDir.y);
-            sky = mix(sky, veil + sky * 0.5, alpha);
-            cloudAmount = max(cloudAmount, alpha * 0.6);
+        if (cirrusDensity > 0.01) {
+            float cAlpha = clamp(cirrusDensity * uCirrusThickness * smoothstep(0.03, 0.18, rayDir.y), 0.0, 1.0);
+            vec3 cColor = mix(vec3(0.5, 0.55, 0.65), vec3(1.0, 0.98, 0.95), daylight) * uCirrusIntensity;
+            sky = mix(sky, cColor, cAlpha * 0.65);
+            cloudAmount = max(cloudAmount, cAlpha * 0.5);
         }
     }
 
+    // ── ESTRELAS NOTURNAS ───────────────────────────────────────────────────
     if (uStarsEnabled != 0 && uStarIntensity > 0.001 && rayDir.y > 0.0) {
-        vec3 starCell = floor(rayDir * 620.0);
-        float star = randomCell(ivec3(starCell));
-        float horizonFade = smoothstep(0.0, 0.22, rayDir.y);
-        float starLight = smoothstep(0.9988, 0.9998, star) * uStarIntensity
-                        * horizonFade * (1.0 - cloudAmount);
-        sky += vec3(0.75, 0.84, 1.0) * starLight;
+        vec3 starCell = floor(rayDir * 550.0);
+        float starVal = hash31(starCell);
+        float starLight = smoothstep(0.9985, 0.9998, starVal) * uStarIntensity * smoothstep(0.0, 0.25, rayDir.y);
+        sky += vec3(0.8, 0.9, 1.0) * starLight * (1.0 - cloudAmount);
     }
 
-    // Angular distance keeps the disc circular and stable at mobile resolutions.
+    // ── DISCO DO SOL E GLOW ─────────────────────────────────────────────────
     float sunAngleDot = clamp(dot(rayDir, sunDirection), -1.0, 1.0);
     float angle = acos(sunAngleDot);
-    float edge = max(fwidth(angle), 0.0005);
+    float edge = max(fwidth(angle), 0.0006);
     float sun = 1.0 - smoothstep(uSunSize - edge, uSunSize + edge, angle);
-    float glow = exp(-pow(angle / (uSunSize * 2.0), 2.0)) * 0.12;
+    float glow = exp(-pow(angle / (uSunSize * 2.2), 2.0)) * 0.15;
     sky += uSunColor * glow * (1.0 - cloudAmount);
-    vec3 discColor = vec3(1.0, 0.94, 0.76) * max(uSunDiscIntensity, 0.0);
+    vec3 discColor = vec3(1.0, 0.95, 0.80) * max(uSunDiscIntensity, 0.0);
     sky = mix(sky, discColor, sun * float(uSunEnabled) * (1.0 - cloudAmount));
+
+    // Exposure e Tone-mapping ACES
     sky = max(sky * max(uExposure, 0.0), vec3(0.0));
-    sky = clamp((sky * (2.51 * sky + 0.03)) / (sky * (2.43 * sky + 0.59) + 0.14),
-                vec3(0.0), vec3(1.0));
+    sky = clamp((sky * (2.51 * sky + 0.03)) / (sky * (2.43 * sky + 0.59) + 0.14), vec3(0.0), vec3(1.0));
     sky = pow(sky, vec3(1.0 / 2.2));
 
-    // Below the horizon show the exact "Chão" colour chosen in the inspector,
-    // untouched by scattering, tone mapping or gamma.
+    // Cor do chão abaixo do horizonte
     float groundMix = t < 0.0 ? smoothstep(0.0, 0.035, -t) : 0.0;
     sky = mix(sky, uSkyBottom, groundMix);
 
-    fragColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
+    fragColor = vec4(sky, 1.0);
 }
 )GLSL";
 
