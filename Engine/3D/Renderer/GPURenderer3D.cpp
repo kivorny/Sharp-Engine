@@ -29,6 +29,7 @@ GPURenderer3D::~GPURenderer3D() = default;
 bool GPURenderer3D::Begin(int, int) { return false; }
 void GPURenderer3D::End() {}
 void GPURenderer3D::Clear(const Color&) {}
+void GPURenderer3D::UpdateSky(float) {}
 void GPURenderer3D::SetLightDirection(const Math::Vector3& direction) noexcept {
     const float length = direction.Length();
     m_LightDirection = length > 1e-6f ? direction / length : Math::Vector3(0.0f, -1.0f, 0.0f);
@@ -925,6 +926,12 @@ bool GPURenderer3D::Begin(int width, int height) {
     if (!CompileShaders())     return false;
     if (!EnsureFBO(width, height)) return false;
 
+    if (m_SkyEnabled && !m_SkyGLBridge) {
+        m_SkyGLBridge = std::make_unique<SkyGLBridge>();
+        m_SkyGLBridge->initialize("Engine/3D/Renderer/Sky/shaders",
+                                  "Engine/3D/Renderer/Sky/res");
+    }
+
     glBindFramebuffer(GL_FRAMEBUFFER, m_FBO);
     glViewport(0, 0, width, height);
 
@@ -998,91 +1005,15 @@ void GPURenderer3D::SetSky(const SkySettings& settings) {
 }
 
 void GPURenderer3D::DrawSky(const Camera3D& camera) {
-    if (!m_SkyEnabled || !m_SkyProg) return;
-
-    EnsureQuad();
-
-    // Compute inverse view-projection
-    const Math::Matrix4x4 vp    = camera.GetViewProjectionMatrix();
-    const Math::Matrix4x4 invVP = vp.Inversed();
-
-    // Sky colours from settings (use defaults if not set)
-    const Color& top     = m_SkySettings.zenithColor;
-    const Color& horizon = m_SkySettings.horizonColor;
-    const Color& bottom  = m_SkySettings.groundColor;
-
-    // Normalise sun direction
-    Math::Vector3 sunDir = m_SkySettings.sunDirection;
-    float sdLen = sunDir.Length();
-    if (sdLen > 1e-6f) sunDir = sunDir * (1.0f / sdLen);
-    else sunDir = Math::Vector3(0.0f, -1.0f, 0.0f);
-
-    const float sunBrightness = std::max(0.0f, m_SkySettings.sunIntensity);
-    const Color sunColor{sunBrightness * 1.0f, sunBrightness * 0.92f, sunBrightness * 0.78f, 1.0f};
-    const float sunSize = SunDiscAngularRadius; // radians, shared with CPU renderer
-
-    glDisable(GL_DEPTH_TEST);   // Sky behind everything
-    glDisable(GL_CULL_FACE);
-
-    glUseProgram(m_SkyProg);
-
-    // Upload inverse VP as column-major float[16]
-    float invVPf[16];
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c)
-            invVPf[c * 4 + r] = invVP(r, c);
-    glUniformMatrix4fv(m_sInvVP, 1, GL_FALSE, invVPf);
-
-    glUniform3f(m_sCameraPos,  camera.position.x, camera.position.y, camera.position.z);
-    glUniform3f(m_sSkyTop,     top.r,     top.g,     top.b);
-    glUniform3f(m_sSkyHorizon, horizon.r, horizon.g, horizon.b);
-    glUniform3f(m_sSkyBottom,  bottom.r,  bottom.g,  bottom.b);
-    glUniform3f(m_sSunDir,     sunDir.x,  sunDir.y,  sunDir.z);
-    glUniform3f(m_sSunColor,   sunColor.r, sunColor.g, sunColor.b);
-    glUniform1f(m_sSunSize,    sunSize);
-    glUniform1i(m_sSunEnabled, m_SkySettings.enableSunDisc ? 1 : 0);
-    glUniform1f(m_sSunIntensity, m_SkySettings.sunIntensity);
-    glUniform1f(m_sSunDiscIntensity, m_SkySettings.sunDiscIntensity);
-    glUniform1f(m_sTurbidity, m_SkySettings.turbidity);
-    glUniform1f(m_sRayleigh, m_SkySettings.rayleigh);
-    glUniform1f(m_sMie, m_SkySettings.mie);
-    glUniform1f(m_sMieG, m_SkySettings.mieDirectionalG);
-    glUniform1f(m_sExposure, m_SkySettings.exposure);
-    glUniform1f(m_sAmbient, m_SkySettings.ambientIntensity);
-    glUniform1i(m_sCloudsEnabled, m_SkySettings.enableClouds ? 1 : 0);
-    glUniform1f(m_sCloudCoverage, m_SkySettings.cloudCoverage);
-    glUniform1f(m_sCloudSharpness, m_SkySettings.cloudSharpness);
-    glUniform1f(m_sCloudScale, m_SkySettings.cloudScale);
-    glUniform1f(m_sCloudSpeed, m_SkySettings.cloudSpeed);
-    glUniform1f(m_sCloudOpacity, m_SkySettings.cloudOpacity);
-    glUniform1f(m_sCloudAltitude, m_SkySettings.cloudAltitude);
-    glUniform1f(m_sCloudTime, m_SkySettings.cloudTime);
-    glUniform1i(m_sCloudQuality, static_cast<int>(m_SkySettings.cloudQuality));
-    // Wind direction uses the compass convention of the Sky3D plugin:
-    // 0 rad = north (-Z), 90 deg = east (+X).
-    {
-        const float windAngle = m_SkySettings.cloudWindDirection;
-        glUniform2f(m_sCloudWind, std::sin(windAngle), -std::cos(windAngle));
+    if (m_SkyEnabled && m_SkyGLBridge) {
+        m_SkyGLBridge->render(camera, m_Width, m_Height, m_FBO, m_Gamma, m_Exposure);
     }
-    glUniform1f(m_sCloudThickness, m_SkySettings.cloudThickness);
-    glUniform1f(m_sCloudAbsorption, m_SkySettings.cloudAbsorption);
-    glUniform1f(m_sCloudIntensity, m_SkySettings.cloudIntensity);
-    glUniform1i(m_sCirrusEnabled, m_SkySettings.enableCirrus ? 1 : 0);
-    glUniform1f(m_sCirrusCoverage, m_SkySettings.cirrusCoverage);
-    glUniform1f(m_sCirrusThickness, m_SkySettings.cirrusThickness);
-    glUniform1f(m_sCirrusAbsorption, m_SkySettings.cirrusAbsorption);
-    glUniform1f(m_sCirrusIntensity, m_SkySettings.cirrusIntensity);
-    glUniform1f(m_sCirrusScale, m_SkySettings.cirrusScale);
-    glUniform1f(m_sCirrusSpeed, m_SkySettings.cirrusSpeed);
-    glUniform1i(m_sStarsEnabled, m_SkySettings.enableStars ? 1 : 0);
-    glUniform1f(m_sStarIntensity, m_SkySettings.starIntensity);
+}
 
-    glBindVertexArray(m_QuadVAO);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindVertexArray(0);
-
-    glEnable(GL_DEPTH_TEST);
-    glEnable(GL_CULL_FACE);
+void GPURenderer3D::UpdateSky(float deltaTime) {
+    if (m_SkyGLBridge) {
+        m_SkyGLBridge->update(deltaTime);
+    }
 }
 
 // ============================================================
