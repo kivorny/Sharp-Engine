@@ -766,7 +766,7 @@ bool CppProjectExporter::ExportProject(
     std::ostringstream cmake;
     cmake << "cmake_minimum_required(VERSION 3.16)\n"
           << "project(SharpGeneratedGame LANGUAGES C CXX)\n"
-          << "set(CMAKE_CXX_STANDARD 17)\n"
+          << "set(CMAKE_CXX_STANDARD 20)\n"
           << "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n"
           << "set(CMAKE_RUNTIME_OUTPUT_DIRECTORY \"${CMAKE_BINARY_DIR}/package\")\n"
           << "add_subdirectory(\"" << EscapeCMakeString(engineRoot.generic_string())

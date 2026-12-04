@@ -8,12 +8,12 @@
 
 <p align="center">
   <img alt="Versão" src="https://img.shields.io/badge/vers%C3%A3o-0.1.0--alpha-00b4d8">
-  <img alt="C++17" src="https://img.shields.io/badge/C%2B%2B-17-blue">
+  <img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-blue">
   <img alt="Plataformas" src="https://img.shields.io/badge/plataformas-Android%20%7C%20Linux-informational">
   <img alt="Status" src="https://img.shields.io/badge/status-alpha-orange">
 </p>
 
-Engine de jogos proprietária escrita em **C++17**, voltada para **Android e Desktop (Linux, Windows planejado)**. O objetivo é ser a engine mais simples e organizada do mercado — eliminando a desorientação que devs enfrentam na Unreal, Unity e até na Godot.
+Engine de jogos proprietária escrita em **C++20**, voltada para **Android e Desktop (Linux, Windows planejado)**. O objetivo é ser a engine mais simples e organizada do mercado — eliminando a desorientação que devs enfrentam na Unreal, Unity e até na Godot.
 
 ---
 
@@ -178,7 +178,7 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 
 ### Linguagem ShScripts (`.sharp`)
 
-O módulo `ShScripts` oferece um interpretador C++17 independente do editor. Ele inclui variáveis e escopos, expressões, funções com recursão e closures, `if`/`else`, laços `while`/`for`, `return`/`break`/`continue`, strings com escapes, comentários `#`, `//` e `/* ... */`, além de diagnósticos com arquivo/linha/coluna.
+O módulo `ShScripts` oferece um interpretador C++20 independente do editor. Ele inclui variáveis e escopos, expressões, funções com recursão e closures, `if`/`else`, laços `while`/`for`, `return`/`break`/`continue`, strings com escapes, comentários `#`, `//` e `/* ... */`, além de diagnósticos com arquivo/linha/coluna.
 
 ```cpp
 #include "Engine/Scripting/ShScripts/ShScripts.hpp"
@@ -303,7 +303,7 @@ O GitHub Actions (`.github/workflows/android.yml`) compila o APK a cada push na 
 > ⚠️ O keystore e as senhas de assinatura estão no repositório apenas para desenvolvimento — troque antes de qualquer distribuição pública.
 
 ### Desktop (Linux)
-Requisitos: CMake ≥ 3.16, compilador C++17. Opcional: `libx11-dev` para janela nativa.
+Requisitos: CMake ≥ 3.16, compilador com suporte a C++20. Opcional: `libx11-dev` para janela nativa.
 
 ```bash
 cmake -S . -B build
@@ -363,14 +363,14 @@ pull requests e execuções manuais.
 
 | Componente | Tecnologia |
 |---|---|
-| Linguagem | C++17 (+ Java mínimo no Android) |
+| Linguagem | C++20 (+ Java mínimo no Android) |
 | Build | CMake + Gradle (Android) |
 | UI do Editor | Dear ImGui |
 | Renderização | OpenGL ES 3.0 (viewport 3D, Android); software renderer próprio (2D, UI no Desktop, fallback 3D) |
 | Imagens | stb_image / stb_image_write |
 | Plataformas | Android (NDK), Linux (X11/headless), Windows (planejado) |
 | CI | GitHub Actions (APK Android) |
-| Scripting | Interpretador C++17 para `.sharp` (ShScripts), com geração de bridge C++ |
+| Scripting | Interpretador C++20 para `.sharp` (ShScripts), com geração de bridge C++ |
 | IA integrada | Interface do assistente (integração futura) |
 
 ---

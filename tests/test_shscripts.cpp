@@ -307,10 +307,10 @@ void TestCppEmitter() {
         output << result.Source;
     }
     const std::string command =
-        "c++ -std=c++17 -I\"" + fs::current_path().string() +
+        "c++ -std=c++20 -I\"" + fs::current_path().string() +
         "\" -c \"" + cppPath.string() + "\" -o \"" + objectPath.string() + "\"";
     Check(std::system(command.c_str()) == 0 && fs::is_regular_file(objectPath),
-          "CppEmitter output compiles as valid C++17");
+          "CppEmitter output compiles as valid C++20");
     const auto invalid = emitter.Generate("var broken = ;", "broken.shscripts");
     Check(!invalid.Success && !invalid.Diagnostics.empty(),
           "CppEmitter returns syntax diagnostics for invalid scripts");

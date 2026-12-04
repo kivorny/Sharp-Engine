@@ -482,7 +482,11 @@ void TestCppProjectExport() {
     assert(appSource.find("Sharp::Scripting::Generated::RunScript_") != std::string::npos);
     assert(appSource.find("scenes.push_back(Sharp::GeneratedProject::CreateScene_0_Cena_Principal())") !=
            std::string::npos);
-    assert(fs::exists(exportPath / "CMakeLists.txt"));
+    std::ifstream generatedCMake(exportPath / "CMakeLists.txt", std::ios::binary);
+    const std::string cmakeConfiguration(
+        (std::istreambuf_iterator<char>(generatedCMake)),
+        std::istreambuf_iterator<char>());
+    assert(cmakeConfiguration.find("set(CMAKE_CXX_STANDARD 20)") != std::string::npos);
 
     std::string applicationPath;
     const fs::path fakePlayers = fs::path(testDir) / "players";

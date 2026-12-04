@@ -10,7 +10,9 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -53,11 +55,19 @@ int main() {
     const size_t skyStart = sceneText.rfind("SKY ");
     const size_t skyEnd = sceneText.find('\n', skyStart);
     assert(skyStart != std::string::npos && skyEnd != std::string::npos);
-    const size_t qualityStart = sceneText.find_last_of(" \t", skyEnd - 1);
-    assert(qualityStart != std::string::npos && qualityStart > skyStart);
+    std::istringstream skyLine(sceneText.substr(skyStart, skyEnd - skyStart));
+    std::vector<std::string> skyFields;
+    skyFields.assign(
+        std::istream_iterator<std::string>{skyLine},
+        std::istream_iterator<std::string>{});
+    constexpr size_t cloudQualityField = 35;
+    assert(skyFields.size() > cloudQualityField);
+    std::ostringstream legacySkyLine;
+    for (size_t i = 0; i < cloudQualityField; ++i)
+        legacySkyLine << skyFields[i] << ' ';
     {
         std::ofstream legacyScene(scenePath);
-        legacyScene << sceneText.substr(0, qualityStart)
+        legacyScene << sceneText.substr(0, skyStart) << legacySkyLine.str()
                     << sceneText.substr(skyEnd);
     }
     Sharp::Functions::EditorFunctions legacySettingsEditor;
