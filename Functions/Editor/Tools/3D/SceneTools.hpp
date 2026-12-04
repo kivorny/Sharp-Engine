@@ -13,8 +13,6 @@ inline constexpr const char* kSky3DName = "sky3D";
 inline constexpr const char* kSky3DType = "Sky3D";
 inline constexpr const char* kSun3DName = "sun3D";
 inline constexpr const char* kSun3DType = "Sun3D";
-inline constexpr const char* kClouds3DName = "clouds3D";
-inline constexpr const char* kClouds3DType = "Clouds3D";
 
 struct EditorNodeTemplate3D {
     const char* name;

@@ -148,13 +148,23 @@ void TestEditorSceneHierarchyAndNodes() {
     auto defaultSky = Functions::EditorTools::FindSky3DNode(root);
     assert(defaultScene3D != nullptr);
     assert(defaultSky != nullptr);
-    assert(defaultSky->children.size() == 2);
+    assert(defaultSky->children.size() == 1);
     assert(defaultSky->children[0]->type == Functions::EditorTools::kSun3DType);
-    assert(defaultSky->children[1]->type == Functions::EditorTools::kClouds3DType);
+    const auto defaultSkySettings = Functions::EditorTools::DefaultSkySettings();
+    assert(!defaultSkySettings.enableClouds);
+    assert(!defaultSkySettings.enableCirrus);
+    assert(std::abs(defaultSkySettings.groundColor.r - 0.85f) < 0.001f);
+    assert(std::abs(defaultSkySettings.groundColor.a - 0.40f) < 0.001f);
+    const Renderer::Color belowHorizon = Renderer::SampleSky(
+        Math::Vector3(0.0f, -1.0f, 0.0f), defaultSkySettings);
+    assert(std::abs(belowHorizon.r - defaultSkySettings.groundColor.r) > 0.01f);
     const auto nodes2D = Functions::EditorTools::GetEditorNodeTemplates2D();
     const auto nodes3D = Functions::EditorTools::GetEditorNodeTemplates3D();
     assert(nodes2D.size() >= 8);
     assert(nodes3D.size() >= 5);
+    assert(std::none_of(nodes3D.begin(), nodes3D.end(), [](const auto& node) {
+        return std::string(node.type) == "Clouds3D";
+    }));
     uint32_t nextNodeId = 100;
     auto factorySprite = Functions::EditorTools::CreateEditorNode2D(nextNodeId, "Sprite", "Sprite2D");
     assert(factorySprite && factorySprite->type == "Sprite2D");
@@ -168,8 +178,7 @@ void TestEditorSceneHierarchyAndNodes() {
     assert(mixedScene3D->parent.lock() == root);
     assert(mixedScene3D->children.size() == 1);
     auto mixedSky = mixedScene3D->children.front();
-    assert(editor.AddNode(mixedSky, "Clouds3D", Functions::EditorTools::kClouds3DType) != nullptr);
-
+    assert(editor.AddNode(mixedSky, "Clouds3D", "Clouds3D") == nullptr);
     // Add UI and 2D/3D nodes
     auto control = editor.AddNode(root, "HUD", "Control");
     assert(control != nullptr);

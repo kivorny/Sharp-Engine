@@ -944,13 +944,17 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
     auto parent = parentNode ? parentNode : m_RootNode;
     if (!parent) return nullptr;
 
+    if (type == "Clouds3D") {
+        AddLog("[WARN] Clouds3D não está disponível no editor.");
+        return nullptr;
+    }
     if (type == EditorTools::kSky3DType && parent->type != EditorTools::kCena3DType) {
         AddLog("[WARN] Sky3D só pode ser filho de Cena3D.");
         return nullptr;
     }
-    if ((type == EditorTools::kSun3DType || type == EditorTools::kClouds3DType) &&
+    if (type == EditorTools::kSun3DType &&
         parent->type != EditorTools::kSky3DType) {
-        AddLog("[WARN] Sun3D e Clouds3D só podem ser filhos de Sky3D.");
+        AddLog("[WARN] Sun3D só pode ser filho de Sky3D.");
         return nullptr;
     }
 
@@ -964,9 +968,9 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
             AddLog("[WARN] Sky3D só pode ser filho de Cena3D.");
             return nullptr;
         }
-        if ((type == EditorTools::kSun3DType || type == EditorTools::kClouds3DType) &&
+        if (type == EditorTools::kSun3DType &&
             parent->type != EditorTools::kSky3DType) {
-            AddLog("[WARN] Sun3D e Clouds3D só podem ser filhos de Sky3D.");
+            AddLog("[WARN] Sun3D só pode ser filho de Sky3D.");
             return nullptr;
         }
         parent->AddChild(newNode);
@@ -1037,14 +1041,18 @@ std::shared_ptr<SceneNode> EditorFunctions::PasteNode(
         AddLog("[WARN] O nó precisa ser recortado antes de ser colado.");
         return nullptr;
     }
+    if (node->type == "Clouds3D") {
+        AddLog("[WARN] Clouds3D não está disponível no editor.");
+        return nullptr;
+    }
     if (node->type == EditorTools::kSky3DType &&
         parent->type != EditorTools::kCena3DType) {
         AddLog("[WARN] Sky3D só pode ser filho de Cena3D.");
         return nullptr;
     }
-    if ((node->type == EditorTools::kSun3DType || node->type == EditorTools::kClouds3DType) &&
+    if (node->type == EditorTools::kSun3DType &&
         parent->type != EditorTools::kSky3DType) {
-        AddLog("[WARN] Sun3D e Clouds3D só podem ser filhos de Sky3D.");
+        AddLog("[WARN] Sun3D só pode ser filho de Sky3D.");
         return nullptr;
     }
 

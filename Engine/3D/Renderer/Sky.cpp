@@ -616,8 +616,8 @@ Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings,
     color = ColorAdd(color, StarLayer(dir, settings));
 
     if (dir.y < 0.0f) {
-        const float below = Smoothstep(0.0f, 0.035f, -dir.y);
-        color = ColorLerp(color, settings.groundColor, below);
+        const float below = Smoothstep(0.0f, 0.85f, -dir.y);
+        color = ColorLerp(color, ColorScale(settings.horizonColor, 0.70f), below);
     }
     return color;
 }

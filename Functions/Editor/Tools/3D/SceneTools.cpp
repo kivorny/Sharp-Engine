@@ -31,7 +31,6 @@ std::vector<EditorNodeTemplate3D> GetEditorNodeTemplates3D() {
         {"DirectionalLight", "Light3D"},
         {"Sky3D", kSky3DType},
         {"Sun3D", kSun3DType},
-        {"Clouds3D", kClouds3DType},
     };
 }
 
@@ -51,7 +50,7 @@ std::shared_ptr<SceneNode> CreateEditorNode3D(
         EnsureSky3DComponents(sky, nextNodeId);
         return sky;
     }
-    if (type == kSun3DType || type == kClouds3DType ||
+    if (type == kSun3DType ||
         type == "Node3D" || type == "MeshInstance3D" ||
         type == "Camera3D" || type == "Light3D" || type == "DirectionalLight") {
         const char* nodeName = name.c_str();
@@ -65,17 +64,16 @@ std::shared_ptr<SceneNode> CreateEditorNode3D(
 Renderer::SkySettings DefaultSkySettings() {
     Renderer::SkySettings sky;
     sky.sunDirection = Math::Vector3(0.42f, 0.66f, 0.36f);
+    sky.enableClouds = false;
+    sky.enableCirrus = false;
     sky.cloudCoverage = 0.54f;
     sky.cloudSharpness = 1.55f;
     sky.cloudScale = 0.0005f;
     sky.cloudOpacity = 0.96f;
-    // Sky3D port: wind blowing from the north, a puffy layer with strong
-    // self shadowing and a thin cirrus veil on top.
     sky.cloudWindDirection = 0.0f;
     sky.cloudThickness = 1.0f;
     sky.cloudAbsorption = 2.0f;
     sky.cloudIntensity = 1.0f;
-    sky.enableCirrus = true;
     sky.cirrusCoverage = 0.45f;
     sky.cirrusThickness = 1.7f;
     sky.cirrusAbsorption = 2.0f;
@@ -86,7 +84,7 @@ Renderer::SkySettings DefaultSkySettings() {
     sky.ambientIntensity = 0.12f;
     sky.zenithColor = Renderer::Color(0.04f, 0.16f, 0.65f, 1.0f);
     sky.horizonColor = Renderer::Color(0.52f, 0.72f, 0.92f, 1.0f);
-    sky.groundColor = Renderer::Color(0.10f, 0.13f, 0.09f, 1.0f);
+    sky.groundColor = Renderer::Color(0.85f, 0.85f, 0.85f, 0.40f);
     return sky;
 }
 
@@ -196,7 +194,6 @@ std::shared_ptr<SceneNode> EnsureSky3DComponents(
 ) {
     if (!sky3D || sky3D->type != kSky3DType) return nullptr;
     EnsureChild(sky3D, nextNodeId, kSun3DName, kSun3DType);
-    EnsureChild(sky3D, nextNodeId, kClouds3DName, kClouds3DType);
     return sky3D;
 }
 

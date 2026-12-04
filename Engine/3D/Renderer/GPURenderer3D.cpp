@@ -275,175 +275,28 @@ precision highp float;
 in vec2 vUV;
 
 uniform mat4 uInvVP;
-uniform vec3 uCameraPos;
 uniform vec3 uSkyTop;
 uniform vec3 uSkyHorizon;
-uniform vec3 uSkyBottom;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform float uSunSize;
 uniform int uSunEnabled;
 uniform float uSunIntensity;
 uniform float uSunDiscIntensity;
-uniform float uTurbidity;
 uniform float uRayleigh;
-uniform float uMie;
-uniform float uMieG;
 uniform float uExposure;
-uniform float uAmbient;
-uniform int uCloudsEnabled;
-uniform float uCloudCoverage;
-uniform float uCloudSharpness;
-uniform float uCloudScale;
-uniform float uCloudSpeed;
-uniform float uCloudOpacity;
-uniform float uCloudAltitude;
-uniform float uCloudTime;
-uniform int uCloudQuality;
-uniform vec2 uCloudWind;
-uniform float uCloudThickness;
-uniform float uCloudAbsorption;
-uniform float uCloudIntensity;
-uniform int uCirrusEnabled;
-uniform float uCirrusCoverage;
-uniform float uCirrusThickness;
-uniform float uCirrusAbsorption;
-uniform float uCirrusIntensity;
-uniform float uCirrusScale;
-uniform float uCirrusSpeed;
 uniform int uStarsEnabled;
 uniform float uStarIntensity;
 
 out vec4 fragColor;
 
-// Hash rápido e sem ramificações para GPUs móveis
 float hash31(vec3 p) {
     p = fract(p * 0.1031);
     p += dot(p, p.yzx + 33.33);
     return fract((p.x + p.y) * p.z);
 }
 
-// Ruído 3D suave de baixo custo
-float noise3D(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-
-    float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
-    float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
-    float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
-    float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
-    float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
-    float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
-    float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
-    float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
-
-    float x0 = mix(n000, n100, f.x);
-    float x1 = mix(n010, n110, f.x);
-    float x2 = mix(n001, n101, f.x);
-    float x3 = mix(n011, n111, f.x);
-
-    float y0 = mix(x0, x1, f.y);
-    float y1 = mix(x2, x3, f.y);
-
-    return mix(y0, y1, f.z);
-}
-
-// Celular/Worley 3D otimizado (busca em 8 células em vez de 27)
-float fastWorley(vec3 p) {
-    vec3 id = floor(p);
-    vec3 fd = fract(p);
-    float minDist = 1.0;
-    for (int z = 0; z <= 1; ++z) {
-        for (int y = 0; y <= 1; ++y) {
-            for (int x = 0; x <= 1; ++x) {
-                vec3 g = vec3(float(x), float(y), float(z));
-                vec3 point = g + vec3(hash31(id + g), hash31(id + g + 13.7), hash31(id + g + 37.1)) * 0.8;
-                minDist = min(minDist, length(fd - point));
-            }
-        }
-    }
-    return minDist;
-}
-
-// FBM leve de 2 oitavas
-float fbmLow(vec3 p) {
-    return noise3D(p) * 0.65 + noise3D(p * 2.02 + 3.4) * 0.35;
-}
-
-// Perfil vertical de nuvem Cumulus (base plana densa, topo fofo)
-float cumulusHeightGradient(float h) {
-    float baseGrad = smoothstep(0.0, 0.15, h);
-    float topGrad  = 1.0 - smoothstep(0.55, 1.0, h);
-    return baseGrad * topGrad;
-}
-
-// Função de fase Henyey-Greenstein com duplo lobo
-float phaseHG(float cosAngle, float g) {
-    float g2 = g * g;
-    return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cosAngle, 0.01), 1.5));
-}
-
-// Densidade volumétrica calibrada para céu aberto
-float sampleCloudDensity(vec3 p, float height, float coverage, float sharpness) {
-    if (height <= 0.0 || height >= 1.0 || coverage <= 0.01) return 0.0;
-
-    float hGrad = cumulusHeightGradient(height);
-    if (hGrad <= 0.01) return 0.0;
-
-    // Macro-distribuição de nuvens (ilhas de nuvens)
-    float weather = noise3D(p * 0.22);
-    float localCoverage = clamp(coverage * 1.3 + (weather - 0.5) * 0.7, 0.0, 1.0);
-    if (localCoverage < 0.25) return 0.0;
-
-    // Forma base
-    float shape = fbmLow(p);
-    float worley = 1.0 - fastWorley(p * 1.5);
-    float combined = mix(shape, worley, 0.35);
-
-    // Corte estrito de cobertura
-    float threshold = 1.0 - localCoverage;
-    float edge = mix(0.20, 0.05, clamp(sharpness * 0.25, 0.0, 1.0));
-    float density = smoothstep(threshold, threshold + edge, combined) * hGrad;
-
-    // Erosão fina no topo
-    if (density > 0.02 && height > 0.2) {
-        float detail = 1.0 - fastWorley(p * 3.5);
-        density = max(density - detail * 0.22 * height, 0.0);
-    }
-
-    return density;
-}
-
-// Interseção com camada esférica
-bool intersectCloudShell(vec3 origin, vec3 dir, float rInner, float rOuter,
-                         out float tEnter, out float tExit) {
-    const vec3 earthCenter = vec3(0.0, -6360000.0, 0.0);
-    vec3 oc = origin - earthCenter;
-    float b = dot(oc, dir);
-    float c = dot(oc, oc);
-
-    float discInner = b * b - (c - rInner * rInner);
-    float discOuter = b * b - (c - rOuter * rOuter);
-
-    if (discOuter < 0.0) return false;
-
-    float tOuter = -b + sqrt(discOuter);
-    float tInner = discInner > 0.0 ? (-b + sqrt(discInner)) : -1.0;
-
-    if (tInner > 0.0) {
-        tEnter = max(tInner, 0.0);
-        tExit  = tOuter;
-    } else {
-        tEnter = max(-b - sqrt(discOuter), 0.0);
-        tExit  = tOuter;
-    }
-
-    return (tExit > tEnter && tEnter >= 0.0);
-}
-
 void main() {
-    // Reconstrução da direção do raio da câmera
     vec4 ndcNear = vec4(vUV * 2.0 - 1.0, -1.0, 1.0);
     vec4 ndcFar  = vec4(vUV * 2.0 - 1.0,  1.0, 1.0);
     vec4 worldNear = uInvVP * ndcNear;
@@ -452,159 +305,38 @@ void main() {
     worldFar  /= worldFar.w;
     vec3 rayDir = normalize(worldFar.xyz - worldNear.xyz);
 
-    // Gradiente do Céu (Horizonte -> Topo)
     float t = clamp(rayDir.y, -1.0, 1.0);
     vec3 sky;
     if (t >= 0.0) {
         sky = mix(uSkyHorizon, uSkyTop, sqrt(t));
     } else {
-        sky = mix(uSkyHorizon, uSkyBottom, smoothstep(0.0, 0.035, -t));
+        sky = mix(uSkyHorizon, uSkyHorizon * 0.70, smoothstep(0.0, 0.85, -t));
     }
 
     vec3 sunDirection = length(uSunDir) > 0.0001 ? normalize(uSunDir) : vec3(0.35, 0.62, 0.42);
     float sunDot = max(dot(rayDir, sunDirection), 0.0);
-    float daylight = smoothstep(-0.10, 0.30, sunDirection.y);
-
-    // Espalhamento atmosférico suave
     float rayleighPhase = 0.75 * (1.0 + sunDot * sunDot);
     sky += vec3(0.35, 0.60, 1.0) * rayleighPhase * uRayleigh * uSunIntensity * 0.04;
 
-    float cloudAmount = 0.0;
-
-    // ── CAMADA VOLUMÉTRICA DE CUMULUS (Mobile-Optimized) ───────────────────
-    if (uCloudsEnabled != 0 && rayDir.y > 0.02 && uCloudCoverage > 0.01) {
-        float altitude = max(uCloudAltitude, 1000.0);
-        float thickness = 1800.0 * max(uCloudThickness, 0.2);
-        float rInner = 6360000.0 + altitude;
-        float rOuter = rInner + thickness;
-
-        float tEnter, tExit;
-        if (intersectCloudShell(uCameraPos, rayDir, rInner, rOuter, tEnter, tExit)) {
-            tExit = min(tExit, 45000.0); // Capped para evitar banding no horizonte
-
-            if (tExit > tEnter) {
-                // Passos escalonados para mobile
-                int steps = (uCloudQuality == 0) ? 6 : ((uCloudQuality == 2) ? 14 : 10);
-                float stepSize = (tExit - tEnter) / float(steps);
-
-                // Dither para eliminar degraus de amostragem
-                float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-
-                vec3 earthCenter = vec3(0.0, -6360000.0, 0.0);
-                vec2 wind = uCloudWind * (uCloudTime * uCloudSpeed * 0.0005);
-                float uvScale = max(uCloudScale, 0.00001) * 0.0008;
-
-                float transmittance = 1.0;
-                vec3 cloudAccum = vec3(0.0);
-
-                // Fase da luz solar: forward scattering brilhante (silver lining)
-                float forward = phaseHG(sunDot, 0.75);
-                float backward = phaseHG(sunDot, -0.20);
-                float dualPhase = mix(backward, forward, 0.7) * (4.0 * 3.14159265);
-
-                vec3 sunLightCol = uSunColor * max(uSunIntensity, 0.0) * daylight;
-                vec3 ambientCol = mix(uSkyHorizon, uSkyTop, 0.5) * (0.35 + max(uAmbient, 0.0) * 0.5);
-
-                for (int i = 0; i < 14; ++i) {
-                    if (i >= steps || transmittance < 0.03) break;
-
-                    float dist = tEnter + (float(i) + jitter) * stepSize;
-                    vec3 pos = uCameraPos + rayDir * dist;
-
-                    float curAlt = length(pos - earthCenter) - 6360000.0;
-                    float h = (curAlt - altitude) / thickness;
-                    if (h <= 0.0 || h >= 1.0) continue;
-
-                    vec3 samplePos = vec3(pos.x * uvScale + wind.x,
-                                          h * 2.0,
-                                          pos.z * uvScale + wind.y);
-
-                    float d = sampleCloudDensity(samplePos, h, uCloudCoverage, uCloudSharpness);
-                    if (d <= 0.005) continue;
-
-                    // ILUMINAÇÃO ANALÍTICA (Zero loops extras na GPU):
-                    // 1. Beer-Lambert interno + Powder Effect (luz atravessando a nuvem)
-                    float powder = 1.0 - exp(-d * 3.5);
-                    float directAtten = exp(-d * 2.5) * powder;
-
-                    // 2. Auto-sombreamento vertical: base mais escura, topo iluminado
-                    float heightShading = smoothstep(0.05, 0.85, h);
-
-                    // 3. Efeito de borda prateada contra o sol
-                    float silver = 1.0 + 2.0 * pow(sunDot, 4.0) * (1.0 - d);
-
-                    // Luz direta do sol vs luz ambiente difusa
-                    vec3 direct = sunLightCol * dualPhase * (directAtten * 0.7 + heightShading * 0.3) * silver;
-                    vec3 ambient = ambientCol * (0.35 + 0.65 * heightShading);
-
-                    vec3 stepRadiance = direct + ambient;
-
-                    // Acumulação volumétrica
-                    float sampleExtinction = d * uCloudAbsorption * 0.005;
-                    float stepAlpha = clamp(1.0 - exp(-sampleExtinction * stepSize), 0.0, 1.0);
-
-                    cloudAccum += transmittance * stepRadiance * stepAlpha;
-                    transmittance *= (1.0 - stepAlpha);
-                }
-
-                float alpha = (1.0 - transmittance) * clamp(uCloudOpacity, 0.0, 1.0);
-                // Suavização no horizonte para evitar corte seco
-                alpha *= smoothstep(0.02, 0.12, rayDir.y);
-
-                // Blend suave com a cor do horizonte na distância (Aerial Perspective)
-                float distFade = exp(-tEnter * 0.000035);
-                vec3 finalCloud = mix(uSkyHorizon, cloudAccum * max(uCloudIntensity, 0.8), distFade);
-
-                sky = mix(sky, finalCloud, alpha);
-                cloudAmount = alpha;
-            }
-        }
-    }
-
-    // ── NUVENS CIRRUS ALTAS (Sky3D) ─────────────────────────────────────────
-    if (uCirrusEnabled != 0 && rayDir.y > 0.03) {
-        float invH = min(1.0 / rayDir.y, 7.0);
-        vec2 proj = vec2(rayDir.x, rayDir.z) * invH * uCirrusScale * 0.3;
-        vec2 drift = uCloudWind * (uCloudTime * uCloudSpeed * uCirrusSpeed * 0.0002);
-
-        float n1 = noise3D(vec3(proj.x + drift.x, 0.5, proj.y + drift.y));
-        float n2 = noise3D(vec3(proj.x * 2.2 + drift.x * 1.5, 1.2, proj.y * 2.2 - drift.y * 1.5));
-        float cirrusDensity = clamp((n1 * 0.65 + n2 * 0.35) - (1.0 - uCirrusCoverage), 0.0, 1.0);
-
-        if (cirrusDensity > 0.01) {
-            float cAlpha = clamp(cirrusDensity * uCirrusThickness * smoothstep(0.03, 0.18, rayDir.y), 0.0, 1.0);
-            vec3 cColor = mix(vec3(0.5, 0.55, 0.65), vec3(1.0, 0.98, 0.95), daylight) * uCirrusIntensity;
-            sky = mix(sky, cColor, cAlpha * 0.65);
-            cloudAmount = max(cloudAmount, cAlpha * 0.5);
-        }
-    }
-
-    // ── ESTRELAS NOTURNAS ───────────────────────────────────────────────────
     if (uStarsEnabled != 0 && uStarIntensity > 0.001 && rayDir.y > 0.0) {
         vec3 starCell = floor(rayDir * 550.0);
         float starVal = hash31(starCell);
         float starLight = smoothstep(0.9985, 0.9998, starVal) * uStarIntensity * smoothstep(0.0, 0.25, rayDir.y);
-        sky += vec3(0.8, 0.9, 1.0) * starLight * (1.0 - cloudAmount);
+        sky += vec3(0.8, 0.9, 1.0) * starLight;
     }
 
-    // ── DISCO DO SOL E GLOW ─────────────────────────────────────────────────
     float sunAngleDot = clamp(dot(rayDir, sunDirection), -1.0, 1.0);
     float angle = acos(sunAngleDot);
     float edge = max(fwidth(angle), 0.0006);
     float sun = 1.0 - smoothstep(uSunSize - edge, uSunSize + edge, angle);
     float glow = exp(-pow(angle / (uSunSize * 2.2), 2.0)) * 0.15;
-    sky += uSunColor * glow * (1.0 - cloudAmount);
+    sky += uSunColor * glow;
     vec3 discColor = vec3(1.0, 0.95, 0.80) * max(uSunDiscIntensity, 0.0);
-    sky = mix(sky, discColor, sun * float(uSunEnabled) * (1.0 - cloudAmount));
+    sky = mix(sky, discColor, sun * float(uSunEnabled));
 
-    // Exposure e Tone-mapping ACES
     sky = max(sky * max(uExposure, 0.0), vec3(0.0));
     sky = clamp((sky * (2.51 * sky + 0.03)) / (sky * (2.43 * sky + 0.59) + 0.14), vec3(0.0), vec3(1.0));
     sky = pow(sky, vec3(1.0 / 2.2));
-
-    // Cor do chão abaixo do horizonte
-    float groundMix = t < 0.0 ? smoothstep(0.0, 0.035, -t) : 0.0;
-    sky = mix(sky, uSkyBottom, groundMix);
 
     fragColor = vec4(sky, 1.0);
 }
@@ -788,42 +520,16 @@ bool GPURenderer3D::CompileShaders() {
         if (!m_SkyProg) return false;
 
         m_sInvVP      = glGetUniformLocation(m_SkyProg, "uInvVP");
-        m_sCameraPos  = glGetUniformLocation(m_SkyProg, "uCameraPos");
         m_sSkyTop     = glGetUniformLocation(m_SkyProg, "uSkyTop");
         m_sSkyHorizon = glGetUniformLocation(m_SkyProg, "uSkyHorizon");
-        m_sSkyBottom  = glGetUniformLocation(m_SkyProg, "uSkyBottom");
         m_sSunDir     = glGetUniformLocation(m_SkyProg, "uSunDir");
         m_sSunColor   = glGetUniformLocation(m_SkyProg, "uSunColor");
         m_sSunSize    = glGetUniformLocation(m_SkyProg, "uSunSize");
         m_sSunEnabled = glGetUniformLocation(m_SkyProg, "uSunEnabled");
         m_sSunIntensity = glGetUniformLocation(m_SkyProg, "uSunIntensity");
         m_sSunDiscIntensity = glGetUniformLocation(m_SkyProg, "uSunDiscIntensity");
-        m_sTurbidity = glGetUniformLocation(m_SkyProg, "uTurbidity");
         m_sRayleigh = glGetUniformLocation(m_SkyProg, "uRayleigh");
-        m_sMie = glGetUniformLocation(m_SkyProg, "uMie");
-        m_sMieG = glGetUniformLocation(m_SkyProg, "uMieG");
         m_sExposure = glGetUniformLocation(m_SkyProg, "uExposure");
-        m_sAmbient = glGetUniformLocation(m_SkyProg, "uAmbient");
-        m_sCloudsEnabled = glGetUniformLocation(m_SkyProg, "uCloudsEnabled");
-        m_sCloudCoverage = glGetUniformLocation(m_SkyProg, "uCloudCoverage");
-        m_sCloudSharpness = glGetUniformLocation(m_SkyProg, "uCloudSharpness");
-        m_sCloudScale = glGetUniformLocation(m_SkyProg, "uCloudScale");
-        m_sCloudSpeed = glGetUniformLocation(m_SkyProg, "uCloudSpeed");
-        m_sCloudOpacity = glGetUniformLocation(m_SkyProg, "uCloudOpacity");
-        m_sCloudAltitude = glGetUniformLocation(m_SkyProg, "uCloudAltitude");
-        m_sCloudTime = glGetUniformLocation(m_SkyProg, "uCloudTime");
-        m_sCloudQuality = glGetUniformLocation(m_SkyProg, "uCloudQuality");
-    m_sCloudWind = glGetUniformLocation(m_SkyProg, "uCloudWind");
-    m_sCloudThickness = glGetUniformLocation(m_SkyProg, "uCloudThickness");
-    m_sCloudAbsorption = glGetUniformLocation(m_SkyProg, "uCloudAbsorption");
-    m_sCloudIntensity = glGetUniformLocation(m_SkyProg, "uCloudIntensity");
-    m_sCirrusEnabled = glGetUniformLocation(m_SkyProg, "uCirrusEnabled");
-    m_sCirrusCoverage = glGetUniformLocation(m_SkyProg, "uCirrusCoverage");
-    m_sCirrusThickness = glGetUniformLocation(m_SkyProg, "uCirrusThickness");
-    m_sCirrusAbsorption = glGetUniformLocation(m_SkyProg, "uCirrusAbsorption");
-    m_sCirrusIntensity = glGetUniformLocation(m_SkyProg, "uCirrusIntensity");
-    m_sCirrusScale = glGetUniformLocation(m_SkyProg, "uCirrusScale");
-    m_sCirrusSpeed = glGetUniformLocation(m_SkyProg, "uCirrusSpeed");
         m_sStarsEnabled = glGetUniformLocation(m_SkyProg, "uStarsEnabled");
         m_sStarIntensity = glGetUniformLocation(m_SkyProg, "uStarIntensity");
     }
@@ -955,8 +661,6 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
 
     const Color& top = m_SkySettings.zenithColor;
     const Color& horizon = m_SkySettings.horizonColor;
-    const Color& bottom = m_SkySettings.groundColor;
-
     Math::Vector3 sunDir = m_SkySettings.sunDirection;
     const float sunLength = sunDir.Length();
     if (sunLength > 1e-6f) sunDir = sunDir * (1.0f / sunLength);
@@ -976,43 +680,16 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
             invVPf[c * 4 + r] = invVP(r, c);
     glUniformMatrix4fv(m_sInvVP, 1, GL_FALSE, invVPf);
 
-    glUniform3f(m_sCameraPos, camera.position.x, camera.position.y, camera.position.z);
     glUniform3f(m_sSkyTop, top.r, top.g, top.b);
     glUniform3f(m_sSkyHorizon, horizon.r, horizon.g, horizon.b);
-    glUniform3f(m_sSkyBottom, bottom.r, bottom.g, bottom.b);
     glUniform3f(m_sSunDir, sunDir.x, sunDir.y, sunDir.z);
     glUniform3f(m_sSunColor, sunColor.r, sunColor.g, sunColor.b);
     glUniform1f(m_sSunSize, SunDiscAngularRadius);
     glUniform1i(m_sSunEnabled, m_SkySettings.enableSunDisc ? 1 : 0);
     glUniform1f(m_sSunIntensity, m_SkySettings.sunIntensity);
     glUniform1f(m_sSunDiscIntensity, m_SkySettings.sunDiscIntensity);
-    glUniform1f(m_sTurbidity, m_SkySettings.turbidity);
     glUniform1f(m_sRayleigh, m_SkySettings.rayleigh);
-    glUniform1f(m_sMie, m_SkySettings.mie);
-    glUniform1f(m_sMieG, m_SkySettings.mieDirectionalG);
     glUniform1f(m_sExposure, m_SkySettings.exposure);
-    glUniform1f(m_sAmbient, m_SkySettings.ambientIntensity);
-    glUniform1i(m_sCloudsEnabled, m_SkySettings.enableClouds ? 1 : 0);
-    glUniform1f(m_sCloudCoverage, m_SkySettings.cloudCoverage);
-    glUniform1f(m_sCloudSharpness, m_SkySettings.cloudSharpness);
-    glUniform1f(m_sCloudScale, m_SkySettings.cloudScale);
-    glUniform1f(m_sCloudSpeed, m_SkySettings.cloudSpeed);
-    glUniform1f(m_sCloudOpacity, m_SkySettings.cloudOpacity);
-    glUniform1f(m_sCloudAltitude, m_SkySettings.cloudAltitude);
-    glUniform1f(m_sCloudTime, m_SkySettings.cloudTime);
-    glUniform1i(m_sCloudQuality, static_cast<int>(m_SkySettings.cloudQuality));
-    const float windAngle = m_SkySettings.cloudWindDirection;
-    glUniform2f(m_sCloudWind, std::sin(windAngle), -std::cos(windAngle));
-    glUniform1f(m_sCloudThickness, m_SkySettings.cloudThickness);
-    glUniform1f(m_sCloudAbsorption, m_SkySettings.cloudAbsorption);
-    glUniform1f(m_sCloudIntensity, m_SkySettings.cloudIntensity);
-    glUniform1i(m_sCirrusEnabled, m_SkySettings.enableCirrus ? 1 : 0);
-    glUniform1f(m_sCirrusCoverage, m_SkySettings.cirrusCoverage);
-    glUniform1f(m_sCirrusThickness, m_SkySettings.cirrusThickness);
-    glUniform1f(m_sCirrusAbsorption, m_SkySettings.cirrusAbsorption);
-    glUniform1f(m_sCirrusIntensity, m_SkySettings.cirrusIntensity);
-    glUniform1f(m_sCirrusScale, m_SkySettings.cirrusScale);
-    glUniform1f(m_sCirrusSpeed, m_SkySettings.cirrusSpeed);
     glUniform1i(m_sStarsEnabled, m_SkySettings.enableStars ? 1 : 0);
     glUniform1f(m_sStarIntensity, m_SkySettings.starIntensity);
 
@@ -1308,13 +985,30 @@ void GPURenderer3D::DrawGrid(const Camera3D& camera, float spacing, const Color&
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
 
+    const GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
+    const GLboolean depthWasEnabled = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean cullWasEnabled = glIsEnabled(GL_CULL_FACE);
+    GLboolean depthMaskWasEnabled = GL_TRUE;
+    GLint blendSrcRgb = GL_ONE;
+    GLint blendDstRgb = GL_ZERO;
+    GLint blendSrcAlpha = GL_ONE;
+    GLint blendDstAlpha = GL_ZERO;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMaskWasEnabled);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &blendSrcRgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &blendDstRgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendSrcAlpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &blendDstAlpha);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+
     glUseProgram(m_GridProg);
     glUniformMatrix4fv(m_gVP, 1, GL_FALSE, vpF);
     glUniform4f(m_gColor, color.r, color.g, color.b, color.a);
 
-    glDisable(GL_CULL_FACE);
     glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lines.size() / 3));
-    glEnable(GL_CULL_FACE);
 
     glBindVertexArray(0);
     glDeleteVertexArrays(1, &vao);
@@ -1332,9 +1026,7 @@ void GPURenderer3D::DrawGrid(const Camera3D& camera, float spacing, const Color&
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3*sizeof(float), nullptr);
         glUniform4f(m_gColor, 1.0f, 0.28f, 0.22f, std::clamp(color.a * 3.0f, 0.0f, 0.9f));
-        glDisable(GL_CULL_FACE);
         glDrawArrays(GL_LINES, 0, 2);
-        glEnable(GL_CULL_FACE);
         glBindVertexArray(0);
         glDeleteVertexArrays(1, &av);
         glDeleteBuffers(1, &ab);
@@ -1352,13 +1044,18 @@ void GPURenderer3D::DrawGrid(const Camera3D& camera, float spacing, const Color&
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3*sizeof(float), nullptr);
         glUniform4f(m_gColor, 0.20f, 0.68f, 1.0f, std::clamp(color.a * 3.0f, 0.0f, 0.9f));
-        glDisable(GL_CULL_FACE);
         glDrawArrays(GL_LINES, 0, 2);
-        glEnable(GL_CULL_FACE);
         glBindVertexArray(0);
         glDeleteVertexArrays(1, &av);
         glDeleteBuffers(1, &ab);
     }
+
+    glDepthMask(depthMaskWasEnabled);
+    glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
+    if (blendWasEnabled == GL_FALSE) glDisable(GL_BLEND);
+    if (depthWasEnabled == GL_FALSE) glDisable(GL_DEPTH_TEST);
+    if (cullWasEnabled == GL_TRUE) glEnable(GL_CULL_FACE);
+    else glDisable(GL_CULL_FACE);
 }
 
 // ============================================================

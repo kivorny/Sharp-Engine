@@ -190,42 +190,16 @@ private:
 
     // ── Sky uniform locations ─────────────────────────────────
     GLint m_sInvVP          = -1;
-    GLint m_sCameraPos      = -1;
     GLint m_sSkyTop         = -1;
     GLint m_sSkyHorizon     = -1;
-    GLint m_sSkyBottom      = -1;
     GLint m_sSunDir         = -1;
     GLint m_sSunColor       = -1;
     GLint m_sSunSize        = -1;
     GLint m_sSunEnabled     = -1;
     GLint m_sSunIntensity   = -1;
     GLint m_sSunDiscIntensity = -1;
-    GLint m_sTurbidity      = -1;
     GLint m_sRayleigh       = -1;
-    GLint m_sMie            = -1;
-    GLint m_sMieG           = -1;
     GLint m_sExposure       = -1;
-    GLint m_sAmbient        = -1;
-    GLint m_sCloudsEnabled  = -1;
-    GLint m_sCloudCoverage  = -1;
-    GLint m_sCloudSharpness = -1;
-    GLint m_sCloudScale     = -1;
-    GLint m_sCloudSpeed     = -1;
-    GLint m_sCloudOpacity   = -1;
-    GLint m_sCloudAltitude  = -1;
-    GLint m_sCloudTime      = -1;
-    GLint m_sCloudQuality   = -1;
-    GLint m_sCloudWind      = -1;
-    GLint m_sCloudThickness = -1;
-    GLint m_sCloudAbsorption = -1;
-    GLint m_sCloudIntensity = -1;
-    GLint m_sCirrusEnabled  = -1;
-    GLint m_sCirrusCoverage = -1;
-    GLint m_sCirrusThickness = -1;
-    GLint m_sCirrusAbsorption = -1;
-    GLint m_sCirrusIntensity = -1;
-    GLint m_sCirrusScale    = -1;
-    GLint m_sCirrusSpeed    = -1;
     GLint m_sStarsEnabled   = -1;
     GLint m_sStarIntensity  = -1;
 

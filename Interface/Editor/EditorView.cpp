@@ -923,11 +923,8 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     UpdateCamera(deltaTime);
 
     Renderer::SkySettings sky = m_Functions.GetSky3DSettings();
-#if SHARP_EDITOR_HAS_GPU_3D
-    // Ray-marching in the sky is especially expensive on mobile. Keep the
-    // atmospheric clouds visible, but use an adaptive low-cost cloud pass.
-    sky.cloudQuality = Renderer::CloudQuality::Low;
-#endif
+    sky.enableClouds = false;
+    sky.enableCirrus = false;
     sky.cloudTime = m_SkyTime;
 
 #if SHARP_EDITOR_HAS_GPU_3D
@@ -984,7 +981,11 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->Clear(Renderer::Color(0.07f, 0.09f, 0.12f, 1.0f));
     renderer->DrawSky(camera);
 
-    renderer->DrawGrid(camera, 1.0f, Renderer::Color(1.0f, 1.0f, 1.0f, 0.16f));
+    Renderer::Color gridColor = sky.groundColor;
+    if (gridColor.a <= 0.01f) {
+        gridColor.a = 0.45f;
+    }
+    renderer->DrawGrid(camera, 1.0f, gridColor);
 
     // Scene nodes authored in the project.
     auto root = m_Functions.GetRootNode();
@@ -1830,13 +1831,11 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         if (ImGui::BeginMenu("Adicionar filho")) {
                             if (node->type == Functions::EditorTools::kSky3DType) {
                                 if (ImGui::MenuItem("Sun3D")) addChild("sun3D", "Sun3D");
-                                if (ImGui::MenuItem("Clouds3D")) addChild("clouds3D", "Clouds3D");
                             } else if (node->type == Functions::EditorTools::kCena3DType ||
                                        node->type == Functions::EditorTools::kScene3DType) {
                                 for (const auto& templateItem : Functions::EditorTools::GetEditorNodeTemplates3D()) {
                                     if (templateItem.type == Functions::EditorTools::kSky3DType) continue;
-                                    if (templateItem.type == Functions::EditorTools::kSun3DType ||
-                                        templateItem.type == Functions::EditorTools::kClouds3DType) continue;
+                                    if (templateItem.type == Functions::EditorTools::kSun3DType) continue;
                                     if (ImGui::MenuItem(templateItem.name)) {
                                         const char* name = templateItem.name;
                                         if (std::string(templateItem.type) == "MeshInstance3D") name = "Mesh";
@@ -1849,8 +1848,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             } else if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
                                 for (const auto& templateItem : Functions::EditorTools::GetEditorNodeTemplates3D()) {
                                     if (templateItem.type == Functions::EditorTools::kSky3DType) continue;
-                                    if (templateItem.type == Functions::EditorTools::kSun3DType ||
-                                        templateItem.type == Functions::EditorTools::kClouds3DType) continue;
+                                    if (templateItem.type == Functions::EditorTools::kSun3DType) continue;
                                     if (ImGui::MenuItem(templateItem.name)) {
                                         const char* name = templateItem.name;
                                         if (std::string(templateItem.type) == "MeshInstance3D") name = "Mesh";
@@ -2100,9 +2098,8 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 ImGui::CollapsingHeader("Cores do céu", ImGuiTreeNodeFlags_DefaultOpen)) {
                 selectedChanged |= ImGui::ColorEdit4("Zênite", selected->skyZenithColor);
                 selectedChanged |= ImGui::ColorEdit4("Horizonte", selected->skyHorizonColor);
-                selectedChanged |= ImGui::ColorEdit4("Chão", selected->skyGroundColor);
-            } else if (selected->type == Functions::EditorTools::kSun3DType ||
-                       selected->type == Functions::EditorTools::kClouds3DType) {
+                selectedChanged |= ImGui::ColorEdit4("Grade / Chão Quadriculado", selected->skyGroundColor);
+            } else if (selected->type == Functions::EditorTools::kSun3DType) {
                 auto skyNode = Functions::EditorTools::FindSky3DParent(selected);
                 if (!skyNode) {
                     ImGui::TextDisabled("Este node precisa estar dentro de Sky3D.");
@@ -2133,47 +2130,6 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                             selectedChanged |= ImGui::Checkbox("Ativar estrelas", &settings.enableStars);
                             if (settings.enableStars) {
                                 selectedChanged |= ImGui::DragFloat("Intensidade das estrelas", &settings.starIntensity, 0.01f, 0.0f, 5.0f);
-                            }
-                        } else {
-                            ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Clouds3D");
-                            selectedChanged |= ImGui::Checkbox("Ativar nuvens", &settings.enableClouds);
-                            if (settings.enableClouds) {
-                                selectedChanged |= ImGui::DragFloat("Cobertura", &settings.cloudCoverage, 0.01f, 0.0f, 1.0f);
-                                selectedChanged |= ImGui::DragFloat("Nitidez", &settings.cloudSharpness, 0.01f, 0.1f, 4.0f);
-                                selectedChanged |= ImGui::DragFloat("Altitude", &settings.cloudAltitude, 10.0f, 100.0f, 10000.0f);
-                                selectedChanged |= ImGui::DragFloat("Escala", &settings.cloudScale, 0.00001f, 0.00001f, 0.01f, "%.5f");
-                                selectedChanged |= ImGui::DragFloat("Velocidade", &settings.cloudSpeed, 0.0001f, 0.0f, 0.1f, "%.4f");
-                                selectedChanged |= ImGui::DragFloat("Opacidade", &settings.cloudOpacity, 0.01f, 0.0f, 1.0f);
-                                // Direção do vento em graus (0 = norte, 90 = leste).
-                                float windDegrees = settings.cloudWindDirection * 180.0f / 3.14159265358979323846f;
-                                if (ImGui::DragFloat("Direção do vento", &windDegrees, 1.0f, -360.0f, 360.0f, "%.0f °")) {
-                                    settings.cloudWindDirection = windDegrees * 3.14159265358979323846f / 180.0f;
-                                    selectedChanged = true;
-                                }
-                                selectedChanged |= ImGui::DragFloat("Espessura", &settings.cloudThickness, 0.01f, 0.05f, 4.0f);
-                                selectedChanged |= ImGui::DragFloat("Absorção", &settings.cloudAbsorption, 0.01f, 0.0f, 8.0f);
-                                selectedChanged |= ImGui::DragFloat("Intensidade", &settings.cloudIntensity, 0.01f, 0.0f, 4.0f);
-                                const char* qualityLabels[] = {"Baixa", "Balanceada", "Alta"};
-                                int quality = static_cast<int>(settings.cloudQuality);
-                                if (ImGui::Combo("Qualidade", &quality, qualityLabels, 3)) {
-                                    settings.cloudQuality = static_cast<Renderer::CloudQuality>(quality);
-                                    selectedChanged = true;
-                                }
-                            }
-
-                            if (ImGui::CollapsingHeader("Cirros", ImGuiTreeNodeFlags_DefaultOpen)) {
-                                selectedChanged |= ImGui::Checkbox("Ativar cirros", &settings.enableCirrus);
-                                if (settings.enableCirrus) {
-                                    selectedChanged |= ImGui::DragFloat("Cobertura", &settings.cirrusCoverage, 0.01f, 0.0f, 1.0f);
-                                    selectedChanged |= ImGui::DragFloat("Espessura", &settings.cirrusThickness, 0.01f, 0.0f, 8.0f);
-                                    selectedChanged |= ImGui::DragFloat("Absorção", &settings.cirrusAbsorption, 0.01f, 0.0f, 8.0f);
-                                    selectedChanged |= ImGui::DragFloat("Intensidade", &settings.cirrusIntensity, 0.01f, 0.0f, 8.0f);
-                                    selectedChanged |= ImGui::DragFloat("Escala", &settings.cirrusScale, 0.01f, 0.05f, 4.0f, "%.2f");
-                                    selectedChanged |= ImGui::DragFloat("Deriva", &settings.cirrusSpeed, 0.01f, 0.0f, 1.0f, "%.2f");
-                                    if (ImGui::IsItemHovered()) {
-                                        ImGui::SetTooltip("Quanta mais baixo o valor, mais alto o cirros parece.");
-                                    }
-                                }
                             }
                         }
                         if (selectedChanged) {

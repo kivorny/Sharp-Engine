@@ -55,12 +55,12 @@ Todos os nodes disponíveis nas scenes 2D e 3D são centralizados na pasta
 | Área | Pasta | Responsabilidade |
 |---|---|---|
 | **2D** | [`Tools/2D`](Functions/Editor/Tools/2D) | Catálogo e criação de `Node2D`, `Sprite2D`, `Camera2D`, `RigidBody2D`, `CollisionShape`, `Control`, `Label` e `Button` |
-| **3D** | [`Tools/3D`](Functions/Editor/Tools/3D) | Catálogo e criação de `Node3D`, `MeshInstance3D`, `Camera3D`, `Light3D`, `Cena3D`, `Sky3D`, `Sun3D` e `Clouds3D` |
+| **3D** | [`Tools/3D`](Functions/Editor/Tools/3D) | Catálogo e criação de `Node3D`, `MeshInstance3D`, `Camera3D`, `Light3D`, `Cena3D`, `Sky3D` e `Sun3D` |
 
 Os nomes dos nodes, seus tipos internos e as regras de criação ficam nas fábricas
 de `Tools`. A interface do editor (`EditorView`) consome esse catálogo para montar
 o menu **Adicionar filho**, evitando definições duplicadas. Regras especiais —
-como `Sky3D` dentro de `Cena3D` e `Sun3D`/`Clouds3D` dentro de `Sky3D` — são
+como `Sky3D` dentro de `Cena3D` e `Sun3D` dentro de `Sky3D` — são
 aplicadas pela camada `EditorTools` e pelo `EditorFunctions`.
 
 ---
@@ -113,7 +113,7 @@ Header agregador: `#include "Engine/2D/Engine2D.hpp"`.
 | **Geometry** | `Vertex3D` (posição, normal, UV, cor, tangente e bitangente) e `Mesh3D` com `CalculateTangents()`, **LODs** (`AddLOD`, `SelectLOD`, `GenerateAutoLODs`) e primitivas: `CreateCube`, `CreatePlane`, `CreateSphere`, `CreateCylinder`, `CreateCone`, `CreateCapsule`, `CreateTorus`, `CreateDisc`, `CreateCheckerboard` |
 | **Camera** | `Camera3D` com órbita por mouse/toque e conversões `ScreenToRay` / `WorldToScreen` |
 | **Material** | `Material3D` estilo **PBR**: albedo, metallic, roughness, specular, emissive, AO, IOR, subsurface, mapas (albedo, normal, metallic, roughness, AO, emissive) e tiling/offset de UV. `FogSettings` para névoa por distância |
-| **Sky** | `SkyRenderer` / `SkySettings`: espalhamento Rayleigh/Mie, disco solar, estrelas e nuvens Cumulus procedurais animadas. GPU (`GPURenderer3D`): shader GLSL ES 3.0 com FBM zero-centrado em dois passes — primeiro um campo de deslocamento de baixa frequência (domain warp) curva as bordas dos tufos de forma orgânica; depois um FBM de baixa lacunaridade (1.80) sobre as coords warped gera massas volumosas separadas por amplas janelas de céu azul. O threshold dinâmico (`uCloudCoverage`) vai de poucos tufos esparsos até cobertura generosa sem jamais virar uma manta cinza contínua. CPU mantém a LUT em cache; Qualidade Baixa/Balanceada/Alta controla 3/4/5 oitavas do FBM |
+| **Sky** | `SkyRenderer` / `SkySettings`: espalhamento Rayleigh/Mie, disco solar, estrelas e suporte a nuvens no renderizador geral. O viewport 3D do editor mantém nuvens e cirros desativados; os renderizadores GPU e software exibem o gradiente atmosférico até abaixo do horizonte e usam `groundColor` para a grade |
 | **Colisão** | `Collision3D`: testes esfera-esfera, AABB-AABB e esfera-AABB, além de raycasts contra esferas e AABBs |
 | **Física** | `PhysicsWorld3D` com passo fixo e subpassos, gravidade, corpos esféricos dinâmicos/estáticos/cinemáticos, plano de chão e resposta de colisão com restituição e atrito |
 | **Renderers** | Três caminhos de renderização — veja abaixo |
@@ -148,8 +148,8 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 - **Telas móveis:** em telas estreitas a viewport ocupa a largura disponível; árvore de cena e inspetor abrem em painéis sobrepostos pelo menu compacto, que podem ser movidos pelo cabeçalho e redimensionados pelo canto inferior direito. O Hub inferior e as janelas Projeto/Export também podem ser redimensionados; os Hubs flutuantes continuam arrastáveis. O layout desktop com os dois Hubs permanece em telas largas.
 - **Painel inicial de cena (estilo Godot):** quando não há cena aberta, oferece *Criar Cena 2D* / *Criar Cena 3D*. Cenas novas ficam **em memória** (`[Em Memória]`) até serem salvas como `Scenes/Cena2D.shcn` ou `Scenes/Cena3D.shcn`.
 - **Cena principal:** modal *Selecionar Cena Principal* lista os `.shcn` do projeto; a escolha é salva em `project.sharp` (`mainScene=`).
-- **Árvore de cena** com nodes 2D, 3D e cenas 3D aninhadas. `Cena3D` pode ser adicionada a uma cena 2D para compor hierarquias 2.5D; cada `Sky3D` cria `Sun3D` e `Clouds3D` como filhos.
-- **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão. `Sky3D` edita somente as cores do céu; `Sun3D` controla o sol e `Clouds3D` controla as nuvens. Sol e nuvens só podem ser filhos de `Sky3D`.
+- **Árvore de cena** com nodes 2D, 3D e cenas 3D aninhadas. `Cena3D` pode ser adicionada a uma cena 2D para compor hierarquias 2.5D; cada `Sky3D` cria `Sun3D` como filho.
+- **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão. `Sky3D` edita as cores do céu e da grade; `Sun3D` controla o sol e só pode ser filho de `Sky3D`.
 - **Viewport 2D** renderizada pelo `SoftwareRenderer2D` e enviada para uma textura ImGui.
 - **Viewport 3D** renderizada pelo `GPURenderer3D` (FBO): começa vazia (apenas céu e chão), com luz direcional seguindo o sol do `Sky3D`. Navegação por **joysticks virtuais** com deadzone radial e multitoque (fallback mouse no desktop).
 - **Gerenciador de arquivos:** busca e ordenação com pastas primeiro; arquivos OBJ abrem uma prévia 3D renderizada de verdade. *Cancelar* fecha a prévia sem alterar a cena; *Adicionar* insere o modelo na cena 3D aberta ou cria uma cena 3D dedicada quando necessário. Outros formatos de modelo ainda não têm loader.

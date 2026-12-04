@@ -586,7 +586,7 @@ void TestSkyRenderer() {
     assert(horizon.r > 0.15f);
 
     const Renderer::Color ground = framebuffer->GetPixelColor(width / 2, height - 8);
-    assert(ground.r < 0.6f && ground.g < 0.6f && ground.b < 0.6f);
+    assert(ground.r > 0.3f && ground.g > 0.3f && ground.b > 0.3f);
 
     bool hasVariation = false;
     const Renderer::Color first = framebuffer->GetPixelColor(0, 0);
@@ -888,10 +888,10 @@ void TestMeshTangentsAndLOD() {
 void TestSkyGroundWithoutHaze() {
     Renderer::SkySettings sky;
     sky.enableClouds = false;
-    const auto below = Renderer::SampleSky(Math::Vector3(0.0f, -0.1f, 1.0f), sky);
-    assert(std::abs(below.r - sky.groundColor.r) < 0.0001f);
-    assert(std::abs(below.g - sky.groundColor.g) < 0.0001f);
-    assert(std::abs(below.b - sky.groundColor.b) < 0.0001f);
+    const auto below = Renderer::SampleSky(Math::Vector3(0.0f, -1.0f, 0.0f), sky);
+    assert(std::abs(below.r - sky.horizonColor.r * 0.70f) < 0.0001f);
+    assert(std::abs(below.g - sky.horizonColor.g * 0.70f) < 0.0001f);
+    assert(std::abs(below.b - sky.horizonColor.b * 0.70f) < 0.0001f);
 }
 
 void TestSunDiscReadableOnMobile() {
