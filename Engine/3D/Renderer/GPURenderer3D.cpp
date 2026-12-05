@@ -68,6 +68,8 @@ void GPURenderer3D::DrawMesh(const Geometry::Mesh3D&, const Math::Matrix4x4&,
                              const Camera3D&, const Material3D&) {}
 void GPURenderer3D::DrawMesh(const Geometry::Mesh3D&, const Math::Transform3D&,
                              const Camera3D&, const Material3D&) {}
+void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&,
+                              float, float, float, const Camera3D&) {}
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
                                const Camera3D&, float, float) {}
 void GPURenderer3D::DrawGrid(const Camera3D&, float, const Color&) {}
@@ -354,6 +356,50 @@ void main() {
 }
 )GLSL";
 
+static const char* kWaterVert = R"GLSL(#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aPosition;
+uniform mat4 uVP;
+uniform vec3 uPosition;
+uniform vec2 uSize;
+uniform float uWaveSpeed;
+uniform float uWaveHeight;
+uniform float uTime;
+uniform vec3 uCameraPos;
+out vec3 vNormal;
+out vec3 vViewDir;
+out float vRipple;
+void main() {
+    float x = aPosition.x * uSize.x;
+    float z = aPosition.y * uSize.y;
+    float phaseA = (x + z) * 0.45 + uTime * uWaveSpeed;
+    float phaseB = (x - z) * 0.31 - uTime * uWaveSpeed * 0.72;
+    float y = sin(phaseA) * uWaveHeight + cos(phaseB) * uWaveHeight * 0.45;
+    float slopeX = cos(phaseA) * uWaveHeight * 0.45 - sin(phaseB) * uWaveHeight * 0.1395;
+    float slopeZ = cos(phaseA) * uWaveHeight * 0.45 + sin(phaseB) * uWaveHeight * 0.1395;
+    vec3 worldPos = uPosition + vec3(x, y, z);
+    vNormal = normalize(vec3(-slopeX, 1.0, -slopeZ));
+    vViewDir = normalize(uCameraPos - worldPos);
+    vRipple = sin(phaseA * 2.2 + phaseB) * 0.5 + 0.5;
+    gl_Position = uVP * vec4(worldPos, 1.0);
+}
+)GLSL";
+
+static const char* kWaterFrag = R"GLSL(#version 300 es
+precision highp float;
+uniform vec4 uColor;
+in vec3 vNormal;
+in vec3 vViewDir;
+in float vRipple;
+out vec4 fragColor;
+void main() {
+    float fresnel = pow(1.0 - max(dot(normalize(vNormal), normalize(vViewDir)), 0.0), 3.0);
+    float glint = smoothstep(0.82, 1.0, vRipple) * 0.18 + fresnel * 0.22;
+    vec3 surface = mix(uColor.rgb, vec3(0.58, 0.88, 1.0), clamp(glint, 0.0, 0.42));
+    fragColor = vec4(surface, clamp(uColor.a, 0.0, 1.0));
+}
+)GLSL";
+
 // ============================================================
 //  Helpers
 // ============================================================
@@ -408,6 +454,9 @@ GPURenderer3D::~GPURenderer3D() {
     }
     if (m_QuadVAO) glDeleteVertexArrays(1, &m_QuadVAO);
     if (m_QuadVBO) glDeleteBuffers(1, &m_QuadVBO);
+    if (m_WaterVAO) glDeleteVertexArrays(1, &m_WaterVAO);
+    if (m_WaterVBO) glDeleteBuffers(1, &m_WaterVBO);
+    if (m_WaterEBO) glDeleteBuffers(1, &m_WaterEBO);
 }
 
 // ============================================================
@@ -549,6 +598,23 @@ bool GPURenderer3D::CompileShaders() {
         m_sStarIntensity = glGetUniformLocation(m_SkyProg, "uStarIntensity");
     }
 
+    {
+        GLuint v = CompileShader(GL_VERTEX_SHADER, kWaterVert);
+        GLuint f = CompileShader(GL_FRAGMENT_SHADER, kWaterFrag);
+        m_WaterProg = LinkProgram(v, f);
+        if (v) glDeleteShader(v);
+        if (f) glDeleteShader(f);
+        if (!m_WaterProg) return false;
+        m_wVP = glGetUniformLocation(m_WaterProg, "uVP");
+        m_wPosition = glGetUniformLocation(m_WaterProg, "uPosition");
+        m_wSize = glGetUniformLocation(m_WaterProg, "uSize");
+        m_wColor = glGetUniformLocation(m_WaterProg, "uColor");
+        m_wWaveSpeed = glGetUniformLocation(m_WaterProg, "uWaveSpeed");
+        m_wWaveHeight = glGetUniformLocation(m_WaterProg, "uWaveHeight");
+        m_wTime = glGetUniformLocation(m_WaterProg, "uTime");
+        m_wCameraPos = glGetUniformLocation(m_WaterProg, "uCameraPos");
+    }
+
     m_ShadersReady = true;
     return true;
 }
@@ -557,6 +623,7 @@ void GPURenderer3D::DestroyShaders() {
     if (m_MeshProg) { glDeleteProgram(m_MeshProg); m_MeshProg = 0; }
     if (m_GridProg) { glDeleteProgram(m_GridProg); m_GridProg = 0; }
     if (m_SkyProg)  { glDeleteProgram(m_SkyProg);  m_SkyProg  = 0; }
+    if (m_WaterProg) { glDeleteProgram(m_WaterProg); m_WaterProg = 0; }
     m_ShadersReady = false;
 }
 
@@ -809,6 +876,98 @@ void GPURenderer3D::DrawMesh(const Geometry::Mesh3D& mesh,
                               const Camera3D& camera,
                               const Material3D& material) {
     DrawMeshInternal(mesh, modelMatrix, camera, material, false, 0.0f, 0.0f);
+}
+
+void GPURenderer3D::DrawWater(const Math::Vector3& position,
+                              float width,
+                              float length,
+                              const Color& color,
+                              float waveSpeed,
+                              float waveHeight,
+                              float time,
+                              const Camera3D& camera) {
+    if (!m_WaterProg || !std::isfinite(position.x) || !std::isfinite(position.y) ||
+        !std::isfinite(position.z) || !std::isfinite(width) || !std::isfinite(length) ||
+        !std::isfinite(waveSpeed) || !std::isfinite(waveHeight) || !std::isfinite(time) ||
+        width <= 0.0f || length <= 0.0f) {
+        return;
+    }
+
+    if (!m_WaterVAO) {
+        constexpr int segments = 32;
+        std::vector<float> vertices;
+        std::vector<uint32_t> indices;
+        vertices.reserve((segments + 1) * (segments + 1) * 2);
+        indices.reserve(segments * segments * 6);
+        for (int z = 0; z <= segments; ++z) {
+            for (int x = 0; x <= segments; ++x) {
+                vertices.push_back(static_cast<float>(x) / segments - 0.5f);
+                vertices.push_back(static_cast<float>(z) / segments - 0.5f);
+            }
+        }
+        for (int z = 0; z < segments; ++z) {
+            for (int x = 0; x < segments; ++x) {
+                const uint32_t topLeft = static_cast<uint32_t>(z * (segments + 1) + x);
+                const uint32_t topRight = topLeft + 1;
+                const uint32_t bottomLeft = topLeft + segments + 1;
+                const uint32_t bottomRight = bottomLeft + 1;
+                indices.insert(indices.end(), {
+                    topLeft, bottomRight, topRight,
+                    topLeft, bottomLeft, bottomRight
+                });
+            }
+        }
+        m_WaterIndexCount = static_cast<GLsizei>(indices.size());
+        glGenVertexArrays(1, &m_WaterVAO);
+        glGenBuffers(1, &m_WaterVBO);
+        glGenBuffers(1, &m_WaterEBO);
+        glBindVertexArray(m_WaterVAO);
+        glBindBuffer(GL_ARRAY_BUFFER, m_WaterVBO);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertices.size() * sizeof(float)),
+                     vertices.data(), GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_WaterEBO);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(indices.size() * sizeof(uint32_t)),
+                     indices.data(), GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+        glBindVertexArray(0);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+    }
+
+    const Math::Matrix4x4 vp = camera.GetViewProjectionMatrix();
+    float vpF[16];
+    MatToFloat(vp, vpF);
+    glUseProgram(m_WaterProg);
+    glUniformMatrix4fv(m_wVP, 1, GL_FALSE, vpF);
+    glUniform3f(m_wPosition, position.x, position.y, position.z);
+    glUniform2f(m_wSize, width, length);
+    glUniform4f(m_wColor, color.r, color.g, color.b, color.a);
+    glUniform1f(m_wWaveSpeed, waveSpeed);
+    glUniform1f(m_wWaveHeight, waveHeight);
+    glUniform1f(m_wTime, time);
+    glUniform3f(m_wCameraPos, camera.position.x, camera.position.y, camera.position.z);
+
+    const GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
+    GLboolean depthMaskWasEnabled = GL_TRUE;
+    GLint blendSrcRgb = GL_ONE;
+    GLint blendDstRgb = GL_ZERO;
+    GLint blendSrcAlpha = GL_ONE;
+    GLint blendDstAlpha = GL_ZERO;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMaskWasEnabled);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &blendSrcRgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &blendDstRgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendSrcAlpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &blendDstAlpha);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glBindVertexArray(m_WaterVAO);
+    glDrawElements(GL_TRIANGLES, m_WaterIndexCount, GL_UNSIGNED_INT, nullptr);
+    glBindVertexArray(0);
+    glDepthMask(depthMaskWasEnabled);
+    glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
+    if (blendWasEnabled == GL_FALSE) glDisable(GL_BLEND);
 }
 
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D& mesh,

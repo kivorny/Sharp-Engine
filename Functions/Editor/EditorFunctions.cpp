@@ -464,6 +464,13 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
        << (node->texturePath.empty() ? "-" : node->texturePath) << " "
        << (node->meshPath.empty() ? "-" : node->meshPath) << "\n";
     os << "SCRIPT " << (node->scriptPath.empty() ? "-" : node->scriptPath) << "\n";
+    if (node->type == EditorTools::kWater3DType) {
+        os << "WATER "
+           << node->waterColor[0] << " " << node->waterColor[1] << " "
+           << node->waterColor[2] << " " << node->waterColor[3] << " "
+           << node->waterWaveSpeed << " " << node->waterWaveHeight << " "
+           << node->waterWidth << " " << node->waterLength << "\n";
+    }
     if (node->hasSkySettings || node->type == EditorTools::kSky3DType) {
         os << "SKY "
            << (node->skyEnabled ? 1 : 0) << " "
@@ -643,6 +650,11 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float skyZenithColor[4]{0.06f, 0.22f, 0.72f, 1.0f};
         float skyHorizonColor[4]{0.66f, 0.80f, 0.94f, 1.0f};
         float skyGroundColor[4]{0.36f, 0.43f, 0.52f, 0.55f};
+        float waterColor[4]{0.04f, 0.36f, 0.58f, 0.70f};
+        float waterWaveSpeed = 0.8f;
+        float waterWaveHeight = 0.08f;
+        float waterWidth = 20.0f;
+        float waterLength = 20.0f;
     };
 
     std::vector<NodeData> rawNodes;
@@ -736,6 +748,12 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             nd.skyEnableSunDisc = (sunDisc != 0);
             nd.skyEnableClouds = (clouds != 0);
             nd.skyEnableStars = (stars != 0);
+        } else if (tag == "WATER" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            iss >> nd.waterColor[0] >> nd.waterColor[1]
+                >> nd.waterColor[2] >> nd.waterColor[3]
+                >> nd.waterWaveSpeed >> nd.waterWaveHeight
+                >> nd.waterWidth >> nd.waterLength;
         }
     }
 
@@ -761,6 +779,11 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         node->texturePath = nd.texturePath;
         node->meshPath = nd.meshPath;
         node->scriptPath = nd.script;
+        for (int i = 0; i < 4; ++i) node->waterColor[i] = nd.waterColor[i];
+        node->waterWaveSpeed = nd.waterWaveSpeed;
+        node->waterWaveHeight = nd.waterWaveHeight;
+        node->waterWidth = nd.waterWidth;
+        node->waterLength = nd.waterLength;
         if (nd.hasSky) {
             node->hasSkySettings = true;
             node->skyEnabled = nd.skyEnabled;
@@ -950,6 +973,12 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
     }
     if (type == EditorTools::kSky3DType && parent->type != EditorTools::kCena3DType) {
         AddLog("[WARN] Sky3D só pode ser filho de Cena3D.");
+        return nullptr;
+    }
+    if (type == EditorTools::kWater3DType &&
+        parent->type != EditorTools::kCena3DType &&
+        parent->type != "Scene3D" && parent->type != "Node3D") {
+        AddLog("[WARN] Water3D só pode ser filho de Cena3D, Scene3D ou Node3D.");
         return nullptr;
     }
     if (type == EditorTools::kSun3DType &&

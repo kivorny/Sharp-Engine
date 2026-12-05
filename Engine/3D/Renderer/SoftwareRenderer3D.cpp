@@ -234,6 +234,66 @@ void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matr
     }
 }
 
+void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
+                                   float width,
+                                   float length,
+                                   const Color& color,
+                                   float waveSpeed,
+                                   float waveHeight,
+                                   float time,
+                                   const Camera3D& camera) {
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
+        !std::isfinite(position.z) || !std::isfinite(width) ||
+        !std::isfinite(length) || !std::isfinite(waveSpeed) ||
+        !std::isfinite(waveHeight) || !std::isfinite(time) ||
+        width <= 0.0f || length <= 0.0f) {
+        return;
+    }
+
+    constexpr int segments = 24;
+    Geometry::Mesh3D mesh;
+    mesh.vertices.reserve((segments + 1) * (segments + 1));
+    mesh.indices.reserve(segments * segments * 6);
+    for (int z = 0; z <= segments; ++z) {
+        const float v = static_cast<float>(z) / segments;
+        const float localZ = (v - 0.5f) * length;
+        for (int x = 0; x <= segments; ++x) {
+            const float u = static_cast<float>(x) / segments;
+            const float localX = (u - 0.5f) * width;
+            const float phaseA = (localX + localZ) * 0.45f + time * waveSpeed;
+            const float phaseB = (localX - localZ) * 0.31f - time * waveSpeed * 0.72f;
+            const float y = position.y + std::sin(phaseA) * waveHeight +
+                            std::cos(phaseB) * waveHeight * 0.45f;
+            const float slopeX = std::cos(phaseA) * waveHeight * 0.45f -
+                                 std::sin(phaseB) * waveHeight * 0.1395f;
+            const float slopeZ = std::cos(phaseA) * waveHeight * 0.45f +
+                                 std::sin(phaseB) * waveHeight * 0.1395f;
+            const Math::Vector3 normal = Math::Vector3(-slopeX, 1.0f, -slopeZ).Normalized();
+            mesh.vertices.emplace_back(
+                Math::Vector3(position.x + localX, y, position.z + localZ),
+                normal, Math::Vector2(u, v));
+        }
+    }
+    for (int z = 0; z < segments; ++z) {
+        for (int x = 0; x < segments; ++x) {
+            const uint32_t topLeft = static_cast<uint32_t>(z * (segments + 1) + x);
+            const uint32_t topRight = topLeft + 1;
+            const uint32_t bottomLeft = topLeft + segments + 1;
+            const uint32_t bottomRight = bottomLeft + 1;
+            mesh.indices.insert(mesh.indices.end(), {
+                topLeft, bottomRight, topRight,
+                topLeft, bottomLeft, bottomRight
+            });
+        }
+    }
+
+    Material3D material;
+    material.albedo = color;
+    material.roughness = 0.2f;
+    material.specular = 0.8f;
+    DrawMesh(mesh, Math::Matrix4x4::Identity(), camera, material);
+}
+
 void SoftwareRenderer3D::DrawShadow(const Geometry::Mesh3D& mesh,
                                     const Math::Matrix4x4& modelMatrix,
                                     const Camera3D& camera,

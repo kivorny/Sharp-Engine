@@ -107,6 +107,15 @@ public:
                   const Camera3D& camera,
                   const Material3D& material);
 
+    void DrawWater(const Math::Vector3& position,
+                   float width,
+                   float length,
+                   const Color& color,
+                   float waveSpeed,
+                   float waveHeight,
+                   float time,
+                   const Camera3D& camera);
+
     void DrawGrid(const Camera3D& camera,
                   float spacing = 1.0f,
                   const Color& color = Color(1.0f, 1.0f, 1.0f, 0.25f));
@@ -149,6 +158,7 @@ private:
     GLuint m_MeshProg   = 0;   // Blinn-Phong mesh program
     GLuint m_GridProg   = 0;   // Flat-colour line program
     GLuint m_SkyProg    = 0;   // Fullscreen sky gradient program
+    GLuint m_WaterProg  = 0;   // Animated transparent water surface
 
     bool   m_ShadersReady = false;
 
@@ -205,6 +215,20 @@ private:
     GLint m_sExposure       = -1;
     GLint m_sStarsEnabled   = -1;
     GLint m_sStarIntensity  = -1;
+
+    // ── Water uniforms / geometry ────────────────────────────
+    GLint m_wVP             = -1;
+    GLint m_wPosition       = -1;
+    GLint m_wSize           = -1;
+    GLint m_wColor          = -1;
+    GLint m_wWaveSpeed      = -1;
+    GLint m_wWaveHeight     = -1;
+    GLint m_wTime           = -1;
+    GLint m_wCameraPos      = -1;
+    GLuint m_WaterVAO       = 0;
+    GLuint m_WaterVBO       = 0;
+    GLuint m_WaterEBO       = 0;
+    GLsizei m_WaterIndexCount = 0;
 
     // ── GPU mesh cache ────────────────────────────────────────
     struct MeshGPU {

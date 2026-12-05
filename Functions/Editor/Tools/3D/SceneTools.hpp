@@ -11,6 +11,8 @@ namespace Sharp::Functions::EditorTools {
 inline constexpr const char* kCena3DType = "Cena3D";
 inline constexpr const char* kSky3DName = "sky3D";
 inline constexpr const char* kSky3DType = "Sky3D";
+inline constexpr const char* kWater3DName = "water3D";
+inline constexpr const char* kWater3DType = "Water3D";
 inline constexpr const char* kSun3DName = "sun3D";
 inline constexpr const char* kSun3DType = "Sun3D";
 

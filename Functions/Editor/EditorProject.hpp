@@ -91,6 +91,13 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float skyHorizonColor[4] = {0.66f, 0.80f, 0.94f, 1.0f};
     float skyGroundColor[4] = {0.36f, 0.43f, 0.52f, 0.55f};
 
+    // Water3D surface configuration.
+    float waterColor[4] = {0.04f, 0.36f, 0.58f, 0.70f};
+    float waterWaveSpeed = 0.8f;
+    float waterWaveHeight = 0.08f;
+    float waterWidth = 20.0f;
+    float waterLength = 20.0f;
+
     // Hierarchy
     std::weak_ptr<SceneNode> parent;
     std::vector<std::shared_ptr<SceneNode>> children;

@@ -167,11 +167,17 @@ void TestEditorSceneHierarchyAndNodes() {
     assert(std::none_of(nodes3D.begin(), nodes3D.end(), [](const auto& node) {
         return std::string(node.type) == "Clouds3D";
     }));
+    assert(std::any_of(nodes3D.begin(), nodes3D.end(), [](const auto& node) {
+        return std::string(node.type) == Functions::EditorTools::kWater3DType;
+    }));
     uint32_t nextNodeId = 100;
     auto factorySprite = Functions::EditorTools::CreateEditorNode2D(nextNodeId, "Sprite", "Sprite2D");
     assert(factorySprite && factorySprite->type == "Sprite2D");
     auto factoryLight = Functions::EditorTools::CreateEditorNode3D(nextNodeId, "Luz", "Light3D");
     assert(factoryLight && factoryLight->type == "Light3D");
+    auto factoryWater = Functions::EditorTools::CreateEditorNode3D(
+        nextNodeId, "", Functions::EditorTools::kWater3DType);
+    assert(factoryWater && factoryWater->name == Functions::EditorTools::kWater3DName);
     assert(editor.AddNode(root, "SkyInválido", Functions::EditorTools::kSky3DType) == nullptr);
     assert(editor.AddNode(defaultScene3D, "SolInválido", Functions::EditorTools::kSun3DType) == nullptr);
 
@@ -315,6 +321,7 @@ void TestEditorScenePersistence() {
 
         // Add custom nodes and alter properties
         auto root = editor.GetRootNode();
+        assert(editor.AddNode(root, "InvalidWater", Functions::EditorTools::kWater3DType) == nullptr);
         auto customLight = editor.AddNode(root, "SunLight", "Light3D");
         customLight->position[0] = 10.0f;
         customLight->position[1] = 25.0f;
@@ -335,6 +342,23 @@ void TestEditorScenePersistence() {
         playerRigid->color[0] = 0.9f;
         playerRigid->color[1] = 0.1f;
         playerRigid->color[2] = 0.2f;
+
+        auto scene3D = editor.AddNode(root, "Cena3D", Functions::EditorTools::kCena3DType);
+        auto water = editor.AddNode(scene3D, Functions::EditorTools::kWater3DName,
+                                    Functions::EditorTools::kWater3DType);
+        assert(water != nullptr);
+        auto waterNodeParent = editor.AddNode(scene3D, "WaterNode", "Node3D");
+        auto childWater = editor.AddNode(waterNodeParent, Functions::EditorTools::kWater3DName,
+                                         Functions::EditorTools::kWater3DType);
+        assert(childWater != nullptr);
+        water->waterColor[0] = 0.12f;
+        water->waterColor[1] = 0.48f;
+        water->waterColor[2] = 0.72f;
+        water->waterColor[3] = 0.65f;
+        water->waterWaveSpeed = 1.7f;
+        water->waterWaveHeight = 0.23f;
+        water->waterWidth = 45.0f;
+        water->waterLength = 62.0f;
 
         assert(editor.SaveProject());
         editor.CloseProject();
@@ -372,6 +396,16 @@ void TestEditorScenePersistence() {
         }
         assert(foundLight);
         assert(foundPlayer);
+        auto water = Functions::EditorTools::FindNodeByType(
+            root, Functions::EditorTools::kWater3DType);
+        assert(water != nullptr);
+        assert(water->name == Functions::EditorTools::kWater3DName);
+        assert(std::abs(water->waterColor[0] - 0.12f) < 0.001f);
+        assert(std::abs(water->waterColor[3] - 0.65f) < 0.001f);
+        assert(std::abs(water->waterWaveSpeed - 1.7f) < 0.001f);
+        assert(std::abs(water->waterWaveHeight - 0.23f) < 0.001f);
+        assert(std::abs(water->waterWidth - 45.0f) < 0.001f);
+        assert(std::abs(water->waterLength - 62.0f) < 0.001f);
     }
 
     CleanTestDir(testDir);

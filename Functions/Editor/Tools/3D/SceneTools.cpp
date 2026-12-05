@@ -30,6 +30,7 @@ std::vector<EditorNodeTemplate3D> GetEditorNodeTemplates3D() {
         {"Camera3D", "Camera3D"},
         {"DirectionalLight", "Light3D"},
         {"Sky3D", kSky3DType},
+        {"Water3D", kWater3DType},
         {"Sun3D", kSun3DType},
     };
 }
@@ -49,6 +50,10 @@ std::shared_ptr<SceneNode> CreateEditorNode3D(
         ApplySkySettingsToNode(*sky, DefaultSkySettings());
         EnsureSky3DComponents(sky, nextNodeId);
         return sky;
+    }
+    if (type == kWater3DType) {
+        const std::string nodeName = name.empty() ? kWater3DName : name;
+        return std::make_shared<SceneNode>(nextNodeId++, nodeName, kWater3DType);
     }
     if (type == kSun3DType ||
         type == "Node3D" || type == "MeshInstance3D" ||

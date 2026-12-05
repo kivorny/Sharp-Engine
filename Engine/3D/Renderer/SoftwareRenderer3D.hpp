@@ -102,6 +102,14 @@ public:
     void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Transform3D& transform, const Camera3D& camera, const Color& tint = Color::White);
     void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matrix4x4& modelMatrix, const Camera3D& camera, const Material3D& material);
     void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Transform3D& transform, const Camera3D& camera, const Material3D& material);
+    void DrawWater(const Math::Vector3& position,
+                   float width,
+                   float length,
+                   const Color& color,
+                   float waveSpeed,
+                   float waveHeight,
+                   float time,
+                   const Camera3D& camera);
     void DrawShadow(const Geometry::Mesh3D& mesh,
                     const Math::Matrix4x4& modelMatrix,
                     const Camera3D& camera,
