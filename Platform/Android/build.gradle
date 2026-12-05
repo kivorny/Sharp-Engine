@@ -32,6 +32,7 @@ android {
             java.srcDirs = ['java']
             assets.srcDirs = [
                 '../../Logo', '../../Saves', '../../assets',
+                '../../Functions/Editor/Tools/images nodes/2D',
                 '../../Functions/Editor/Tools/images nodes/3D'
             ]
         }

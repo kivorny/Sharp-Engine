@@ -55,14 +55,17 @@ Todos os nodes disponíveis nas scenes 2D e 3D são centralizados na pasta
 | Área | Pasta | Responsabilidade |
 |---|---|---|
 | **2D** | [`Tools/2D`](Functions/Editor/Tools/2D) | Catálogo e criação de `Node2D`, `Sprite2D`, `Camera2D`, `RigidBody2D`, `CollisionShape`, `Control`, `Label` e `Button` |
-| **3D** | [`Tools/3D`](Functions/Editor/Tools/3D) | Catálogo e criação de `Node3D`, `MeshInstance3D`, `Camera3D`, `Light3D`, `Cena3D`, `Sky3D` e `Sun3D` |
+| **3D** | [`Tools/3D`](Functions/Editor/Tools/3D) | Catálogo e criação de `Node3D`, `MeshInstance3D`, `Camera3D`, `Light3D`, `Cena3D`, `Sky3D`, `Water3D` e `Sun3D` |
 
 Os nomes dos nodes, seus tipos internos e as regras de criação ficam nas fábricas
 de `Tools`. A interface do editor (`EditorView`) consome esse catálogo para montar
 o seletor de filhos, evitando definições duplicadas. Regras especiais — como a
 unicidade de `Sky3D` na cena e os filhos válidos de cada tipo 3D — são aplicadas
 pela camada `EditorTools` e pelo `EditorFunctions`. Os ícones da hierarquia são
-rasterizados dos SVGs reais com os headers NanoSVG vendorizados em `Engine/Vendor`.
+rasterizados dos SVGs em `Functions/Editor/Tools/images nodes` com os headers
+NanoSVG vendorizados em `Engine/Vendor`. Os tipos 2D usam o ícone de cena 2D;
+os tipos 3D usam seus ícones específicos de câmera, luz, malha, cena, céu, sol
+ou água. Esses SVGs também são incluídos nos assets do APK Android.
 
 ---
 
@@ -163,7 +166,9 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 - **Play / Pause / Restart** da cena.
 
 **Renderização da UI:** Dear ImGui desenhado por um renderizador por software próprio (`ImGuiSoftwareRenderer`) no Desktop; no Android usa os backends OpenGL ES 3 + Android do ImGui.
-**Fontes e ícones embutidos** (`Interface/Fonts` — DejaVu Sans; `Interface/Icons`; SVGs em `Interface/Assets`), sem arquivos externos.
+**Fontes e ícones:** DejaVu Sans e ícones gerais embutidos (`Interface/Fonts`,
+`Interface/Icons` e `Interface/Assets`); os ícones da árvore de nodes são SVGs
+rasterizados em tempo de execução via NanoSVG.
 
 ### Funções (`Functions`)
 - **`SplashFunctions`** — máquina de estados da splash (`FadeInScaleUp → Pulsing → FadeOutScaleDown → Finished`), com durações configuráveis.
@@ -260,13 +265,14 @@ Sharp-Engine/
 │   ├── Core/             — Atalho para Framebuffer
 │   ├── EngineAliases.hpp — Atalhos de nomes em Sharp::Engine
 │   ├── Platform/         — AndroidAssetManager
-│   └── Vendor/           — stb_image, stb_image_write
+│   └── Vendor/           — stb_image, stb_image_write, NanoSVG
 ├── Export/               — Exportação para plataformas (reservado)
 ├── Functions/
 │   ├── Editor/           — EditorFunctions, EditorProject (SceneNode)
 │   │   └── Tools/
 │   │       ├── 2D/       — catálogo e fábrica dos nodes 2D
-│   │       └── 3D/       — catálogo e fábrica dos nodes 3D, cena, céu, sol e nuvens
+│   │       ├── 3D/       — catálogo e fábrica dos nodes 3D, cena, céu, sol e nuvens
+│   │       └── images nodes/ — SVGs usados pelos nodes 2D e 3D
 │   ├── Main/             — MainFunctions, ProjectData (ProjectInfo)
 │   └── Splash/           — SplashFunctions
 ├── Interface/

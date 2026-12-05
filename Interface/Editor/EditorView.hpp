@@ -321,12 +321,8 @@ private:
     ImTextureID m_FolderIconID = 0;
     ImTextureID m_FileIconID = 0;
     ImTextureID m_Model3DIconID = 0;
-    std::shared_ptr<Renderer::Texture2D> m_Scene3DIconTexture;
-    std::shared_ptr<Renderer::Texture2D> m_Sky3DIconTexture;
-    std::shared_ptr<Renderer::Texture2D> m_Water3DIconTexture;
-    ImTextureID m_Scene3DIconID = 0;
-    ImTextureID m_Sky3DIconID = 0;
-    ImTextureID m_Water3DIconID = 0;
+    std::unordered_map<std::string, std::shared_ptr<Renderer::Texture2D>> m_SceneNodeIconTextures;
+    std::unordered_map<std::string, ImTextureID> m_SceneNodeIconIDs;
 
     void EnsureFileManagerIcons();
     void EnsureSceneNodeIcons();

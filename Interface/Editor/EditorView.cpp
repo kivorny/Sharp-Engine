@@ -29,6 +29,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -43,6 +44,36 @@ std::string NormalizeScenePath(std::string path) {
         if (c == '\\') c = '/';
     }
     return path;
+}
+
+bool DecodeBase64(std::string_view encoded, std::vector<uint8_t>& decoded) {
+    uint32_t buffer = 0;
+    int bitCount = 0;
+    bool paddingStarted = false;
+    for (unsigned char character : encoded) {
+        if (std::isspace(character)) continue;
+        if (character == '=') {
+            paddingStarted = true;
+            continue;
+        }
+        if (paddingStarted) return false;
+
+        int value = -1;
+        if (character >= 'A' && character <= 'Z') value = character - 'A';
+        else if (character >= 'a' && character <= 'z') value = character - 'a' + 26;
+        else if (character >= '0' && character <= '9') value = character - '0' + 52;
+        else if (character == '+') value = 62;
+        else if (character == '/') value = 63;
+        if (value < 0) return false;
+
+        buffer = (buffer << 6) | static_cast<uint32_t>(value);
+        bitCount += 6;
+        if (bitCount >= 8) {
+            bitCount -= 8;
+            decoded.push_back(static_cast<uint8_t>((buffer >> bitCount) & 0xFF));
+        }
+    }
+    return bitCount < 6 && !decoded.empty();
 }
 
 std::shared_ptr<Renderer::Texture2D> LoadSvgTexture(const std::string& relativePath) {
@@ -63,6 +94,47 @@ std::shared_ptr<Renderer::Texture2D> LoadSvgTexture(const std::string& relativeP
         svgMarkup.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
     }
     if (svgMarkup.empty()) return nullptr;
+
+    // NanoSVG handles vector paths, but not the embedded PNG images used by these node logos.
+    constexpr std::string_view pngDataPrefix = "data:image/png;base64,";
+    const size_t pngDataStart = svgMarkup.find(pngDataPrefix);
+    if (pngDataStart != std::string::npos) {
+        const size_t dataStart = pngDataStart + pngDataPrefix.size();
+        const size_t dataEnd = svgMarkup.find_first_of("\"'", dataStart);
+        if (dataEnd == std::string::npos) return nullptr;
+
+        std::vector<uint8_t> pngBytes;
+        if (!DecodeBase64(std::string_view(svgMarkup).substr(dataStart, dataEnd - dataStart),
+                          pngBytes)) {
+            return nullptr;
+        }
+        auto source = Renderer::Texture2D::LoadFromMemory(pngBytes.data(), pngBytes.size());
+        if (!source || !source->IsValid()) return nullptr;
+
+        constexpr int iconSize = 64;
+        const float scale = std::min(
+            static_cast<float>(iconSize) / source->GetWidth(),
+            static_cast<float>(iconSize) / source->GetHeight());
+        const int scaledWidth = std::max(1, static_cast<int>(source->GetWidth() * scale));
+        const int scaledHeight = std::max(1, static_cast<int>(source->GetHeight() * scale));
+        const int offsetX = (iconSize - scaledWidth) / 2;
+        const int offsetY = (iconSize - scaledHeight) / 2;
+        std::vector<uint8_t> pixels(static_cast<size_t>(iconSize * iconSize * 4), 0);
+        const auto& sourcePixels = source->GetPixelBuffer();
+        for (int y = 0; y < scaledHeight; ++y) {
+            const int sourceY = y * source->GetHeight() / scaledHeight;
+            for (int x = 0; x < scaledWidth; ++x) {
+                const int sourceX = x * source->GetWidth() / scaledWidth;
+                const size_t sourceIndex = static_cast<size_t>(
+                    (sourceY * source->GetWidth() + sourceX) * 4);
+                const size_t targetIndex = static_cast<size_t>(
+                    ((y + offsetY) * iconSize + x + offsetX) * 4);
+                std::copy_n(sourcePixels.begin() + sourceIndex, 4,
+                            pixels.begin() + targetIndex);
+            }
+        }
+        return std::make_shared<Renderer::Texture2D>(iconSize, iconSize, std::move(pixels));
+    }
 
     NSVGimage* image = nsvgParse(svgMarkup.data(), "px", 96.0f);
     if (!image) return nullptr;
@@ -387,17 +459,9 @@ EditorView::~EditorView() {
         ImGuiSoftwareRenderer::UnregisterTexture(m_FileIconID);
         m_FileIconID = 0;
     }
-    if (m_Scene3DIconID != 0) {
-        ImGuiSoftwareRenderer::UnregisterTexture(m_Scene3DIconID);
-        m_Scene3DIconID = 0;
-    }
-    if (m_Sky3DIconID != 0) {
-        ImGuiSoftwareRenderer::UnregisterTexture(m_Sky3DIconID);
-        m_Sky3DIconID = 0;
-    }
-    if (m_Water3DIconID != 0) {
-        ImGuiSoftwareRenderer::UnregisterTexture(m_Water3DIconID);
-        m_Water3DIconID = 0;
+    for (const auto& [type, iconID] : m_SceneNodeIconIDs) {
+        (void)type;
+        if (iconID != 0) ImGuiSoftwareRenderer::UnregisterTexture(iconID);
     }
 }
 
@@ -424,23 +488,28 @@ void EditorView::EnsureFileManagerIcons() {
 
 void EditorView::EnsureSceneNodeIcons() {
     EnsureFileManagerIcons();
-    if (m_Scene3DIconID == 0) {
-        m_Scene3DIconTexture = LoadSvgTexture(
-            "Functions/Editor/Tools/images nodes/3D/scene3D.svg");
-        if (m_Scene3DIconTexture && m_Scene3DIconTexture->IsValid())
-            m_Scene3DIconID = ImGuiSoftwareRenderer::RegisterTexture(m_Scene3DIconTexture);
-    }
-    if (m_Sky3DIconID == 0) {
-        m_Sky3DIconTexture = LoadSvgTexture(
-            "Functions/Editor/Tools/images nodes/3D/Sky.svg");
-        if (m_Sky3DIconTexture && m_Sky3DIconTexture->IsValid())
-            m_Sky3DIconID = ImGuiSoftwareRenderer::RegisterTexture(m_Sky3DIconTexture);
-    }
-    if (m_Water3DIconID == 0) {
-        m_Water3DIconTexture = LoadSvgTexture(
-            "Functions/Editor/Tools/images nodes/3D/Water.svg");
-        if (m_Water3DIconTexture && m_Water3DIconTexture->IsValid())
-            m_Water3DIconID = ImGuiSoftwareRenderer::RegisterTexture(m_Water3DIconTexture);
+    struct SvgIcon {
+        const char* key;
+        const char* path;
+    };
+    static constexpr SvgIcon icons[] = {
+        {"scene2D", "Functions/Editor/Tools/images nodes/2D/Scene2D.svg"},
+        {"camera", "Functions/Editor/Tools/images nodes/3D/Camera.svg"},
+        {"light", "Functions/Editor/Tools/images nodes/3D/Light.svg"},
+        {"mesh", "Functions/Editor/Tools/images nodes/3D/Mesh.svg"},
+        {"scene3D", "Functions/Editor/Tools/images nodes/3D/Scene3D.svg"},
+        {"sky", "Functions/Editor/Tools/images nodes/3D/Sky.svg"},
+        {"sun", "Functions/Editor/Tools/images nodes/3D/Sun.svg"},
+        {"water", "Functions/Editor/Tools/images nodes/3D/Water.svg"},
+    };
+    for (const auto& icon : icons) {
+        if (m_SceneNodeIconIDs.contains(icon.key)) continue;
+        auto texture = LoadSvgTexture(icon.path);
+        if (!texture || !texture->IsValid()) continue;
+        const ImTextureID iconID = ImGuiSoftwareRenderer::RegisterTexture(texture);
+        if (iconID == 0) continue;
+        m_SceneNodeIconTextures.emplace(icon.key, std::move(texture));
+        m_SceneNodeIconIDs.emplace(icon.key, iconID);
     }
 }
 
@@ -1899,11 +1968,34 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.12f, 0.35f, 0.44f, 0.82f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.10f, 0.39f, 0.49f, 0.95f));
                 const auto iconForType = [this](const std::string& type) {
-                    if (type == Functions::EditorTools::kCena3DType ||
-                        type == Functions::EditorTools::kScene3DType)
-                        return m_Scene3DIconID;
-                    if (type == Functions::EditorTools::kSky3DType) return m_Sky3DIconID;
-                    if (type == Functions::EditorTools::kWater3DType) return m_Water3DIconID;
+                    const char* iconKey = nullptr;
+                    if (type == Functions::EditorTools::kScene2DType ||
+                        type == "Sprite2D" || type == "Camera2D" ||
+                        type == "RigidBody2D" || type == "CollisionShape" ||
+                        type == "CollisionShape2D" || type == "Control" ||
+                        type == "Label" || type == "Button") {
+                        iconKey = "scene2D";
+                    } else if (type == Functions::EditorTools::kCena3DType ||
+                               type == Functions::EditorTools::kScene3DType ||
+                               type == "Node3D") {
+                        iconKey = "scene3D";
+                    } else if (type == Functions::EditorTools::kSky3DType) {
+                        iconKey = "sky";
+                    } else if (type == Functions::EditorTools::kWater3DType) {
+                        iconKey = "water";
+                    } else if (type == Functions::EditorTools::kSun3DType) {
+                        iconKey = "sun";
+                    } else if (type == "Camera3D") {
+                        iconKey = "camera";
+                    } else if (type == "Light3D" || type == "DirectionalLight") {
+                        iconKey = "light";
+                    } else if (type == "MeshInstance3D") {
+                        iconKey = "mesh";
+                    }
+                    if (iconKey) {
+                        const auto found = m_SceneNodeIconIDs.find(iconKey);
+                        if (found != m_SceneNodeIconIDs.end()) return found->second;
+                    }
                     return m_Model3DIconID;
                 };
                 drawNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
