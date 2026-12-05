@@ -2951,45 +2951,22 @@ void EditorView::AddPreviewMeshToScene(const std::string& displayName) {
 // ────────────────────────────────────────────────────────────
 void EditorView::RenderMeshPreviewModal(float scale) {
     ImGuiIO& io = ImGui::GetIO();
-    ImDrawList* bg = ImGui::GetForegroundDrawList();
 
-    // ── Overlay escuro semi-transparente ─────────────────────
-    ImVec2 screenMin(0, 0);
-    ImVec2 screenMax = io.DisplaySize;
-    bg->AddRectFilled(screenMin, screenMax, IM_COL32(0, 0, 0, 160));
-
-    // ── Dimensões do modal ────────────────────────────────────
-    const float modalW  = std::min(520.0f * scale, io.DisplaySize.x * 0.88f);
-    const float modalH  = std::min(480.0f * scale, io.DisplaySize.y * 0.85f);
-    const float modalX  = (io.DisplaySize.x - modalW) * 0.5f;
-    const float modalY  = (io.DisplaySize.y - modalH) * 0.5f;
-
-    // ── Fundo do modal ────────────────────────────────────────
-    ImVec2 mMin(modalX, modalY);
-    ImVec2 mMax(modalX + modalW, modalY + modalH);
-    bg->AddRectFilled(mMin, mMax, IM_COL32(14, 18, 24, 252), 10.0f * scale);
-    bg->AddRect(mMin, mMax, IM_COL32(0, 180, 216, 220), 10.0f * scale, 0, 1.5f * scale);
-
-    // ── Título ────────────────────────────────────────────────
-    const float pad = 12.0f * scale;
+    // ── Nome curto e extensão ────────────────────────────────
     std::string shortName = m_PreviewMeshPath;
-    size_t sl = shortName.find_last_of("/\\");
+    const size_t sl = shortName.find_last_of("/\\");
     if (sl != std::string::npos) shortName = shortName.substr(sl + 1);
+    std::string ext;
+    {
+        const size_t dot = m_PreviewMeshPath.rfind('.');
+        if (dot != std::string::npos) ext = m_PreviewMeshPath.substr(dot);
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    const bool hasNativePreview = ext == ".obj" || ext == ".stl" || ext == ".ply";
 
-    bg->AddText(ImVec2(modalX + pad, modalY + pad),
-                IM_COL32(0, 180, 216, 255), shortName.c_str());
-
-    // ── Carrega o mesh — OBJ, STL e PLY são renderizados nativamente ─
+    // ── Carrega o mesh (lazy) ─────────────────────────────────
     if (!m_PreviewMeshLoaded && !m_PreviewMeshError) {
-        auto lowerExt = [](const std::string& p) -> std::string {
-            size_t dot = p.rfind('.');
-            if (dot == std::string::npos) return "";
-            std::string e = p.substr(dot);
-            for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            return e;
-        };
-        const std::string ext = lowerExt(m_PreviewMeshPath);
-        if (ext == ".obj" || ext == ".stl" || ext == ".ply") {
+        if (hasNativePreview) {
             std::string fullPath = m_Functions.GetProjectPath();
             if (!fullPath.empty() && fullPath.back() != '/') fullPath += '/';
             fullPath += m_PreviewMeshPath;
@@ -3001,168 +2978,196 @@ void EditorView::RenderMeshPreviewModal(float scale) {
                 m_PreviewMeshError = true;
             }
         } else {
-            // Outros formatos ainda podem ser anexados à cena até terem preview integrado.
-            m_PreviewMeshLoaded = false;
-            m_PreviewMeshError  = true;
+            m_PreviewMeshError = true;
         }
     }
 
-    // ── Área de conteúdo do modal (info panel, sem GL) ────────
-    const float contentX = modalX + 16.0f * scale;
-    const float contentY = modalY + 32.0f * scale;
-    const float contentW = modalW - 32.0f * scale;
-    const float contentH = modalH - 90.0f * scale;
+    // ── Overlay escuro: janela real em tela cheia (bloqueia cliques atrás) ─
+    // Tudo é desenhado em janelas ImGui normais (não no foreground draw list),
+    // para que os botões fiquem SEMPRE acima do fundo do modal.
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGui::SetNextWindowFocus(); // overlay acima do editor
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.62f));
+    ImGui::Begin("##MeshPreviewOverlay", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
+        ImGuiWindowFlags_NoFocusOnAppearing);
+    bool overlayClicked = ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
 
-    bg->AddRectFilled(
-        ImVec2(contentX, contentY),
-        ImVec2(contentX + contentW, contentY + contentH),
-        IM_COL32(10, 13, 18, 255), 6.0f * scale);
+    // ── Dimensões do modal ────────────────────────────────────
+    const float modalW = std::min(560.0f * scale, io.DisplaySize.x * 0.92f);
+    const float modalH = std::min(500.0f * scale, io.DisplaySize.y * 0.90f);
+    const float pad    = 16.0f * scale;
+    const float radius = 14.0f * scale;
 
-    const float previewX = contentX + 8.0f * scale;
-    const float previewY = contentY + 8.0f * scale;
-    const float previewW = contentW - 16.0f * scale;
-    const float previewH = contentH * 0.67f;
+    ImGui::SetNextWindowPos(ImVec2((io.DisplaySize.x - modalW) * 0.5f,
+                                   (io.DisplaySize.y - modalH) * 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(modalW, modalH));
+    ImGui::SetNextWindowFocus(); // sempre acima do overlay
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,    ImVec2(pad, pad));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,   radius);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,    8.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,      ImVec2(10.0f * scale, 10.0f * scale));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.067f, 0.082f, 0.106f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border,   ImVec4(0.0f, 0.706f, 0.847f, 0.45f));
+    ImGui::Begin("##MeshPreviewModal", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 wPos = ImGui::GetWindowPos();
+    const float innerW = modalW - pad * 2.0f;
+    bool requestClose = overlayClicked && !ImGui::IsWindowHovered();
+
+    // ── Cabeçalho: ícone + nome + badge + botão vermelho de fechar ─
+    const float headerH = 34.0f * scale;
+    {
+        const ImVec2 hp = ImGui::GetCursorScreenPos();
+        // ícone cubo
+        const float cs = 22.0f * scale;
+        const ImVec2 c0(hp.x, hp.y + (headerH - cs) * 0.5f);
+        dl->AddRectFilled(c0, ImVec2(c0.x + cs, c0.y + cs), IM_COL32(0, 180, 216, 40), 6.0f * scale);
+        dl->AddRect(c0, ImVec2(c0.x + cs, c0.y + cs), IM_COL32(0, 180, 216, 200), 6.0f * scale, 0, 1.5f * scale);
+        dl->AddLine(ImVec2(c0.x + cs * 0.3f, c0.y + cs * 0.5f), ImVec2(c0.x + cs * 0.7f, c0.y + cs * 0.5f),
+                    IM_COL32(0, 210, 240, 255), 1.5f * scale);
+        dl->AddLine(ImVec2(c0.x + cs * 0.5f, c0.y + cs * 0.3f), ImVec2(c0.x + cs * 0.5f, c0.y + cs * 0.7f),
+                    IM_COL32(0, 210, 240, 255), 1.5f * scale);
+
+        const float textX = c0.x + cs + 10.0f * scale;
+        const ImVec2 ts = ImGui::CalcTextSize(shortName.c_str());
+        dl->AddText(ImVec2(textX, hp.y + (headerH - ts.y) * 0.5f),
+                    IM_COL32(235, 242, 248, 255), shortName.c_str());
+
+        // badge de formato
+        std::string badge = ext.empty() ? std::string("3D") : ext.substr(1);
+        for (char& c : badge) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        const ImVec2 bs = ImGui::CalcTextSize(badge.c_str());
+        const float bx = textX + ts.x + 10.0f * scale;
+        const float bpx = 7.0f * scale, bpy = 3.0f * scale;
+        const float by = hp.y + (headerH - bs.y) * 0.5f;
+        dl->AddRectFilled(ImVec2(bx, by - bpy), ImVec2(bx + bs.x + bpx * 2, by + bs.y + bpy),
+                          IM_COL32(0, 180, 216, 45), 20.0f * scale);
+        dl->AddText(ImVec2(bx + bpx, by), IM_COL32(0, 210, 240, 255), badge.c_str());
+
+        // botão vermelho de fechar (X desenhado)
+        const float closeS = headerH;
+        ImGui::SetCursorScreenPos(ImVec2(wPos.x + modalW - pad - closeS, hp.y));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, closeS * 0.5f);
+        ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.86f, 0.20f, 0.24f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.95f, 0.30f, 0.33f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.70f, 0.14f, 0.18f, 1.0f));
+        const ImVec2 bp = ImGui::GetCursorScreenPos();
+        if (ImGui::Button("##ClosePreview", ImVec2(closeS, closeS))) requestClose = true;
+        const float xi = closeS * 0.28f;
+        const ImU32 xc = IM_COL32(255, 255, 255, 255);
+        dl->AddLine(ImVec2(bp.x + xi, bp.y + xi), ImVec2(bp.x + closeS - xi, bp.y + closeS - xi), xc, 2.5f * scale);
+        dl->AddLine(ImVec2(bp.x + closeS - xi, bp.y + xi), ImVec2(bp.x + xi, bp.y + closeS - xi), xc, 2.5f * scale);
+        ImGui::PopStyleColor(3);
+        ImGui::PopStyleVar();
+
+        ImGui::SetCursorScreenPos(ImVec2(hp.x, hp.y + headerH + 12.0f * scale));
+    }
+
+    // ── Área de preview ───────────────────────────────────────
+    const float btnH   = 48.0f * scale;
+    const float statsH = 54.0f * scale;
+    const ImVec2 pMin = ImGui::GetCursorScreenPos();
+    const float remaining = (wPos.y + modalH - pad) - pMin.y;
+    const float previewH = std::max(80.0f * scale, remaining - statsH - btnH - 20.0f * scale);
+    const ImVec2 pMax(pMin.x + innerW, pMin.y + previewH);
+
+    dl->AddRectFilled(pMin, pMax, IM_COL32(20, 28, 38, 255), 10.0f * scale);
     if (m_PreviewMeshLoaded) {
         RenderMeshPreview();
         if (m_PreviewTextureID != 0) {
-            bg->AddImage(m_PreviewTextureID, ImVec2(previewX, previewY),
-                         ImVec2(previewX + previewW, previewY + previewH));
+            dl->AddImageRounded(m_PreviewTextureID, pMin, pMax, ImVec2(0, 0), ImVec2(1, 1),
+                                IM_COL32_WHITE, 10.0f * scale);
         }
     } else {
-        bg->AddRectFilled(ImVec2(previewX, previewY),
-                          ImVec2(previewX + previewW, previewY + previewH),
-                          IM_COL32(20, 32, 45, 255), 6.0f * scale);
-        const char* placeholder = m_PreviewMeshError ? "Preview indisponível" : "Carregando modelo...";
-        const ImVec2 label = ImGui::CalcTextSize(placeholder);
-        bg->AddText(ImVec2(previewX + (previewW - label.x) * 0.5f,
-                           previewY + (previewH - label.y) * 0.5f),
-                    IM_COL32(170, 190, 205, 255), placeholder);
+        const char* placeholder = m_PreviewMeshError
+            ? (hasNativePreview ? "Erro ao ler o arquivo 3D" : "Preview indisponivel para este formato")
+            : "Carregando modelo...";
+        const ImVec2 ls = ImGui::CalcTextSize(placeholder);
+        dl->AddText(ImVec2(pMin.x + (innerW - ls.x) * 0.5f, pMin.y + (previewH - ls.y) * 0.5f),
+                    m_PreviewMeshError && hasNativePreview ? IM_COL32(255, 150, 60, 255)
+                                                           : IM_COL32(170, 190, 205, 255),
+                    placeholder);
     }
+    dl->AddRect(pMin, pMax, IM_COL32(255, 255, 255, 18), 10.0f * scale);
+    ImGui::Dummy(ImVec2(innerW, previewH));
 
-    // ── Stats do mesh ─────────────────────────────────────────
-    const float statsY = contentY + contentH * 0.72f;
-
-    if (m_PreviewMeshLoaded) {
-        char line1[80], line2[80];
-        std::snprintf(line1, sizeof(line1), "%zu vertices",
-                      m_PreviewMesh.GetVertexCount());
-        std::snprintf(line2, sizeof(line2), "%zu triangulos",
-                      m_PreviewMesh.GetTriangleCount());
-
-        ImVec2 s1 = ImGui::CalcTextSize(line1);
-        ImVec2 s2 = ImGui::CalcTextSize(line2);
-        bg->AddText(ImVec2(contentX + (contentW - s1.x) * 0.5f, statsY),
-                    IM_COL32(0, 210, 240, 255), line1);
-        bg->AddText(ImVec2(contentX + (contentW - s2.x) * 0.5f, statsY + s1.y + 4.0f * scale),
-                    IM_COL32(140, 160, 180, 220), line2);
-    } else if (m_PreviewMeshError) {
-        // Verifica se é formato não suportado (.obj = erro de leitura; outros = sem loader)
-        auto lowerExt2 = [](const std::string& p) {
-            size_t d = p.rfind('.');
-            if (d == std::string::npos) return std::string{};
-            std::string e = p.substr(d);
-            for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            return e;
+    // ── Stats em "chips" ──────────────────────────────────────
+    {
+        const ImVec2 sp = ImGui::GetCursorScreenPos();
+        const float chipGap = 10.0f * scale;
+        const float chipW = (innerW - chipGap) * 0.5f;
+        const float chipH = statsH - 8.0f * scale;
+        auto chip = [&](float x, const char* value, const char* label) {
+            dl->AddRectFilled(ImVec2(x, sp.y), ImVec2(x + chipW, sp.y + chipH),
+                              IM_COL32(22, 30, 40, 255), 8.0f * scale);
+            const ImVec2 vs = ImGui::CalcTextSize(value);
+            const ImVec2 lsz = ImGui::CalcTextSize(label);
+            const float total = vs.x + 6.0f * scale + lsz.x;
+            const float tx = x + (chipW - total) * 0.5f;
+            const float ty = sp.y + (chipH - vs.y) * 0.5f;
+            dl->AddText(ImVec2(tx, ty), IM_COL32(0, 210, 240, 255), value);
+            dl->AddText(ImVec2(tx + vs.x + 6.0f * scale, ty), IM_COL32(140, 160, 180, 230), label);
         };
-        const std::string ext = lowerExt2(m_PreviewMeshPath);
-        const bool hasNativePreview = ext == ".obj" || ext == ".stl" || ext == ".ply";
-        const char* l1 = hasNativePreview ? "Erro ao ler o arquivo 3D"
-                                          : "Formato reconhecido";
-        const char* l2 = hasNativePreview ? "Verifique o formato e o conteudo"
-                                          : "Preview sera exibido pelo Hub de recursos";
-        ImVec2 sz1 = ImGui::CalcTextSize(l1);
-        ImVec2 sz2 = ImGui::CalcTextSize(l2);
-        bg->AddText(ImVec2(contentX + (contentW - sz1.x) * 0.5f, statsY),
-                    IM_COL32(255, 150, 60, 255), l1);
-        bg->AddText(ImVec2(contentX + (contentW - sz2.x) * 0.5f, statsY + sz1.y + 4.0f * scale),
-                    IM_COL32(160, 160, 160, 200), l2);
-    } else {
-        const char* loading = "Carregando...";
-        ImVec2 ls = ImGui::CalcTextSize(loading);
-        bg->AddText(ImVec2(contentX + (contentW - ls.x) * 0.5f, statsY),
-                    IM_COL32(0, 180, 216, 180), loading);
-    }
-
-    // ── Separador visual acima dos botões ────────────────────
-    const float btnH    = 36.0f * scale;
-    const float btnGap  = 12.0f * scale;
-    const float btnPad  = 16.0f * scale;
-    const float btnW    = (modalW - btnPad * 2.0f - btnGap) * 0.5f;
-    const float btnY    = mMax.y - btnH - 12.0f * scale;
-    const float btnXL   = modalX + btnPad;
-    const float btnXR   = btnXL + btnW + btnGap;
-
-    // Linha divisória acima dos botões
-    bg->AddLine(ImVec2(modalX + 12.0f * scale, btnY - 10.0f * scale),
-                ImVec2(mMax.x  - 12.0f * scale, btnY - 10.0f * scale),
-                IM_COL32(0, 180, 216, 60), 1.0f * scale);
-
-    // ── Janela invisível sobre a área dos botões ──────────────
-    // Os botões ImGui precisam de um contexto de janela ativo; como o modal inteiro
-    // é desenhado no foreground draw list (sem Begin/End), criamos uma janela
-    // transparente e sem decoração apenas para hospedar os widgets interativos.
-    ImGui::SetNextWindowPos(ImVec2(btnXL, btnY));
-    ImGui::SetNextWindowSize(ImVec2(modalW - btnPad * 2.0f, btnH + 4.0f * scale));
-    ImGui::SetNextWindowBgAlpha(0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,    ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,    5.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,     ImVec2(8.0f * scale, 4.0f * scale));
-    ImGui::Begin("##MeshPreviewBtns", nullptr,
-        ImGuiWindowFlags_NoDecoration    |
-        ImGuiWindowFlags_NoMove          |
-        ImGuiWindowFlags_NoScrollbar     |
-        ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoBringToFrontOnFocus |
-        ImGuiWindowFlags_NoNav           |
-        ImGuiWindowFlags_NoTitleBar      |
-        ImGuiWindowFlags_NoResize);
-
-    // ── Botão Cancelar ────────────────────────────────────────
-    ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.14f, 0.17f, 0.22f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.27f, 0.34f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.30f, 0.36f, 0.44f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(0.80f, 0.84f, 0.88f, 1.0f));
-    if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
-        CloseMeshPreview();
-    }
-    ImGui::PopStyleColor(4);
-
-    ImGui::SameLine(0.0f, btnGap);
-
-    // ── Botão Adicionar à Cena ────────────────────────────────
-    const bool canAdd = m_PreviewMeshLoaded || IsModel3DFile(shortName);
-
-    ImGui::PushStyleColor(ImGuiCol_Button,        canAdd ? ImVec4(0.0f, 0.45f, 0.56f, 1.0f) : ImVec4(0.10f, 0.14f, 0.18f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, canAdd ? ImVec4(0.0f, 0.60f, 0.74f, 1.0f) : ImVec4(0.14f, 0.18f, 0.22f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive,  canAdd ? ImVec4(0.0f, 0.35f, 0.44f, 1.0f) : ImVec4(0.10f, 0.14f, 0.18f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text,          canAdd ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f)  : ImVec4(0.50f, 0.52f, 0.55f, 1.0f));
-
-    if (!canAdd) ImGui::BeginDisabled();
-    if (ImGui::Button("Adicionar a Cena", ImVec2(btnW, btnH))) {
-        AddPreviewMeshToScene(shortName);
-        CloseMeshPreview();
-    }
-    if (!canAdd) {
-        ImGui::EndDisabled();
-        if (!m_PreviewMeshLoaded && !m_PreviewMeshError) {
-            // Texto de hint sobre o botão (ainda no foreground draw list)
-            const char* hint = "Aguardando carregamento...";
-            ImVec2 hs = ImGui::CalcTextSize(hint);
-            bg->AddText(
-                ImVec2(btnXR + (btnW - hs.x) * 0.5f, btnY - 16.0f * scale),
-                IM_COL32(180, 140, 60, 200), hint);
+        char v1[32], v2[32];
+        if (m_PreviewMeshLoaded) {
+            std::snprintf(v1, sizeof(v1), "%zu", m_PreviewMesh.GetVertexCount());
+            std::snprintf(v2, sizeof(v2), "%zu", m_PreviewMesh.GetTriangleCount());
+        } else {
+            std::snprintf(v1, sizeof(v1), "-");
+            std::snprintf(v2, sizeof(v2), "-");
         }
+        chip(sp.x, v1, "vertices");
+        chip(sp.x + chipW + chipGap, v2, "triangulos");
+        ImGui::Dummy(ImVec2(innerW, statsH));
     }
-    ImGui::PopStyleColor(4);
+
+    // ── Botões de ação ────────────────────────────────────────
+    {
+        const float btnGap = 12.0f * scale;
+        const float btnW = (innerW - btnGap) * 0.5f;
+        ImGui::SetCursorScreenPos(ImVec2(pMin.x, wPos.y + modalH - pad - btnH));
+
+        ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.14f, 0.17f, 0.22f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.24f, 0.30f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.26f, 0.31f, 0.38f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+        if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) requestClose = true;
+        ImGui::PopStyleColor(4);
+
+        ImGui::SameLine(0.0f, btnGap);
+
+        const bool canAdd = m_PreviewMeshLoaded || IsModel3DFile(shortName);
+        if (!canAdd) ImGui::BeginDisabled();
+        ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.0f, 0.62f, 0.76f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.72f, 0.88f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.50f, 0.62f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        if (ImGui::Button("+  Adicionar a Cena", ImVec2(btnW, btnH))) {
+            AddPreviewMeshToScene(shortName);
+            requestClose = true;
+        }
+        ImGui::PopStyleColor(4);
+        if (!canAdd) ImGui::EndDisabled();
+    }
 
     ImGui::End();
-    ImGui::PopStyleVar(4);
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(5);
 
-    // ── Fechar com ESC ────────────────────────────────────────
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        CloseMeshPreview();
-    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) requestClose = true;
+    if (requestClose) CloseMeshPreview();
 }
 
 void EditorView::RenderBottomBar(const ImVec2& pos, const ImVec2& size, float scale) {
