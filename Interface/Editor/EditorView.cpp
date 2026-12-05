@@ -1867,20 +1867,6 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 if (m_Functions.IsCurrentSceneUnsaved() || m_IsModified)
                     title += " (*)";
                 ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", title.c_str());
-                ImGui::SameLine();
-                const auto sceneRoot = m_Functions.GetRootNode();
-                ImGui::BeginDisabled(!sceneRoot);
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.05f, 0.52f, 0.57f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.06f, 0.65f, 0.68f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.04f, 0.43f, 0.49f, 1.0f));
-                if (ImGui::Button("+", ImVec2(40.0f * scale, 38.0f * scale))) {
-                    const auto selectedParent = sceneRoot->FindById(m_Functions.GetSelectedNodeId());
-                    m_AddChildParentId = selectedParent ? selectedParent->id : sceneRoot->id;
-                    m_OpenAddChildPopupRequested = true;
-                }
-                ImGui::SetItemTooltip("Adicionar nó filho ao nó selecionado");
-                ImGui::PopStyleColor(3);
-                ImGui::EndDisabled();
             }
 
             ImGui::Separator();
@@ -1902,9 +1888,13 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 uint32_t pendingActionNodeId = 0;
                 const uint32_t selectedId = m_Functions.GetSelectedNodeId();
                 std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawNode;
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * scale, 8.0f * scale));
+                const float nodeRowHeight = 46.0f * scale;
+                const float nodeFramePaddingY = std::max(
+                    8.0f * scale, (nodeRowHeight - ImGui::GetFontSize()) * 0.5f);
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                    ImVec2(14.0f * scale, nodeFramePaddingY));
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f * scale);
-                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * scale, 7.0f * scale));
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f * scale, 8.0f * scale));
                 ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.10f, 0.30f, 0.39f, 0.72f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.12f, 0.35f, 0.44f, 0.82f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.10f, 0.39f, 0.49f, 0.95f));
@@ -1929,8 +1919,8 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     if (node->id == selectedId)
                         flags |= ImGuiTreeNodeFlags_Selected;
 
-                    const bool opened = ImGui::TreeNodeEx(
-                        reinterpret_cast<void*>(static_cast<uintptr_t>(node->id)), flags, "%s", "");
+                    const std::string rowId = "##SceneNodeRow_" + std::to_string(node->id);
+                    const bool opened = ImGui::TreeNodeEx(rowId.c_str(), flags);
                     const ImVec2 rowMin = ImGui::GetItemRectMin();
                     const ImVec2 rowMax = ImGui::GetItemRectMax();
                     const float rowCenter = (rowMin.y + rowMax.y) * 0.5f;
@@ -1940,7 +1930,12 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     const bool rowHovered = ImGui::IsItemHovered();
                     if (rowClicked)
                         m_Functions.SelectNode(node->id);
-                    ImGui::SetItemTooltip("Clique para selecionar; segure para adicionar um filho.");
+                    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                        m_Functions.SelectNode(node->id);
+                        m_SceneNodeActionsNodeId = node->id;
+                        m_OpenSceneNodeActionsPopupRequested = true;
+                    }
+                    ImGui::SetItemTooltip("Clique para selecionar; segure para abrir as opções.");
 
                     if (rowHovered &&
                         ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
@@ -1950,9 +1945,10 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             m_SceneNodePressDuration = 0.0f;
                         }
                         m_SceneNodePressDuration += ImGui::GetIO().DeltaTime;
-                        if (m_SceneNodePressDuration >= 0.55f) {
-                            m_AddChildParentId = node->id;
-                            m_OpenAddChildPopupRequested = true;
+                        if (m_SceneNodePressDuration >= 0.45f) {
+                            m_Functions.SelectNode(node->id);
+                            m_SceneNodeActionsNodeId = node->id;
+                            m_OpenSceneNodeActionsPopupRequested = true;
                             m_PressedSceneNodeId = 0;
                             m_SceneNodePressDuration = 0.0f;
                         }
@@ -1961,95 +1957,20 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         m_SceneNodePressDuration = 0.0f;
                     }
 
-                    if (ImGui::BeginPopupContextItem("NodeActions", ImGuiPopupFlags_MouseButtonRight)) {
-                        if (ImGui::IsWindowAppearing()) {
-                            std::strncpy(m_SceneNodeRenameBuffer, node->name.c_str(),
-                                         sizeof(m_SceneNodeRenameBuffer) - 1);
-                            m_SceneNodeRenameBuffer[sizeof(m_SceneNodeRenameBuffer) - 1] = '\0';
-                            m_SceneNodeRenameError.clear();
-                        }
-
-                        ImGui::TextUnformatted(node->name.c_str());
-                        ImGui::SameLine();
-                        ImGui::TextDisabled("%s", node->type.c_str());
-                        ImGui::Separator();
-                        if (ImGui::Button("Adicionar filho", ImVec2(-1.0f, 36.0f * scale))) {
-                            m_AddChildParentId = node->id;
-                            m_OpenAddChildPopupRequested = true;
-                            ImGui::CloseCurrentPopup();
-                        }
-
-                        ImGui::Separator();
-                        ImGui::TextDisabled("Ações do nó");
-                        const auto queueAction = [&](SceneNodeAction action) {
-                            pendingAction = action;
-                            pendingActionNodeId = node->id;
-                            ImGui::CloseCurrentPopup();
-                        };
-                        const float actionButtonWidth =
-                            std::max(1.0f, (ImGui::GetContentRegionAvail().x -
-                                            ImGui::GetStyle().ItemSpacing.x) * 0.5f);
-                        ImGui::BeginDisabled(node == root);
-                        if (ImGui::Button("Excluir", ImVec2(actionButtonWidth, 28.0f * scale))) {
-                            queueAction(SceneNodeAction::Delete);
-                        }
-                        ImGui::SameLine();
-                        if (ImGui::Button("Cortar", ImVec2(actionButtonWidth, 28.0f * scale))) {
-                            queueAction(SceneNodeAction::Cut);
-                        }
-                        ImGui::EndDisabled();
-                        ImGui::BeginDisabled(!m_CutSceneNode);
-                        if (ImGui::Button("Colar", ImVec2(-1.0f, 28.0f * scale))) {
-                            queueAction(SceneNodeAction::Paste);
-                        }
-                        ImGui::EndDisabled();
-                        if (ImGui::Button("Adicionar script", ImVec2(-1.0f, 28.0f * scale))) {
-                            queueAction(SceneNodeAction::AddScript);
-                        }
-
-                        ImGui::Separator();
-                        ImGui::SetNextItemWidth(-1.0f);
-                        const bool submitRename = ImGui::InputTextWithHint(
-                            "##SceneNodeRename", "Novo nome...", m_SceneNodeRenameBuffer,
-                            sizeof(m_SceneNodeRenameBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
-                        const bool clickRename = ImGui::Button("Renomear");
-                        if (!m_SceneNodeRenameError.empty()) {
-                            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.30f, 1.0f), "%s",
-                                               m_SceneNodeRenameError.c_str());
-                        }
-                        if (submitRename || clickRename) {
-                            bool renamed = false;
-                            if (node == root) {
-                                renamed = m_Functions.RenameScene(
-                                    m_Functions.GetCurrentScenePath(),
-                                    m_SceneNodeRenameBuffer,
-                                    &m_SceneNodeRenameError);
-                            } else {
-                                renamed = m_Functions.RenameNode(
-                                    node->id, m_SceneNodeRenameBuffer);
-                            }
-                            if (renamed) {
-                                SetModified(true);
-                                m_SceneNodeRenameError.clear();
-                                m_ScrollToActiveScene = true;
-                                ImGui::CloseCurrentPopup();
-                            }
-                        }
-                        ImGui::EndPopup();
-                    }
-
                     ImGui::SetCursorScreenPos(cursorAfterTree);
-                    const float iconSize = 20.0f * scale;
-                    const ImVec2 iconMin(treeLabelX + 3.0f * scale, rowCenter - iconSize * 0.5f);
+                    const float iconSize = 27.0f * scale;
+                    const ImVec2 iconMin(treeLabelX + 10.0f * scale, rowCenter - iconSize * 0.5f);
                     const ImTextureID nodeIcon = iconForType(node->type);
                     if (nodeIcon != 0) {
-                        ImGui::SetCursorScreenPos(iconMin);
-                        ImGui::Image(nodeIcon, ImVec2(iconSize, iconSize));
+                        ImGui::GetWindowDrawList()->AddImageRounded(
+                            nodeIcon, iconMin, ImVec2(iconMin.x + iconSize, iconMin.y + iconSize),
+                            ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE,
+                            5.0f * scale);
                     }
                     ImGui::SetCursorScreenPos(cursorAfterTree);
                     const std::string nodeType = node->type;
                     const ImVec2 nameSize = ImGui::CalcTextSize(node->name.c_str());
-                    const ImVec2 textPos(iconMin.x + iconSize + 7.0f * scale,
+                    const ImVec2 textPos(iconMin.x + iconSize + 12.0f * scale,
                                          rowCenter - ImGui::GetFontSize() * 0.5f);
                     ImDrawList* rowDrawList = ImGui::GetWindowDrawList();
                     rowDrawList->PushClipRect(rowMin, rowMax, true);
@@ -2071,11 +1992,107 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     ImGui::PopID();
                 };
                 drawNode(root);
+                if (m_OpenSceneNodeActionsPopupRequested) {
+                    ImGui::OpenPopup("SceneNodeActionsPopup");
+                    m_OpenSceneNodeActionsPopupRequested = false;
+                }
+                const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+                ImGui::SetNextWindowSize(
+                    ImVec2(std::min(440.0f * scale, displaySize.x * 0.92f),
+                           std::min(560.0f * scale, displaySize.y * 0.88f)),
+                    ImGuiCond_Appearing);
+                if (ImGui::BeginPopupModal("SceneNodeActionsPopup", nullptr,
+                                           ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+                    const auto actionNode = root->FindById(m_SceneNodeActionsNodeId);
+                    if (!actionNode) {
+                        ImGui::CloseCurrentPopup();
+                    } else {
+                        if (ImGui::IsWindowAppearing()) {
+                            std::strncpy(m_SceneNodeRenameBuffer, actionNode->name.c_str(),
+                                         sizeof(m_SceneNodeRenameBuffer) - 1);
+                            m_SceneNodeRenameBuffer[sizeof(m_SceneNodeRenameBuffer) - 1] = '\0';
+                            m_SceneNodeRenameError.clear();
+                        }
+
+                        const ImTextureID actionIcon = iconForType(actionNode->type);
+                        if (actionIcon != 0) {
+                            ImGui::Image(actionIcon, ImVec2(32.0f * scale, 32.0f * scale));
+                            ImGui::SameLine();
+                        }
+                        ImGui::BeginGroup();
+                        ImGui::TextUnformatted(actionNode->name.c_str());
+                        ImGui::TextDisabled("%s", actionNode->type.c_str());
+                        ImGui::EndGroup();
+                        ImGui::Separator();
+
+                        if (ImGui::Button("Adicionar nó filho", ImVec2(-1.0f, 48.0f * scale))) {
+                            m_AddChildParentId = actionNode->id;
+                            m_OpenAddChildPopupRequested = true;
+                            ImGui::CloseCurrentPopup();
+                        }
+
+                        ImGui::Spacing();
+                        ImGui::TextUnformatted("Renomear nó");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        ImGui::InputText("##SceneNodeRename", m_SceneNodeRenameBuffer,
+                                         sizeof(m_SceneNodeRenameBuffer));
+                        if (ImGui::Button("Confirmar Renomeação", ImVec2(-1.0f, 44.0f * scale))) {
+                            const std::string newName(m_SceneNodeRenameBuffer);
+                            bool renamed = false;
+                            if (newName.empty()) {
+                                m_SceneNodeRenameError = "O nome do nó não pode ficar vazio.";
+                            } else if (actionNode == root) {
+                                renamed = m_Functions.RenameScene(
+                                    m_Functions.GetCurrentScenePath(), newName,
+                                    &m_SceneNodeRenameError);
+                            } else {
+                                renamed = m_Functions.RenameNode(actionNode->id, newName);
+                                if (!renamed)
+                                    m_SceneNodeRenameError = "Não foi possível renomear este nó.";
+                            }
+                            if (renamed) {
+                                SetModified(true);
+                                m_SceneNodeRenameError.clear();
+                                m_ScrollToActiveScene = true;
+                                ImGui::CloseCurrentPopup();
+                            }
+                        }
+                        if (!m_SceneNodeRenameError.empty()) {
+                            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.30f, 1.0f), "%s",
+                                               m_SceneNodeRenameError.c_str());
+                        }
+
+                        const auto queueAction = [&](SceneNodeAction action) {
+                            pendingAction = action;
+                            pendingActionNodeId = actionNode->id;
+                            ImGui::CloseCurrentPopup();
+                        };
+                        ImGui::Spacing();
+                        ImGui::BeginDisabled(actionNode == root);
+                        if (ImGui::Button("Cortar", ImVec2(-1.0f, 44.0f * scale)))
+                            queueAction(SceneNodeAction::Cut);
+                        ImGui::EndDisabled();
+                        ImGui::BeginDisabled(!m_CutSceneNode);
+                        if (ImGui::Button("Colar", ImVec2(-1.0f, 44.0f * scale)))
+                            queueAction(SceneNodeAction::Paste);
+                        ImGui::EndDisabled();
+                        ImGui::BeginDisabled(actionNode == root);
+                        if (ImGui::Button("Excluir nó", ImVec2(-1.0f, 44.0f * scale)))
+                            queueAction(SceneNodeAction::Delete);
+                        ImGui::EndDisabled();
+                        if (ImGui::Button("Adicionar script", ImVec2(-1.0f, 44.0f * scale)))
+                            queueAction(SceneNodeAction::AddScript);
+
+                        ImGui::Spacing();
+                        if (ImGui::Button("Fechar", ImVec2(-1.0f, 44.0f * scale)))
+                            ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::EndPopup();
+                }
                 if (m_OpenAddChildPopupRequested) {
                     ImGui::OpenPopup("AddChildNodePopup");
                     m_OpenAddChildPopupRequested = false;
                 }
-                const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
                 const float popupWidth = std::min(440.0f * scale, displaySize.x * 0.92f);
                 const float popupHeight = std::min(660.0f * scale, displaySize.y * 0.84f);
                 ImGui::SetNextWindowSize(ImVec2(popupWidth, popupHeight), ImGuiCond_Appearing);
@@ -2136,8 +2153,9 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         for (const auto& option : options) {
                             ImGui::PushID(option.type);
                             const ImVec2 rowCursor = ImGui::GetCursorScreenPos();
+                            const std::string choiceId = "##ChildNodeChoice_" + std::string(option.type);
                             const bool clicked = ImGui::Button(
-                                "##ChildNodeChoice", ImVec2(-1.0f, 66.0f * scale));
+                                choiceId.c_str(), ImVec2(-1.0f, 66.0f * scale));
                             const ImVec2 rowMin = ImGui::GetItemRectMin();
                             const ImVec2 rowMax = ImGui::GetItemRectMax();
                             const ImVec2 cursorAfterButton = ImGui::GetCursorScreenPos();
