@@ -244,7 +244,8 @@ void TestEditorSceneHierarchyAndNodes() {
     assert(editor.GetSelectedNodeId() == node3d->id);
 
     // Add a Child to EnemyMesh
-    auto childLight = editor.AddNode(node3d, "EnemyLight", "Light3D");
+    assert(editor.AddNode(node3d, "EnemyLight", "Light3D") == nullptr);
+    auto childLight = editor.AddNode(node3d, "EnemyNode", "Node3D");
     assert(childLight != nullptr);
     assert(node3d->children.size() == 1);
     assert(childLight->parent.lock() == node3d);
@@ -344,9 +345,33 @@ void TestEditorScenePersistence() {
         playerRigid->color[2] = 0.2f;
 
         auto scene3D = editor.AddNode(root, "Cena3D", Functions::EditorTools::kCena3DType);
+        const auto compatibleSceneNodes = Functions::EditorTools::GetCompatibleEditorNodeTemplates3D(
+            scene3D);
+        assert(compatibleSceneNodes.size() == 5);
+        assert(std::none_of(compatibleSceneNodes.begin(), compatibleSceneNodes.end(), [](const auto& node) {
+            return std::string(node.type) == Functions::EditorTools::kSky3DType ||
+                   std::string(node.type) == Functions::EditorTools::kSun3DType;
+        }));
+        assert(editor.AddNode(scene3D, "Outro céu", Functions::EditorTools::kSky3DType) == nullptr);
         auto water = editor.AddNode(scene3D, Functions::EditorTools::kWater3DName,
                                     Functions::EditorTools::kWater3DType);
         assert(water != nullptr);
+        const auto compatibleWaterNodes = Functions::EditorTools::GetCompatibleEditorNodeTemplates3D(
+            water);
+        assert(compatibleWaterNodes.size() == 2);
+        assert(std::all_of(compatibleWaterNodes.begin(), compatibleWaterNodes.end(), [](const auto& node) {
+            return std::string(node.type) == "Node3D" || std::string(node.type) == "MeshInstance3D";
+        }));
+        assert(editor.AddNode(water, "Sol inválido", Functions::EditorTools::kSun3DType) == nullptr);
+        assert(editor.AddNode(water, "Câmera inválida", "Camera3D") == nullptr);
+        assert(editor.AddNode(water, "Nó espacial", "Node3D") != nullptr);
+        const auto sky = scene3D->children.front();
+        assert(sky->type == Functions::EditorTools::kSky3DType);
+        const auto compatibleSkyNodes = Functions::EditorTools::GetCompatibleEditorNodeTemplates3D(
+            sky);
+        assert(compatibleSkyNodes.size() == 1);
+        assert(std::string(compatibleSkyNodes.front().type) == Functions::EditorTools::kSun3DType);
+        assert(editor.AddNode(sky->children.front(), "Filho inválido", "Node2D") == nullptr);
         auto waterNodeParent = editor.AddNode(scene3D, "WaterNode", "Node3D");
         auto childWater = editor.AddNode(waterNodeParent, Functions::EditorTools::kWater3DName,
                                          Functions::EditorTools::kWater3DType);

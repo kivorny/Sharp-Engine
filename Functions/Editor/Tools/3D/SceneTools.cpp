@@ -25,14 +25,57 @@ std::shared_ptr<SceneNode> EnsureChild(
 
 std::vector<EditorNodeTemplate3D> GetEditorNodeTemplates3D() {
     return {
-        {"Node3D", "Node3D"},
-        {"MeshInstance3D", "MeshInstance3D"},
-        {"Camera3D", "Camera3D"},
-        {"DirectionalLight", "Light3D"},
-        {"Sky3D", kSky3DType},
-        {"Water3D", kWater3DType},
-        {"Sun3D", kSun3DType},
+        {"Node3D", "Node3D", "Agrupa objetos espaciais e transformações."},
+        {"MeshInstance3D", "MeshInstance3D", "Exibe uma malha 3D na cena."},
+        {"Camera3D", "Camera3D", "Define um ponto de vista para a cena."},
+        {"DirectionalLight", "Light3D", "Ilumina a cena com luz direcional."},
+        {"Sky3D", kSky3DType, "Controla o céu e a iluminação do ambiente."},
+        {"Water3D", kWater3DType, "Cria uma superfície de água."},
+        {"Sun3D", kSun3DType, "Representa o sol associado ao céu."},
     };
+}
+
+bool CanAddEditorNode3D(
+    const std::shared_ptr<SceneNode>& parent,
+    const std::string& type
+) {
+    if (!parent) return false;
+
+    const bool isSceneRoot = parent->type == kCena3DType || parent->type == "Scene3D";
+    const bool isDirectionalLight = type == "Light3D" || type == "DirectionalLight";
+    if (isSceneRoot) {
+        if (type == kSky3DType) {
+            for (const auto& child : parent->children) {
+                if (child && (child->type == kSky3DType || child->name == kSky3DName))
+                    return false;
+            }
+            return true;
+        }
+        return type == kWater3DType || type == "MeshInstance3D" ||
+             type == "Camera3D" || isDirectionalLight || type == "Node3D";
+    }
+    if (parent->type == kSky3DType)
+        return type == kSun3DType;
+    if (parent->type == "Water3D" || parent->type == "MeshInstance3D" ||
+        parent->type == "Camera3D" || parent->type == "Light3D") {
+        return type == "Node3D" || type == "MeshInstance3D";
+    }
+    if (parent->type == "Node3D") {
+        return type == "Node3D" || type == "MeshInstance3D" ||
+               type == "Camera3D" || isDirectionalLight || type == kWater3DType;
+    }
+    return false;
+}
+
+std::vector<EditorNodeTemplate3D> GetCompatibleEditorNodeTemplates3D(
+    const std::shared_ptr<SceneNode>& parent
+) {
+    std::vector<EditorNodeTemplate3D> compatible;
+    for (const auto& nodeTemplate : GetEditorNodeTemplates3D()) {
+        if (CanAddEditorNode3D(parent, nodeTemplate.type))
+            compatible.push_back(nodeTemplate);
+    }
+    return compatible;
 }
 
 std::shared_ptr<SceneNode> CreateEditorNode3D(

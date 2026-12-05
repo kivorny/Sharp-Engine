@@ -30,7 +30,10 @@ android {
             manifest.srcFile 'AndroidManifest.xml'
             res.srcDirs = ['res']
             java.srcDirs = ['java']
-            assets.srcDirs = ['../../Logo', '../../Saves', '../../assets']
+            assets.srcDirs = [
+                '../../Logo', '../../Saves', '../../assets',
+                '../../Functions/Editor/Tools/images nodes/3D'
+            ]
         }
     }
 

@@ -967,6 +967,18 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
     auto parent = parentNode ? parentNode : m_RootNode;
     if (!parent) return nullptr;
 
+    const bool isManaged3DParent =
+        parent->type == EditorTools::kCena3DType || parent->type == "Scene3D" ||
+        parent->type == EditorTools::kSky3DType || parent->type == EditorTools::kWater3DType ||
+        parent->type == "Node3D" || parent->type == "MeshInstance3D" ||
+        parent->type == "Camera3D" || parent->type == "Light3D" ||
+        parent->type == EditorTools::kSun3DType;
+    if (isManaged3DParent &&
+        !EditorTools::CanAddEditorNode3D(parent, type)) {
+        AddLog("[WARN] Tipo de nó incompatível com o pai selecionado.");
+        return nullptr;
+    }
+
     if (type == "Clouds3D") {
         AddLog("[WARN] Clouds3D não está disponível no editor.");
         return nullptr;

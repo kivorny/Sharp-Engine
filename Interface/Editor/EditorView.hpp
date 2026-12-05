@@ -235,6 +235,8 @@ private:
     std::string m_SceneActionError;
     uint32_t m_PressedSceneNodeId = 0;
     float m_SceneNodePressDuration = 0.0f;
+    uint32_t m_AddChildParentId = 0;
+    bool m_OpenAddChildPopupRequested = false;
     char m_SceneNodeRenameBuffer[128] = {};
     std::string m_SceneNodeRenameError;
     std::shared_ptr<Functions::SceneNode> m_CutSceneNode;
@@ -317,8 +319,15 @@ private:
     ImTextureID m_FolderIconID = 0;
     ImTextureID m_FileIconID = 0;
     ImTextureID m_Model3DIconID = 0;
+    std::shared_ptr<Renderer::Texture2D> m_Scene3DIconTexture;
+    std::shared_ptr<Renderer::Texture2D> m_Sky3DIconTexture;
+    std::shared_ptr<Renderer::Texture2D> m_Water3DIconTexture;
+    ImTextureID m_Scene3DIconID = 0;
+    ImTextureID m_Sky3DIconID = 0;
+    ImTextureID m_Water3DIconID = 0;
 
     void EnsureFileManagerIcons();
+    void EnsureSceneNodeIcons();
     static bool IsModel3DFile(const std::string& fileName);
 
     // ── Preview 3D do gerenciador de arquivos ─────────────────

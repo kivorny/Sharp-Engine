@@ -16,13 +16,19 @@
 #include "Functions/Editor/Tools/3D/Scene3D.hpp"
 #include "Functions/Export/CppProjectExporter.hpp"
 #include "Engine/Platform/AndroidAssetManager.hpp"
+#define NANOSVG_IMPLEMENTATION
+#include <nanosvg.h>
+#define NANOSVGRAST_IMPLEMENTATION
+#include <nanosvgrast.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <unordered_map>
 #include <vector>
 
@@ -37,6 +43,64 @@ std::string NormalizeScenePath(std::string path) {
         if (c == '\\') c = '/';
     }
     return path;
+}
+
+std::shared_ptr<Renderer::Texture2D> LoadSvgTexture(const std::string& relativePath) {
+    std::vector<uint8_t> svgBytes;
+    std::string svgMarkup;
+    const std::string assetName = std::filesystem::path(relativePath).filename().string();
+    if (Sharp::Platform::AndroidAssetManager::ReadAsset(relativePath, svgBytes) ||
+        Sharp::Platform::AndroidAssetManager::ReadAsset(assetName, svgBytes)) {
+        svgMarkup.assign(svgBytes.begin(), svgBytes.end());
+    } else {
+        std::filesystem::path path(relativePath);
+#if defined(SHARP_ENGINE_SOURCE_DIR)
+        if (!std::filesystem::exists(path))
+            path = std::filesystem::path(SHARP_ENGINE_SOURCE_DIR) / relativePath;
+#endif
+        std::ifstream input(path, std::ios::binary);
+        if (!input) return nullptr;
+        svgMarkup.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    }
+    if (svgMarkup.empty()) return nullptr;
+
+    NSVGimage* image = nsvgParse(svgMarkup.data(), "px", 96.0f);
+    if (!image) return nullptr;
+    if (image->width <= 0.0f || image->height <= 0.0f) {
+        nsvgDelete(image);
+        return nullptr;
+    }
+
+    constexpr int iconSize = 64;
+    const float rasterScale = static_cast<float>(iconSize) / std::max(image->width, image->height);
+    const float offsetX = (static_cast<float>(iconSize) - image->width * rasterScale) * 0.5f;
+    const float offsetY = (static_cast<float>(iconSize) - image->height * rasterScale) * 0.5f;
+    std::vector<uint8_t> pixels(static_cast<size_t>(iconSize * iconSize * 4), 0);
+    NSVGrasterizer* rasterizer = nsvgCreateRasterizer();
+    if (!rasterizer) {
+        nsvgDelete(image);
+        return nullptr;
+    }
+    nsvgRasterize(rasterizer, image, offsetX, offsetY, rasterScale,
+                  pixels.data(), iconSize, iconSize, iconSize * 4);
+    nsvgDeleteRasterizer(rasterizer);
+    nsvgDelete(image);
+
+    constexpr float cornerRadius = 8.0f;
+    for (int y = 0; y < iconSize; ++y) {
+        for (int x = 0; x < iconSize; ++x) {
+            const float cornerX = x < cornerRadius ? cornerRadius - x - 0.5f :
+                                 x >= iconSize - cornerRadius ? x - (iconSize - cornerRadius) + 0.5f : 0.0f;
+            const float cornerY = y < cornerRadius ? cornerRadius - y - 0.5f :
+                                 y >= iconSize - cornerRadius ? y - (iconSize - cornerRadius) + 0.5f : 0.0f;
+            if (cornerX == 0.0f || cornerY == 0.0f) continue;
+            const float distance = std::sqrt(cornerX * cornerX + cornerY * cornerY);
+            const float coverage = std::clamp(cornerRadius + 0.5f - distance, 0.0f, 1.0f);
+            const size_t alphaIndex = static_cast<size_t>((y * iconSize + x) * 4 + 3);
+            pixels[alphaIndex] = static_cast<uint8_t>(pixels[alphaIndex] * coverage);
+        }
+    }
+    return std::make_shared<Renderer::Texture2D>(iconSize, iconSize, std::move(pixels));
 }
 
 // Helper to render procedural 3-line hamburger icon inside a button
@@ -323,6 +387,18 @@ EditorView::~EditorView() {
         ImGuiSoftwareRenderer::UnregisterTexture(m_FileIconID);
         m_FileIconID = 0;
     }
+    if (m_Scene3DIconID != 0) {
+        ImGuiSoftwareRenderer::UnregisterTexture(m_Scene3DIconID);
+        m_Scene3DIconID = 0;
+    }
+    if (m_Sky3DIconID != 0) {
+        ImGuiSoftwareRenderer::UnregisterTexture(m_Sky3DIconID);
+        m_Sky3DIconID = 0;
+    }
+    if (m_Water3DIconID != 0) {
+        ImGuiSoftwareRenderer::UnregisterTexture(m_Water3DIconID);
+        m_Water3DIconID = 0;
+    }
 }
 
 void EditorView::EnsureFileManagerIcons() {
@@ -346,6 +422,28 @@ void EditorView::EnsureFileManagerIcons() {
     }
 }
 
+void EditorView::EnsureSceneNodeIcons() {
+    EnsureFileManagerIcons();
+    if (m_Scene3DIconID == 0) {
+        m_Scene3DIconTexture = LoadSvgTexture(
+            "Functions/Editor/Tools/images nodes/3D/scene3D.svg");
+        if (m_Scene3DIconTexture && m_Scene3DIconTexture->IsValid())
+            m_Scene3DIconID = ImGuiSoftwareRenderer::RegisterTexture(m_Scene3DIconTexture);
+    }
+    if (m_Sky3DIconID == 0) {
+        m_Sky3DIconTexture = LoadSvgTexture(
+            "Functions/Editor/Tools/images nodes/3D/Sky.svg");
+        if (m_Sky3DIconTexture && m_Sky3DIconTexture->IsValid())
+            m_Sky3DIconID = ImGuiSoftwareRenderer::RegisterTexture(m_Sky3DIconTexture);
+    }
+    if (m_Water3DIconID == 0) {
+        m_Water3DIconTexture = LoadSvgTexture(
+            "Functions/Editor/Tools/images nodes/3D/Water.svg");
+        if (m_Water3DIconTexture && m_Water3DIconTexture->IsValid())
+            m_Water3DIconID = ImGuiSoftwareRenderer::RegisterTexture(m_Water3DIconTexture);
+    }
+}
+
 bool EditorView::IsModel3DFile(const std::string& fileName) {
     std::string lowerName = fileName;
     std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(),
@@ -360,6 +458,7 @@ bool EditorView::IsModel3DFile(const std::string& fileName) {
         ".smd", ".iqm", ".gltf2", ".bin"
     };
     for (const auto& ext : exts) {
+
         if (lowerName.size() >= ext.size() &&
             lowerName.compare(lowerName.size() - ext.size(), ext.size(), ext) == 0) {
             return true;
@@ -1768,6 +1867,20 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 if (m_Functions.IsCurrentSceneUnsaved() || m_IsModified)
                     title += " (*)";
                 ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", title.c_str());
+                ImGui::SameLine();
+                const auto sceneRoot = m_Functions.GetRootNode();
+                ImGui::BeginDisabled(!sceneRoot);
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.05f, 0.52f, 0.57f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.06f, 0.65f, 0.68f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.04f, 0.43f, 0.49f, 1.0f));
+                if (ImGui::Button("+", ImVec2(40.0f * scale, 38.0f * scale))) {
+                    const auto selectedParent = sceneRoot->FindById(m_Functions.GetSelectedNodeId());
+                    m_AddChildParentId = selectedParent ? selectedParent->id : sceneRoot->id;
+                    m_OpenAddChildPopupRequested = true;
+                }
+                ImGui::SetItemTooltip("Adicionar nó filho ao nó selecionado");
+                ImGui::PopStyleColor(3);
+                ImGui::EndDisabled();
             }
 
             ImGui::Separator();
@@ -1777,6 +1890,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
             auto root = m_Functions.GetRootNode();
             ImGui::Spacing();
             if (root) {
+                EnsureSceneNodeIcons();
                 enum class SceneNodeAction {
                     None,
                     Delete,
@@ -1794,6 +1908,14 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.10f, 0.30f, 0.39f, 0.72f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.12f, 0.35f, 0.44f, 0.82f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.10f, 0.39f, 0.49f, 0.95f));
+                const auto iconForType = [this](const std::string& type) {
+                    if (type == Functions::EditorTools::kCena3DType ||
+                        type == Functions::EditorTools::kScene3DType)
+                        return m_Scene3DIconID;
+                    if (type == Functions::EditorTools::kSky3DType) return m_Sky3DIconID;
+                    if (type == Functions::EditorTools::kWater3DType) return m_Water3DIconID;
+                    return m_Model3DIconID;
+                };
                 drawNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
                     if (!node) return;
 
@@ -1807,126 +1929,20 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     if (node->id == selectedId)
                         flags |= ImGuiTreeNodeFlags_Selected;
 
-                    const std::string label = node->name + " / " + node->type;
-                    const bool opened = ImGui::TreeNodeEx("##SceneNode", flags, "%s", "");
+                    const bool opened = ImGui::TreeNodeEx(
+                        reinterpret_cast<void*>(static_cast<uintptr_t>(node->id)), flags, "%s", "");
                     const ImVec2 rowMin = ImGui::GetItemRectMin();
                     const ImVec2 rowMax = ImGui::GetItemRectMax();
                     const float rowCenter = (rowMin.y + rowMax.y) * 0.5f;
+                    const ImVec2 cursorAfterTree = ImGui::GetCursorScreenPos();
                     const float treeLabelX = rowMin.x + ImGui::GetTreeNodeToLabelSpacing();
-                    ImU32 markerColor = IM_COL32(133, 154, 171, 255);
-                    const char* iconAsset = nullptr;
-                    enum class NodeIcon { Generic, Scene, Sky, Water, Light, Mesh };
-                    NodeIcon icon = NodeIcon::Generic;
-                    if (node->type == Functions::EditorTools::kCena3DType ||
-                        node->type == Functions::EditorTools::kScene3DType) {
-                        markerColor = IM_COL32(0, 190, 220, 255);
-                        icon = NodeIcon::Scene;
-                        iconAsset = "Functions/Editor/Tools/images nodes/3D/scene3D.svg";
-                    } else if (node->type == Functions::EditorTools::kSky3DType) {
-                        markerColor = IM_COL32(242, 180, 66, 255);
-                        icon = NodeIcon::Sky;
-                        iconAsset = "Functions/Editor/Tools/images nodes/3D/Sky.svg";
-                    } else if (node->type == Functions::EditorTools::kWater3DType) {
-                        markerColor = IM_COL32(72, 190, 245, 255);
-                        icon = NodeIcon::Water;
-                        iconAsset = "Functions/Editor/Tools/images nodes/3D/Water.svg";
-                    } else if (node->type == Functions::EditorTools::kSun3DType ||
-                               node->type == "Light3D" || node->type == "DirectionalLight") {
-                        markerColor = IM_COL32(255, 211, 76, 255);
-                        icon = NodeIcon::Light;
-                    } else if (node->type == "MeshInstance3D" || node->type == "Model3D") {
-                        markerColor = IM_COL32(62, 202, 139, 255);
-                        icon = NodeIcon::Mesh;
-                    }
-
-                    ImDrawList* rowDrawList = ImGui::GetWindowDrawList();
-                    const ImVec2 badgeMin(treeLabelX + 4.0f * scale, rowCenter - 9.0f * scale);
-                    const ImVec2 badgeMax(badgeMin.x + 18.0f * scale, badgeMin.y + 18.0f * scale);
-                    if (node->parent.lock()) {
-                        const float guideX = rowMin.x - 7.0f * scale;
-                        rowDrawList->AddLine(ImVec2(guideX, rowMin.y),
-                                             ImVec2(guideX, rowCenter),
-                                             IM_COL32(104, 126, 145, 105), 1.0f * scale);
-                        rowDrawList->AddLine(ImVec2(guideX, rowCenter),
-                                             ImVec2(badgeMin.x - 4.0f * scale, rowCenter),
-                                             IM_COL32(104, 126, 145, 105), 1.0f * scale);
-                    }
-                    rowDrawList->AddRectFilled(
-                        badgeMin, badgeMax,
-                        ImGui::ColorConvertFloat4ToU32(ImVec4(
-                            static_cast<float>((markerColor >> IM_COL32_R_SHIFT) & 0xFF) / 255.0f,
-                            static_cast<float>((markerColor >> IM_COL32_G_SHIFT) & 0xFF) / 255.0f,
-                            static_cast<float>((markerColor >> IM_COL32_B_SHIFT) & 0xFF) / 255.0f,
-                            0.22f)),
-                        5.0f * scale);
-                    const ImU32 iconInk = markerColor;
-                    const ImVec2 iconCenter((badgeMin.x + badgeMax.x) * 0.5f,
-                                            (badgeMin.y + badgeMax.y) * 0.5f);
-                    if (icon == NodeIcon::Scene) {
-                        const ImVec2 cube[] = {
-                            {iconCenter.x, badgeMin.y + 2.0f * scale},
-                            {badgeMax.x - 2.0f * scale, badgeMin.y + 6.0f * scale},
-                            {badgeMax.x - 2.0f * scale, badgeMin.y + 12.0f * scale},
-                            {iconCenter.x, badgeMax.y - 2.0f * scale},
-                            {badgeMin.x + 2.0f * scale, badgeMin.y + 12.0f * scale},
-                            {badgeMin.x + 2.0f * scale, badgeMin.y + 6.0f * scale}
-                        };
-                        rowDrawList->AddPolyline(cube, 6, iconInk, ImDrawFlags_Closed, 1.4f * scale);
-                        rowDrawList->AddLine(iconCenter, ImVec2(iconCenter.x, badgeMin.y + 2.0f * scale),
-                                             iconInk, 1.1f * scale);
-                        rowDrawList->AddLine(iconCenter, ImVec2(badgeMin.x + 2.0f * scale, badgeMin.y + 6.0f * scale),
-                                             iconInk, 1.1f * scale);
-                        rowDrawList->AddLine(iconCenter, ImVec2(badgeMax.x - 2.0f * scale, badgeMin.y + 6.0f * scale),
-                                             iconInk, 1.1f * scale);
-                    } else if (icon == NodeIcon::Sky) {
-                        rowDrawList->AddCircleFilled(iconCenter, 6.2f * scale, iconInk);
-                        rowDrawList->AddCircle(iconCenter, 6.2f * scale, IM_COL32(255, 255, 255, 210),
-                                               16, 1.0f * scale);
-                    } else if (icon == NodeIcon::Water) {
-                        rowDrawList->AddBezierCubic(
-                            ImVec2(badgeMin.x + 2.0f * scale, iconCenter.y - 2.0f * scale),
-                            ImVec2(badgeMin.x + 6.0f * scale, iconCenter.y - 6.0f * scale),
-                            ImVec2(badgeMin.x + 11.0f * scale, iconCenter.y + 2.0f * scale),
-                            ImVec2(badgeMax.x - 2.0f * scale, iconCenter.y - 2.0f * scale),
-                            iconInk, 1.5f * scale);
-                        rowDrawList->AddBezierCubic(
-                            ImVec2(badgeMin.x + 2.0f * scale, iconCenter.y + 4.0f * scale),
-                            ImVec2(badgeMin.x + 6.0f * scale, iconCenter.y),
-                            ImVec2(badgeMin.x + 11.0f * scale, iconCenter.y + 8.0f * scale),
-                            ImVec2(badgeMax.x - 2.0f * scale, iconCenter.y + 4.0f * scale),
-                            iconInk, 1.5f * scale);
-                    } else if (icon == NodeIcon::Light) {
-                        rowDrawList->AddCircleFilled(iconCenter, 3.2f * scale, iconInk);
-                        for (int ray = 0; ray < 8; ++ray) {
-                            const float angle = static_cast<float>(ray) * 0.78539816f;
-                            const ImVec2 start(iconCenter.x + std::cos(angle) * 5.0f * scale,
-                                               iconCenter.y + std::sin(angle) * 5.0f * scale);
-                            const ImVec2 end(iconCenter.x + std::cos(angle) * 7.0f * scale,
-                                             iconCenter.y + std::sin(angle) * 7.0f * scale);
-                            rowDrawList->AddLine(start, end, iconInk, 1.1f * scale);
-                        }
-                    } else {
-                        rowDrawList->AddRect(
-                                             ImVec2(badgeMin.x + 4.0f * scale, badgeMin.y + 4.0f * scale),
-                                             ImVec2(badgeMax.x - 4.0f * scale, badgeMax.y - 4.0f * scale),
-                                             iconInk, 2.0f * scale, 0, 1.4f * scale);
-                    }
-                    const ImVec2 textPos(badgeMax.x + 7.0f * scale,
-                                         rowCenter - ImGui::GetTextLineHeight() * 0.5f);
-                    rowDrawList->AddText(textPos, ImGui::GetColorU32(ImGuiCol_Text), node->name.c_str());
-                    const ImVec2 nameSize = ImGui::CalcTextSize(node->name.c_str());
-                    rowDrawList->AddText(ImVec2(textPos.x + nameSize.x + 8.0f * scale, textPos.y),
-                                         IM_COL32(151, 169, 185, 210), node->type.c_str());
-                    if (ImGui::IsItemClicked())
+                    const bool rowClicked = ImGui::IsItemClicked();
+                    const bool rowHovered = ImGui::IsItemHovered();
+                    if (rowClicked)
                         m_Functions.SelectNode(node->id);
-                    if (ImGui::IsItemHovered() && iconAsset) {
-                        ImGui::SetTooltip("SVG: %s\nSegure o nó ou clique com o botão direito para adicionar um filho ou renomeá-lo.",
-                                          iconAsset);
-                    } else {
-                        ImGui::SetItemTooltip("Segure o nó ou clique com o botão direito para adicionar um filho ou renomeá-lo.");
-                    }
+                    ImGui::SetItemTooltip("Clique para selecionar; segure para adicionar um filho.");
 
-                    if (ImGui::IsItemHovered() &&
+                    if (rowHovered &&
                         ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
                         !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
                         if (m_PressedSceneNodeId != node->id) {
@@ -1935,7 +1951,8 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         }
                         m_SceneNodePressDuration += ImGui::GetIO().DeltaTime;
                         if (m_SceneNodePressDuration >= 0.55f) {
-                            ImGui::OpenPopup("NodeActions");
+                            m_AddChildParentId = node->id;
+                            m_OpenAddChildPopupRequested = true;
                             m_PressedSceneNodeId = 0;
                             m_SceneNodePressDuration = 0.0f;
                         }
@@ -1952,56 +1969,14 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             m_SceneNodeRenameError.clear();
                         }
 
-                        ImGui::TextUnformatted(label.c_str());
+                        ImGui::TextUnformatted(node->name.c_str());
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("%s", node->type.c_str());
                         ImGui::Separator();
-
-                        const auto addChild = [&](const char* name, const char* type) {
-                            if (m_Functions.AddNode(node, name, type)) {
-                                SetModified(true);
-                                ImGui::CloseCurrentPopup();
-                            }
-                        };
-
-                        if (ImGui::BeginMenu("Adicionar filho")) {
-                            if (node->type == Functions::EditorTools::kSky3DType) {
-                                if (ImGui::MenuItem("Sun3D")) addChild("sun3D", "Sun3D");
-                            } else if (node->type == Functions::EditorTools::kCena3DType ||
-                                       node->type == Functions::EditorTools::kScene3DType) {
-                                for (const auto& templateItem : Functions::EditorTools::GetEditorNodeTemplates3D()) {
-                                    if (templateItem.type == Functions::EditorTools::kSky3DType) continue;
-                                    if (templateItem.type == Functions::EditorTools::kSun3DType) continue;
-                                    if (ImGui::MenuItem(templateItem.name)) {
-                                        const char* name = templateItem.name;
-                                        if (std::string(templateItem.type) == "MeshInstance3D") name = "Mesh";
-                                        if (std::string(templateItem.type) == Functions::EditorTools::kWater3DType)
-                                            name = Functions::EditorTools::kWater3DName;
-                                        addChild(name, templateItem.type);
-                                    }
-                                }
-                                if (node->type == Functions::EditorTools::kCena3DType &&
-                                    ImGui::MenuItem("Sky3D"))
-                                    addChild(Functions::EditorTools::kSky3DName, Functions::EditorTools::kSky3DType);
-                            } else if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
-                                for (const auto& templateItem : Functions::EditorTools::GetEditorNodeTemplates3D()) {
-                                    if (templateItem.type == Functions::EditorTools::kSky3DType) continue;
-                                    if (templateItem.type == Functions::EditorTools::kSun3DType) continue;
-                                    if (ImGui::MenuItem(templateItem.name)) {
-                                        const char* name = templateItem.name;
-                                        if (std::string(templateItem.type) == "MeshInstance3D") name = "Mesh";
-                                        if (std::string(templateItem.type) == Functions::EditorTools::kWater3DType)
-                                            name = Functions::EditorTools::kWater3DName;
-                                        addChild(name, templateItem.type);
-                                    }
-                                }
-                            } else {
-                                for (const auto& templateItem : Functions::EditorTools::GetEditorNodeTemplates2D()) {
-                                    if (ImGui::MenuItem(templateItem.name)) {
-                                        addChild(templateItem.name, templateItem.type);
-                                    }
-                                }
-                                if (ImGui::MenuItem("Cena3D")) addChild("Cena3D", "Cena3D");
-                            }
-                            ImGui::EndMenu();
+                        if (ImGui::Button("Adicionar filho", ImVec2(-1.0f, 36.0f * scale))) {
+                            m_AddChildParentId = node->id;
+                            m_OpenAddChildPopupRequested = true;
+                            ImGui::CloseCurrentPopup();
                         }
 
                         ImGui::Separator();
@@ -2063,6 +2038,31 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         ImGui::EndPopup();
                     }
 
+                    ImGui::SetCursorScreenPos(cursorAfterTree);
+                    const float iconSize = 20.0f * scale;
+                    const ImVec2 iconMin(treeLabelX + 3.0f * scale, rowCenter - iconSize * 0.5f);
+                    const ImTextureID nodeIcon = iconForType(node->type);
+                    if (nodeIcon != 0) {
+                        ImGui::SetCursorScreenPos(iconMin);
+                        ImGui::Image(nodeIcon, ImVec2(iconSize, iconSize));
+                    }
+                    ImGui::SetCursorScreenPos(cursorAfterTree);
+                    const std::string nodeType = node->type;
+                    const ImVec2 nameSize = ImGui::CalcTextSize(node->name.c_str());
+                    const ImVec2 textPos(iconMin.x + iconSize + 7.0f * scale,
+                                         rowCenter - ImGui::GetFontSize() * 0.5f);
+                    ImDrawList* rowDrawList = ImGui::GetWindowDrawList();
+                    rowDrawList->PushClipRect(rowMin, rowMax, true);
+                    rowDrawList->AddText(textPos, ImGui::GetColorU32(ImGuiCol_Text), node->name.c_str());
+                    if (node->name != nodeType) {
+                        rowDrawList->AddText(
+                            ImGui::GetFont(), ImGui::GetFontSize() * 0.78f,
+                            ImVec2(textPos.x + nameSize.x + 8.0f * scale,
+                                   rowCenter - ImGui::GetFontSize() * 0.39f),
+                            IM_COL32(151, 165, 177, 210), nodeType.c_str());
+                    }
+                    rowDrawList->PopClipRect();
+
                     if (opened && !node->children.empty()) {
                         for (const auto& child : node->children)
                             drawNode(child);
@@ -2071,6 +2071,128 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     ImGui::PopID();
                 };
                 drawNode(root);
+                if (m_OpenAddChildPopupRequested) {
+                    ImGui::OpenPopup("AddChildNodePopup");
+                    m_OpenAddChildPopupRequested = false;
+                }
+                const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+                const float popupWidth = std::min(440.0f * scale, displaySize.x * 0.92f);
+                const float popupHeight = std::min(660.0f * scale, displaySize.y * 0.84f);
+                ImGui::SetNextWindowSize(ImVec2(popupWidth, popupHeight), ImGuiCond_Appearing);
+                if (ImGui::BeginPopupModal("AddChildNodePopup", nullptr,
+                                           ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+                    const auto parentNode = root->FindById(m_AddChildParentId);
+                    ImGui::TextUnformatted("Adicionar nó filho");
+                    if (parentNode) {
+                        ImGui::TextDisabled("Novo filho de");
+                        ImGui::SameLine();
+                        ImGui::TextColored(ImVec4(0.35f, 0.78f, 0.82f, 1.0f), "%s",
+                                           parentNode->name.c_str());
+                        if (parentNode->name != parentNode->type) {
+                            ImGui::SameLine();
+                            ImGui::TextDisabled("(%s)", parentNode->type.c_str());
+                        }
+                    }
+                    ImGui::Separator();
+
+                    std::vector<Functions::EditorTools::EditorNodeTemplate3D> options;
+                    const bool is3DParent = parentNode && (
+                        parentNode->type == Functions::EditorTools::kCena3DType ||
+                        parentNode->type == Functions::EditorTools::kScene3DType ||
+                        parentNode->type == Functions::EditorTools::kSky3DType ||
+                        parentNode->type == Functions::EditorTools::kWater3DType ||
+                        parentNode->type == "Node3D" || parentNode->type == "MeshInstance3D" ||
+                        parentNode->type == "Camera3D" || parentNode->type == "Light3D" ||
+                        parentNode->type == Functions::EditorTools::kSun3DType);
+                    if (is3DParent) {
+                        options = Functions::EditorTools::GetCompatibleEditorNodeTemplates3D(
+                            parentNode);
+                    } else if (parentNode) {
+                        for (const auto& item : Functions::EditorTools::GetEditorNodeTemplates2D()) {
+                            const char* description = "Nó visual para compor a interface 2D.";
+                            if (std::string(item.type) == "Node2D")
+                                description = "Agrupa elementos e transformações 2D.";
+                            else if (std::string(item.type) == "Sprite2D")
+                                description = "Exibe uma imagem dentro da cena 2D.";
+                            else if (std::string(item.type) == "Camera2D")
+                                description = "Define o enquadramento da cena 2D.";
+                            else if (std::string(item.type) == "RigidBody2D")
+                                description = "Corpo 2D controlado pela simulação física.";
+                            else if (std::string(item.type) == "CollisionShape")
+                                description = "Define os limites de colisão de um objeto.";
+                            options.push_back({item.name, item.type, description});
+                        }
+                        options.push_back({"Cena3D", Functions::EditorTools::kCena3DType,
+                                           "Cria uma cena 3D dentro desta hierarquia."});
+                    }
+
+                    if (options.empty()) {
+                        ImGui::TextDisabled("Este nó não aceita novos filhos.");
+                    } else {
+                        const float availableListHeight = ImGui::GetContentRegionAvail().y - 54.0f * scale;
+                        const float listHeight = std::max(80.0f * scale,
+                            std::min(390.0f * scale, availableListHeight));
+                        ImGui::BeginChild("##ChildNodeOptions", ImVec2(0.0f, listHeight), false);
+                        for (const auto& option : options) {
+                            ImGui::PushID(option.type);
+                            const ImVec2 rowCursor = ImGui::GetCursorScreenPos();
+                            const bool clicked = ImGui::Button(
+                                "##ChildNodeChoice", ImVec2(-1.0f, 66.0f * scale));
+                            const ImVec2 rowMin = ImGui::GetItemRectMin();
+                            const ImVec2 rowMax = ImGui::GetItemRectMax();
+                            const ImVec2 cursorAfterButton = ImGui::GetCursorScreenPos();
+                            const float optionIconSize = 38.0f * scale;
+                            const ImVec2 optionIconPos(rowMin.x + 12.0f * scale,
+                                                       rowMin.y + (rowMax.y - rowMin.y - optionIconSize) * 0.5f);
+                            const ImTextureID optionIcon = iconForType(option.type);
+                            if (optionIcon != 0) {
+                                ImGui::SetCursorScreenPos(optionIconPos);
+                                ImGui::Image(optionIcon, ImVec2(optionIconSize, optionIconSize));
+                            }
+                            ImGui::SetCursorScreenPos(cursorAfterButton);
+
+                            const std::string optionLabel = option.name;
+                            std::string nodeName = option.name;
+                            if (std::string(option.type) == Functions::EditorTools::kSky3DType)
+                                nodeName = Functions::EditorTools::kSky3DName;
+                            else if (std::string(option.type) == Functions::EditorTools::kWater3DType)
+                                nodeName = Functions::EditorTools::kWater3DName;
+                            else if (std::string(option.type) == Functions::EditorTools::kSun3DType)
+                                nodeName = Functions::EditorTools::kSun3DName;
+                            else if (std::string(option.type) == "MeshInstance3D")
+                                nodeName = "Mesh";
+
+                            ImDrawList* optionDrawList = ImGui::GetWindowDrawList();
+                            optionDrawList->PushClipRect(rowMin, rowMax, true);
+                            const ImVec2 optionTextPos(rowMin.x + 60.0f * scale,
+                                                       rowMin.y + 12.0f * scale);
+                            optionDrawList->AddText(optionTextPos,
+                                ImGui::GetColorU32(ImGuiCol_Text), optionLabel.c_str());
+                            const ImVec2 descriptionPos(optionTextPos.x,
+                                optionTextPos.y + ImGui::GetFontSize() + 3.0f * scale);
+                            optionDrawList->AddText(
+                                ImGui::GetFont(), ImGui::GetFontSize() * 0.82f,
+                                descriptionPos, IM_COL32(155, 169, 180, 220),
+                                option.description, nullptr,
+                                std::max(1.0f, rowMax.x - descriptionPos.x - 10.0f * scale));
+                            optionDrawList->PopClipRect();
+
+                            if (clicked && parentNode) {
+                                if (m_Functions.AddNode(parentNode, nodeName, option.type))
+                                    SetModified(true);
+                                ImGui::CloseCurrentPopup();
+                            }
+                            ImGui::SetCursorScreenPos(rowCursor);
+                            ImGui::Dummy(ImVec2(1.0f, 72.0f * scale));
+                            ImGui::PopID();
+                        }
+                        ImGui::EndChild();
+                    }
+                    ImGui::Spacing();
+                    if (ImGui::Button("Cancelar", ImVec2(-1.0f, 36.0f * scale)))
+                        ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
                 ImGui::PopStyleColor(3);
                 ImGui::PopStyleVar(3);
 

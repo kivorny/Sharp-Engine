@@ -59,9 +59,10 @@ Todos os nodes disponíveis nas scenes 2D e 3D são centralizados na pasta
 
 Os nomes dos nodes, seus tipos internos e as regras de criação ficam nas fábricas
 de `Tools`. A interface do editor (`EditorView`) consome esse catálogo para montar
-o menu **Adicionar filho**, evitando definições duplicadas. Regras especiais —
-como `Sky3D` dentro de `Cena3D` e `Sun3D` dentro de `Sky3D` — são
-aplicadas pela camada `EditorTools` e pelo `EditorFunctions`.
+o seletor de filhos, evitando definições duplicadas. Regras especiais — como a
+unicidade de `Sky3D` na cena e os filhos válidos de cada tipo 3D — são aplicadas
+pela camada `EditorTools` e pelo `EditorFunctions`. Os ícones da hierarquia são
+rasterizados dos SVGs reais com os headers NanoSVG vendorizados em `Engine/Vendor`.
 
 ---
 

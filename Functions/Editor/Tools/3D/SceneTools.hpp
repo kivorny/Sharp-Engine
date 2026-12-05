@@ -19,9 +19,17 @@ inline constexpr const char* kSun3DType = "Sun3D";
 struct EditorNodeTemplate3D {
     const char* name;
     const char* type;
+    const char* description = "";
 };
 
 std::vector<EditorNodeTemplate3D> GetEditorNodeTemplates3D();
+std::vector<EditorNodeTemplate3D> GetCompatibleEditorNodeTemplates3D(
+    const std::shared_ptr<SceneNode>& parent
+);
+bool CanAddEditorNode3D(
+    const std::shared_ptr<SceneNode>& parent,
+    const std::string& type
+);
 std::shared_ptr<SceneNode> CreateEditorNode3D(
     uint32_t& nextNodeId,
     const std::string& name,

@@ -74,6 +74,7 @@ file(GLOB_RECURSE INTERFACE_HEADERS CONFIGURE_DEPENDS
 )
 
 find_package(X11 QUIET)
+set(NANOSVG_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Vendor/nanosvg")
 
 add_library(Engine2D STATIC ${ENGINE_2D_SOURCES} ${ENGINE_2D_HEADERS})
 target_include_directories(Engine2D PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -99,7 +100,9 @@ target_include_directories(Interface PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/Interface/ThirdParty/imgui
     ${CMAKE_CURRENT_SOURCE_DIR}/Interface/ThirdParty/imgui/backends
+    PRIVATE ${NANOSVG_INCLUDE_DIR}
 )
+target_compile_definitions(Interface PRIVATE SHARP_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(Interface PUBLIC Engine2D Engine3D Functions)
 
 if(X11_FOUND)
