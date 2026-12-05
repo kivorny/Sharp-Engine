@@ -153,11 +153,13 @@ void TestEditorSceneHierarchyAndNodes() {
     const auto defaultSkySettings = Functions::EditorTools::DefaultSkySettings();
     assert(!defaultSkySettings.enableClouds);
     assert(!defaultSkySettings.enableCirrus);
-    assert(std::abs(defaultSkySettings.groundColor.r - 0.85f) < 0.001f);
-    assert(std::abs(defaultSkySettings.groundColor.a - 0.40f) < 0.001f);
+    assert(std::abs(defaultSkySettings.groundColor.r - 0.36f) < 0.001f);
+    assert(std::abs(defaultSkySettings.groundColor.g - 0.43f) < 0.001f);
+    assert(std::abs(defaultSkySettings.groundColor.b - 0.52f) < 0.001f);
+    assert(std::abs(defaultSkySettings.groundColor.a - 0.55f) < 0.001f);
     const Renderer::Color belowHorizon = Renderer::SampleSky(
         Math::Vector3(0.0f, -1.0f, 0.0f), defaultSkySettings);
-    assert(std::abs(belowHorizon.r - defaultSkySettings.groundColor.r) > 0.01f);
+    assert(std::abs(belowHorizon.r - defaultSkySettings.horizonColor.r * 0.70f) < 0.01f);
     const auto nodes2D = Functions::EditorTools::GetEditorNodeTemplates2D();
     const auto nodes3D = Functions::EditorTools::GetEditorNodeTemplates3D();
     assert(nodes2D.size() >= 8);

@@ -78,7 +78,7 @@ struct SkySettings {
     // Fallback colours (also used below the horizon)
     Color zenithColor{0.04f, 0.16f, 0.65f, 1.0f};
     Color horizonColor{0.52f, 0.72f, 0.92f, 1.0f};
-    Color groundColor{0.10f, 0.13f, 0.09f, 1.0f};
+    Color groundColor{0.36f, 0.43f, 0.52f, 0.55f};
 };
 
 // CPU sky renderer. The procedural sky is cached in a small equirectangular

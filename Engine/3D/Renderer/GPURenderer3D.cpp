@@ -244,18 +244,30 @@ void main() {
 static const char* kGridVert = R"GLSL(#version 300 es
 layout(location = 0) in vec3 aPosition;
 uniform mat4 uVP;
+out vec3 vWorldPos;
 void main() {
+    vWorldPos = aPosition;
     gl_Position = uVP * vec4(aPosition, 1.0);
 }
 )GLSL";
 
 // ── Grid / line fragment shader ──────────────────────────────
 static const char* kGridFrag = R"GLSL(#version 300 es
-precision mediump float;
+precision highp float;
+in vec3 vWorldPos;
 uniform vec4 uColor;
+uniform vec3 uCameraPos;
+uniform float uFadeStart;
+uniform float uFadeEnd;
 out vec4 fragColor;
 void main() {
-    fragColor = uColor;
+    float alpha = uColor.a;
+    if (uFadeEnd > uFadeStart) {
+        float horizontalDistance = length(vWorldPos.xz - uCameraPos.xz);
+        if (horizontalDistance >= uFadeEnd) discard;
+        alpha *= 1.0 - smoothstep(uFadeStart, uFadeEnd, horizontalDistance);
+    }
+    fragColor = vec4(uColor.rgb, alpha);
 }
 )GLSL";
 
@@ -508,6 +520,9 @@ bool GPURenderer3D::CompileShaders() {
 
         m_gVP    = glGetUniformLocation(m_GridProg, "uVP");
         m_gColor = glGetUniformLocation(m_GridProg, "uColor");
+        m_gCameraPos = glGetUniformLocation(m_GridProg, "uCameraPos");
+        m_gFadeStart = glGetUniformLocation(m_GridProg, "uFadeStart");
+        m_gFadeEnd = glGetUniformLocation(m_GridProg, "uFadeEnd");
     }
 
     // ── Sky program ───────────────────────────────────────────
@@ -952,7 +967,7 @@ void GPURenderer3D::DrawGrid(const Camera3D& camera, float spacing, const Color&
     const float minZ  = std::floor((camZ - range) / spacing) * spacing;
     const float maxZ  = std::ceil((camZ  + range) / spacing) * spacing;
 
-    // Build line vertex buffer on CPU (cheap — just 2 floats per endpoint)
+    // The fragment shader handles radial fading consistently across every line.
     std::vector<float> lines;
     lines.reserve(512 * 6);
 
@@ -962,13 +977,9 @@ void GPURenderer3D::DrawGrid(const Camera3D& camera, float spacing, const Color&
     };
 
     for (float x = minX; x <= maxX; x += spacing) {
-        const float distFade = 1.0f / (1.0f + std::abs(x - camX) * 0.035f);
-        if (distFade < 0.01f) continue;
         addLine(x, minZ, x, maxZ);
     }
     for (float z = minZ; z <= maxZ; z += spacing) {
-        const float distFade = 1.0f / (1.0f + std::abs(z - camZ) * 0.035f);
-        if (distFade < 0.01f) continue;
         addLine(minX, z, maxX, z);
     }
 
@@ -1006,6 +1017,9 @@ void GPURenderer3D::DrawGrid(const Camera3D& camera, float spacing, const Color&
 
     glUseProgram(m_GridProg);
     glUniformMatrix4fv(m_gVP, 1, GL_FALSE, vpF);
+    glUniform3f(m_gCameraPos, camX, camera.position.y, camZ);
+    glUniform1f(m_gFadeStart, range * 0.65f);
+    glUniform1f(m_gFadeEnd, range);
     glUniform4f(m_gColor, color.r, color.g, color.b, color.a);
 
     glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lines.size() / 3));
@@ -1084,6 +1098,7 @@ void GPURenderer3D::DrawLine3D(const Math::Vector3& start,
 
     glUseProgram(m_GridProg);
     glUniformMatrix4fv(m_gVP, 1, GL_FALSE, vpF);
+    glUniform1f(m_gFadeEnd, 0.0f);
     glUniform4f(m_gColor, color.r, color.g, color.b, color.a);
     glDisable(GL_CULL_FACE);
     glDrawArrays(GL_LINES, 0, 2);

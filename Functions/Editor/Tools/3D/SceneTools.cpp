@@ -84,7 +84,7 @@ Renderer::SkySettings DefaultSkySettings() {
     sky.ambientIntensity = 0.12f;
     sky.zenithColor = Renderer::Color(0.04f, 0.16f, 0.65f, 1.0f);
     sky.horizonColor = Renderer::Color(0.52f, 0.72f, 0.92f, 1.0f);
-    sky.groundColor = Renderer::Color(0.85f, 0.85f, 0.85f, 0.40f);
+    sky.groundColor = Renderer::Color(0.36f, 0.43f, 0.52f, 0.55f);
     return sky;
 }
 

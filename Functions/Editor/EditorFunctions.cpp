@@ -642,7 +642,7 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float skyCirrusScale = 0.11f, skyCirrusSpeed = 0.2f;
         float skyZenithColor[4]{0.06f, 0.22f, 0.72f, 1.0f};
         float skyHorizonColor[4]{0.66f, 0.80f, 0.94f, 1.0f};
-        float skyGroundColor[4]{0.10f, 0.13f, 0.09f, 1.0f};
+        float skyGroundColor[4]{0.36f, 0.43f, 0.52f, 0.55f};
     };
 
     std::vector<NodeData> rawNodes;

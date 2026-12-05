@@ -982,8 +982,11 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->DrawSky(camera);
 
     Renderer::Color gridColor = sky.groundColor;
-    if (gridColor.a <= 0.01f) {
-        gridColor.a = 0.45f;
+    const float gridLuminance =
+        0.2126f * gridColor.r + 0.7152f * gridColor.g + 0.0722f * gridColor.b;
+    if (!std::isfinite(gridLuminance) || !std::isfinite(gridColor.a) ||
+        gridLuminance < 0.18f || gridLuminance > 0.82f || gridColor.a < 0.15f) {
+        gridColor = Renderer::Color(0.36f, 0.43f, 0.52f, 0.55f);
     }
     renderer->DrawGrid(camera, 1.0f, gridColor);
 
@@ -2857,7 +2860,7 @@ void EditorView::RenderMeshPreview() {
     sky.exposure = 0.8f;
     sky.zenithColor = Renderer::Color(0.055f, 0.09f, 0.15f, 1.0f);
     sky.horizonColor = Renderer::Color(0.20f, 0.29f, 0.37f, 1.0f);
-    sky.groundColor = Renderer::Color(0.025f, 0.035f, 0.05f, 1.0f);
+    sky.groundColor = Renderer::Color(0.36f, 0.43f, 0.52f, 0.55f);
 
     m_PreviewRotation += std::max(m_FrameDeltaTime, 0.0f) * 0.45f;
     Renderer::Camera3D camera;

@@ -187,6 +187,9 @@ private:
     // ── Grid/Line uniform locations ───────────────────────────
     GLint m_gVP             = -1;
     GLint m_gColor          = -1;
+    GLint m_gCameraPos      = -1;
+    GLint m_gFadeStart      = -1;
+    GLint m_gFadeEnd        = -1;
 
     // ── Sky uniform locations ─────────────────────────────────
     GLint m_sInvVP          = -1;
