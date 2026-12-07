@@ -34,7 +34,21 @@ public:
 
     // Scene & Node Management
     std::shared_ptr<SceneNode> GetRootNode() const noexcept { return m_RootNode; }
-    void SetRootNode(std::shared_ptr<SceneNode> root) { m_RootNode = std::move(root); }
+    void SetRootNode(std::shared_ptr<SceneNode> root) {
+        m_RootNode = std::move(root);
+        // Recalcula o proximo ID para nunca repetir IDs de nos ja existentes
+        // (IDs repetidos causavam o erro "conflicting ID" do ImGui).
+        uint32_t maxId = 0;
+        std::vector<SceneNode*> stack;
+        if (m_RootNode) stack.push_back(m_RootNode.get());
+        while (!stack.empty()) {
+            SceneNode* n = stack.back();
+            stack.pop_back();
+            if (n->id > maxId) maxId = n->id;
+            for (const auto& c : n->children) if (c) stack.push_back(c.get());
+        }
+        if (m_NextNodeId <= maxId) m_NextNodeId = maxId + 1;
+    }
     uint32_t GetNextNodeId() noexcept { return m_NextNodeId++; }
     std::shared_ptr<SceneNode> AddNode(const std::shared_ptr<SceneNode>& parentNode, const std::string& name, const std::string& type);
     bool RemoveNode(uint32_t nodeId);

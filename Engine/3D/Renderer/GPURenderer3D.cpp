@@ -421,63 +421,80 @@ in vec2 vPlaneUv;
 in float vCrest;
 out vec4 fragColor;
 
+// Soma de ondas direcionais em varias frequencias (estilo FFT barato):
+// cada octava gira a direcao e dobra a frequencia, quebrando a repeticao.
+vec2 waveSlope(vec2 p, float t) {
+    vec2 slope = vec2(0.0);
+    float freq = 0.55 * uWaveScale;
+    float amp = 1.0;
+    float speed = uWaveSpeed;
+    float angle = 0.37;
+    for (int i = 0; i < 9; ++i) {
+        vec2 d = vec2(cos(angle), sin(angle));
+        float ph = dot(d, p) * freq + t * speed * (1.0 + float(i) * 0.17);
+        // onda "pontuda" (exp(sin)) da cristas finas como mar real
+        float w = exp(sin(ph) - 1.0);
+        slope += d * (w * cos(ph)) * amp * freq;
+        freq *= 1.83;
+        amp *= 0.56;
+        speed *= 1.12;
+        angle += 2.399;
+    }
+    return slope;
+}
+
+vec3 skyColor(vec3 dir) {
+    float h = clamp(dir.y, 0.0, 1.0);
+    return mix(uSkyHorizonColor.rgb, uSkyZenithColor.rgb, pow(h, 0.45));
+}
+
 void main() {
-    const vec2 d1 = vec2(0.9724, 0.2334);
-    const vec2 d2 = vec2(-0.3560, 0.9345);
-    const vec2 d3 = vec2(0.7220, 0.6919);
-    vec2 p = vWorldPos.xz - uPosition.xz;
-    float k1 = 0.72 * uWaveScale;
-    float k2 = 1.13 * uWaveScale;
-    float k3 = 1.74 * uWaveScale;
-    float a1 = uWaveHeight * 0.52;
-    float a2 = uWaveHeight * 0.30;
-    float a3 = uWaveHeight * 0.18;
-    float phase1 = dot(p, d1) * k1 + uTime * uWaveSpeed;
-    float phase2 = dot(p, d2) * k2 - uTime * uWaveSpeed * 0.73;
-    float phase3 = dot(p, d3) * k3 + uTime * uWaveSpeed * 0.46;
-    float c1 = cos(phase1);
-    float c2 = cos(phase2);
-    float c3 = cos(phase3);
-    vec2 slope = a1 * k1 * c1 * d1 + a2 * k2 * c2 * d2 + a3 * k3 * c3 * d3;
+    vec2 p = vWorldPos.xz;
+    vec3 toCam = uCameraPos - vWorldPos;
+    float dist = length(toCam);
+    vec3 V = toCam / max(dist, 0.0001);
+
+    // Atenua detalhe com a distancia para evitar aliasing/serrilhado.
+    float detail = clamp(1.0 - dist / 140.0, 0.15, 1.0);
+    vec2 slope = waveSlope(p, uTime) * max(uWaveHeight, 0.05) * 0.9 * detail;
     vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
-    vec3 V = normalize(uCameraPos - vWorldPos);
-    vec3 L = normalize(-uLightDir);
-    vec3 H = normalize(L + V);
 
-    float nDotV = max(dot(N, V), 0.0);
+    vec3 L = length(uLightDir) > 0.0001 ? normalize(uLightDir) : vec3(0.35, 0.62, 0.42);
+    vec3 R = reflect(-V, N);
+    R.y = abs(R.y);
+
+    float nDotV = clamp(dot(N, V), 0.0, 1.0);
     float fresnel = 0.02 + 0.98 * pow(1.0 - nDotV, 5.0);
-    float waveHeight = clamp((vWorldPos.y - uPosition.y) / max(uWaveHeight, 0.001), -1.0, 1.0);
-    float deepBlend = clamp(0.20 + 0.42 * (1.0 - nDotV) +
-                            0.12 * max(-waveHeight, 0.0) +
-                            0.08 * max(waveHeight, 0.0), 0.0, 1.0);
-    vec3 waterBody = mix(uShallowColor.rgb, uDeepColor.rgb, deepBlend);
 
-    float specularShape = max(dot(N, H), 0.0);
-    float sunFacing = max(dot(N, L), 0.0);
-    float broadSunTrail = pow(specularShape, 32.0) * sunFacing * 0.24;
-    float sharpSunGlint = pow(specularShape, 224.0) * sunFacing * 2.6;
-    float specular = (broadSunTrail + sharpSunGlint) * max(uSpecularIntensity, 0.0);
+    // Corpo da agua: mais escuro olhando para baixo, turquesa no espalhamento.
+    float sss = pow(clamp(1.0 - V.y, 0.0, 1.0), 2.0) * 0.5 * vCrest;
+    vec3 body = mix(uDeepColor.rgb, uShallowColor.rgb, clamp(0.15 + sss + 0.25 * nDotV * (1.0 - nDotV), 0.0, 1.0));
+    float diffuse = clamp(dot(N, L), 0.0, 1.0) * 0.35 + 0.65;
+    body *= diffuse;
 
-    vec2 detailUv = vWorldPos.xz * max(uWaveScale, 0.05);
-    float causticPattern = sin(detailUv.x * 1.7 + uTime * 0.22) *
-                           sin(detailUv.y * 1.5 - uTime * 0.18);
-    float caustic = (1.0 - smoothstep(0.35, 0.92, abs(causticPattern))) *
-                    (1.0 - deepBlend) * 0.12;
-    float foam = smoothstep(0.80, 1.0, vCrest) * 0.18;
-    float horizonView = clamp(1.0 - abs(V.y), 0.0, 1.0);
-    vec3 skyReflection = mix(uSkyZenithColor.rgb, uSkyHorizonColor.rgb,
-                             smoothstep(0.12, 0.92, horizonView));
-    vec3 color = mix(waterBody + uShallowColor.rgb * caustic,
-                     skyReflection, fresnel * 0.88);
-    color += uLightColor * specular;
-    color = mix(color, vec3(0.82, 0.94, 0.97), foam);
+    vec3 refl = skyColor(R);
+
+    // Reflexo do sol: disco nitido + rastro largo.
+    float rl = max(dot(R, L), 0.0);
+    float sunAbove = smoothstep(-0.05, 0.08, L.y);
+    float glint = pow(rl, 900.0) * 18.0 + pow(rl, 120.0) * 2.2 + pow(rl, 12.0) * 0.18;
+    vec3 sun = uLightColor * glint * max(uSpecularIntensity, 0.0) * sunAbove;
+
+    vec3 color = mix(body, refl, fresnel) + sun;
+
+    // Espuma fina so nas cristas mais altas.
+    float foam = smoothstep(0.82, 1.0, vCrest) * 0.25 * detail;
+    color = mix(color, vec3(0.9, 0.96, 1.0), foam);
+
+    // Neblina leve com o horizonte para a agua se fundir no ceu.
+    float fog = smoothstep(60.0, 260.0, dist);
+    color = mix(color, uSkyHorizonColor.rgb, fog * 0.85);
 
     float edgeDistance = min(min(vPlaneUv.x, 1.0 - vPlaneUv.x),
                              min(vPlaneUv.y, 1.0 - vPlaneUv.y));
-    float edgeFade = smoothstep(0.0, 0.045, edgeDistance);
-    float opacity = mix(uShallowColor.a, uDeepColor.a, deepBlend);
-    float alpha = clamp(mix(opacity, max(opacity, 0.90), fresnel * 0.65) + foam * 0.04,
-                        0.0, 0.96) * edgeFade;
+    float edgeFade = smoothstep(0.0, 0.03, edgeDistance);
+    float baseAlpha = max(uShallowColor.a, uDeepColor.a);
+    float alpha = clamp(mix(baseAlpha, 1.0, fresnel) + foam + min(glint, 1.0), 0.0, 1.0) * edgeFade;
     fragColor = vec4(color, alpha);
 }
 )GLSL";
@@ -1073,7 +1090,15 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     glUniform1f(m_wSpecular, std::clamp(specularIntensity, 0.0f, 8.0f));
     glUniform1f(m_wTime, time);
     glUniform3f(m_wCameraPos, camera.position.x, camera.position.y, camera.position.z);
-    glUniform3f(m_wLightDir, m_LightDirection.x, m_LightDirection.y, m_LightDirection.z);
+    {
+        // Usa a mesma direcao do sol desenhado no ceu (aponta para o sol),
+        // para o reflexo aparecer exatamente embaixo do sol visivel.
+        Math::Vector3 sunDir = m_SkySettings.sunDirection;
+        const float sunLen = sunDir.Length();
+        if (sunLen > 1e-6f) sunDir = sunDir * (1.0f / sunLen);
+        else sunDir = Math::Vector3(0.35f, 0.62f, 0.42f);
+        glUniform3f(m_wLightDir, sunDir.x, sunDir.y, sunDir.z);
+    }
     glUniform3f(m_wLightColor, m_LightColor.r, m_LightColor.g, m_LightColor.b);
 
     const GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);

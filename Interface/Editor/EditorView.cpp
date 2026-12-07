@@ -2062,7 +2062,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     if (!node) return;
                     if (!hasSearchMatch(node)) return;
 
-                    ImGui::PushID(static_cast<int>(node->id));
+                    ImGui::PushID(node.get());
                     const bool hasVisibleChildren = std::any_of(
                         node->children.begin(), node->children.end(), hasSearchMatch);
                     if (m_ExpandSceneNodesRequested) {
@@ -2081,8 +2081,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     if (node->id == selectedId)
                         flags |= ImGuiTreeNodeFlags_Selected;
 
-                    const std::string rowId = "##SceneNodeRow_" + std::to_string(node->id);
-                    const bool opened = ImGui::TreeNodeEx(rowId.c_str(), flags);
+                    const bool opened = ImGui::TreeNodeEx("##SceneNodeRow", flags);
                     const ImVec2 rowMin = ImGui::GetItemRectMin();
                     const ImVec2 rowMax = ImGui::GetItemRectMax();
                     const float rowCenter = (rowMin.y + rowMax.y) * 0.5f;
