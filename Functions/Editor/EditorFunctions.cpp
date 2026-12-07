@@ -469,7 +469,13 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << node->waterColor[0] << " " << node->waterColor[1] << " "
            << node->waterColor[2] << " " << node->waterColor[3] << " "
            << node->waterWaveSpeed << " " << node->waterWaveHeight << " "
-           << node->waterWidth << " " << node->waterLength << "\n";
+           << node->waterWidth << " " << node->waterLength << " "
+           << node->waterShallowColor[0] << " " << node->waterShallowColor[1] << " "
+           << node->waterShallowColor[2] << " " << node->waterShallowColor[3] << " "
+           << node->waterDeepColor[0] << " " << node->waterDeepColor[1] << " "
+           << node->waterDeepColor[2] << " " << node->waterDeepColor[3] << " "
+           << node->waterWaveScale << " " << node->waterChoppiness << " "
+           << node->waterSpecularIntensity << "\n";
     }
     if (node->hasSkySettings || node->type == EditorTools::kSky3DType) {
         os << "SKY "
@@ -651,8 +657,13 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float skyHorizonColor[4]{0.66f, 0.80f, 0.94f, 1.0f};
         float skyGroundColor[4]{0.36f, 0.43f, 0.52f, 0.55f};
         float waterColor[4]{0.04f, 0.36f, 0.58f, 0.70f};
+        float waterShallowColor[4]{0.24f, 0.82f, 0.76f, 0.62f};
+        float waterDeepColor[4]{0.015f, 0.12f, 0.30f, 0.84f};
         float waterWaveSpeed = 0.8f;
-        float waterWaveHeight = 0.08f;
+        float waterWaveHeight = 0.12f;
+        float waterWaveScale = 1.0f;
+        float waterChoppiness = 0.35f;
+        float waterSpecularIntensity = 1.0f;
         float waterWidth = 20.0f;
         float waterLength = 20.0f;
     };
@@ -754,6 +765,21 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
                 >> nd.waterColor[2] >> nd.waterColor[3]
                 >> nd.waterWaveSpeed >> nd.waterWaveHeight
                 >> nd.waterWidth >> nd.waterLength;
+            if (!(iss >> nd.waterShallowColor[0] >> nd.waterShallowColor[1]
+                      >> nd.waterShallowColor[2] >> nd.waterShallowColor[3]
+                      >> nd.waterDeepColor[0] >> nd.waterDeepColor[1]
+                      >> nd.waterDeepColor[2] >> nd.waterDeepColor[3]
+                      >> nd.waterWaveScale >> nd.waterChoppiness
+                      >> nd.waterSpecularIntensity)) {
+                nd.waterShallowColor[0] = nd.waterColor[0];
+                nd.waterShallowColor[1] = nd.waterColor[1];
+                nd.waterShallowColor[2] = nd.waterColor[2];
+                nd.waterShallowColor[3] = nd.waterColor[3];
+                nd.waterDeepColor[0] = nd.waterColor[0] * 0.18f;
+                nd.waterDeepColor[1] = nd.waterColor[1] * 0.36f;
+                nd.waterDeepColor[2] = nd.waterColor[2] * 0.72f;
+                nd.waterDeepColor[3] = nd.waterColor[3];
+            }
         }
     }
 
@@ -780,8 +806,15 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         node->meshPath = nd.meshPath;
         node->scriptPath = nd.script;
         for (int i = 0; i < 4; ++i) node->waterColor[i] = nd.waterColor[i];
+        for (int i = 0; i < 4; ++i) {
+            node->waterShallowColor[i] = nd.waterShallowColor[i];
+            node->waterDeepColor[i] = nd.waterDeepColor[i];
+        }
         node->waterWaveSpeed = nd.waterWaveSpeed;
         node->waterWaveHeight = nd.waterWaveHeight;
+        node->waterWaveScale = nd.waterWaveScale;
+        node->waterChoppiness = nd.waterChoppiness;
+        node->waterSpecularIntensity = nd.waterSpecularIntensity;
         node->waterWidth = nd.waterWidth;
         node->waterLength = nd.waterLength;
         if (nd.hasSky) {
@@ -1162,6 +1195,18 @@ std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
         copy->texturePath = node->texturePath;
         copy->meshPath = node->meshPath;
         copy->scriptPath = node->scriptPath;
+        for (int i = 0; i < 4; ++i) {
+            copy->waterColor[i] = node->waterColor[i];
+            copy->waterShallowColor[i] = node->waterShallowColor[i];
+            copy->waterDeepColor[i] = node->waterDeepColor[i];
+        }
+        copy->waterWaveSpeed = node->waterWaveSpeed;
+        copy->waterWaveHeight = node->waterWaveHeight;
+        copy->waterWaveScale = node->waterWaveScale;
+        copy->waterChoppiness = node->waterChoppiness;
+        copy->waterSpecularIntensity = node->waterSpecularIntensity;
+        copy->waterWidth = node->waterWidth;
+        copy->waterLength = node->waterLength;
         AddLog("[INFO] Nó duplicado: " + copy->name);
     }
     return copy;

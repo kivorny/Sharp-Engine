@@ -115,6 +115,18 @@ public:
                    float waveHeight,
                    float time,
                    const Camera3D& camera);
+    void DrawWater(const Math::Vector3& position,
+                   float width,
+                   float length,
+                   const Color& shallowColor,
+                   const Color& deepColor,
+                   float waveSpeed,
+                   float waveHeight,
+                   float waveScale,
+                   float choppiness,
+                   float specularIntensity,
+                   float time,
+                   const Camera3D& camera);
 
     void DrawGrid(const Camera3D& camera,
                   float spacing = 1.0f,
@@ -220,11 +232,17 @@ private:
     GLint m_wVP             = -1;
     GLint m_wPosition       = -1;
     GLint m_wSize           = -1;
-    GLint m_wColor          = -1;
+    GLint m_wShallowColor   = -1;
+    GLint m_wDeepColor      = -1;
     GLint m_wWaveSpeed      = -1;
     GLint m_wWaveHeight     = -1;
+    GLint m_wWaveScale      = -1;
+    GLint m_wChoppiness     = -1;
+    GLint m_wSpecular       = -1;
     GLint m_wTime           = -1;
     GLint m_wCameraPos      = -1;
+    GLint m_wLightDir       = -1;
+    GLint m_wLightColor     = -1;
     GLuint m_WaterVAO       = 0;
     GLuint m_WaterVBO       = 0;
     GLuint m_WaterEBO       = 0;

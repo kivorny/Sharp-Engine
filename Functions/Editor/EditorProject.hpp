@@ -93,8 +93,13 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
 
     // Water3D surface configuration.
     float waterColor[4] = {0.04f, 0.36f, 0.58f, 0.70f};
+    float waterShallowColor[4] = {0.24f, 0.82f, 0.76f, 0.62f};
+    float waterDeepColor[4] = {0.015f, 0.12f, 0.30f, 0.84f};
     float waterWaveSpeed = 0.8f;
-    float waterWaveHeight = 0.08f;
+    float waterWaveHeight = 0.12f;
+    float waterWaveScale = 1.0f;
+    float waterChoppiness = 0.35f;
+    float waterSpecularIntensity = 1.0f;
     float waterWidth = 20.0f;
     float waterLength = 20.0f;
 

@@ -382,6 +382,12 @@ void TestEditorScenePersistence() {
         water->waterColor[3] = 0.65f;
         water->waterWaveSpeed = 1.7f;
         water->waterWaveHeight = 0.23f;
+        water->waterShallowColor[0] = 0.31f;
+        water->waterShallowColor[3] = 0.58f;
+        water->waterDeepColor[2] = 0.41f;
+        water->waterWaveScale = 1.8f;
+        water->waterChoppiness = 0.62f;
+        water->waterSpecularIntensity = 2.4f;
         water->waterWidth = 45.0f;
         water->waterLength = 62.0f;
 
@@ -429,6 +435,12 @@ void TestEditorScenePersistence() {
         assert(std::abs(water->waterColor[3] - 0.65f) < 0.001f);
         assert(std::abs(water->waterWaveSpeed - 1.7f) < 0.001f);
         assert(std::abs(water->waterWaveHeight - 0.23f) < 0.001f);
+        assert(std::abs(water->waterShallowColor[0] - 0.31f) < 0.001f);
+        assert(std::abs(water->waterShallowColor[3] - 0.58f) < 0.001f);
+        assert(std::abs(water->waterDeepColor[2] - 0.41f) < 0.001f);
+        assert(std::abs(water->waterWaveScale - 1.8f) < 0.001f);
+        assert(std::abs(water->waterChoppiness - 0.62f) < 0.001f);
+        assert(std::abs(water->waterSpecularIntensity - 2.4f) < 0.001f);
         assert(std::abs(water->waterWidth - 45.0f) < 0.001f);
         assert(std::abs(water->waterLength - 62.0f) < 0.001f);
     }

@@ -70,6 +70,8 @@ void GPURenderer3D::DrawMesh(const Geometry::Mesh3D&, const Math::Transform3D&,
                              const Camera3D&, const Material3D&) {}
 void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&,
                               float, float, float, const Camera3D&) {}
+void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&, const Color&,
+                              float, float, float, float, float, float, const Camera3D&) {}
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
                                const Camera3D&, float, float) {}
 void GPURenderer3D::DrawGrid(const Camera3D&, float, const Color&) {}
@@ -364,39 +366,112 @@ uniform vec3 uPosition;
 uniform vec2 uSize;
 uniform float uWaveSpeed;
 uniform float uWaveHeight;
+uniform float uWaveScale;
+uniform float uChoppiness;
 uniform float uTime;
 uniform vec3 uCameraPos;
 out vec3 vNormal;
 out vec3 vViewDir;
-out float vRipple;
+out vec3 vWorldPos;
+out float vCrest;
 void main() {
-    float x = aPosition.x * uSize.x;
-    float z = aPosition.y * uSize.y;
-    float phaseA = (x + z) * 0.45 + uTime * uWaveSpeed;
-    float phaseB = (x - z) * 0.31 - uTime * uWaveSpeed * 0.72;
-    float y = sin(phaseA) * uWaveHeight + cos(phaseB) * uWaveHeight * 0.45;
-    float slopeX = cos(phaseA) * uWaveHeight * 0.45 - sin(phaseB) * uWaveHeight * 0.1395;
-    float slopeZ = cos(phaseA) * uWaveHeight * 0.45 + sin(phaseB) * uWaveHeight * 0.1395;
-    vec3 worldPos = uPosition + vec3(x, y, z);
-    vNormal = normalize(vec3(-slopeX, 1.0, -slopeZ));
+    const vec2 d1 = vec2(0.9724, 0.2334);
+    const vec2 d2 = vec2(-0.3560, 0.9345);
+    const vec2 d3 = vec2(0.7220, 0.6919);
+    vec2 p = aPosition * uSize;
+    float k1 = 0.72 * uWaveScale;
+    float k2 = 1.13 * uWaveScale;
+    float k3 = 1.74 * uWaveScale;
+    float a1 = uWaveHeight * 0.52;
+    float a2 = uWaveHeight * 0.30;
+    float a3 = uWaveHeight * 0.18;
+    float phase1 = dot(p, d1) * k1 + uTime * uWaveSpeed;
+    float phase2 = dot(p, d2) * k2 - uTime * uWaveSpeed * 0.73;
+    float phase3 = dot(p, d3) * k3 + uTime * uWaveSpeed * 0.46;
+    float s1 = sin(phase1), c1 = cos(phase1);
+    float s2 = sin(phase2), c2 = cos(phase2);
+    float s3 = sin(phase3), c3 = cos(phase3);
+    float y = a1 * s1 + a2 * s2 + a3 * s3;
+    vec2 slope = a1 * k1 * c1 * d1 + a2 * k2 * c2 * d2 + a3 * k3 * c3 * d3;
+    float horizontal = clamp(uChoppiness, 0.0, 1.0) * uWaveHeight;
+    vec2 displacement = horizontal * (0.13 * c1 * d1 + 0.08 * c2 * d2 + 0.04 * c3 * d3);
+    vec3 tangentX = vec3(1.0 - horizontal * (0.13 * k1 * s1 * d1.x * d1.x
+                          + 0.08 * k2 * s2 * d2.x * d2.x
+                          + 0.04 * k3 * s3 * d3.x * d3.x),
+                         slope.x,
+                         -horizontal * (0.13 * k1 * s1 * d1.x * d1.y
+                          + 0.08 * k2 * s2 * d2.x * d2.y
+                          + 0.04 * k3 * s3 * d3.x * d3.y));
+    vec3 tangentZ = vec3(-horizontal * (0.13 * k1 * s1 * d1.x * d1.y
+                          + 0.08 * k2 * s2 * d2.x * d2.y
+                          + 0.04 * k3 * s3 * d3.x * d3.y),
+                         slope.y,
+                         1.0 - horizontal * (0.13 * k1 * s1 * d1.y * d1.y
+                          + 0.08 * k2 * s2 * d2.y * d2.y
+                          + 0.04 * k3 * s3 * d3.y * d3.y));
+    vec3 worldPos = uPosition + vec3(p.x + displacement.x, y, p.y + displacement.y);
+    vNormal = normalize(cross(tangentZ, tangentX));
     vViewDir = normalize(uCameraPos - worldPos);
-    vRipple = sin(phaseA * 2.2 + phaseB) * 0.5 + 0.5;
+    vWorldPos = worldPos;
+    vCrest = clamp((y / max(uWaveHeight, 0.0001) - 0.48) * 2.0, 0.0, 1.0);
     gl_Position = uVP * vec4(worldPos, 1.0);
 }
 )GLSL";
 
 static const char* kWaterFrag = R"GLSL(#version 300 es
 precision highp float;
-uniform vec4 uColor;
+uniform vec4 uShallowColor;
+uniform vec4 uDeepColor;
+uniform vec3 uLightDir;
+uniform vec3 uLightColor;
+uniform float uSpecularIntensity;
+uniform vec2 uSize;
+uniform vec3 uPosition;
+uniform float uTime;
 in vec3 vNormal;
 in vec3 vViewDir;
-in float vRipple;
+in vec3 vWorldPos;
+in float vCrest;
 out vec4 fragColor;
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
 void main() {
-    float fresnel = pow(1.0 - max(dot(normalize(vNormal), normalize(vViewDir)), 0.0), 3.0);
-    float glint = smoothstep(0.82, 1.0, vRipple) * 0.18 + fresnel * 0.22;
-    vec3 surface = mix(uColor.rgb, vec3(0.58, 0.88, 1.0), clamp(glint, 0.0, 0.42));
-    fragColor = vec4(surface, clamp(uColor.a, 0.0, 1.0));
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(vViewDir);
+    vec3 L = normalize(-uLightDir);
+    vec3 H = normalize(L + V);
+
+    // The plane has no bathymetry input, so distance from its edge is a lightweight
+    // depth proxy: shallow at the shoreline, progressively absorbed toward the center.
+    vec2 shoreUv = abs((vWorldPos.xz - uPosition.xz) / max(uSize, vec2(0.001)));
+    float depthProxy = clamp(min(1.0 - 2.0 * shoreUv.x,
+                                 1.0 - 2.0 * shoreUv.y) * 1.2, 0.0, 1.0);
+    float absorption = 1.0 - exp(-depthProxy * 3.4);
+    vec3 waterBody = mix(uShallowColor.rgb, uDeepColor.rgb, absorption);
+
+    float nDotV = max(dot(N, V), 0.0);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - nDotV, 5.0);
+    float sunHighlight = pow(max(dot(N, H), 0.0), 150.0) *
+                         max(dot(N, L), 0.0) * max(uSpecularIntensity, 0.0);
+    vec2 detailUv = vWorldPos.xz * (2.7 + 4.0 * (1.0 - depthProxy));
+    float detail = hash21(floor(detailUv + uTime * vec2(0.17, -0.13)));
+    float caustic = smoothstep(0.78, 0.96, sin(detailUv.x * 2.7 + sin(detailUv.y * 1.9 + uTime)) *
+                               sin(detailUv.y * 2.3 - uTime * 0.7));
+    float foam = smoothstep(0.72, 0.96, vCrest) * (0.55 + detail * 0.45);
+    vec3 skyReflection = mix(vec3(0.60, 0.78, 0.91), vec3(0.22, 0.43, 0.62),
+                             clamp(1.0 - V.y, 0.0, 1.0));
+    vec3 color = mix(waterBody + uShallowColor.rgb * caustic * 0.07,
+                     skyReflection, fresnel * 0.72);
+    color += uLightColor * sunHighlight;
+    color = mix(color, vec3(0.78, 0.91, 0.95), foam * 0.26);
+    float alpha = clamp(mix(uShallowColor.a, max(uShallowColor.a, uDeepColor.a),
+                            absorption) + fresnel * 0.24 + foam * 0.06, 0.0, 0.96);
+    fragColor = vec4(color, alpha);
 }
 )GLSL";
 
@@ -608,11 +683,17 @@ bool GPURenderer3D::CompileShaders() {
         m_wVP = glGetUniformLocation(m_WaterProg, "uVP");
         m_wPosition = glGetUniformLocation(m_WaterProg, "uPosition");
         m_wSize = glGetUniformLocation(m_WaterProg, "uSize");
-        m_wColor = glGetUniformLocation(m_WaterProg, "uColor");
+        m_wShallowColor = glGetUniformLocation(m_WaterProg, "uShallowColor");
+        m_wDeepColor = glGetUniformLocation(m_WaterProg, "uDeepColor");
         m_wWaveSpeed = glGetUniformLocation(m_WaterProg, "uWaveSpeed");
         m_wWaveHeight = glGetUniformLocation(m_WaterProg, "uWaveHeight");
+        m_wWaveScale = glGetUniformLocation(m_WaterProg, "uWaveScale");
+        m_wChoppiness = glGetUniformLocation(m_WaterProg, "uChoppiness");
+        m_wSpecular = glGetUniformLocation(m_WaterProg, "uSpecularIntensity");
         m_wTime = glGetUniformLocation(m_WaterProg, "uTime");
         m_wCameraPos = glGetUniformLocation(m_WaterProg, "uCameraPos");
+        m_wLightDir = glGetUniformLocation(m_WaterProg, "uLightDir");
+        m_wLightColor = glGetUniformLocation(m_WaterProg, "uLightColor");
     }
 
     m_ShadersReady = true;
@@ -886,9 +967,33 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
                               float waveHeight,
                               float time,
                               const Camera3D& camera) {
+    DrawWater(position, width, length,
+              Color(color.r, color.g, color.b, color.a),
+              Color(color.r * 0.18f, color.g * 0.36f, color.b * 0.72f, color.a),
+              waveSpeed, waveHeight, 1.0f, 0.35f, 0.8f, time, camera);
+}
+
+void GPURenderer3D::DrawWater(const Math::Vector3& position,
+                              float width,
+                              float length,
+                              const Color& shallowColor,
+                              const Color& deepColor,
+                              float waveSpeed,
+                              float waveHeight,
+                              float waveScale,
+                              float choppiness,
+                              float specularIntensity,
+                              float time,
+                              const Camera3D& camera) {
+    const auto isFiniteColor = [](const Color& value) {
+        return std::isfinite(value.r) && std::isfinite(value.g) &&
+               std::isfinite(value.b) && std::isfinite(value.a);
+    };
     if (!m_WaterProg || !std::isfinite(position.x) || !std::isfinite(position.y) ||
         !std::isfinite(position.z) || !std::isfinite(width) || !std::isfinite(length) ||
-        !std::isfinite(waveSpeed) || !std::isfinite(waveHeight) || !std::isfinite(time) ||
+        !std::isfinite(waveSpeed) || !std::isfinite(waveHeight) || !std::isfinite(waveScale) ||
+        !std::isfinite(choppiness) || !std::isfinite(specularIntensity) || !std::isfinite(time) ||
+        !isFiniteColor(shallowColor) || !isFiniteColor(deepColor) ||
         width <= 0.0f || length <= 0.0f) {
         return;
     }
@@ -942,11 +1047,19 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     glUniformMatrix4fv(m_wVP, 1, GL_FALSE, vpF);
     glUniform3f(m_wPosition, position.x, position.y, position.z);
     glUniform2f(m_wSize, width, length);
-    glUniform4f(m_wColor, color.r, color.g, color.b, color.a);
-    glUniform1f(m_wWaveSpeed, waveSpeed);
-    glUniform1f(m_wWaveHeight, waveHeight);
+    glUniform4f(m_wShallowColor, shallowColor.r, shallowColor.g,
+                shallowColor.b, shallowColor.a);
+    glUniform4f(m_wDeepColor, deepColor.r, deepColor.g,
+                deepColor.b, deepColor.a);
+    glUniform1f(m_wWaveSpeed, std::clamp(waveSpeed, 0.0f, 8.0f));
+    glUniform1f(m_wWaveHeight, std::clamp(waveHeight, 0.0f, 2.0f));
+    glUniform1f(m_wWaveScale, std::clamp(waveScale, 0.05f, 8.0f));
+    glUniform1f(m_wChoppiness, std::clamp(choppiness, 0.0f, 1.0f));
+    glUniform1f(m_wSpecular, std::clamp(specularIntensity, 0.0f, 8.0f));
     glUniform1f(m_wTime, time);
     glUniform3f(m_wCameraPos, camera.position.x, camera.position.y, camera.position.z);
+    glUniform3f(m_wLightDir, m_LightDirection.x, m_LightDirection.y, m_LightDirection.z);
+    glUniform3f(m_wLightColor, m_LightColor.r, m_LightColor.g, m_LightColor.b);
 
     const GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
     GLboolean depthMaskWasEnabled = GL_TRUE;
@@ -954,18 +1067,25 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     GLint blendDstRgb = GL_ZERO;
     GLint blendSrcAlpha = GL_ONE;
     GLint blendDstAlpha = GL_ZERO;
+    GLint depthFunc = GL_LESS;
+    const GLboolean depthTestWasEnabled = glIsEnabled(GL_DEPTH_TEST);
     glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMaskWasEnabled);
+    glGetIntegerv(GL_DEPTH_FUNC, &depthFunc);
     glGetIntegerv(GL_BLEND_SRC_RGB, &blendSrcRgb);
     glGetIntegerv(GL_BLEND_DST_RGB, &blendDstRgb);
     glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendSrcAlpha);
     glGetIntegerv(GL_BLEND_DST_ALPHA, &blendDstAlpha);
     glEnable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
     glBindVertexArray(m_WaterVAO);
     glDrawElements(GL_TRIANGLES, m_WaterIndexCount, GL_UNSIGNED_INT, nullptr);
     glBindVertexArray(0);
     glDepthMask(depthMaskWasEnabled);
+    glDepthFunc(static_cast<GLenum>(depthFunc));
+    if (depthTestWasEnabled == GL_FALSE) glDisable(GL_DEPTH_TEST);
     glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
     if (blendWasEnabled == GL_FALSE) glDisable(GL_BLEND);
 }

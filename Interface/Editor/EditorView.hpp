@@ -235,6 +235,9 @@ private:
     std::string m_SceneActionError;
     uint32_t m_PressedSceneNodeId = 0;
     float m_SceneNodePressDuration = 0.0f;
+    char m_SceneNodeSearchBuffer[128] = {};
+    bool m_ExpandSceneNodesRequested = false;
+    bool m_CollapseSceneNodesRequested = false;
     uint32_t m_SceneNodeActionsNodeId = 0;
     bool m_OpenSceneNodeActionsPopupRequested = false;
     uint32_t m_AddChildParentId = 0;
