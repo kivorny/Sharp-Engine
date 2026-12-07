@@ -46,6 +46,26 @@ std::string NormalizeScenePath(std::string path) {
     return path;
 }
 
+std::string GetFriendlyNodeTypeName(const std::string& type) {
+    if (type == "Cena3D" || type == "Scene3D") return "Cena 3D";
+    if (type == "Node3D") return "Nó 3D";
+    if (type == "MeshInstance3D") return "Malha 3D";
+    if (type == "Camera3D") return "Câmera 3D";
+    if (type == "Light3D" || type == "DirectionalLight") return "Luz direcional";
+    if (type == "Sky3D") return "Céu";
+    if (type == "Water3D") return "Água";
+    if (type == "Sun3D") return "Sol";
+    if (type == "Node2D") return "Nó 2D";
+    if (type == "Sprite2D") return "Imagem 2D";
+    if (type == "Camera2D") return "Câmera 2D";
+    if (type == "RigidBody2D") return "Corpo rígido 2D";
+    if (type == "CollisionShape" || type == "CollisionShape2D") return "Forma de colisão";
+    if (type == "Control") return "Interface";
+    if (type == "Label") return "Texto";
+    if (type == "Button") return "Botão";
+    return type;
+}
+
 bool DecodeBase64(std::string_view encoded, std::vector<uint8_t>& decoded) {
     uint32_t buffer = 0;
     int bitCount = 0;
@@ -1963,18 +1983,24 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 const std::string& scenePath = m_Functions.GetCurrentScenePath();
                 std::string title = scenePath.empty()
                     ? (m_WorkspaceMode == WorkspaceMode::Mode3D ? "Cena 3D" : "Cena 2D")
-                    : scenePath;
+                    : std::filesystem::path(NormalizeScenePath(scenePath)).stem().string();
                 if (m_Functions.IsCurrentSceneUnsaved() || m_IsModified)
-                    title += " (*)";
+                    title += " *";
+                ImGui::TextDisabled("Hierarquia");
+                ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "%s", title.c_str());
-                ImGui::SameLine();
-                ImGui::SetCursorPosX(std::max(
-                    ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - 164.0f * scale));
+                ImGui::PopTextWrapPos();
+                const float buttonGap = 8.0f * scale;
+                const float buttonWidth =
+                    (ImGui::GetContentRegionAvail().x - buttonGap) * 0.5f;
+                const float buttonHeight = std::max(38.0f * scale, ImGui::GetFrameHeight());
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 7.0f * scale);
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * scale, 7.0f * scale));
-                if (ImGui::SmallButton("Expandir")) m_ExpandSceneNodesRequested = true;
+                if (ImGui::Button("Expandir", ImVec2(buttonWidth, buttonHeight)))
+                    m_ExpandSceneNodesRequested = true;
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Recolher")) m_CollapseSceneNodesRequested = true;
+                if (ImGui::Button("Recolher", ImVec2(buttonWidth, buttonHeight)))
+                    m_CollapseSceneNodesRequested = true;
                 ImGui::PopStyleVar(2);
             }
 
@@ -2150,10 +2176,13 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                                           rowCenter - ImGui::GetFontSize() * 0.42f - badgePadY);
                     const ImVec2 badgeMax(badgeMin.x + typeSize.x + badgePadX * 2.0f,
                                           badgeMin.y + ImGui::GetFontSize() * 0.84f + badgePadY * 2.0f);
-                    rowDrawList->AddRectFilled(badgeMin, badgeMax, IM_COL32(40, 58, 70, 220),
-                                               7.0f * scale);
-                    rowDrawList->AddText(ImVec2(badgeMin.x + badgePadX, badgeMin.y + badgePadY),
-                                         IM_COL32(155, 207, 218, 245), nodeType.c_str());
+                    if (node->name != nodeType) {
+                        rowDrawList->AddRectFilled(badgeMin, badgeMax, IM_COL32(40, 58, 70, 220),
+                                                   7.0f * scale);
+                        rowDrawList->AddText(
+                            ImVec2(badgeMin.x + badgePadX, badgeMin.y + badgePadY),
+                            IM_COL32(155, 207, 218, 245), nodeType.c_str());
+                    }
                     rowDrawList->PopClipRect();
 
                     if (opened && hasVisibleChildren) {
@@ -2175,8 +2204,13 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     ImVec2(std::min(440.0f * scale, displaySize.x * 0.92f),
                            std::min(560.0f * scale, displaySize.y * 0.88f)),
                     ImGuiCond_Appearing);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f * scale);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 9.0f * scale);
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                                    ImVec2(8.0f * scale, 8.0f * scale));
                 if (ImGui::BeginPopupModal("SceneNodeActionsPopup", nullptr,
-                                           ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+                                           ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                               ImGuiWindowFlags_NoSavedSettings)) {
                     const auto actionNode = root->FindById(m_SceneNodeActionsNodeId);
                     if (!actionNode) {
                         ImGui::CloseCurrentPopup();
@@ -2189,13 +2223,26 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         }
 
                         const ImTextureID actionIcon = iconForType(actionNode->type);
+                        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Opções do Nó");
+                        ImGui::SameLine(std::max(
+                            ImGui::GetCursorPosX(),
+                            ImGui::GetWindowContentRegionMax().x - 42.0f * scale));
+                        if (ImGui::Button("X", ImVec2(36.0f * scale, 32.0f * scale)))
+                            ImGui::CloseCurrentPopup();
+                        ImGui::Spacing();
                         if (actionIcon != 0) {
                             ImGui::Image(actionIcon, ImVec2(32.0f * scale, 32.0f * scale));
                             ImGui::SameLine();
                         }
                         ImGui::BeginGroup();
-                        ImGui::TextUnformatted(actionNode->name.c_str());
-                        ImGui::TextDisabled("%s", actionNode->type.c_str());
+                        ImGui::PushTextWrapPos(0.0f);
+                        ImGui::TextColored(ImVec4(0.92f, 0.95f, 0.98f, 1.0f), "%s",
+                                           actionNode->name.c_str());
+                        ImGui::PopTextWrapPos();
+                        if (actionNode->name != actionNode->type) {
+                            const std::string typeLabel = GetFriendlyNodeTypeName(actionNode->type);
+                            ImGui::TextDisabled("%s", typeLabel.c_str());
+                        }
                         ImGui::EndGroup();
                         ImGui::Separator();
 
@@ -2267,6 +2314,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     }
                     ImGui::EndPopup();
                 }
+                ImGui::PopStyleVar(3);
                 if (m_OpenAddChildPopupRequested) {
                     ImGui::OpenPopup("AddChildNodePopup");
                     m_OpenAddChildPopupRequested = false;
@@ -2274,19 +2322,35 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 const float popupWidth = std::min(440.0f * scale, displaySize.x * 0.92f);
                 const float popupHeight = std::min(660.0f * scale, displaySize.y * 0.84f);
                 ImGui::SetNextWindowSize(ImVec2(popupWidth, popupHeight), ImGuiCond_Appearing);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f * scale);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f * scale);
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                    ImVec2(12.0f * scale, 9.0f * scale));
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                                    ImVec2(8.0f * scale, 8.0f * scale));
                 if (ImGui::BeginPopupModal("AddChildNodePopup", nullptr,
-                                           ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+                                           ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                               ImGuiWindowFlags_NoSavedSettings)) {
                     const auto parentNode = root->FindById(m_AddChildParentId);
-                    ImGui::TextUnformatted("Adicionar nó filho");
+                    ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Novo Nó");
+                    ImGui::SameLine(std::max(
+                        ImGui::GetCursorPosX(),
+                        ImGui::GetWindowContentRegionMax().x - 42.0f * scale));
+                    if (ImGui::Button("X", ImVec2(36.0f * scale, 32.0f * scale)))
+                        ImGui::CloseCurrentPopup();
                     if (parentNode) {
-                        ImGui::TextDisabled("Novo filho de");
-                        ImGui::SameLine();
+                        ImGui::TextDisabled("Será inserido em:");
+                        ImGui::PushTextWrapPos(0.0f);
                         ImGui::TextColored(ImVec4(0.35f, 0.78f, 0.82f, 1.0f), "%s",
                                            parentNode->name.c_str());
+                        ImGui::PopTextWrapPos();
                         if (parentNode->name != parentNode->type) {
-                            ImGui::SameLine();
-                            ImGui::TextDisabled("(%s)", parentNode->type.c_str());
+                            const std::string typeLabel =
+                                GetFriendlyNodeTypeName(parentNode->type);
+                            ImGui::TextDisabled("Tipo: %s", typeLabel.c_str());
                         }
+                    } else {
+                        ImGui::TextDisabled("Escolha o tipo de nó para adicionar à cena.");
                     }
                     ImGui::Separator();
 
@@ -2345,7 +2409,8 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             }
                             ImGui::SetCursorScreenPos(cursorAfterButton);
 
-                            const std::string optionLabel = option.name;
+                            const std::string optionLabel = option.name == option.type
+                                ? GetFriendlyNodeTypeName(option.type) : option.name;
                             std::string nodeName = option.name;
                             if (std::string(option.type) == Functions::EditorTools::kSky3DType)
                                 nodeName = Functions::EditorTools::kSky3DName;
@@ -2383,10 +2448,11 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         ImGui::EndChild();
                     }
                     ImGui::Spacing();
-                    if (ImGui::Button("Cancelar", ImVec2(-1.0f, 36.0f * scale)))
+                    if (ImGui::Button("Cancelar", ImVec2(-1.0f, 48.0f * scale)))
                         ImGui::CloseCurrentPopup();
                     ImGui::EndPopup();
                 }
+                ImGui::PopStyleVar(4);
                 ImGui::PopStyleColor(3);
                 ImGui::PopStyleVar(3);
 
@@ -2477,20 +2543,22 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f * scale, 8.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * scale, 8.0f * scale));
 
     if (ImGui::BeginChild("##RightEditorHub", size, true, ImGuiWindowFlags_AlwaysVerticalScrollbar)) {
         // Hub Header
-        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "INSPETOR");
+        ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Propriedades");
         ImGui::Separator();
 
         auto selected = m_Functions.GetSelectedNode();
         if (selected) {
             bool selectedChanged = false;
             const bool isSkyNode = selected->type == Functions::EditorTools::kSky3DType;
-            const auto beginInspectorCard = [](const char* id) {
+            const auto beginInspectorCard = [scale](const char* id) {
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.11f, 0.14f, 0.18f, 0.88f));
-                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * scale);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                                    ImVec2(10.0f * scale, 8.0f * scale));
                 return ImGui::BeginChild(id, ImVec2(0.0f, 0.0f),
                     ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
                     ImGuiWindowFlags_NoScrollbar);
@@ -2502,8 +2570,46 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 ImGui::Spacing();
             };
             ImGui::Spacing();
-            ImGui::TextWrapped("%s", selected->name.c_str());
-            ImGui::TextDisabled("%s", selected->type.c_str());
+            EnsureSceneNodeIcons();
+            const char* iconKey = nullptr;
+            if (selected->type == Functions::EditorTools::kScene2DType ||
+                selected->type == "Sprite2D" || selected->type == "Camera2D" ||
+                selected->type == "RigidBody2D" || selected->type == "CollisionShape" ||
+                selected->type == "CollisionShape2D" || selected->type == "Control" ||
+                selected->type == "Label" || selected->type == "Button") {
+                iconKey = "scene2D";
+            } else if (selected->type == Functions::EditorTools::kCena3DType ||
+                       selected->type == Functions::EditorTools::kScene3DType ||
+                       selected->type == "Node3D") {
+                iconKey = "scene3D";
+            } else if (selected->type == Functions::EditorTools::kSky3DType) {
+                iconKey = "sky";
+            } else if (selected->type == Functions::EditorTools::kWater3DType) {
+                iconKey = "water";
+            } else if (selected->type == Functions::EditorTools::kSun3DType) {
+                iconKey = "sun";
+            } else if (selected->type == "Camera3D") {
+                iconKey = "camera";
+            } else if (selected->type == "Light3D" || selected->type == "DirectionalLight") {
+                iconKey = "light";
+            } else if (selected->type == "MeshInstance3D") {
+                iconKey = "mesh";
+            }
+            if (iconKey) {
+                const auto icon = m_SceneNodeIconIDs.find(iconKey);
+                if (icon != m_SceneNodeIconIDs.end() && icon->second != 0) {
+                    ImGui::Image(icon->second, ImVec2(40.0f * scale, 40.0f * scale));
+                    ImGui::SameLine();
+                }
+            }
+            ImGui::BeginGroup();
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(ImVec4(0.92f, 0.95f, 0.98f, 1.0f), "%s",
+                               selected->name.c_str());
+            ImGui::PopTextWrapPos();
+            const std::string selectedTypeLabel = GetFriendlyNodeTypeName(selected->type);
+            ImGui::TextDisabled("%s", selectedTypeLabel.c_str());
+            ImGui::EndGroup();
             ImGui::Spacing();
             if (beginInspectorCard("##InspectorPropertiesCard")) {
                 if (ImGui::CollapsingHeader("Propriedades do Nó", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -2511,13 +2617,13 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                         selectedChanged |= ImGui::Checkbox("Visível", &selected->visible);
                     ImGui::TextDisabled("Tipo");
                     ImGui::SameLine();
-                    ImGui::TextUnformatted(selected->type.c_str());
+                    ImGui::TextUnformatted(selectedTypeLabel.c_str());
                 }
             }
             endInspectorCard();
             if (!isSkyNode) {
                 if (beginInspectorCard("##InspectorTransformCard")) {
-                    if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if (ImGui::CollapsingHeader("Transformação", ImGuiTreeNodeFlags_DefaultOpen)) {
                         auto dragVector = [&](const char* label, const char* id, float* value, float speed) {
                             ImGui::TextDisabled("%s", label);
                             ImGui::SetNextItemWidth(-1.0f);
@@ -2687,7 +2793,7 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
     }
     ImGui::EndChild();
 
-    ImGui::PopStyleVar(4);
+    ImGui::PopStyleVar(5);
     ImGui::PopStyleColor(5);
 
     if (!allowResize) return;
@@ -2738,7 +2844,8 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
     if (ImGui::BeginChild("##CentralEngineViewport", size, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ImVec2 contentSize = ImGui::GetContentRegionAvail();
         ImVec2 viewportPos = ImGui::GetCursorScreenPos();
-        const float toolbarHeight = 76.0f * scale;
+        const float toolbarHeight = contentSize.x < 390.0f * scale
+            ? 116.0f * scale : 76.0f * scale;
         const bool show3DTransformHub = m_WorkspaceMode == WorkspaceMode::Mode3D &&
                                         contentSize.x > 4.0f &&
                                         contentSize.y > toolbarHeight + 16.0f * scale;
@@ -2761,30 +2868,58 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                      selected->type == "Camera3D" || selected->type == "Light3D" ||
                      selected->type == "DirectionalLight");
 
-                const char* modeLabels[] = {"Mover", "Girar", "Escalar"};
-                const float modeWidths[] = {48.0f, 44.0f, 56.0f};
+                const char* modeLabels[] = {"Mover", "Girar", "Escala"};
+                const char* utilityLabels[] = {
+                    m_Show3DGrid ? "Grade ON" : "Grade OFF", "Focar", "Câmera"
+                };
+                const float controlPadding =
+                    ImGui::GetStyle().FramePadding.x * 2.0f + 4.0f * scale;
+                const float buttonHeight = std::max(30.0f * scale, ImGui::GetFrameHeight());
+                float modeWidths[3];
+                float utilityWidths[3];
+                float modeTotalWidth = 0.0f;
+                float utilityTotalWidth = 0.0f;
                 for (int i = 0; i < 3; ++i) {
-                    if (i > 0) ImGui::SameLine(0.0f, 3.0f * scale);
+                    modeWidths[i] = ImGui::CalcTextSize(modeLabels[i]).x + controlPadding;
+                    utilityWidths[i] = ImGui::CalcTextSize(utilityLabels[i]).x + controlPadding;
+                    modeTotalWidth += modeWidths[i];
+                    utilityTotalWidth += utilityWidths[i];
+                }
+                const float controlGap = 4.0f * scale;
+                modeTotalWidth += controlGap * 2.0f;
+                utilityTotalWidth += controlGap * 2.0f;
+                const float availableToolbarWidth = ImGui::GetContentRegionAvail().x;
+                const bool utilitiesFit = modeTotalWidth + utilityTotalWidth + controlGap <=
+                                          availableToolbarWidth;
+                const ImVec2 toolbarStart = ImGui::GetCursorPos();
+                for (int i = 0; i < 3; ++i) {
+                    if (i > 0) ImGui::SameLine(0.0f, controlGap);
                     const bool isActiveMode = i == m_3DTransformMode;
                     if (isActiveMode) {
                         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.48f, 0.61f, 1.0f));
                         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.58f, 0.72f, 1.0f));
                     }
-                    if (ImGui::Button(modeLabels[i], ImVec2(modeWidths[i] * scale, 25.0f * scale))) {
+                    if (ImGui::Button(modeLabels[i], ImVec2(modeWidths[i], buttonHeight))) {
                         m_3DTransformMode = i;
                     }
                     if (isActiveMode) ImGui::PopStyleColor(2);
                 }
 
-                const float utilityWidth = (54.0f + 48.0f + 62.0f + 6.0f) * scale;
-                ImGui::SameLine(std::max(ImGui::GetCursorPosX(),
-                    ImGui::GetWindowContentRegionMax().x - utilityWidth));
-                if (ImGui::Button(m_Show3DGrid ? "Grid ON" : "Grid OFF",
-                                  ImVec2(54.0f * scale, 25.0f * scale))) {
+                if (utilitiesFit) {
+                    ImGui::SameLine(std::max(
+                        ImGui::GetCursorPosX() + controlGap,
+                        ImGui::GetWindowContentRegionMax().x - utilityTotalWidth));
+                } else {
+                    ImGui::SetCursorPos(ImVec2(
+                        ImGui::GetWindowContentRegionMin().x,
+                        toolbarStart.y + buttonHeight + controlGap));
+                }
+                if (ImGui::Button(utilityLabels[0], ImVec2(utilityWidths[0], buttonHeight))) {
                     m_Show3DGrid = !m_Show3DGrid;
                 }
-                ImGui::SameLine(0.0f, 3.0f * scale);
-                if (ImGui::Button("Focar", ImVec2(48.0f * scale, 25.0f * scale)) && is3DNode) {
+                ImGui::SameLine(0.0f, controlGap);
+                if (ImGui::Button(utilityLabels[1],
+                                  ImVec2(utilityWidths[1], buttonHeight)) && is3DNode) {
                     const float dx = m_CameraPos.x - selected->position[0];
                     const float dy = m_CameraPos.y - selected->position[1];
                     const float dz = m_CameraPos.z - selected->position[2];
@@ -2793,15 +2928,20 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                     m_CameraPos = Math::Vector3(selected->position[0], selected->position[1],
                                                  selected->position[2]) - forward * distance;
                 }
-                ImGui::SameLine(0.0f, 3.0f * scale);
-                if (ImGui::Button("Reset Câm", ImVec2(62.0f * scale, 25.0f * scale))) {
+                ImGui::SameLine(0.0f, controlGap);
+                if (ImGui::Button(utilityLabels[2],
+                                  ImVec2(utilityWidths[2], buttonHeight))) {
                     m_CameraPos = Math::Vector3(0.0f, 2.4f, 7.0f);
                     m_CameraYaw = 3.14159265f;
                     m_CameraPitch = -0.16f;
                 }
 
                 if (is3DNode) {
-                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f * scale);
+                    const float transformRow = toolbarStart.y +
+                        buttonHeight * (utilitiesFit ? 1.0f : 2.0f) +
+                        controlGap * (utilitiesFit ? 1.0f : 2.0f);
+                    ImGui::SetCursorPos(ImVec2(
+                        ImGui::GetWindowContentRegionMin().x, transformRow));
                     bool transformChanged = false;
                     if (selected->type == Functions::EditorTools::kWater3DType) {
                         const float availableWidth = ImGui::GetContentRegionAvail().x;
@@ -3852,22 +3992,24 @@ void EditorView::RenderBottomBar(const ImVec2& pos, const ImVec2& size, float sc
 
         float btnH = std::max(24.0f * scale, size.y - 8.0f * scale);
 
-        // 4 options on the bottom bar: Gerenciar Arquivos, Opções, Console, Animação
+        // Four balanced options on the bottom bar.
         struct BottomTabInfo {
             BottomBarTab tab;
             const char* label;
         };
         const BottomTabInfo tabs[] = {
-            { BottomBarTab::FileManagement, "Gerenciar Arquivos" },
+            { BottomBarTab::FileManagement, "Arquivos" },
             { BottomBarTab::Options, "Opções" },
             { BottomBarTab::Console, "Console" },
             { BottomBarTab::Animation, "Animação" }
         };
+        const float buttonGap = 6.0f * scale;
+        const float buttonWidth =
+            (ImGui::GetContentRegionAvail().x - buttonGap * 3.0f) / 4.0f;
 
         for (int i = 0; i < 4; ++i) {
             bool isActive = (m_ActiveBottomTab == tabs[i].tab);
-            float btnW = std::max(ImGui::CalcTextSize(tabs[i].label).x + 16.0f * scale, 70.0f * scale);
-            ImVec2 optBtnSize(btnW, btnH);
+            ImVec2 optBtnSize(buttonWidth, btnH);
 
             if (isActive) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.706f, 0.847f, 1.0f));
@@ -3887,7 +4029,7 @@ void EditorView::RenderBottomBar(const ImVec2& pos, const ImVec2& size, float sc
 
             ImGui::PopStyleColor(4);
             if (i < 3) {
-                ImGui::SameLine();
+                ImGui::SameLine(0.0f, buttonGap);
             }
         }
     }
