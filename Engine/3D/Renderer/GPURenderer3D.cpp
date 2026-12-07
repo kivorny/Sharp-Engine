@@ -369,10 +369,8 @@ uniform float uWaveHeight;
 uniform float uWaveScale;
 uniform float uChoppiness;
 uniform float uTime;
-uniform vec3 uCameraPos;
-out vec3 vNormal;
-out vec3 vViewDir;
 out vec3 vWorldPos;
+out vec2 vPlaneUv;
 out float vCrest;
 void main() {
     const vec2 d1 = vec2(0.9724, 0.2334);
@@ -392,27 +390,11 @@ void main() {
     float s2 = sin(phase2), c2 = cos(phase2);
     float s3 = sin(phase3), c3 = cos(phase3);
     float y = a1 * s1 + a2 * s2 + a3 * s3;
-    vec2 slope = a1 * k1 * c1 * d1 + a2 * k2 * c2 * d2 + a3 * k3 * c3 * d3;
     float horizontal = clamp(uChoppiness, 0.0, 1.0) * uWaveHeight;
     vec2 displacement = horizontal * (0.13 * c1 * d1 + 0.08 * c2 * d2 + 0.04 * c3 * d3);
-    vec3 tangentX = vec3(1.0 - horizontal * (0.13 * k1 * s1 * d1.x * d1.x
-                          + 0.08 * k2 * s2 * d2.x * d2.x
-                          + 0.04 * k3 * s3 * d3.x * d3.x),
-                         slope.x,
-                         -horizontal * (0.13 * k1 * s1 * d1.x * d1.y
-                          + 0.08 * k2 * s2 * d2.x * d2.y
-                          + 0.04 * k3 * s3 * d3.x * d3.y));
-    vec3 tangentZ = vec3(-horizontal * (0.13 * k1 * s1 * d1.x * d1.y
-                          + 0.08 * k2 * s2 * d2.x * d2.y
-                          + 0.04 * k3 * s3 * d3.x * d3.y),
-                         slope.y,
-                         1.0 - horizontal * (0.13 * k1 * s1 * d1.y * d1.y
-                          + 0.08 * k2 * s2 * d2.y * d2.y
-                          + 0.04 * k3 * s3 * d3.y * d3.y));
     vec3 worldPos = uPosition + vec3(p.x + displacement.x, y, p.y + displacement.y);
-    vNormal = normalize(cross(tangentZ, tangentX));
-    vViewDir = normalize(uCameraPos - worldPos);
     vWorldPos = worldPos;
+    vPlaneUv = aPosition + 0.5;
     vCrest = clamp((y / max(uWaveHeight, 0.0001) - 0.48) * 2.0, 0.0, 1.0);
     gl_Position = uVP * vec4(worldPos, 1.0);
 }
@@ -422,55 +404,80 @@ static const char* kWaterFrag = R"GLSL(#version 300 es
 precision highp float;
 uniform vec4 uShallowColor;
 uniform vec4 uDeepColor;
+uniform vec4 uSkyHorizonColor;
+uniform vec4 uSkyZenithColor;
 uniform vec3 uLightDir;
 uniform vec3 uLightColor;
+uniform vec3 uCameraPos;
 uniform float uSpecularIntensity;
 uniform vec2 uSize;
 uniform vec3 uPosition;
+uniform float uWaveSpeed;
+uniform float uWaveHeight;
+uniform float uWaveScale;
 uniform float uTime;
-in vec3 vNormal;
-in vec3 vViewDir;
 in vec3 vWorldPos;
+in vec2 vPlaneUv;
 in float vCrest;
 out vec4 fragColor;
 
-float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-
 void main() {
-    vec3 N = normalize(vNormal);
-    vec3 V = normalize(vViewDir);
+    const vec2 d1 = vec2(0.9724, 0.2334);
+    const vec2 d2 = vec2(-0.3560, 0.9345);
+    const vec2 d3 = vec2(0.7220, 0.6919);
+    vec2 p = vWorldPos.xz - uPosition.xz;
+    float k1 = 0.72 * uWaveScale;
+    float k2 = 1.13 * uWaveScale;
+    float k3 = 1.74 * uWaveScale;
+    float a1 = uWaveHeight * 0.52;
+    float a2 = uWaveHeight * 0.30;
+    float a3 = uWaveHeight * 0.18;
+    float phase1 = dot(p, d1) * k1 + uTime * uWaveSpeed;
+    float phase2 = dot(p, d2) * k2 - uTime * uWaveSpeed * 0.73;
+    float phase3 = dot(p, d3) * k3 + uTime * uWaveSpeed * 0.46;
+    float c1 = cos(phase1);
+    float c2 = cos(phase2);
+    float c3 = cos(phase3);
+    vec2 slope = a1 * k1 * c1 * d1 + a2 * k2 * c2 * d2 + a3 * k3 * c3 * d3;
+    vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
+    vec3 V = normalize(uCameraPos - vWorldPos);
     vec3 L = normalize(-uLightDir);
     vec3 H = normalize(L + V);
 
-    // The plane has no bathymetry input, so distance from its edge is a lightweight
-    // depth proxy: shallow at the shoreline, progressively absorbed toward the center.
-    vec2 shoreUv = abs((vWorldPos.xz - uPosition.xz) / max(uSize, vec2(0.001)));
-    float depthProxy = clamp(min(1.0 - 2.0 * shoreUv.x,
-                                 1.0 - 2.0 * shoreUv.y) * 1.2, 0.0, 1.0);
-    float absorption = 1.0 - exp(-depthProxy * 3.4);
-    vec3 waterBody = mix(uShallowColor.rgb, uDeepColor.rgb, absorption);
-
     float nDotV = max(dot(N, V), 0.0);
     float fresnel = 0.02 + 0.98 * pow(1.0 - nDotV, 5.0);
-    float sunHighlight = pow(max(dot(N, H), 0.0), 150.0) *
-                         max(dot(N, L), 0.0) * max(uSpecularIntensity, 0.0);
-    vec2 detailUv = vWorldPos.xz * (2.7 + 4.0 * (1.0 - depthProxy));
-    float detail = hash21(floor(detailUv + uTime * vec2(0.17, -0.13)));
-    float caustic = smoothstep(0.78, 0.96, sin(detailUv.x * 2.7 + sin(detailUv.y * 1.9 + uTime)) *
-                               sin(detailUv.y * 2.3 - uTime * 0.7));
-    float foam = smoothstep(0.72, 0.96, vCrest) * (0.55 + detail * 0.45);
-    vec3 skyReflection = mix(vec3(0.60, 0.78, 0.91), vec3(0.22, 0.43, 0.62),
-                             clamp(1.0 - V.y, 0.0, 1.0));
-    vec3 color = mix(waterBody + uShallowColor.rgb * caustic * 0.07,
-                     skyReflection, fresnel * 0.72);
-    color += uLightColor * sunHighlight;
-    color = mix(color, vec3(0.78, 0.91, 0.95), foam * 0.26);
-    float alpha = clamp(mix(uShallowColor.a, max(uShallowColor.a, uDeepColor.a),
-                            absorption) + fresnel * 0.24 + foam * 0.06, 0.0, 0.96);
+    float waveHeight = clamp((vWorldPos.y - uPosition.y) / max(uWaveHeight, 0.001), -1.0, 1.0);
+    float deepBlend = clamp(0.20 + 0.42 * (1.0 - nDotV) +
+                            0.12 * max(-waveHeight, 0.0) +
+                            0.08 * max(waveHeight, 0.0), 0.0, 1.0);
+    vec3 waterBody = mix(uShallowColor.rgb, uDeepColor.rgb, deepBlend);
+
+    float specularShape = max(dot(N, H), 0.0);
+    float sunFacing = max(dot(N, L), 0.0);
+    float broadSunTrail = pow(specularShape, 32.0) * sunFacing * 0.24;
+    float sharpSunGlint = pow(specularShape, 224.0) * sunFacing * 2.6;
+    float specular = (broadSunTrail + sharpSunGlint) * max(uSpecularIntensity, 0.0);
+
+    vec2 detailUv = vWorldPos.xz * max(uWaveScale, 0.05);
+    float causticPattern = sin(detailUv.x * 1.7 + uTime * 0.22) *
+                           sin(detailUv.y * 1.5 - uTime * 0.18);
+    float caustic = (1.0 - smoothstep(0.35, 0.92, abs(causticPattern))) *
+                    (1.0 - deepBlend) * 0.12;
+    float foam = smoothstep(0.80, 1.0, vCrest) * 0.18;
+    float horizonView = clamp(1.0 - abs(V.y), 0.0, 1.0);
+    vec3 skyReflection = mix(uSkyZenithColor.rgb, uSkyHorizonColor.rgb,
+                             smoothstep(0.12, 0.92, horizonView));
+    vec3 color = mix(waterBody + uShallowColor.rgb * caustic,
+                     skyReflection, fresnel * 0.88);
+    color += uLightColor * specular;
+    color = mix(color, vec3(0.82, 0.94, 0.97), foam);
+
+    float edgeDistance = min(min(vPlaneUv.x, 1.0 - vPlaneUv.x),
+                             min(vPlaneUv.y, 1.0 - vPlaneUv.y));
+    float edgeFade = smoothstep(0.0, 0.045, edgeDistance);
+    float opacity = mix(uShallowColor.a, uDeepColor.a, deepBlend);
+    float alpha = clamp(mix(opacity, max(opacity, 0.90), fresnel * 0.65) + foam * 0.04,
+                        0.0, 0.96) * edgeFade;
     fragColor = vec4(color, alpha);
 }
 )GLSL";
@@ -685,6 +692,8 @@ bool GPURenderer3D::CompileShaders() {
         m_wSize = glGetUniformLocation(m_WaterProg, "uSize");
         m_wShallowColor = glGetUniformLocation(m_WaterProg, "uShallowColor");
         m_wDeepColor = glGetUniformLocation(m_WaterProg, "uDeepColor");
+        m_wSkyHorizonColor = glGetUniformLocation(m_WaterProg, "uSkyHorizonColor");
+        m_wSkyZenithColor = glGetUniformLocation(m_WaterProg, "uSkyZenithColor");
         m_wWaveSpeed = glGetUniformLocation(m_WaterProg, "uWaveSpeed");
         m_wWaveHeight = glGetUniformLocation(m_WaterProg, "uWaveHeight");
         m_wWaveScale = glGetUniformLocation(m_WaterProg, "uWaveScale");
@@ -1051,6 +1060,12 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
                 shallowColor.b, shallowColor.a);
     glUniform4f(m_wDeepColor, deepColor.r, deepColor.g,
                 deepColor.b, deepColor.a);
+    glUniform4f(m_wSkyHorizonColor, m_SkySettings.horizonColor.r,
+                m_SkySettings.horizonColor.g, m_SkySettings.horizonColor.b,
+                m_SkySettings.horizonColor.a);
+    glUniform4f(m_wSkyZenithColor, m_SkySettings.zenithColor.r,
+                m_SkySettings.zenithColor.g, m_SkySettings.zenithColor.b,
+                m_SkySettings.zenithColor.a);
     glUniform1f(m_wWaveSpeed, std::clamp(waveSpeed, 0.0f, 8.0f));
     glUniform1f(m_wWaveHeight, std::clamp(waveHeight, 0.0f, 2.0f));
     glUniform1f(m_wWaveScale, std::clamp(waveScale, 0.05f, 8.0f));

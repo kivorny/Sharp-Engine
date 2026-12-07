@@ -150,6 +150,9 @@ void TestEditorSceneHierarchyAndNodes() {
     assert(defaultSky != nullptr);
     assert(defaultSky->children.size() == 1);
     assert(defaultSky->children[0]->type == Functions::EditorTools::kSun3DType);
+    assert(std::abs(defaultSky->children[0]->color[0] - 1.0f) < 0.001f);
+    assert(std::abs(defaultSky->children[0]->color[1] - 0.91f) < 0.001f);
+    assert(std::abs(defaultSky->children[0]->color[2] - 0.74f) < 0.001f);
     const auto defaultSkySettings = Functions::EditorTools::DefaultSkySettings();
     assert(!defaultSkySettings.enableClouds);
     assert(!defaultSkySettings.enableCirrus);
@@ -178,6 +181,9 @@ void TestEditorSceneHierarchyAndNodes() {
     auto factoryWater = Functions::EditorTools::CreateEditorNode3D(
         nextNodeId, "", Functions::EditorTools::kWater3DType);
     assert(factoryWater && factoryWater->name == Functions::EditorTools::kWater3DName);
+    assert(factoryWater->waterWaveHeight > 0.0f);
+    assert(factoryWater->waterWaveSpeed > 0.0f);
+    assert(factoryWater->waterSpecularIntensity > 1.0f);
     assert(editor.AddNode(root, "SkyInválido", Functions::EditorTools::kSky3DType) == nullptr);
     assert(editor.AddNode(defaultScene3D, "SolInválido", Functions::EditorTools::kSun3DType) == nullptr);
 

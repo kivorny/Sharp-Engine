@@ -1119,7 +1119,22 @@ void EditorView::RenderEngineScene3D(int width, int height) {
         renderer->SetSky(sky);
     }
     renderer->SetLightDirection(-sky.sunDirection);
-    renderer->SetLightColor(Renderer::Color(1.0f, 0.93f, 0.78f, 1.0f));
+    Renderer::Color sunColor(sky.horizonColor.r, sky.horizonColor.g,
+                             sky.horizonColor.b, 1.0f);
+    if (const auto skyNode = m_Functions.GetSky3DNode()) {
+        for (const auto& child : skyNode->children) {
+            if (child && child->type == Functions::EditorTools::kSun3DType && child->visible) {
+                sunColor = Renderer::Color(child->color[0], child->color[1],
+                                           child->color[2], 1.0f);
+                break;
+            }
+        }
+    }
+    const float sunIntensity = std::clamp(sky.sunIntensity / 5.0f, 0.0f, 2.0f);
+    sunColor.r *= sunIntensity;
+    sunColor.g *= sunIntensity;
+    sunColor.b *= sunIntensity;
+    renderer->SetLightColor(sunColor);
     renderer->SetAmbientIntensity(0.32f);
     renderer->SetDiffuseStrength(0.88f);
     renderer->SetSpecularStrength(0.35f);
@@ -2635,6 +2650,7 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                     if (showAtmosphere) {
                         if (selected->type == Functions::EditorTools::kSun3DType) {
                             ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Sun3D");
+                            selectedChanged |= ImGui::ColorEdit4("Cor da luz", selected->color);
                             float sunDirection[3] = {
                                 settings.sunDirection.x, settings.sunDirection.y, settings.sunDirection.z
                             };

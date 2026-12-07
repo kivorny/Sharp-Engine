@@ -1,4 +1,5 @@
 #include "Functions/Editor/Tools/3D/SceneTools.hpp"
+#include <algorithm>
 #include <functional>
 #include <vector>
 
@@ -104,7 +105,13 @@ std::shared_ptr<SceneNode> CreateEditorNode3D(
         const char* nodeName = name.c_str();
         if (type == "DirectionalLight") nodeName = "DirectionalLight";
         const std::string nodeType = type == "DirectionalLight" ? "Light3D" : type;
-        return std::make_shared<SceneNode>(nextNodeId++, nodeName, nodeType);
+        auto node = std::make_shared<SceneNode>(nextNodeId++, nodeName, nodeType);
+        if (type == kSun3DType) {
+            node->color[0] = 1.0f;
+            node->color[1] = 0.91f;
+            node->color[2] = 0.74f;
+        }
+        return node;
     }
     return nullptr;
 }
@@ -241,7 +248,16 @@ std::shared_ptr<SceneNode> EnsureSky3DComponents(
     uint32_t& nextNodeId
 ) {
     if (!sky3D || sky3D->type != kSky3DType) return nullptr;
-    EnsureChild(sky3D, nextNodeId, kSun3DName, kSun3DType);
+    const bool hasSun = std::any_of(sky3D->children.begin(), sky3D->children.end(),
+                                    [](const auto& child) {
+                                        return child && child->type == kSun3DType;
+                                    });
+    auto sun = EnsureChild(sky3D, nextNodeId, kSun3DName, kSun3DType);
+    if (sun && !hasSun) {
+        sun->color[0] = 1.0f;
+        sun->color[1] = 0.91f;
+        sun->color[2] = 0.74f;
+    }
     return sky3D;
 }
 

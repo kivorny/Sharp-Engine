@@ -234,6 +234,8 @@ private:
     GLint m_wSize           = -1;
     GLint m_wShallowColor   = -1;
     GLint m_wDeepColor      = -1;
+    GLint m_wSkyHorizonColor = -1;
+    GLint m_wSkyZenithColor = -1;
     GLint m_wWaveSpeed      = -1;
     GLint m_wWaveHeight     = -1;
     GLint m_wWaveScale      = -1;
