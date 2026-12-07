@@ -71,24 +71,27 @@ ou água. Esses SVGs também são incluídos nos assets do APK Android.
 
 ## 🧩 Visão Geral da Arquitetura
 
-O código é dividido em quatro bibliotecas estáticas (CMake), cada uma com uma responsabilidade clara:
+O código é dividido em cinco bibliotecas estáticas (CMake), cada uma com uma responsabilidade clara:
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│  Interface  — Splash, Project Hub, Editor (Dear ImGui)   │
-├──────────────────────────────────────────────────────────┤
-│  Functions  — Lógica sem UI: projetos, cenas, nós, saves │
-├────────────────────────────┬─────────────────────────────┤
-│  Engine3D — math, mesh,    │  Engine2D — math, física,   │
-│  câmera, céu, renderers    │  colisão, input, renderer   │
-└────────────────────────────┴─────────────────────────────┘
-        Platform/Android (NativeActivity + EGL/GLES3)
+┌─────────────────────────────────────────────────────────┐
+│ Interface — Splash, Project Hub e Editor (Dear ImGui)   │
+├────────────────────────────┬────────────────────────────┤
+│ Functions — projetos, cenas, nós e exportação          │
+├────────────────────────────┼────────────────────────────┤
+│ Engine3D — math, mesh,     │ Engine2D — math, física,  │
+│ câmera e renderers         │ colisão, input, renderer  │
+├────────────────────────────┴────────────────────────────┤
+│ ShScripts — lexer, parser, runtime e transpiler C++     │
+└─────────────────────────────────────────────────────────┘
+       Platform/Android (NativeActivity + EGL/GLES3)
 ```
 
 - **Engine2D** — núcleo 2D + `Engine/Platform` (AndroidAssetManager).
 - **Engine3D** — depende de Engine2D (reaproveita `Color`, `Framebuffer`, `Texture2D`, `Vector2`).
-- **Functions** — regras de negócio separadas da UI, testáveis sem janela.
-- **Interface** — telas em Dear ImGui; depende das três anteriores.
+- **ShScripts** — interpretador da linguagem `.sharp`, independente da engine.
+- **Functions** — regras de negócio separadas da UI, incluindo projetos, cenas e exportação; usa Engine2D e ShScripts.
+- **Interface** — telas em Dear ImGui; depende de Engine2D, Engine3D e Functions.
 - No Android tudo é empacotado na biblioteca compartilhada **`sharp_engine`**.
 
 Tudo fica dentro do namespace `Sharp` (`Sharp::Math`, `Sharp::Renderer`, `Sharp::Geometry`, `Sharp::Functions`, `Sharp::Interface`, `Sharp::Platform::Android`), com aliases curtos como `Sharp::Mesh3D` e `Sharp::SkySettings`.
@@ -126,9 +129,9 @@ Header agregador: `#include "Engine/2D/Engine2D.hpp"`.
 
 | Renderer | Onde roda | Destaques |
 |---|---|---|
-| `GPURenderer3D` | **Usado pelo editor no Android** — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL com iluminação GGX aproximada, fog exponencial, tone mapping ACES, gamma, sombras direcionais no plano do chão e céu atmosférico procedural com nuvens Cumulus por FBM domain-warped (shader `kSkyFrag`) |
+| `GPURenderer3D` | **Usado pelo editor no Android** — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL com iluminação GGX aproximada, fog exponencial, tone mapping ACES, gamma, sombras direcionais no plano do chão, céu atmosférico procedural e água animada com ondas, cores rasa/profunda e reflexo especular do sol |
 | `GLES3Renderer3D` | OpenGL ES 3.0 (Android ou `SHARP_HAS_GLES3`) | Renderer com suporte a texturas PBR (normal map, cache de texturas), grade do editor (`DrawGrid`) e céu. Sem GLES, compila como stub e `Initialize()` retorna `false` |
-| `SoftwareRenderer3D` | CPU (qualquer plataforma; usado na viewport desktop) | Interpolação perspectiva, near-plane clipping, iluminação por material roughness/metallic, fog, ACES, gamma, alpha blending, `DepthBuffer` e sombras direcionais aproximadas no plano do chão |
+| `SoftwareRenderer3D` | CPU (qualquer plataforma; usado na viewport desktop) | Interpolação perspectiva, near-plane clipping, iluminação por material roughness/metallic, fog, ACES, gamma, alpha blending, superfície de água animada, `DepthBuffer` e sombras direcionais aproximadas no plano do chão |
 
 As sombras atuais são uma projeção direcional simples em um plano horizontal, não shadow maps; a física 3D também usa corpos esféricos para simulação. AABBs estão disponíveis para consultas de colisão/raycast.
 
@@ -153,9 +156,9 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 - **Painel inicial de cena (estilo Godot):** quando não há cena aberta, oferece *Criar Cena 2D* / *Criar Cena 3D*. Cenas novas ficam **em memória** (`[Em Memória]`) até serem salvas como `Scenes/Cena2D.shcn` ou `Scenes/Cena3D.shcn`.
 - **Cena principal:** modal *Selecionar Cena Principal* lista os `.shcn` do projeto; a escolha é salva em `project.sharp` (`mainScene=`).
 - **Árvore de cena** com nodes 2D, 3D e cenas 3D aninhadas. `Cena3D` pode ser adicionada a uma cena 2D para compor hierarquias 2.5D; cada `Sky3D` cria `Sun3D` como filho.
-- **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão. `Sky3D` edita as cores do céu e da grade; `Sun3D` controla o sol e só pode ser filho de `Sky3D`.
+- **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão. `Sky3D` edita as cores do céu e da grade; `Sun3D` controla o sol e só pode ser filho de `Sky3D`; `Water3D` configura cores, dimensões, ondas e brilho especular solar.
 - **Viewport 2D** renderizada pelo `SoftwareRenderer2D` e enviada para uma textura ImGui.
-- **Viewport 3D** renderizada pelo `GPURenderer3D` (FBO): começa vazia (apenas céu e chão), com luz direcional seguindo o sol do `Sky3D`. Navegação por **joysticks virtuais** com deadzone radial e multitoque (fallback mouse no desktop).
+- **Viewport 3D** renderizada pelo `SoftwareRenderer3D` no Desktop e pelo `GPURenderer3D` (FBO) no Android: começa vazia (apenas céu e chão), com luz direcional seguindo o sol do `Sky3D`. Navegação por **joysticks virtuais** com deadzone radial e multitoque (fallback mouse no desktop).
 - **Gerenciador de arquivos:** busca e ordenação com pastas primeiro; arquivos OBJ abrem uma prévia 3D renderizada de verdade. *Cancelar* fecha a prévia sem alterar a cena; *Adicionar* insere o modelo na cena 3D aberta ou cria uma cena 3D dedicada quando necessário. Outros formatos de modelo ainda não têm loader.
 - **Scripts:** editor de texto para arquivos `.sharp` (ex.: `Scripts/Main.sharp`).
 - **Plugins:** catálogo de extensões (Tilemap 2D, Material PBR 3D, Áudio procedural, Multiplayer) — interface pronta, instalação ainda simulada.
@@ -257,7 +260,7 @@ SKY ...            (apenas em nós Sky3D)
 
 ```
 Sharp-Engine/
-├── .github/workflows/    — CI: build automático do APK Android
+├── .github/workflows/    — CI: build/testes Desktop e build do APK Android
 ├── AI/                   — Mini assistente integrado (reservado)
 ├── Engine/
 │   ├── 2D/               — Core, Math, Collision, Physics, Input, Animation, Renderer
@@ -265,14 +268,16 @@ Sharp-Engine/
 │   ├── Core/             — Atalho para Framebuffer
 │   ├── EngineAliases.hpp — Atalhos de nomes em Sharp::Engine
 │   ├── Platform/         — AndroidAssetManager
+│   ├── Scene/            — parser compartilhado de cenas .shcn
+│   ├── Scripting/        — runtime ShScripts, parser e transpiler
 │   └── Vendor/           — stb_image, stb_image_write, NanoSVG
-├── Export/               — Exportação para plataformas (reservado)
 ├── Functions/
 │   ├── Editor/           — EditorFunctions, EditorProject (SceneNode)
 │   │   └── Tools/
 │   │       ├── 2D/       — catálogo e fábrica dos nodes 2D
 │   │       ├── 3D/       — catálogo e fábrica dos nodes 3D, cena, céu, sol e nuvens
 │   │       └── images nodes/ — SVGs usados pelos nodes 2D e 3D
+│   ├── Export/           — exportador C++ e criação de arquivos ZIP
 │   ├── Main/             — MainFunctions, ProjectData (ProjectInfo)
 │   └── Splash/           — SplashFunctions
 ├── Interface/
@@ -288,7 +293,7 @@ Sharp-Engine/
 ├── Platform/Android/     — Manifest, AndroidWindow, SharpActivity (Java), build.gradle, ícones, keystore
 ├── Saves/                — projects.cfg (empacotado no APK)
 ├── examples/             — sandbox2d, project_hub, sharp_engine_app
-├── tests/                — Testes 2D, 3D, Hub, Splash/transições e Editor
+├── tests/                — Testes 2D, 3D, Hub, Editor, scripts, exportação e shaders
 ├── CMakeLists.txt        — Build Desktop e Android
 └── build.gradle / settings.gradle / gradlew
 ```
@@ -351,18 +356,29 @@ cd build && ctest --output-on-failure
 | `EditorTests` | `SharpEngineTestsEditor` | Editor: abrir/fechar projeto, cenas e nós, modos, barra inferior, arquivos não salvos |
 | `EditorMobileTests` | `SharpEngineTestsEditorMobile` | Layout responsivo do editor em retrato e preservação do layout desktop |
 | `AllTests` | `SharpEngineTests` | 2D + 3D combinados |
+| `ShScriptsTests` | `SharpEngineTestsShScripts` | Lexer, parser, runtime e avaliação de scripts |
+| `ExportTests` | `SharpEngineTestsExport` | Parser compartilhado de cenas e saída de exportação |
 
-Os testes rodam no Desktop (não fazem parte do build Android). O workflow
-`Desktop Build and Tests` compila todos os alvos e executa o CTest em pushes,
-pull requests e execuções manuais.
+Os nove testes registrados no CTest rodam no Desktop (não fazem parte do build Android).
+O workflow `Desktop Build and Tests` compila todos os alvos e executa o CTest em
+pushes para `main`, pull requests e execuções manuais.
+
+Há também um teste opcional de compilação/link dos shaders GPU em Chromium/WebGL 2:
+
+```bash
+python -m pip install playwright
+python -m playwright install chromium
+python tests/test_gpu_shaders.py
+```
+
+Esse teste não faz parte do CTest nem dos workflows atuais.
 
 ---
 
 ## ⚠️ Problemas Conhecidos
 
 - Plugins e Assistente de IA no editor ainda são apenas interface (sem lógica real).
-- **Exportação:** o código não compila mais C++ durante o fluxo de BuildProject. Players Linux/Windows pré-compilados e o template/assinatura de APK Android ainda precisam ser ligados à CI antes que os três botões gerem aplicativos instaláveis.
-- **Shader de nuvens** ✅ Corrigido: o FBM anterior produzia uma manta cinza contínua cobrindo todo o céu. O `kSkyFrag` em `GPURenderer3D.cpp` foi reescrito com FBM zero-centrado + domain warp de baixa frequência; nuvens Cumulus orgânicas agora aparecem como tufos isolados sobre céu azul limpo.
+- **Exportação:** o exportador empacota players Linux/Windows pré-compilados, que precisam estar disponíveis em `assets/players/` (ou no diretório configurado para players). A exportação Android ainda depende de um `player-template.apk` e da assinatura local do APK.
 
 ---
 
@@ -429,6 +445,6 @@ Desenvolvida por um desenvolvedor solo (**CEO e diretor técnico**) com apoio de
 
 ## 📌 Status
 
-**Alpha (`0.1.0-alpha`)** — núcleo 2D funcional, base 3D com renderer por GPU no Android, céu atmosférico, Splash, Project Hub e Editor com criação de cenas prontos, runtime ShScripts e build Android automatizado. O shader de nuvens do `GPURenderer3D` foi reescrito: FBM zero-centrado com domain warp de baixa frequência substitui a abordagem anterior (que produzia uma manta cinza contínua), entregando nuvens Cumulus orgânicas com amplo céu azul visível entre os tufos e suporte total aos uniforms de cobertura, escala, opacidade e velocidade. Próximo foco: restaurar o build Desktop, integrar scripts à cena, exportação e assistente integrado.
+**Alpha (`0.1.0-alpha`)** — engine 2D e base 3D, editor com cenas 2D/3D, runtime ShScripts e builds Desktop e Android cobertos por workflows de CI. O editor usa renderização 3D por software no Desktop e por GPU no Android. O suporte a Windows, a integração de scripts à execução de cenas e o fluxo completo de exportação ainda estão em desenvolvimento; veja o [roadmap](#️-roadmap).
 
 A Sharp Engine substitui o projeto anterior **ZHE Engine** (Zone Hero Engine), com escopo expandido para múltiplas plataformas e qualquer tipo de jogo.
