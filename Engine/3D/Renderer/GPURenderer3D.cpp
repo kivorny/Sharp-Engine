@@ -423,18 +423,20 @@ out vec4 fragColor;
 
 // Soma de ondas direcionais em varias frequencias (estilo FFT barato):
 // cada octava gira a direcao e dobra a frequencia, quebrando a repeticao.
-vec2 waveSlope(vec2 p, float t) {
+vec2 waveSlope(vec2 p, float t, float distanceToCamera) {
     vec2 slope = vec2(0.0);
     float freq = 0.55 * uWaveScale;
     float amp = 1.0;
     float speed = uWaveSpeed;
     float angle = 0.37;
-    for (int i = 0; i < 9; ++i) {
+    float detail = clamp(1.0 - distanceToCamera / 140.0, 0.0, 1.0);
+    for (int i = 0; i < 4; ++i) {
         vec2 d = vec2(cos(angle), sin(angle));
         float ph = dot(d, p) * freq + t * speed * (1.0 + float(i) * 0.17);
         // onda "pontuda" (exp(sin)) da cristas finas como mar real
         float w = exp(sin(ph) - 1.0);
-        slope += d * (w * cos(ph)) * amp * freq;
+        float octaveFade = mix(1.0, detail, float(i) / 3.0);
+        slope += d * (w * cos(ph)) * amp * freq * octaveFade;
         freq *= 1.83;
         amp *= 0.56;
         speed *= 1.12;
@@ -456,7 +458,7 @@ void main() {
 
     // Atenua detalhe com a distancia para evitar aliasing/serrilhado.
     float detail = clamp(1.0 - dist / 140.0, 0.15, 1.0);
-    vec2 slope = waveSlope(p, uTime) * max(uWaveHeight, 0.05) * 0.9 * detail;
+    vec2 slope = waveSlope(p, uTime, dist) * max(uWaveHeight, 0.05) * 0.9;
     vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
 
     vec3 L = length(uLightDir) > 0.0001 ? normalize(uLightDir) : vec3(0.35, 0.62, 0.42);
@@ -474,10 +476,10 @@ void main() {
 
     vec3 refl = skyColor(R);
 
-    // Reflexo do sol: disco nitido + rastro largo.
+    // Reflexo do sol: um nucleo suave e um lobo amplo para o rastro das marolas.
     float rl = max(dot(R, L), 0.0);
     float sunAbove = smoothstep(-0.05, 0.08, L.y);
-    float glint = pow(rl, 900.0) * 18.0 + pow(rl, 120.0) * 2.2 + pow(rl, 12.0) * 0.18;
+    float glint = pow(rl, 56.0) * 2.4 + pow(rl, 15.0) * 0.35;
     vec3 sun = uLightColor * glint * max(uSpecularIntensity, 0.0) * sunAbove;
 
     vec3 color = mix(body, refl, fresnel) + sun;

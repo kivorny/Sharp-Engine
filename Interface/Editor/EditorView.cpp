@@ -1171,7 +1171,9 @@ void EditorView::RenderEngineScene3D(int width, int height) {
         gridLuminance < 0.18f || gridLuminance > 0.82f || gridColor.a < 0.15f) {
         gridColor = Renderer::Color(0.36f, 0.43f, 0.52f, 0.55f);
     }
-    renderer->DrawGrid(camera, 1.0f, gridColor);
+    if (m_Show3DGrid) {
+        renderer->DrawGrid(camera, 1.0f, gridColor);
+    }
 
     // Scene nodes authored in the project.
     auto root = m_Functions.GetRootNode();
@@ -2736,7 +2738,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
     if (ImGui::BeginChild("##CentralEngineViewport", size, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ImVec2 contentSize = ImGui::GetContentRegionAvail();
         ImVec2 viewportPos = ImGui::GetCursorScreenPos();
-        const float toolbarHeight = 42.0f * scale;
+        const float toolbarHeight = 76.0f * scale;
         const bool show3DTransformHub = m_WorkspaceMode == WorkspaceMode::Mode3D &&
                                         contentSize.x > 4.0f &&
                                         contentSize.y > toolbarHeight + 16.0f * scale;
@@ -2749,29 +2751,105 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             if (ImGui::BeginChild("##3DTransformHub", ImVec2(contentSize.x, toolbarHeight), true,
                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
                 auto selected = m_Functions.GetSelectedNode();
-                if (selected && (selected->type == "MeshInstance3D" || selected->type == "Node3D")) {
-                    ImGui::TextDisabled("POS");
-                    ImGui::SameLine();
-                    ImGui::SetNextItemWidth(std::max(100.0f * scale, ImGui::GetContentRegionAvail().x * 0.38f));
-                    bool transformChanged = ImGui::DragFloat3(
-                        "##3DPosition", selected->position, 0.05f, 0.0f, 0.0f, "%.2f");
+                const bool is3DNode = selected &&
+                    (selected->type == Functions::EditorTools::kCena3DType ||
+                     selected->type == Functions::EditorTools::kScene3DType ||
+                     selected->type == Functions::EditorTools::kSky3DType ||
+                     selected->type == Functions::EditorTools::kWater3DType ||
+                     selected->type == Functions::EditorTools::kSun3DType ||
+                     selected->type == "Node3D" || selected->type == "MeshInstance3D" ||
+                     selected->type == "Camera3D" || selected->type == "Light3D" ||
+                     selected->type == "DirectionalLight");
 
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("ROT");
-                    ImGui::SameLine();
-                    ImGui::SetNextItemWidth(std::max(100.0f * scale, ImGui::GetContentRegionAvail().x * 0.58f));
-                    transformChanged |= ImGui::DragFloat3(
-                        "##3DRotation", selected->rotation, 0.5f, 0.0f, 0.0f, "%.2f");
+                const char* modeLabels[] = {"Mover", "Girar", "Escalar"};
+                const float modeWidths[] = {48.0f, 44.0f, 56.0f};
+                for (int i = 0; i < 3; ++i) {
+                    if (i > 0) ImGui::SameLine(0.0f, 3.0f * scale);
+                    const bool isActiveMode = i == m_3DTransformMode;
+                    if (isActiveMode) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.48f, 0.61f, 1.0f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.58f, 0.72f, 1.0f));
+                    }
+                    if (ImGui::Button(modeLabels[i], ImVec2(modeWidths[i] * scale, 25.0f * scale))) {
+                        m_3DTransformMode = i;
+                    }
+                    if (isActiveMode) ImGui::PopStyleColor(2);
+                }
 
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("LARGURA");
-                    ImGui::SameLine();
-                    ImGui::SetNextItemWidth(-1.0f);
-                    transformChanged |= ImGui::DragFloat(
-                        "##3DWidth", &selected->scale[0], 0.05f, 0.0f, 0.0f, "%.2f");
+                const float utilityWidth = (54.0f + 48.0f + 62.0f + 6.0f) * scale;
+                ImGui::SameLine(std::max(ImGui::GetCursorPosX(),
+                    ImGui::GetWindowContentRegionMax().x - utilityWidth));
+                if (ImGui::Button(m_Show3DGrid ? "Grid ON" : "Grid OFF",
+                                  ImVec2(54.0f * scale, 25.0f * scale))) {
+                    m_Show3DGrid = !m_Show3DGrid;
+                }
+                ImGui::SameLine(0.0f, 3.0f * scale);
+                if (ImGui::Button("Focar", ImVec2(48.0f * scale, 25.0f * scale)) && is3DNode) {
+                    const float dx = m_CameraPos.x - selected->position[0];
+                    const float dy = m_CameraPos.y - selected->position[1];
+                    const float dz = m_CameraPos.z - selected->position[2];
+                    const float distance = std::clamp(std::sqrt(dx * dx + dy * dy + dz * dz), 3.0f, 80.0f);
+                    const Math::Vector3 forward = ComputeCameraForward();
+                    m_CameraPos = Math::Vector3(selected->position[0], selected->position[1],
+                                                 selected->position[2]) - forward * distance;
+                }
+                ImGui::SameLine(0.0f, 3.0f * scale);
+                if (ImGui::Button("Reset Câm", ImVec2(62.0f * scale, 25.0f * scale))) {
+                    m_CameraPos = Math::Vector3(0.0f, 2.4f, 7.0f);
+                    m_CameraYaw = 3.14159265f;
+                    m_CameraPitch = -0.16f;
+                }
+
+                if (is3DNode) {
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f * scale);
+                    bool transformChanged = false;
+                    if (selected->type == Functions::EditorTools::kWater3DType) {
+                        const float availableWidth = ImGui::GetContentRegionAvail().x;
+                        const float positionWidth = availableWidth * 0.30f;
+                        const float dimensionWidth = availableWidth * 0.17f;
+                        ImGui::TextDisabled("POS");
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(std::max(80.0f * scale, positionWidth));
+                        transformChanged |= ImGui::DragFloat3(
+                            "##Water3DPosition", selected->position, 0.05f, 0.0f, 0.0f, "%.2f");
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("LARG");
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(std::max(50.0f * scale, dimensionWidth));
+                        transformChanged |= ImGui::DragFloat(
+                            "##Water3DWidth", &selected->waterWidth, 0.1f, 0.1f, 1000.0f, "%.1f");
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("COMP");
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(-1.0f);
+                        transformChanged |= ImGui::DragFloat(
+                            "##Water3DLength", &selected->waterLength, 0.1f, 0.1f, 1000.0f, "%.1f");
+                    } else {
+                        const float controlWidth = ImGui::GetContentRegionAvail().x / 3.0f;
+                        ImGui::TextDisabled("POS");
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(std::max(60.0f * scale, controlWidth - 34.0f * scale));
+                        transformChanged |= ImGui::DragFloat3(
+                            "##3DPosition", selected->position, 0.05f, 0.0f, 0.0f, "%.2f");
+
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("ROT");
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(std::max(60.0f * scale, controlWidth - 34.0f * scale));
+                        transformChanged |= ImGui::DragFloat3(
+                            "##3DRotation", selected->rotation, 0.5f, 0.0f, 0.0f, "%.2f");
+
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("ESC");
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(-1.0f);
+                        transformChanged |= ImGui::DragFloat3(
+                            "##3DScale", selected->scale, 0.05f, 0.0f, 0.0f, "%.2f");
+                    }
                     if (transformChanged) SetModified(true);
                 } else {
-                    ImGui::TextDisabled("Selecione um objeto 3D para editar a transformação.");
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 5.0f * scale);
+                    ImGui::TextDisabled("Nenhum nó 3D selecionado");
                 }
             }
             ImGui::EndChild();

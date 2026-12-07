@@ -279,6 +279,8 @@ private:
     Math::Vector3 m_CameraPos{0.0f, 2.4f, 7.0f};
     float m_CameraYaw = 3.14159265f;
     float m_CameraPitch = -0.16f;
+    int m_3DTransformMode = 0;
+    bool m_Show3DGrid = true;
     float m_FrameDeltaTime = 0.0f;
     float m_SkyTime = 0.0f;
     float m_Mobile3DRenderAccumulator = 1.0f / 30.0f;
