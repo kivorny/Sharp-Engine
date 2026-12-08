@@ -475,7 +475,10 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << node->waterDeepColor[0] << " " << node->waterDeepColor[1] << " "
            << node->waterDeepColor[2] << " " << node->waterDeepColor[3] << " "
            << node->waterWaveScale << " " << node->waterChoppiness << " "
-           << node->waterSpecularIntensity << "\n";
+           << node->waterSpecularIntensity << " "
+           << node->waterFlow[0] << " " << node->waterFlow[1] << " "
+           << node->waterFlow[2] << " " << node->waterFoamIntensity << " "
+           << node->waterDensity << "\n";
     }
     if (node->hasSkySettings || node->type == EditorTools::kSky3DType) {
         os << "SKY "
@@ -664,6 +667,9 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float waterWaveScale = 1.35f;
         float waterChoppiness = 0.48f;
         float waterSpecularIntensity = 2.4f;
+        float waterFlow[3]{0.0f, 0.0f, 0.0f};
+        float waterFoamIntensity = 1.0f;
+        float waterDensity = 1.0f;
         float waterWidth = 20.0f;
         float waterLength = 20.0f;
     };
@@ -779,6 +785,15 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
                 nd.waterDeepColor[1] = nd.waterColor[1] * 0.36f;
                 nd.waterDeepColor[2] = nd.waterColor[2] * 0.72f;
                 nd.waterDeepColor[3] = nd.waterColor[3];
+            } else {
+                if (!(iss >> nd.waterFlow[0] >> nd.waterFlow[1] >> nd.waterFlow[2]
+                          >> nd.waterFoamIntensity >> nd.waterDensity)) {
+                    nd.waterFlow[0] = 0.0f;
+                    nd.waterFlow[1] = 0.0f;
+                    nd.waterFlow[2] = 0.0f;
+                    nd.waterFoamIntensity = 1.0f;
+                    nd.waterDensity = 1.0f;
+                }
             }
         }
     }
@@ -815,6 +830,9 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         node->waterWaveScale = nd.waterWaveScale;
         node->waterChoppiness = nd.waterChoppiness;
         node->waterSpecularIntensity = nd.waterSpecularIntensity;
+        for (int i = 0; i < 3; ++i) node->waterFlow[i] = nd.waterFlow[i];
+        node->waterFoamIntensity = nd.waterFoamIntensity;
+        node->waterDensity = nd.waterDensity;
         node->waterWidth = nd.waterWidth;
         node->waterLength = nd.waterLength;
         if (nd.hasSky) {
@@ -1205,6 +1223,9 @@ std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
         copy->waterWaveScale = node->waterWaveScale;
         copy->waterChoppiness = node->waterChoppiness;
         copy->waterSpecularIntensity = node->waterSpecularIntensity;
+        for (int i = 0; i < 3; ++i) copy->waterFlow[i] = node->waterFlow[i];
+        copy->waterFoamIntensity = node->waterFoamIntensity;
+        copy->waterDensity = node->waterDensity;
         copy->waterWidth = node->waterWidth;
         copy->waterLength = node->waterLength;
         AddLog("[INFO] Nó duplicado: " + copy->name);

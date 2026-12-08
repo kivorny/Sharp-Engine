@@ -1267,16 +1267,18 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                             water->waterShallowColor[2], water->waterShallowColor[3]),
             Renderer::Color(water->waterShallowColor[0] * 0.45f, water->waterShallowColor[1] * 0.45f,
                             water->waterShallowColor[2] * 0.45f, water->waterShallowColor[3]),
-            Functions::kEditorWaterWaveSpeed, Functions::kEditorWaterWaveHeight,
-            Functions::kEditorWaterWaveScale, Functions::kEditorWaterChoppiness,
-            Functions::kEditorWaterSpecularIntensity, m_SkyTime, camera);
+            water->waterWaveSpeed, water->waterWaveHeight,
+            water->waterWaveScale, water->waterChoppiness,
+            water->waterSpecularIntensity,
+            Math::Vector3(water->waterFlow[0], water->waterFlow[1], water->waterFlow[2]),
+            water->waterFoamIntensity, m_SkyTime, camera);
 #else
         renderer->DrawWater(
             Math::Vector3(water->position[0], water->position[1], water->position[2]),
             water->waterWidth, water->waterLength,
             Renderer::Color(water->waterShallowColor[0], water->waterShallowColor[1],
                             water->waterShallowColor[2], water->waterShallowColor[3]),
-            Functions::kEditorWaterWaveSpeed, Functions::kEditorWaterWaveHeight, m_SkyTime, camera);
+            water->waterWaveSpeed, water->waterWaveHeight, m_SkyTime, camera);
 #endif
     }
     // Finalise GPU frame — unbinds FBO, restores ImGui GL state.
@@ -2631,6 +2633,15 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                     ImGui::SetNextItemWidth(-1.0f);
                     selectedChanged |= ImGui::DragFloat("##waterLength", &selected->waterLength,
                         0.1f, 0.1f, 1000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::TextDisabled("Correnteza");
+                    selectedChanged |= ImGui::DragFloat2("##waterFlow", selected->waterFlow,
+                        0.05f, -20.0f, 20.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::TextDisabled("Espuma");
+                    selectedChanged |= ImGui::DragFloat("##waterFoam", &selected->waterFoamIntensity,
+                        0.01f, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::TextDisabled("Densidade");
+                    selectedChanged |= ImGui::DragFloat("##waterDensity", &selected->waterDensity,
+                        0.01f, 0.1f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                 }
                 endInspectorCard();
             } else if (selected->type == Functions::EditorTools::kSky3DType) {

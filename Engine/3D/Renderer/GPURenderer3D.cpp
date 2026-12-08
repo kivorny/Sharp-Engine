@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
 
 #if defined(ANDROID) || defined(__ANDROID__) || defined(SHARP_HAS_GLES3)
 #define SHARP_GPU_RENDERER_AVAILABLE 1
@@ -72,6 +73,11 @@ void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&,
                               float, float, float, const Camera3D&) {}
 void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&, const Color&,
                               float, float, float, float, float, float, const Camera3D&) {}
+void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&, const Color&,
+                              float, float, float, float, float,
+                              const Math::Vector3&, float, float, const Camera3D&) {}
+void GPURenderer3D::AddWaterRipple(const Math::Vector3&, float, float) noexcept {}
+void GPURenderer3D::ClearWaterRipples() noexcept {}
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
                                const Camera3D&, float, float) {}
 void GPURenderer3D::DrawGrid(const Camera3D&, float, const Color&) {}
@@ -369,6 +375,7 @@ uniform float uWaveHeight;
 uniform float uWaveScale;
 uniform float uChoppiness;
 uniform float uTime;
+uniform vec2 uFlow;
 out vec3 vWorldPos;
 out vec2 vPlaneUv;
 out float vCrest;
@@ -377,6 +384,7 @@ void main() {
     const vec2 d2 = vec2(-0.3560, 0.9345);
     const vec2 d3 = vec2(0.7220, 0.6919);
     vec2 p = aPosition * uSize;
+    p += uFlow * uTime * 0.018;
     float k1 = 0.72 * uWaveScale;
     float k2 = 1.13 * uWaveScale;
     float k3 = 1.74 * uWaveScale;
@@ -416,6 +424,10 @@ uniform float uWaveSpeed;
 uniform float uWaveHeight;
 uniform float uWaveScale;
 uniform float uTime;
+uniform vec2 uFlow;
+uniform float uFoamIntensity;
+uniform vec4 uRipples[4];
+uniform int uRippleCount;
 in vec3 vWorldPos;
 in vec2 vPlaneUv;
 in float vCrest;
@@ -458,7 +470,8 @@ void main() {
 
     // Atenua detalhe com a distancia para evitar aliasing/serrilhado.
     float detail = clamp(1.0 - dist / 140.0, 0.15, 1.0);
-    vec2 slope = waveSlope(p, uTime, dist) * max(uWaveHeight, 0.05) * 0.9;
+    vec2 currentP = p - uFlow * uTime * 0.025;
+    vec2 slope = waveSlope(currentP, uTime, dist) * max(uWaveHeight, 0.05) * 0.9;
     vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
 
     vec3 L = length(uLightDir) > 0.0001 ? normalize(uLightDir) : vec3(0.35, 0.62, 0.42);
@@ -485,7 +498,23 @@ void main() {
     vec3 color = mix(body, refl, fresnel) + sun;
 
     // Espuma fina so nas cristas mais altas.
-    float foam = smoothstep(0.82, 1.0, vCrest) * 0.25 * detail;
+    float rippleEffect = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        if (i >= uRippleCount) break;
+        vec4 ripple = uRipples[i];
+        float age = uTime - ripple.z;
+        float radius = length(p - ripple.xy);
+        float ring = sin(radius * 10.0 - age * 7.5);
+        float envelope = exp(-radius * 0.28) * exp(-age * 0.52);
+        rippleEffect += smoothstep(0.72, 1.0, ring) * envelope *
+                        ripple.w * smoothstep(0.0, 0.12, age) *
+                        (1.0 - smoothstep(3.2, 4.5, age));
+    }
+
+    float currentBand = pow(max(0.0, 1.0 - abs(sin(dot(currentP, normalize(uFlow + vec2(0.001))) * 0.42))),
+                            18.0) * min(length(uFlow) * 0.08, 0.25);
+    float crestFoam = smoothstep(0.82, 1.0, vCrest) * 0.25 * detail;
+    float foam = clamp((crestFoam + rippleEffect + currentBand) * uFoamIntensity, 0.0, 0.75);
     color = mix(color, vec3(0.9, 0.96, 1.0), foam);
 
     // Neblina leve com o horizonte para a agua se fundir no ceu.
@@ -722,6 +751,13 @@ bool GPURenderer3D::CompileShaders() {
         m_wCameraPos = glGetUniformLocation(m_WaterProg, "uCameraPos");
         m_wLightDir = glGetUniformLocation(m_WaterProg, "uLightDir");
         m_wLightColor = glGetUniformLocation(m_WaterProg, "uLightColor");
+        m_wFlow = glGetUniformLocation(m_WaterProg, "uFlow");
+        m_wFoam = glGetUniformLocation(m_WaterProg, "uFoamIntensity");
+        m_wRippleCount = glGetUniformLocation(m_WaterProg, "uRippleCount");
+        for (int i = 0; i < 4; ++i) {
+            const std::string name = "uRipples[" + std::to_string(i) + "]";
+            m_wRipples[i] = glGetUniformLocation(m_WaterProg, name.c_str());
+        }
     }
 
     m_ShadersReady = true;
@@ -998,7 +1034,8 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     DrawWater(position, width, length,
               Color(color.r, color.g, color.b, color.a),
               Color(color.r * 0.18f, color.g * 0.36f, color.b * 0.72f, color.a),
-              waveSpeed, waveHeight, 1.0f, 0.35f, 0.8f, time, camera);
+              waveSpeed, waveHeight, 1.0f, 0.35f, 0.8f,
+              Math::Vector3::Zero, 1.0f, time, camera);
 }
 
 void GPURenderer3D::DrawWater(const Math::Vector3& position,
@@ -1013,6 +1050,48 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
                               float specularIntensity,
                               float time,
                               const Camera3D& camera) {
+    DrawWater(position, width, length, shallowColor, deepColor,
+              waveSpeed, waveHeight, waveScale, choppiness, specularIntensity,
+              Math::Vector3::Zero, 1.0f, time, camera);
+}
+
+void GPURenderer3D::AddWaterRipple(const Math::Vector3& position,
+                                   float strength,
+                                   float time) noexcept {
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
+        !std::isfinite(position.z) || !std::isfinite(strength) ||
+        !std::isfinite(time)) {
+        return;
+    }
+    int slot = 0;
+    float oldest = m_WaterRipples[0].birthTime;
+    for (int i = 1; i < 4; ++i) {
+        if (m_WaterRipples[i].birthTime < oldest) {
+            oldest = m_WaterRipples[i].birthTime;
+            slot = i;
+        }
+    }
+    m_WaterRipples[slot] = {position, std::clamp(strength, 0.0f, 2.0f), time};
+}
+
+void GPURenderer3D::ClearWaterRipples() noexcept {
+    for (auto& ripple : m_WaterRipples) ripple = {};
+}
+
+void GPURenderer3D::DrawWater(const Math::Vector3& position,
+                              float width,
+                              float length,
+                              const Color& shallowColor,
+                              const Color& deepColor,
+                              float waveSpeed,
+                              float waveHeight,
+                              float waveScale,
+                              float choppiness,
+                              float specularIntensity,
+                              const Math::Vector3& flow,
+                              float foamIntensity,
+                              float time,
+                              const Camera3D& camera) {
     const auto isFiniteColor = [](const Color& value) {
         return std::isfinite(value.r) && std::isfinite(value.g) &&
                std::isfinite(value.b) && std::isfinite(value.a);
@@ -1021,6 +1100,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
         !std::isfinite(position.z) || !std::isfinite(width) || !std::isfinite(length) ||
         !std::isfinite(waveSpeed) || !std::isfinite(waveHeight) || !std::isfinite(waveScale) ||
         !std::isfinite(choppiness) || !std::isfinite(specularIntensity) || !std::isfinite(time) ||
+        !std::isfinite(flow.x) || !std::isfinite(flow.z) || !std::isfinite(foamIntensity) ||
         !isFiniteColor(shallowColor) || !isFiniteColor(deepColor) ||
         width <= 0.0f || length <= 0.0f) {
         return;
@@ -1102,6 +1182,22 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
         glUniform3f(m_wLightDir, sunDir.x, sunDir.y, sunDir.z);
     }
     glUniform3f(m_wLightColor, m_LightColor.r, m_LightColor.g, m_LightColor.b);
+    glUniform2f(m_wFlow, std::clamp(flow.x, -20.0f, 20.0f),
+                std::clamp(flow.z, -20.0f, 20.0f));
+    glUniform1f(m_wFoam, std::clamp(foamIntensity, 0.0f, 2.0f));
+    int rippleCount = 0;
+    for (int i = 0; i < 4; ++i) {
+        const auto& ripple = m_WaterRipples[i];
+        const float age = time - ripple.birthTime;
+        if (!std::isfinite(ripple.birthTime) || age < 0.0f || age > 4.5f ||
+            ripple.strength <= 0.001f) {
+            continue;
+        }
+        glUniform4f(m_wRipples[rippleCount],
+                    ripple.position.x, ripple.position.z, ripple.birthTime, ripple.strength);
+        ++rippleCount;
+    }
+    glUniform1i(m_wRippleCount, rippleCount);
 
     const GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
     GLboolean depthMaskWasEnabled = GL_TRUE;

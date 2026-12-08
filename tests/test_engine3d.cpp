@@ -986,6 +986,31 @@ void TestCollision3DAndPhysicsWorld() {
     collisionWorld.RemoveBody(bodyB);
     assert(collisionWorld.GetBodies().size() == 1u);
 
+    Physics::PhysicsWorld3D waterWorld(Math::Vector3::Zero);
+    waterWorld.ClearGroundPlane();
+    Physics::WaterSurface3D surface;
+    surface.height = 0.0f;
+    surface.density = 1.0f;
+    surface.drag = 4.0f;
+    surface.flow = {2.0f, 0.0f, 0.0f};
+    surface.waveHeight = 0.05f;
+    surface.waveSpeed = 1.0f;
+    waterWorld.SetWater(surface);
+    auto buoyantBody = waterWorld.CreateBody();
+    buoyantBody->position = {0.0f, -0.25f, 0.0f};
+    buoyantBody->radius = 0.5f;
+    buoyantBody->SetMass(0.5f);
+    buoyantBody->velocity = {0.0f, 0.0f, 0.0f};
+    int waterEvents = 0;
+    waterWorld.onWaterInteraction = [&](Physics::RigidBody3D&,
+                                        const Physics::WaterInteraction3D& interaction) {
+        if (interaction.entered) ++waterEvents;
+    };
+    for (int i = 0; i < 60; ++i) waterWorld.Step(1.0f / 60.0f);
+    assert(waterEvents > 0);
+    assert(buoyantBody->position.y >= -0.5f);
+    assert(buoyantBody->velocity.x > 0.25f);
+
     std::cout << "  ✓ 3D collision queries and physics integration passed!" << std::endl;
 }
 

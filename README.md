@@ -122,14 +122,14 @@ Header agregador: `#include "Engine/2D/Engine2D.hpp"`.
 | **Material** | `Material3D` estilo **PBR**: albedo, metallic, roughness, specular, emissive, AO, IOR, subsurface, mapas (albedo, normal, metallic, roughness, AO, emissive) e tiling/offset de UV. `FogSettings` para névoa por distância |
 | **Sky** | `SkyRenderer` / `SkySettings`: espalhamento Rayleigh/Mie, disco solar, estrelas e suporte a nuvens no renderizador geral. O viewport 3D do editor mantém nuvens e cirros desativados; os renderizadores GPU e software exibem o gradiente atmosférico até abaixo do horizonte e usam `groundColor` para a grade |
 | **Colisão** | `Collision3D`: testes esfera-esfera, AABB-AABB e esfera-AABB, além de raycasts contra esferas e AABBs |
-| **Física** | `PhysicsWorld3D` com passo fixo e subpassos, gravidade, corpos esféricos dinâmicos/estáticos/cinemáticos, plano de chão e resposta de colisão com restituição e atrito |
+| **Física** | `PhysicsWorld3D` com passo fixo e subpassos, gravidade, corpos esféricos dinâmicos/estáticos/cinemáticos, plano de chão, superfícies de água com flutuação, densidade, arrasto e correnteza, além de eventos de entrada/saída da água |
 | **Renderers** | Três caminhos de renderização — veja abaixo |
 
 **Renderizadores 3D:**
 
 | Renderer | Onde roda | Destaques |
 |---|---|---|
-| `GPURenderer3D` | **Usado pelo editor no Android** — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL com iluminação GGX aproximada, fog exponencial, tone mapping ACES, gamma, sombras direcionais no plano do chão, céu atmosférico procedural e água animada com ondas, cores rasa/profunda e reflexo especular do sol |
+| `GPURenderer3D` | **Usado pelo editor no Android** — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL móveis com ondas direcionais, correnteza, Fresnel realista, espuma, reflexo especular do sol, cores rasa/profunda e ondulações leves geradas por interações físicas |
 | `GLES3Renderer3D` | OpenGL ES 3.0 (Android ou `SHARP_HAS_GLES3`) | Renderer com suporte a texturas PBR (normal map, cache de texturas), grade do editor (`DrawGrid`) e céu. Sem GLES, compila como stub e `Initialize()` retorna `false` |
 | `SoftwareRenderer3D` | CPU (qualquer plataforma; usado na viewport desktop) | Interpolação perspectiva, near-plane clipping, iluminação por material roughness/metallic, fog, ACES, gamma, alpha blending, superfície de água animada, `DepthBuffer` e sombras direcionais aproximadas no plano do chão |
 
@@ -156,7 +156,7 @@ Atalho de nomes: `Engine/EngineAliases.hpp` expõe `Sharp::Engine::Framebuffer`,
 - **Painel inicial de cena (estilo Godot):** quando não há cena aberta, oferece *Criar Cena 2D* / *Criar Cena 3D*. Cenas novas ficam **em memória** (`[Em Memória]`) até serem salvas como `Scenes/Cena2D.shcn` ou `Scenes/Cena3D.shcn`.
 - **Cena principal:** modal *Selecionar Cena Principal* lista os `.shcn` do projeto; a escolha é salva em `project.sharp` (`mainScene=`).
 - **Árvore de cena** com nodes 2D, 3D e cenas 3D aninhadas. `Cena3D` pode ser adicionada a uma cena 2D para compor hierarquias 2.5D; cada `Sky3D` cria `Sun3D` como filho.
-- **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão. `Sky3D` edita as cores do céu e da grade; `Sun3D` controla o sol e só pode ser filho de `Sky3D`; `Water3D` configura cores, dimensões, ondas e brilho especular solar.
+- **Inspetor:** transform (posição, rotação, escala), visibilidade, cor, física/colisão. `Sky3D` edita as cores do céu e da grade; `Sun3D` controla o sol e só pode ser filho de `Sky3D`; `Water3D` configura cores, dimensões, ondas, correnteza, espuma, densidade e brilho especular solar.
 - **Viewport 2D** renderizada pelo `SoftwareRenderer2D` e enviada para uma textura ImGui.
 - **Viewport 3D** renderizada pelo `SoftwareRenderer3D` no Desktop e pelo `GPURenderer3D` (FBO) no Android: começa vazia (apenas céu e chão), com luz direcional seguindo o sol do `Sky3D`. Navegação por **joysticks virtuais** com deadzone radial e multitoque (fallback mouse no desktop).
 - **Gerenciador de arquivos:** busca e ordenação com pastas primeiro; arquivos OBJ abrem uma prévia 3D renderizada de verdade. *Cancelar* fecha a prévia sem alterar a cena; *Adicionar* insere o modelo na cena 3D aberta ou cria uma cena 3D dedicada quando necessário. Outros formatos de modelo ainda não têm loader.
@@ -246,6 +246,7 @@ PHYSICS <bodyType> <massa> <atrito> <quique> <forma>
 VISUAL <textura|-> <mesh|->
 SCRIPT <script|->
 SKY ...            (apenas em nós Sky3D)
+WATER ...          (cor, ondas, tamanho, cores, correnteza e espuma em nós Water3D)
 ```
 
 ### Plataformas
@@ -417,6 +418,8 @@ Esse teste não faz parte do CTest nem dos workflows atuais.
 - [x] Build Android automatizado (CI)
 - [x] Layout responsivo do editor para retrato e telas estreitas
 - [x] Colisão e física 3D básica com passo fixo
+- [x] Água 3D realista para mobile: ondas, correnteza, espuma, Fresnel e ondulações de interação
+- [x] Flutuação 3D, arrasto hidrodinâmico e eventos de entrada/saída da água
 - [x] Sombras direcionais aproximadas nos renderizadores GPU e software
 - [ ] Suporte a Windows (Win32)
 - [ ] Renderização acelerada por GPU (OpenGL/Vulkan) no Desktop

@@ -127,6 +127,22 @@ public:
                    float specularIntensity,
                    float time,
                    const Camera3D& camera);
+    void DrawWater(const Math::Vector3& position,
+                   float width,
+                   float length,
+                   const Color& shallowColor,
+                   const Color& deepColor,
+                   float waveSpeed,
+                   float waveHeight,
+                   float waveScale,
+                   float choppiness,
+                   float specularIntensity,
+                   const Math::Vector3& flow,
+                   float foamIntensity,
+                   float time,
+                   const Camera3D& camera);
+    void AddWaterRipple(const Math::Vector3& position, float strength, float time) noexcept;
+    void ClearWaterRipples() noexcept;
 
     void DrawGrid(const Camera3D& camera,
                   float spacing = 1.0f,
@@ -245,10 +261,20 @@ private:
     GLint m_wCameraPos      = -1;
     GLint m_wLightDir       = -1;
     GLint m_wLightColor     = -1;
+    GLint m_wFlow           = -1;
+    GLint m_wFoam           = -1;
+    GLint m_wRipples[4]     = {-1, -1, -1, -1};
+    GLint m_wRippleCount    = -1;
     GLuint m_WaterVAO       = 0;
     GLuint m_WaterVBO       = 0;
     GLuint m_WaterEBO       = 0;
     GLsizei m_WaterIndexCount = 0;
+    struct WaterRipple {
+        Math::Vector3 position{0.0f, 0.0f, 0.0f};
+        float strength = 1.0f;
+        float birthTime = 0.0f;
+    };
+    WaterRipple m_WaterRipples[4];
 
     // ── GPU mesh cache ────────────────────────────────────────
     struct MeshGPU {

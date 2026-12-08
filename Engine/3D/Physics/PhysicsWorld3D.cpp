@@ -84,6 +84,32 @@ void PhysicsWorld3D::SetGroundPlane(float height) noexcept {
     }
 }
 
+void PhysicsWorld3D::SetWater(const WaterSurface3D& surface) noexcept {
+    if (!IsFinite(surface.flow) || !std::isfinite(surface.height) ||
+        !std::isfinite(surface.density) || !std::isfinite(surface.drag) ||
+        !std::isfinite(surface.waveHeight) || !std::isfinite(surface.waveSpeed) ||
+        !std::isfinite(surface.waveScale)) {
+        return;
+    }
+    water = surface;
+    water.density = std::clamp(water.density, 0.0f, 2.0f);
+    water.drag = std::clamp(water.drag, 0.0f, 20.0f);
+    water.waveHeight = std::max(0.0f, water.waveHeight);
+    water.waveSpeed = std::clamp(water.waveSpeed, 0.0f, 8.0f);
+    water.waveScale = std::clamp(water.waveScale, 0.05f, 8.0f);
+    waterEnabled = true;
+}
+
+float PhysicsWorld3D::GetWaterSurfaceHeight(float x, float z) const noexcept {
+    if (!waterEnabled || !std::isfinite(x) || !std::isfinite(z)) return water.height;
+    const float scale = water.waveScale;
+    const float phaseA = (x * 0.72f + z * 0.23f) * scale + waterElapsedTime * water.waveSpeed;
+    const float phaseB = (z * 0.71f - x * 0.34f) * scale - waterElapsedTime * water.waveSpeed * 0.73f;
+    return water.height +
+        std::sin(phaseA) * water.waveHeight * 0.65f +
+        std::cos(phaseB) * water.waveHeight * 0.35f;
+}
+
 void PhysicsWorld3D::Step(float deltaTime) {
     if (!std::isfinite(deltaTime) || deltaTime <= 0.0f) {
         return;
@@ -109,12 +135,56 @@ void PhysicsWorld3D::Step(float deltaTime) {
 }
 
 void PhysicsWorld3D::SimulateStep(float deltaTime) {
+    waterElapsedTime += deltaTime;
     for (const auto& body : bodies) {
         if (!body || !body->enabled || body->type != BodyType3D::Dynamic) {
             continue;
         }
         const float inverseMass = body->GetInverseMass();
-        body->velocity += (gravity + body->accumulatedForce * inverseMass) * deltaTime;
+        Math::Vector3 acceleration = gravity + body->accumulatedForce * inverseMass;
+
+        if (waterEnabled) {
+            const float radius = SafeNonNegative(body->radius);
+            const float surface = GetWaterSurfaceHeight(body->position.x, body->position.z);
+            const float lower = body->position.y - radius;
+            const float upper = body->position.y + radius;
+            float submergedFraction = 0.0f;
+            if (upper > surface) {
+                const float submergedDepth = std::clamp(surface - lower, 0.0f, radius * 2.0f);
+                submergedFraction = submergedDepth / std::max(radius * 2.0f, 1e-6f);
+            }
+
+            if (submergedFraction > 0.0f) {
+                acceleration -= gravity * (water.density * submergedFraction);
+                const Math::Vector3 relativeFlow = water.flow - body->velocity;
+                const float drag = std::clamp(
+                    water.drag * submergedFraction, 0.0f, 20.0f);
+                acceleration += relativeFlow * drag;
+            }
+
+            const bool wasInWater = body->inWater;
+            const bool isInWater = submergedFraction > 0.05f;
+            if (isInWater != wasInWater) {
+                body->inWater = isInWater;
+                if (onWaterInteraction) {
+                    WaterInteraction3D interaction;
+                    interaction.entered = isInWater;
+                    interaction.exited = wasInWater;
+                    interaction.submergedFraction = submergedFraction;
+                    interaction.impactSpeed =
+                        std::clamp(std::abs(body->velocity.y), 0.0f, 30.0f);
+                    onWaterInteraction(*body, interaction);
+                }
+            }
+        } else if (body->inWater) {
+            body->inWater = false;
+            if (onWaterInteraction) {
+                onWaterInteraction(*body, WaterInteraction3D{
+                    false, true, 0.0f, std::clamp(std::abs(body->velocity.y), 0.0f, 30.0f)});
+            }
+        }
+
+        body->velocity += acceleration * deltaTime;
         const float damping = std::exp(-SafeNonNegative(body->linearDamping) * deltaTime);
         body->velocity *= damping;
         body->position += body->velocity * deltaTime;

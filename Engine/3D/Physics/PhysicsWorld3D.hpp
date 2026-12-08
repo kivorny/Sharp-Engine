@@ -44,6 +44,24 @@ private:
     BodyType3D type;
     float mass = 1.0f;
     Math::Vector3 accumulatedForce{0.0f, 0.0f, 0.0f};
+    bool inWater = false;
+};
+
+struct WaterSurface3D {
+    float height = 0.0f;
+    float density = 1.0f;
+    float drag = 2.5f;
+    float waveHeight = 0.0f;
+    float waveSpeed = 0.0f;
+    float waveScale = 1.0f;
+    Math::Vector3 flow{0.0f, 0.0f, 0.0f};
+};
+
+struct WaterInteraction3D {
+    bool entered = false;
+    bool exited = false;
+    float submergedFraction = 0.0f;
+    float impactSpeed = 0.0f;
 };
 
 class PhysicsWorld3D {
@@ -69,11 +87,17 @@ public:
     [[nodiscard]] int GetMaxSubSteps() const noexcept { return maxSubSteps; }
     void SetGroundPlane(float height) noexcept;
     void ClearGroundPlane() noexcept { groundPlaneEnabled = false; }
+    void SetWater(const WaterSurface3D& water) noexcept;
+    void ClearWater() noexcept { waterEnabled = false; }
+    [[nodiscard]] bool HasWater() const noexcept { return waterEnabled; }
+    [[nodiscard]] const WaterSurface3D& GetWater() const noexcept { return water; }
+    [[nodiscard]] float GetWaterSurfaceHeight(float x, float z) const noexcept;
 
     void Step(float deltaTime);
 
     std::function<void(RigidBody3D&, RigidBody3D&, const Collision::CollisionManifold3D&)>
         onCollision;
+    std::function<void(RigidBody3D&, const WaterInteraction3D&)> onWaterInteraction;
 
 private:
     std::vector<std::shared_ptr<RigidBody3D>> bodies;
@@ -82,6 +106,9 @@ private:
     int maxSubSteps = 8;
     float groundHeight = 0.0f;
     bool groundPlaneEnabled = true;
+    WaterSurface3D water;
+    bool waterEnabled = false;
+    float waterElapsedTime = 0.0f;
 
     void SimulateStep(float deltaTime);
 };
