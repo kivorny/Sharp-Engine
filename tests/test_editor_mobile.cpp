@@ -5,6 +5,7 @@
 #include "Functions/Editor/EditorFunctions.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -169,6 +170,19 @@ int main() {
         RenderFrame(editor, 1024, 720);
         assert(editor.GetLeftHubSize().x > 0.0f);
         assert(editor.GetRightHubSize().x > 0.0f);
+        // Touch-friendly side panels: node tree 22% (min 180px), inspector 24% (min 200px, max 32%).
+        assert(editor.GetLeftHubSize().x >= 180.0f);
+        assert(std::abs(editor.GetLeftHubSize().x - 1024.0f * 0.22f) < 1.0f);
+        assert(editor.GetRightHubSize().x >= 200.0f);
+        assert(std::abs(editor.GetRightHubSize().x - 1024.0f * 0.24f) < 1.0f);
+        editor.SetRightHubSize(1000.0f, 0.0f);
+        RenderFrame(editor, 1024, 720);
+        assert(editor.GetRightHubSize().x <= 1024.0f * 0.32f + 1.0f);
+        editor.SetRightHubSize(0.0f, 0.0f);
+        RenderFrame(editor, 800, 720);
+        assert(editor.GetLeftHubSize().x >= 180.0f);
+        assert(editor.GetRightHubSize().x >= 200.0f);
+        RenderFrame(editor, 1024, 720);
         assert(editor.GetCentralViewportSize().x > 1024.0f * 0.5f);
 
         editor.SetWorkspaceMode(WorkspaceMode::Mode3D);

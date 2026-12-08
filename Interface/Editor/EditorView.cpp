@@ -521,6 +521,9 @@ void EditorView::EnsureSceneNodeIcons() {
         {"sky", "Functions/Editor/Tools/images nodes/3D/Sky.svg"},
         {"sun", "Functions/Editor/Tools/images nodes/3D/Sun.svg"},
         {"water", "Functions/Editor/Tools/images nodes/3D/Water.svg"},
+        {"posicao", "Functions/Editor/Tools/images nodes/3D/Position.svg"},
+        {"rotacao", "Functions/Editor/Tools/images nodes/3D/Rotation.svg"},
+        {"escala", "Functions/Editor/Tools/images nodes/3D/Scale.svg"},
     };
     for (const auto& icon : icons) {
         if (m_SceneNodeIconIDs.contains(icon.key)) continue;
@@ -974,9 +977,9 @@ void EditorView::UpdateVirtualJoysticks(const ImVec2& viewportPos,
         return;
     }
 
-    const float joystickOuterRadius = 50.0f * scale;
-    const float joystickKnobRadius = 20.0f * scale;
-    const float joystickMargin = 12.0f * scale;
+    const float joystickOuterRadius = 65.0f * scale;
+    const float joystickKnobRadius = 28.0f * scale;
+    const float joystickMargin = 16.0f * scale;
     const float joystickCenterY = viewportPos.y + contentSize.y - joystickMargin - joystickOuterRadius;
     const ImVec2 leftJoystickCenter(viewportPos.x + joystickMargin + joystickOuterRadius, joystickCenterY);
     const ImVec2 rightJoystickCenter(viewportPos.x + contentSize.x - joystickMargin - joystickOuterRadius, joystickCenterY);
@@ -1341,10 +1344,13 @@ void EditorView::UpdateAndRender(float deltaTime) {
 
     // Left and Right Hubs span between below Top Bar (plus margin) and above screen bottom (plus margin)
     // Compact side panels keep most of the width available to the scene.
-    float defaultHubW = std::clamp(io.DisplaySize.x * 0.16f, 120.0f * scale, 200.0f * scale);
-    float defaultInspectorW = std::clamp(io.DisplaySize.x * 0.19f, 160.0f * scale, 220.0f * scale);
-    float maxHubW = std::max(160.0f * scale, io.DisplaySize.x * 0.25f);
-    float minHubW = 120.0f * scale;
+    // Touch-friendly side panels: node tree 22% (min 180px), inspector 24% (min 200px, max 32%).
+    float minHubW = 180.0f * scale;
+    float minInspectorW = 200.0f * scale;
+    float maxInspectorW = std::max(minInspectorW, io.DisplaySize.x * 0.32f);
+    float maxHubW = std::max(minHubW, io.DisplaySize.x * 0.32f);
+    float defaultHubW = std::min(std::max(io.DisplaySize.x * 0.22f, minHubW), maxHubW);
+    float defaultInspectorW = std::min(std::max(io.DisplaySize.x * 0.24f, minInspectorW), maxInspectorW);
     float minHubH = 100.0f * scale;
     float maxHubH = contentH;
 
@@ -1354,8 +1360,8 @@ void EditorView::UpdateAndRender(float deltaTime) {
         : ((m_LeftHubCustomHeight > 0.0f) ? std::clamp(m_LeftHubCustomHeight, minHubH, maxHubH) : contentH);
 
     float rightHubW = mobileLayout ? 0.0f
-        : ((m_RightHubCustomWidth > 0.0f) ? std::clamp(m_RightHubCustomWidth, minHubW, maxHubW)
-                                          : std::min(defaultInspectorW, maxHubW));
+        : ((m_RightHubCustomWidth > 0.0f) ? std::clamp(m_RightHubCustomWidth, minInspectorW, maxInspectorW)
+                                          : defaultInspectorW);
     float rightHubH = mobileLayout ? 0.0f
         : ((m_RightHubCustomHeight > 0.0f) ? std::clamp(m_RightHubCustomHeight, minHubH, maxHubH) : contentH);
 
@@ -2026,9 +2032,10 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     return std::any_of(node->children.begin(), node->children.end(), hasSearchMatch);
                 };
                 std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawNode;
-                const float nodeRowHeight = 44.0f * scale;
+                // Minimum 48px rows so nodes are easy to tap and labels never get clipped.
+                const float nodeRowHeight = std::max(48.0f * scale, ImGui::GetFontSize() + 24.0f * scale);
                 const float nodeFramePaddingY = std::max(
-                    11.0f * scale, (nodeRowHeight - ImGui::GetFontSize()) * 0.5f);
+                    12.0f * scale, (nodeRowHeight - ImGui::GetFontSize()) * 0.5f);
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                                     ImVec2(8.0f * scale, nodeFramePaddingY));
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f * scale);
@@ -2255,6 +2262,16 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             ImGui::CloseCurrentPopup();
                         };
                         ImGui::Spacing();
+                        ImGui::BeginDisabled(actionNode == root);
+                        if (ImGui::Button("Duplicar", ImVec2(-1.0f, 44.0f * scale)))
+                            queueAction(SceneNodeAction::Duplicate);
+                        if (ImGui::Button("Cortar", ImVec2(-1.0f, 44.0f * scale)))
+                            queueAction(SceneNodeAction::Cut);
+                        ImGui::EndDisabled();
+                        ImGui::BeginDisabled(!m_CutSceneNode);
+                        if (ImGui::Button("Colar", ImVec2(-1.0f, 44.0f * scale)))
+                            queueAction(SceneNodeAction::Paste);
+                        ImGui::EndDisabled();
                         ImGui::BeginDisabled(actionNode == root);
                         if (ImGui::Button("Excluir", ImVec2(-1.0f, 44.0f * scale)))
                             queueAction(SceneNodeAction::Delete);
@@ -2702,9 +2719,9 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
         int vpW = static_cast<int>(contentSize.x);
         int vpH = static_cast<int>(contentSize.y);
         const bool has3DViewport = m_WorkspaceMode == WorkspaceMode::Mode3D && vpW > 4 && vpH > 4;
-        const float joystickOuterRadius = 50.0f * scale;
-        const float joystickKnobRadius = 20.0f * scale;
-        const float joystickMargin = 12.0f * scale;
+        const float joystickOuterRadius = 65.0f * scale;
+        const float joystickKnobRadius = 28.0f * scale;
+        const float joystickMargin = 16.0f * scale;
         const float joystickCenterY = viewportPos.y + contentSize.y - joystickMargin - joystickOuterRadius;
         const ImVec2 leftJoystickCenter(viewportPos.x + joystickMargin + joystickOuterRadius, joystickCenterY);
         const ImVec2 rightJoystickCenter(viewportPos.x + contentSize.x - joystickMargin - joystickOuterRadius, joystickCenterY);
@@ -2791,6 +2808,137 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             }
 
             if (has3DViewport) {
+                // 3D toolbar: translucent rounded bar with transform modes and quick actions.
+                EnsureSceneNodeIcons();
+                const float btn = 40.0f * scale;
+                const float pad = 6.0f * scale;
+                const float spacing = 6.0f * scale;
+                const ImVec2 barPos(viewportPos.x + 8.0f * scale, viewportPos.y + 8.0f * scale);
+                const float barMaxW = std::max(btn, contentSize.x - 16.0f * scale);
+                const char* quickLabels[] = {"Grade", "Focar", "Reset"};
+                float quickW[3];
+                float barW = pad * 2.0f + (btn + spacing) * 3.0f + spacing;
+                for (int i = 0; i < 3; ++i) {
+                    quickW[i] = ImGui::CalcTextSize(quickLabels[i]).x + 18.0f * scale;
+                    barW += quickW[i] + spacing;
+                }
+                barW = std::min(barW, barMaxW);
+                const float barH = btn + pad * 2.0f;
+                dl->AddRectFilled(barPos, ImVec2(barPos.x + barW, barPos.y + barH),
+                                  IM_COL32(18, 22, 30, 190), 10.0f * scale);
+                dl->AddRect(barPos, ImVec2(barPos.x + barW, barPos.y + barH),
+                            IM_COL32(0, 180, 216, 90), 10.0f * scale, 0, 1.0f);
+
+                struct ModeButton { const char* id; const char* icon; const char* tip; const char* fallback; };
+                static constexpr ModeButton modes[] = {
+                    {"##Tool3DPos", "posicao", "Posição", "P"},
+                    {"##Tool3DRot", "rotacao", "Rotação", "R"},
+                    {"##Tool3DScale", "escala", "Escala", "E"},
+                };
+                float x = barPos.x + pad;
+                const float y = barPos.y + pad;
+                for (int i = 0; i < 3; ++i) {
+                    ImGui::SetCursorScreenPos(ImVec2(x, y));
+                    if (ImGui::InvisibleButton(modes[i].id, ImVec2(btn, btn)))
+                        m_3DTransformMode = i;
+                    ImGui::SetItemTooltip("%s", modes[i].tip);
+                    const bool active = m_3DTransformMode == i;
+                    const bool hovered = ImGui::IsItemHovered();
+                    const ImU32 bg = active ? IM_COL32(0, 180, 216, 230)
+                                   : hovered ? IM_COL32(48, 58, 72, 220) : IM_COL32(32, 38, 48, 200);
+                    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + btn, y + btn), bg, 8.0f * scale);
+                    const auto icon = m_SceneNodeIconIDs.find(modes[i].icon);
+                    if (icon != m_SceneNodeIconIDs.end()) {
+                        const float inset = 7.0f * scale;
+                        dl->AddImage(icon->second, ImVec2(x + inset, y + inset),
+                                     ImVec2(x + btn - inset, y + btn - inset));
+                    } else {
+                        const ImVec2 ts = ImGui::CalcTextSize(modes[i].fallback);
+                        dl->AddText(ImVec2(x + (btn - ts.x) * 0.5f, y + (btn - ts.y) * 0.5f),
+                                    IM_COL32(255, 255, 255, 240), modes[i].fallback);
+                    }
+                    x += btn + spacing;
+                }
+                x += spacing;
+
+                const auto rootNode = m_Functions.GetRootNode();
+                const auto selectedNode = rootNode ? rootNode->FindById(m_Functions.GetSelectedNodeId()) : nullptr;
+                for (int i = 0; i < 3; ++i) {
+                    if (x + quickW[i] > barPos.x + barW) break;
+                    ImGui::SetCursorScreenPos(ImVec2(x, y));
+                    ImGui::PushID(i);
+                    const bool clicked = ImGui::InvisibleButton("##Tool3DQuick", ImVec2(quickW[i], btn));
+                    const bool hovered = ImGui::IsItemHovered();
+                    ImGui::PopID();
+                    const bool toggledOn = (i == 0 && m_Show3DGrid);
+                    const ImU32 bg = toggledOn ? IM_COL32(0, 120, 150, 220)
+                                   : hovered ? IM_COL32(48, 58, 72, 220) : IM_COL32(32, 38, 48, 200);
+                    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + quickW[i], y + btn), bg, 8.0f * scale);
+                    const ImVec2 ts = ImGui::CalcTextSize(quickLabels[i]);
+                    dl->AddText(ImVec2(x + (quickW[i] - ts.x) * 0.5f, y + (btn - ts.y) * 0.5f),
+                                IM_COL32(235, 240, 245, 245), quickLabels[i]);
+                    if (clicked) {
+                        if (i == 0) {
+                            m_Show3DGrid = !m_Show3DGrid;
+                        } else if (i == 1) {
+                            if (selectedNode) {
+                                const Math::Vector3 target(selectedNode->position[0],
+                                                           selectedNode->position[1],
+                                                           selectedNode->position[2]);
+                                m_CameraPos = target + ComputeCameraForward() * -6.0f;
+                            }
+                        } else {
+                            m_CameraPos = Math::Vector3(0.0f, 2.4f, 7.0f);
+                            m_CameraYaw = 3.14159265f;
+                            m_CameraPitch = -0.16f;
+                        }
+                    }
+                    x += quickW[i] + spacing;
+                }
+
+                // Transform fields for the selected 3D node, shown under the bar.
+                const bool is3DNode = selectedNode &&
+                    (selectedNode->type == "MeshInstance3D" || selectedNode->type == "Node3D" ||
+                     selectedNode->type == Functions::EditorTools::kWater3DType ||
+                     selectedNode->type == "Camera3D" || selectedNode->type == "Light3D");
+                const ImVec2 infoPos(barPos.x, barPos.y + barH + 6.0f * scale);
+                if (is3DNode) {
+                    const bool isWater = selectedNode->type == Functions::EditorTools::kWater3DType;
+                    const float fieldsW = std::min(barMaxW, 300.0f * scale);
+                    const float rowH = ImGui::GetFrameHeightWithSpacing();
+                    const float fieldsH = rowH * (isWater ? 3.0f : 1.0f) + 12.0f * scale;
+                    dl->AddRectFilled(infoPos, ImVec2(infoPos.x + fieldsW, infoPos.y + fieldsH),
+                                      IM_COL32(18, 22, 30, 190), 10.0f * scale);
+                    ImGui::SetCursorScreenPos(ImVec2(infoPos.x + 8.0f * scale, infoPos.y + 6.0f * scale));
+                    ImGui::PushItemWidth(fieldsW - 90.0f * scale);
+                    bool changed = false;
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted("Posição");
+                    ImGui::SameLine(80.0f * scale + infoPos.x - ImGui::GetWindowPos().x);
+                    changed |= ImGui::DragFloat3("##ToolbarPos", &selectedNode->position[0], 0.05f);
+                    if (isWater) {
+                        ImGui::SetCursorScreenPos(ImVec2(infoPos.x + 8.0f * scale, ImGui::GetCursorScreenPos().y));
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted("Largura");
+                        ImGui::SameLine(80.0f * scale + infoPos.x - ImGui::GetWindowPos().x);
+                        changed |= ImGui::DragFloat("##ToolbarWaterW", &selectedNode->waterWidth, 0.1f, 0.1f, 10000.0f);
+                        ImGui::SetCursorScreenPos(ImVec2(infoPos.x + 8.0f * scale, ImGui::GetCursorScreenPos().y));
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted("Comprimento");
+                        ImGui::SameLine(80.0f * scale + infoPos.x - ImGui::GetWindowPos().x);
+                        changed |= ImGui::DragFloat("##ToolbarWaterL", &selectedNode->waterLength, 0.1f, 0.1f, 10000.0f);
+                    }
+                    ImGui::PopItemWidth();
+                    if (changed) SetModified(true);
+                } else {
+                    const char* hint = "Selecione um objeto 3D para editar a transformação";
+                    const ImVec2 ts = ImGui::CalcTextSize(hint);
+                    dl->AddRectFilled(infoPos, ImVec2(infoPos.x + ts.x + 16.0f * scale, infoPos.y + ts.y + 10.0f * scale),
+                                      IM_COL32(18, 22, 30, 170), 8.0f * scale);
+                    dl->AddText(ImVec2(infoPos.x + 8.0f * scale, infoPos.y + 5.0f * scale),
+                                IM_COL32(200, 210, 220, 230), hint);
+                }
+
                 DrawVirtualJoystick(dl, leftJoystickCenter, joystickOuterRadius,
                                     joystickKnobRadius, m_LeftStick);
                 DrawVirtualJoystick(dl, rightJoystickCenter, joystickOuterRadius,
