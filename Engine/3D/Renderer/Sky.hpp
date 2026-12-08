@@ -36,9 +36,9 @@ struct SkySettings {
     float sunIntensity = 5.0f;
     float sunDiscIntensity = 5.0f;
     float sunDiscSize = SunDiscAngularRadius;
-    float sunGlare = 0.65f;
+    float sunGlare = 0.85f;
     bool enableGodRays = true;
-    float godRaysIntensity = 0.28f;
+    float godRaysIntensity = 0.85f;
     float ambientIntensity = 0.10f;
     bool enableSunDisc = true;
 

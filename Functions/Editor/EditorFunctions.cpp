@@ -647,8 +647,8 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         bool skyEnabled = true;
         float skySunDirection[3]{0.42f, 0.66f, 0.36f};
         float skyTurbidity = 2.4f, skyRayleigh = 1.8f, skyMie = 0.0045f, skyMieDirectionalG = 0.82f;
-        float skyExposure = 0.55f, skySunIntensity = 3.0f, skySunDiscIntensity = 3.5f, skyAmbientIntensity = 0.12f;
-        float skySunDiscSize = 0.045f, skySunGlare = 0.65f, skyGodRaysIntensity = 0.28f;
+        float skyExposure = 0.70f, skySunIntensity = 4.5f, skySunDiscIntensity = 4.0f, skyAmbientIntensity = 0.12f;
+        float skySunDiscSize = 0.045f, skySunGlare = 0.85f, skyGodRaysIntensity = 0.85f;
         bool skyEnableGodRays = true;
         bool skyEnableSunDisc = true, skyEnableClouds = true, skyEnableStars = true;
         float skyCloudCoverage = 0.44f, skyCloudSharpness = 1.25f, skyCloudAltitude = 1200.0f;
@@ -765,11 +765,11 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             if (!(iss >> nd.skyCirrusScale)) nd.skyCirrusScale = 0.11f;
             if (!(iss >> nd.skyCirrusSpeed)) nd.skyCirrusSpeed = 0.2f;
             if (!(iss >> nd.skySunDiscSize)) nd.skySunDiscSize = 0.045f;
-            if (!(iss >> nd.skySunGlare)) nd.skySunGlare = 0.65f;
+            if (!(iss >> nd.skySunGlare)) nd.skySunGlare = 0.85f;
             int godRaysEnabled = 1;
             if (!(iss >> godRaysEnabled)) godRaysEnabled = 1;
             nd.skyEnableGodRays = (godRaysEnabled != 0);
-            if (!(iss >> nd.skyGodRaysIntensity)) nd.skyGodRaysIntensity = 0.28f;
+            if (!(iss >> nd.skyGodRaysIntensity)) nd.skyGodRaysIntensity = 0.85f;
             nd.hasSky = true;
             nd.skyEnabled = (en != 0);
             nd.skyEnableSunDisc = (sunDisc != 0);

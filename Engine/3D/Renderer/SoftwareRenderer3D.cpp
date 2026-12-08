@@ -250,10 +250,20 @@ void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
         return;
     }
 
-    constexpr int segments = 24;
+    // Tres ondas direcionais (antes eram duas senoides) + 48x48
+    // segmentos (antes 24x24): a superficie ganha cristas visiveis
+    // em vez de parecer um plano liso. A cor por vertice clareia as
+    // cristas e a borda (espuma rasa), e o material fica bem mais
+    // liso (roughness 0.08) para o brilho do sol aparecer.
+    constexpr int segments = 48;
     Geometry::Mesh3D mesh;
     mesh.vertices.reserve((segments + 1) * (segments + 1));
     mesh.indices.reserve(segments * segments * 6);
+    const Color lightAlbedo(
+        color.r + (1.0f - color.r) * 0.35f,
+        color.g + (1.0f - color.g) * 0.35f,
+        color.b + (1.0f - color.b) * 0.35f,
+        color.a);
     for (int z = 0; z <= segments; ++z) {
         const float v = static_cast<float>(z) / segments;
         const float localZ = (v - 0.5f) * length;
@@ -262,16 +272,33 @@ void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
             const float localX = (u - 0.5f) * width;
             const float phaseA = (localX + localZ) * 0.45f + time * waveSpeed;
             const float phaseB = (localX - localZ) * 0.31f - time * waveSpeed * 0.72f;
-            const float y = position.y + std::sin(phaseA) * waveHeight +
-                            std::cos(phaseB) * waveHeight * 0.45f;
+            const float phaseC = (localX * 0.8f - localZ * 0.6f) * 0.63f +
+                                 time * waveSpeed * 1.35f;
+            const float wave = std::sin(phaseA) + std::cos(phaseB) * 0.45f +
+                               std::sin(phaseC) * 0.22f;
+            const float y = position.y + wave * waveHeight;
             const float slopeX = std::cos(phaseA) * waveHeight * 0.45f -
-                                 std::sin(phaseB) * waveHeight * 0.1395f;
+                                 std::sin(phaseB) * waveHeight * 0.1395f +
+                                 std::cos(phaseC) * waveHeight * 0.1109f;
             const float slopeZ = std::cos(phaseA) * waveHeight * 0.45f +
-                                 std::sin(phaseB) * waveHeight * 0.1395f;
+                                 std::sin(phaseB) * waveHeight * 0.1395f -
+                                 std::cos(phaseC) * waveHeight * 0.0832f;
             const Math::Vector3 normal = Math::Vector3(-slopeX, 1.0f, -slopeZ).Normalized();
+            // Crista (0..1) clareia o vertice; a borda do plano vira
+            // agua rasa, como na beira de um lago.
+            const float crest = std::clamp(wave / 1.67f * 0.5f + 0.5f, 0.0f, 1.0f);
+            const float foamT = std::clamp((crest - 0.80f) / 0.20f, 0.0f, 1.0f);
+            const float foam = foamT * foamT * (3.0f - 2.0f * foamT);
+            const float edgeU = std::min(std::min(u, 1.0f - u), std::min(v, 1.0f - v));
+            const float shore = 1.0f - std::clamp(edgeU / 0.06f, 0.0f, 1.0f);
+            const float light = std::clamp(0.30f + 0.70f * crest + foam * 0.45f + shore * 0.45f,
+                                           0.0f, 1.0f);
+            const Color tint(0.30f + 0.70f * light,
+                             0.45f + 0.55f * light,
+                             0.55f + 0.45f * light, 1.0f);
             mesh.vertices.emplace_back(
                 Math::Vector3(position.x + localX, y, position.z + localZ),
-                normal, Math::Vector2(u, v));
+                normal, Math::Vector2(u, v), tint.ToRGBA8());
         }
     }
     for (int z = 0; z < segments; ++z) {
@@ -288,9 +315,9 @@ void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
     }
 
     Material3D material;
-    material.albedo = color;
-    material.roughness = 0.2f;
-    material.specular = 0.8f;
+    material.albedo = lightAlbedo;
+    material.roughness = 0.08f;
+    material.specular = 1.0f;
     DrawMesh(mesh, Math::Matrix4x4::Identity(), camera, material);
 }
 

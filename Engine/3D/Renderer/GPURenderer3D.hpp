@@ -16,6 +16,7 @@
 #include "Engine/3D/Geometry/Mesh3D.hpp"
 #include "Engine/2D/Renderer/Color.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <unordered_map>
 
@@ -77,6 +78,9 @@ public:
     void SetSky(const SkySettings& settings);
     void ClearSky() noexcept { m_SkyEnabled = false; }
     bool HasSky() const noexcept { return m_SkyEnabled; }
+    // Tempo da cena em segundos (anima a rotacao lenta dos raios
+    // solares). Opcional: sem ele os raios ficam estaticos.
+    void SetTime(float t) noexcept { m_Time = std::isfinite(t) ? t : 0.0f; }
     void DrawSky(const Camera3D& camera);
 
     // ── Geometry ──────────────────────────────────────────────
@@ -246,6 +250,7 @@ private:
     GLint m_sExposure       = -1;
     GLint m_sStarsEnabled   = -1;
     GLint m_sStarIntensity  = -1;
+    GLint m_sTime           = -1;
 
     // ── Water uniforms / geometry ────────────────────────────
     GLint m_wVP             = -1;
@@ -315,6 +320,7 @@ private:
     // ── Sky state ─────────────────────────────────────────────
     bool        m_SkyEnabled  = false;
     SkySettings m_SkySettings;
+    float       m_Time        = 0.0f;
 
     // ── Current frame size ────────────────────────────────────
     int m_Width  = 0;
