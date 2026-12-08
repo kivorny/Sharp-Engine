@@ -1331,6 +1331,14 @@ void EditorView::PresentViewportToTexture(int width, int height) {
 void EditorView::UpdateAndRender(float deltaTime) {
     Update(deltaTime);
 
+    // Fechar a prévia pedido fora do frame (botão Voltar do Android):
+    // CloseMeshPreview mexe em texturas do ImGui, então só roda aqui,
+    // dentro do frame.
+    if (m_CloseMeshPreviewRequested) {
+        m_CloseMeshPreviewRequested = false;
+        CloseMeshPreview();
+    }
+
     ImGuiIO& io = ImGui::GetIO();
     float scale = (io.FontGlobalScale > 0.0f) ? io.FontGlobalScale : 1.0f;
 
@@ -1469,6 +1477,12 @@ void EditorView::UpdateAndRender(float deltaTime) {
     RenderSceneTabActionsModal(scale);
     RenderSceneRenameModal(scale);
     RenderScriptCreationModal(scale);
+    // Pré-visualização de modelo 3D: modal de nível superior, desenhado
+    // por último (acima de todo o resto), junto com os outros modais —
+    // e NÃO dentro do RenderBottomHub.
+    if (m_ShowMeshPreview) {
+        RenderMeshPreviewModal(scale);
+    }
 
     ImGui::End();
 
@@ -3447,11 +3461,6 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
 
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
-
-    // ── Preview 3D flutuante sobre o editor ───────────────────
-    if (m_ShowMeshPreview) {
-        RenderMeshPreviewModal(scale);
-    }
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -3488,6 +3497,8 @@ void EditorView::OpenMeshPreview(const std::string& relativePath) {
     m_PreviewMeshScale = 1.0f;
     m_PreviewRotation = 0.0f;
     ResetPreviewView();
+    m_OpenMeshPreviewPopupRequested = true;
+    m_Functions.AddLog("[INFO] Pré-visualização do modelo: " + relativePath);
     // Mesh carregada de forma lazy no primeiro frame de RenderMeshPreviewModal
 }
 
@@ -3495,6 +3506,7 @@ void EditorView::CloseMeshPreview() {
     // Fechar a prévia não altera nada na cena: nenhum nó é criado,
     // nenhuma cena é criada e nada é salvo. Só limpa o estado da prévia.
     m_ShowMeshPreview   = false;
+    m_OpenMeshPreviewPopupRequested = false;
     m_PreviewMeshLoaded = false;
     m_PreviewMeshPath.clear();
     m_PreviewPartNames.clear();
@@ -3618,13 +3630,13 @@ void EditorView::RenderMeshPreview(int width, int height) {
     ImGuiSoftwareRenderer::UpdateTexture(m_PreviewTextureID, m_PreviewTexture);
 }
 
-void EditorView::AddPreviewMeshToScene(const std::string& displayName) {
+bool EditorView::AddPreviewMeshToScene(const std::string& displayName) {
     // Só adiciona o que foi carregado de verdade. Antes, formatos sem
     // loader (.fbx, .gltf...) também adicionavam — e a viewport mostrava
     // um cubo no lugar do modelo, sem nenhum aviso.
     if (!m_PreviewMeshLoaded) {
         m_Functions.AddLog("[ERROR] Não foi possível adicionar o modelo: a prévia não carregou.");
-        return;
+        return false;
     }
 
     // Nome do nó raiz: o nome do arquivo, sem extensão e sem caracteres
@@ -3647,7 +3659,7 @@ void EditorView::AddPreviewMeshToScene(const std::string& displayName) {
     auto root = m_Functions.AddModelToScene(m_PreviewMeshPath, m_PreviewPartNames, nodeName);
     if (!root) {
         m_Functions.AddLog("[ERROR] Não foi possível adicionar o modelo à cena 3D.");
-        return;
+        return false;
     }
     if (!m_PreviewMaterialWarning.empty()) {
         m_Functions.AddLog("[WARN] " + m_PreviewMaterialWarning);
@@ -3655,6 +3667,7 @@ void EditorView::AddPreviewMeshToScene(const std::string& displayName) {
     m_Functions.StageCurrentScene();
     SetModified(true);
     SetWorkspaceMode(WorkspaceMode::Mode3D);
+    return true;
 }
 
 // ────────────────────────────────────────────────────────────
@@ -3668,9 +3681,27 @@ void EditorView::AddPreviewMeshToScene(const std::string& displayName) {
 //
 //  O modal mostra: ícone 3D grande, nome do arquivo, stats
 //  (vértices / triângulos), e os dois botões.
+//
+//  IMPORTANTE — usa BeginPopupModal, igual a todos os outros
+//  modais do editor. NÃO voltar a fazer overlay próprio com
+//  SetNextWindowFocus() todo frame: o FocusWindow() do ImGui
+//  limpa o ActiveId quando o foco muda de janela raiz, e o
+//  overlay focado todo frame roubava o clique dos botões do
+//  modal antes do toque ser solto — Cancelar e Adicionar nunca
+//  completavam o clique (nem no desktop, nem no Android).
 // ────────────────────────────────────────────────────────────
 void EditorView::RenderMeshPreviewModal(float scale) {
     ImGuiIO& io = ImGui::GetIO();
+
+    // Popup modal padrão do ImGui (igual aos outros modais do editor):
+    // OpenPopup uma vez ao abrir; BeginPopupModal cuida de foco,
+    // ordem na tela e bloqueio de cliques atrás do modal.
+    constexpr const char* popupId = "MeshPreview";
+    if (m_OpenMeshPreviewPopupRequested) {
+        ImGui::OpenPopup(popupId);
+        m_OpenMeshPreviewPopupRequested = false;
+    }
+    if (!m_ShowMeshPreview) return;
 
     // ── Nome curto e extensão ────────────────────────────────
     std::string shortName = m_PreviewMeshPath;
@@ -3730,35 +3761,17 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         }
     }
 
-    // ── Overlay escuro: janela real em tela cheia (bloqueia cliques atrás) ─
-    // Tudo é desenhado em janelas ImGui normais (não no foreground draw list),
-    // para que os botões fiquem SEMPRE acima do fundo do modal.
-    ImGui::SetNextWindowPos(ImVec2(0, 0));
-    ImGui::SetNextWindowSize(io.DisplaySize);
-    ImGui::SetNextWindowFocus(); // overlay acima do editor
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.62f));
-    ImGui::Begin("##MeshPreviewOverlay", nullptr,
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
-        ImGuiWindowFlags_NoFocusOnAppearing);
-    bool overlayClicked = ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-    ImGui::End();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar();
-
     // ── Dimensões do modal ────────────────────────────────────
-    // Mais alto que antes (500 → 700) para caber os controles da
-    // prévia e as opções de importação sem apertar a área 3D.
+    // Alto o bastante para caber os controles da prévia sem
+    // apertar a área 3D.
     const float modalW = std::min(600.0f * scale, io.DisplaySize.x * 0.94f);
     const float modalH = std::min(700.0f * scale, io.DisplaySize.y * 0.96f);
     const float pad    = 16.0f * scale;
     const float radius = 14.0f * scale;
 
     ImGui::SetNextWindowPos(ImVec2((io.DisplaySize.x - modalW) * 0.5f,
-                                   (io.DisplaySize.y - modalH) * 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(modalW, modalH));
-    ImGui::SetNextWindowFocus(); // sempre acima do overlay
+                                   (io.DisplaySize.y - modalH) * 0.5f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(modalW, modalH), ImGuiCond_Appearing);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,    ImVec2(pad, pad));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,   radius);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
@@ -3766,15 +3779,19 @@ void EditorView::RenderMeshPreviewModal(float scale) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,      ImVec2(10.0f * scale, 10.0f * scale));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.067f, 0.082f, 0.106f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Border,   ImVec4(0.0f, 0.706f, 0.847f, 0.45f));
-    ImGui::Begin("##MeshPreviewModal", nullptr,
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
-        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (!ImGui::BeginPopupModal(popupId, &m_ShowMeshPreview,
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(5);
+        return;
+    }
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wPos = ImGui::GetWindowPos();
     const float innerW = modalW - pad * 2.0f;
-    bool requestClose = overlayClicked && !ImGui::IsWindowHovered();
+    bool requestClose = false;
 
     // ── Cabeçalho: ícone + nome + badge + botão vermelho de fechar ─
     const float headerH = 34.0f * scale;
@@ -3814,7 +3831,10 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.95f, 0.30f, 0.33f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.70f, 0.14f, 0.18f, 1.0f));
         const ImVec2 bp = ImGui::GetCursorScreenPos();
-        if (ImGui::Button("##ClosePreview", ImVec2(closeS, closeS))) requestClose = true;
+        if (ImGui::Button("##ClosePreview", ImVec2(closeS, closeS))) {
+            m_Functions.AddLog("[INFO] Pré-visualização fechada (X): nada foi adicionado à cena.");
+            requestClose = true;
+        }
         const float xi = closeS * 0.28f;
         const ImU32 xc = IM_COL32(255, 255, 255, 255);
         dl->AddLine(ImVec2(bp.x + xi, bp.y + xi), ImVec2(bp.x + closeS - xi, bp.y + closeS - xi), xc, 2.5f * scale);
@@ -4002,7 +4022,10 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.24f, 0.30f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.26f, 0.31f, 0.38f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
-        if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) requestClose = true;
+        if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
+            m_Functions.AddLog("[INFO] Pré-visualização fechada (Cancelar): nada foi adicionado à cena.");
+            requestClose = true;
+        }
         ImGui::PopStyleColor(4);
 
         ImGui::SameLine(0.0f, btnGap);
@@ -4017,6 +4040,7 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.50f, 0.62f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         if (ImGui::Button("+  Adicionar a Cena", ImVec2(btnW, btnH))) {
+            m_Functions.AddLog("[INFO] Adicionar a Cena: " + shortName);
             AddPreviewMeshToScene(shortName);
             requestClose = true;
         }
@@ -4024,11 +4048,15 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         if (!canAdd) ImGui::EndDisabled();
     }
 
-    ImGui::End();
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        m_Functions.AddLog("[INFO] Pré-visualização fechada (Esc): nada foi adicionado à cena.");
+        requestClose = true;
+    }
+    if (requestClose) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(5);
 
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) requestClose = true;
     if (requestClose) CloseMeshPreview();
 }
 

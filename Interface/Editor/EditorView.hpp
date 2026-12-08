@@ -99,6 +99,16 @@ public:
     void SetExitConfirmModalOpen(bool open) noexcept { m_ShowExitConfirmModal = open; }
 
     [[nodiscard]] bool IsSelectMainSceneModalOpen() const noexcept { return m_ShowSelectMainSceneModal; }
+
+    // Pré-visualização de modelo 3D (modal do gerenciador de arquivos)
+    [[nodiscard]] bool IsMeshPreviewOpen() const noexcept { return m_ShowMeshPreview; }
+    // Fecha a prévia no próximo frame do editor. Usado pelo botão Voltar
+    // do Android, que roda fora do frame do ImGui: CloseMeshPreview mexe
+    // em texturas do ImGui e só pode rodar dentro do frame.
+    void RequestCloseMeshPreview() noexcept { m_CloseMeshPreviewRequested = true; }
+    // Test / automation hook: abre a prévia de um modelo 3D (o mesmo que
+    // tocar no cartão do arquivo no gerenciador de arquivos).
+    void OpenMeshPreviewForTest(const std::string& relativePath) { OpenMeshPreview(relativePath); }
     [[nodiscard]] bool HasActiveScene() const noexcept { return !m_Functions.GetCurrentScenePath().empty(); }
 
     // Menu Actions
@@ -336,6 +346,8 @@ private:
 
     // ── Preview 3D do gerenciador de arquivos ─────────────────
     bool m_ShowMeshPreview    = false;
+    bool m_OpenMeshPreviewPopupRequested = false; // OpenPopup("MeshPreview") no próximo frame
+    bool m_CloseMeshPreviewRequested = false;     // fechar a prévia no próximo frame (botão Voltar)
     std::string m_PreviewMeshPath;              // caminho relativo do .obj
     Geometry::Mesh3D m_PreviewMesh;             // mesh carregado para preview
     bool m_PreviewMeshLoaded  = false;
@@ -371,7 +383,9 @@ private:
     void CloseMeshPreview();
     void RenderMeshPreviewModal(float scale);
     void RenderMeshPreview(int width, int height);
-    void AddPreviewMeshToScene(const std::string& displayName);
+    // Adiciona o modelo da prévia à cena. Retorna false se a prévia não
+    // carregou ou se AddModelToScene falhou (o motivo vai para o Console).
+    bool AddPreviewMeshToScene(const std::string& displayName);
     void ResetPreviewView();
 
     // Viewport workspace UI states
