@@ -82,6 +82,10 @@ bool ParseScene(std::istream& input, SceneData& scene, std::string& error) {
             valid = static_cast<bool>(row >> node.texturePath >> node.meshPath);
             if (node.texturePath == "-") node.texturePath.clear();
             if (node.meshPath == "-") node.meshPath.clear();
+        } else if (tag == "MESHPART") {
+            int partIndex = -1;
+            valid = static_cast<bool>(row >> partIndex);
+            if (valid) node.meshPartIndex = partIndex;
         } else if (tag == "SCRIPT") {
             valid = static_cast<bool>(row >> node.scriptPath);
             if (node.scriptPath == "-") node.scriptPath.clear();

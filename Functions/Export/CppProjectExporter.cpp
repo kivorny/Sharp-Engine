@@ -96,6 +96,10 @@ bool ReadFlag(std::istream& input, bool& value) {
             valid = static_cast<bool>(row >> node.texturePath >> node.meshPath);
             if (node.texturePath == "-") node.texturePath.clear();
             if (node.meshPath == "-") node.meshPath.clear();
+        } else if (tag == "MESHPART") {
+            int partIndex = -1;
+            valid = static_cast<bool>(row >> partIndex);
+            if (valid) node.meshPartIndex = partIndex;
         } else if (tag == "SCRIPT") {
             valid = static_cast<bool>(row >> node.scriptPath);
             if (node.scriptPath == "-") node.scriptPath.clear();
@@ -278,8 +282,12 @@ void EmitScene(std::ostringstream& output, const std::string& functionName,
                << "        nodes[" << i << "]->bounce = " << FloatLiteral(node.bounce) << ";\n"
                << "        nodes[" << i << "]->collisionShape = " << node.collisionShape << ";\n"
                << "        nodes[" << i << "]->texturePath = \"" << EscapeCppString(node.texturePath) << "\";\n"
-               << "        nodes[" << i << "]->meshPath = \"" << EscapeCppString(node.meshPath) << "\";\n"
-               << "        nodes[" << i << "]->scriptPath = \"" << EscapeCppString(node.scriptPath) << "\";\n"
+               << "        nodes[" << i << "]->meshPath = \"" << EscapeCppString(node.meshPath) << "\";\n";
+        if (node.meshPartIndex != -1) {
+            output << "        nodes[" << i << "]->meshPartIndex = "
+                   << node.meshPartIndex << ";\n";
+        }
+        output << "        nodes[" << i << "]->scriptPath = \"" << EscapeCppString(node.scriptPath) << "\";\n"
                << "        nodes[" << i << "]->hasSkySettings = " << (node.hasSky ? "true" : "false") << ";\n";
         if (node.hasSky) {
             output << "        nodes[" << i << "]->skyEnabled = " << (node.skyEnabled ? "true" : "false") << ";\n";

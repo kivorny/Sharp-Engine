@@ -1173,6 +1173,99 @@ void TestOBJMaterialsAndBounds() {
     std::cout << "  ✓ OBJ materials and bounds tests passed!" << std::endl;
 }
 
+void TestOBJParts() {
+    std::cout << "[Test] OBJ groups/materials split into mesh parts..." << std::endl;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "sharp_obj_parts_test";
+    fs::create_directories(dir);
+
+    // .obj com objeto, grupos e um grupo com nome de esqueleto.
+    // Cada parte vira um trecho contíguo do buffer de índices.
+    {
+        std::ofstream obj(dir / "modelo.obj");
+        obj << "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nv 1 1 0\nv 1 0 1\n"
+            << "o Corpo\n"
+            << "f 1 2 3\nf 1 3 4\n"
+            << "g Braco\n"
+            << "f 1 2 5\n"
+            << "g Armature\n"
+            << "f 2 5 6\n";
+    }
+    const Loaders::OBJResult res = Loaders::LoadOBJ((dir / "modelo.obj").string());
+    assert(res.success);
+    assert(res.parts.size() == 3);
+    assert(res.parts[0].name == "Corpo");
+    assert(res.parts[0].indexStart == 0);
+    assert(res.parts[0].indexCount == 6);   // 2 triângulos
+    assert(res.parts[1].name == "Braco");
+    assert(res.parts[1].indexStart == 6);
+    assert(res.parts[1].indexCount == 3);   // 1 triângulo
+    assert(res.parts[2].name == "Armature");
+    assert(res.parts[2].indexStart == 9);
+    assert(res.parts[2].indexCount == 3);
+    // As partes cobrem o buffer inteiro, sem buraco e sem sobreposição.
+    assert(res.mesh.indices.size() == 12);
+    assert(res.mesh.parts.size() == res.parts.size());
+    for (size_t i = 0; i < res.parts.size(); ++i) {
+        assert(res.mesh.parts[i].name == res.parts[i].name);
+        assert(res.mesh.parts[i].indexStart == res.parts[i].indexStart);
+        assert(res.mesh.parts[i].indexCount == res.parts[i].indexCount);
+    }
+
+    // Sem grupos nem objetos: as faces são separadas pelo material.
+    {
+        std::ofstream mtl(dir / "cores.mtl");
+        mtl << "newmtl Vermelho\nKd 1.0 0.0 0.0\n"
+            << "newmtl Azul\nKd 0.0 0.0 1.0\n";
+        std::ofstream obj(dir / "cores.obj");
+        obj << "mtllib cores.mtl\n"
+            << "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+            << "usemtl Vermelho\nf 1 2 3\n"
+            << "usemtl Azul\nf 1 3 4\n";
+    }
+    const Loaders::OBJResult byMaterial = Loaders::LoadOBJ((dir / "cores.obj").string());
+    assert(byMaterial.success);
+    assert(byMaterial.parts.size() == 2);
+    assert(byMaterial.parts[0].name == "Vermelho");
+    assert(byMaterial.parts[1].name == "Azul");
+    assert(byMaterial.parts[0].indexCount == 3);
+    assert(byMaterial.parts[1].indexCount == 3);
+
+    // Sem grupo, objeto ou material: uma única parte.
+    {
+        std::ofstream obj(dir / "simples.obj");
+        obj << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    }
+    const Loaders::OBJResult single = Loaders::LoadOBJ((dir / "simples.obj").string());
+    assert(single.success);
+    assert(single.parts.size() == 1);
+    assert(single.parts[0].name == "Modelo");
+    assert(single.parts[0].indexStart == 0);
+    assert(single.parts[0].indexCount == 3);
+
+    // STL: sem grupos, uma única parte com o nome do arquivo.
+    {
+        std::ofstream stl(dir / "peca.stl");
+        stl << "solid peca\n"
+            << "  facet normal 0 0 1\n"
+            << "    outer loop\n"
+            << "      vertex 0 0 0\n"
+            << "      vertex 1 0 0\n"
+            << "      vertex 0 1 0\n"
+            << "    endloop\n"
+            << "  endfacet\n"
+            << "endsolid peca\n";
+    }
+    const Loaders::OBJResult stlRes = Loaders::LoadSTL((dir / "peca.stl").string());
+    assert(stlRes.success);
+    assert(stlRes.parts.size() == 1);
+    assert(stlRes.parts[0].name == "peca");
+    assert(stlRes.parts[0].indexCount == 3);
+
+    fs::remove_all(dir);
+    std::cout << "  ✓ OBJ parts tests passed!" << std::endl;
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
@@ -1180,6 +1273,7 @@ void RunEngine3DTests() {
     TestTransform3D();
     TestMesh3D();
     TestOBJMaterialsAndBounds();
+    TestOBJParts();
     TestMeshPrimitives();
     TestDepthBuffer();
     TestSoftwareRenderer3D();

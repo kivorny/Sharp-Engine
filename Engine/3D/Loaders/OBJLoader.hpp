@@ -9,7 +9,16 @@
 //    vn  normais
 //    vt  coordenadas UV
 //    f   faces triangulares e quads (fan-triangulation)
-//    o / g  objetos / grupos → todos fundidos em uma única malha
+//    o / g  objetos / grupos → viram "partes" da malha (OBJResult::parts):
+//             cada parte é um trecho contíguo do buffer de índices com
+//             o nome do objeto/grupo. Quando o arquivo não tem `o` nem
+//             `g`, as faces são separadas pelo material (usemtl); sem
+//             material, há uma única parte com o nome do arquivo.
+//             O .obj NÃO tem ossos/armature: se um grupo se chamar
+//             "armature", "bone", "esqueleto" etc., o editor mostra o
+//             filho como "Esqueleto", mas é só o nome — esqueleto de
+//             verdade (com animação) só virá com um loader de formato
+//             que tenha ossos (FBX/GLTF, fora deste escopo).
 //    mtllib / usemtl  → materiais .mtl (cor difusa Kd, ambiente Ka,
 //                       especular Ks, brilho Ns, opacidade d e map_Kd)
 //    # comentários
@@ -50,10 +59,24 @@ struct OBJMaterial {
     bool hasDiffuseTexture = false;
 };
 
+// Uma parte do modelo: trecho contíguo de `mesh.indices` com o nome
+// do objeto/grupo (ou do material) de onde as faces vieram. Os nomes
+// estão na ordem em que aparecem no arquivo; `indexStart`/`indexCount`
+// são contados em índices. Sem `o`/`g`/`usemtl`, há uma única parte.
+struct OBJPart {
+    std::string name;
+    size_t indexStart = 0;
+    size_t indexCount = 0;
+};
+
 struct OBJResult {
     Geometry::Mesh3D mesh;
     bool  success = false;
     std::string errorMessage;
+    // Partes do modelo, na ordem do arquivo (vazia só quando falha).
+    // `mesh.parts` carrega a mesma lista, para a viewport desenhar
+    // cada parte separadamente sem precisar recarregar o arquivo.
+    std::vector<OBJPart> parts;
     // Materiais do .mtl, na ordem em que foram definidos (vazio
     // quando o .obj não referencia nenhum mtllib).
     std::vector<OBJMaterial> materials;

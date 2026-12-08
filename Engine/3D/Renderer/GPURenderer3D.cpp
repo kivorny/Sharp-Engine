@@ -69,6 +69,8 @@ void GPURenderer3D::DrawMesh(const Geometry::Mesh3D&, const Math::Matrix4x4&,
                              const Camera3D&, const Material3D&) {}
 void GPURenderer3D::DrawMesh(const Geometry::Mesh3D&, const Math::Transform3D&,
                              const Camera3D&, const Material3D&) {}
+void GPURenderer3D::DrawMeshPart(const Geometry::Mesh3D&, const Math::Matrix4x4&,
+                                 const Camera3D&, const Material3D&, size_t, size_t) {}
 void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&,
                               float, float, float, const Camera3D&) {}
 void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&, const Color&,
@@ -1225,6 +1227,16 @@ void GPURenderer3D::DrawMesh(const Geometry::Mesh3D& mesh,
     DrawMeshInternal(mesh, modelMatrix, camera, material, false, 0.0f, 0.0f);
 }
 
+void GPURenderer3D::DrawMeshPart(const Geometry::Mesh3D& mesh,
+                                 const Math::Matrix4x4& modelMatrix,
+                                 const Camera3D& camera,
+                                 const Material3D& material,
+                                 size_t indexStart,
+                                 size_t indexCount) {
+    DrawMeshInternal(mesh, modelMatrix, camera, material, false, 0.0f, 0.0f,
+                     indexStart, indexCount);
+}
+
 void GPURenderer3D::DrawWater(const Math::Vector3& position,
                               float width,
                               float length,
@@ -1451,8 +1463,15 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
                                       const Material3D& material,
                                       bool shadowPass,
                                       float receiverHeight,
-                                      float shadowOpacity) {
+                                      float shadowOpacity,
+                                      size_t indexStart,
+                                      size_t indexCount) {
     if (!m_MeshProg || mesh.vertices.empty() || mesh.indices.empty()) return;
+    // Trecho fora do buffer (ou vazio) não desenha nada.
+    if (indexCount != 0) {
+        if (indexStart >= mesh.indices.size() || indexCount < 3) return;
+        indexCount = std::min(indexCount, mesh.indices.size() - indexStart);
+    }
 
     UploadMeshIfNeeded(mesh);
     const void* key = static_cast<const void*>(&mesh);
@@ -1555,7 +1574,13 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     }
 
     glBindVertexArray(gpu.vao);
-    glDrawElements(GL_TRIANGLES, gpu.indexCount, GL_UNSIGNED_INT, nullptr);
+    if (indexCount == 0) {
+        glDrawElements(GL_TRIANGLES, gpu.indexCount, GL_UNSIGNED_INT, nullptr);
+    } else {
+        // Desenha só o trecho pedido do buffer de índices.
+        glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(indexCount), GL_UNSIGNED_INT,
+                       reinterpret_cast<const void*>(indexStart * sizeof(uint32_t)));
+    }
     glBindVertexArray(0);
 
     if (shadowPass) {
