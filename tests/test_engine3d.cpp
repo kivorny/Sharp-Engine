@@ -1,7 +1,10 @@
 #include "Engine/3D/Engine3D.hpp"
+#include "Engine/3D/Loaders/OBJLoader.hpp"
 #include <iostream>
 #include <cassert>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 using namespace Sharp;
@@ -1087,12 +1090,96 @@ void TestCloudLightingAndTransparency() {
     assert(lightingResponse > 0.1f);
 }
 
+void TestOBJMaterialsAndBounds() {
+    std::cout << "[Test] OBJ .mtl materials, vertex colors and Mesh3D bounds..." << std::endl;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "sharp_obj_mtl_test";
+    fs::create_directories(dir);
+
+    // .mtl com duas cores e uma textura (arquivo vazio, só para existir).
+    {
+        std::ofstream mtl(dir / "test.mtl");
+        mtl << "newmtl Vermelho\nKd 1.0 0.0 0.0\nKa 0.2 0.0 0.0\n"
+            << "map_Kd tex.png\n"
+            << "newmtl Azul\nKd 0.0 0.0 1.0\n";
+    }
+    { std::ofstream tex(dir / "tex.png"); tex << "x"; }
+    {
+        std::ofstream obj(dir / "test.obj");
+        obj << "mtllib test.mtl\n"
+            << "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+            << "usemtl Vermelho\nf 1 2 3\n"
+            << "usemtl Azul\nf 1 3 4\n";
+    }
+    const Loaders::OBJResult res = Loaders::LoadOBJ((dir / "test.obj").string());
+    assert(res.success);
+    assert(res.materials.size() == 2);
+    assert(res.materials[0].name == "Vermelho");
+    assert(std::abs(res.materials[0].diffuse[0] - 1.0f) < 1e-5f);
+    assert(res.materials[0].hasDiffuseTexture);
+    assert(res.diffuseTextureExists);
+    assert(res.diffuseTexturePath.size() >= 7 &&
+           res.diffuseTexturePath.compare(res.diffuseTexturePath.size() - 7, 7, "tex.png") == 0);
+    // Cor difusa (Kd) aplicada na cor por vértice de cada face.
+    // São 6 vértices: v1 e v3 aparecem nos dois materiais e a
+    // deduplicação separa por material.
+    assert(res.mesh.vertices.size() == 6);
+    const auto red = Renderer::Color::FromRGBA8(res.mesh.vertices[0].color);
+    assert(std::abs(red.r - 1.0f) < 1e-5f && std::abs(red.g) < 1e-5f);
+    const auto blue = Renderer::Color::FromRGBA8(res.mesh.vertices[3].color);
+    assert(std::abs(blue.b - 1.0f) < 1e-5f && std::abs(blue.r) < 1e-5f);
+
+    // .mtl ausente: carrega mesmo assim, com aviso, sem cores.
+    {
+        std::ofstream obj(dir / "no_mtl.obj");
+        obj << "mtllib falta.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Nada\nf 1 2 3\n";
+    }
+    const Loaders::OBJResult noMtl = Loaders::LoadOBJ((dir / "no_mtl.obj").string());
+    assert(noMtl.success);
+    assert(noMtl.materials.empty());
+    assert(!noMtl.materialWarning.empty());
+
+    // Textura referenciada mas ausente: aviso, sem falhar.
+    {
+        std::ofstream mtl(dir / "missing_tex.mtl");
+        mtl << "newmtl ComTextura\nKd 0.5 0.5 0.5\nmap_Kd falta.png\n";
+        std::ofstream obj(dir / "missing_tex.obj");
+        obj << "mtllib missing_tex.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl ComTextura\nf 1 2 3\n";
+    }
+    const Loaders::OBJResult noTex = Loaders::LoadOBJ((dir / "missing_tex.obj").string());
+    assert(noTex.success);
+    assert(!noTex.diffuseTextureExists);
+    assert(!noTex.materialWarning.empty());
+
+    // Bounds e escala para a altura-alvo (usados pela prévia/importação).
+    const auto cube = Geometry::Mesh3D::CreateCube(2.0f);
+    const auto cubeBounds = cube.ComputeBounds();
+    assert(cubeBounds.valid);
+    assert(std::abs(cubeBounds.min.x + 1.0f) < 1e-5f);
+    assert(std::abs(cubeBounds.max.x - 1.0f) < 1e-5f);
+    assert(std::abs(cubeBounds.largestExtent - 2.0f) < 1e-5f);
+    assert(std::abs(Geometry::Mesh3D::ScaleToHeight(cubeBounds, 2.0f) - 1.0f) < 1e-5f);
+    assert(std::abs(Geometry::Mesh3D::ScaleToHeight(cubeBounds, 4.0f) - 2.0f) < 1e-5f);
+    Geometry::Mesh3D tall(
+        {Geometry::Vertex3D({-1.0f, 0.0f, -1.0f}), Geometry::Vertex3D({1.0f, 0.0f, 1.0f}),
+         Geometry::Vertex3D({0.0f, 4.0f, 0.0f})},
+        {0, 1, 2});
+    const auto tallBounds = tall.ComputeBounds();
+    assert(std::abs(tallBounds.extent.y - 4.0f) < 1e-5f);
+    assert(std::abs(Geometry::Mesh3D::ScaleToHeight(tallBounds, 2.0f) - 0.5f) < 1e-5f);
+    assert(std::abs(Geometry::Mesh3D::ScaleToHeight(Geometry::Mesh3D::Bounds{}, 2.0f) - 1.0f) < 1e-5f);
+
+    fs::remove_all(dir);
+    std::cout << "  ✓ OBJ materials and bounds tests passed!" << std::endl;
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
     TestMatrix4x4();
     TestTransform3D();
     TestMesh3D();
+    TestOBJMaterialsAndBounds();
     TestMeshPrimitives();
     TestDepthBuffer();
     TestSoftwareRenderer3D();

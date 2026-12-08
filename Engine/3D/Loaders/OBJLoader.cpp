@@ -5,6 +5,7 @@
 
 #include "Engine/3D/Loaders/OBJLoader.hpp"
 
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -68,11 +69,14 @@ static FaceIndex ParseFaceToken(const char*& p) {
 }
 
 // ── Chave para deduplicação de vértices ──────────────────────
+// `mat` é o índice do material da face: o mesmo vértice OBJ com
+// materiais diferentes vira vértices distintos, para que a cor
+// difusa (Kd) de cada material seja aplicada por face.
 
 struct VertKey {
-    int v, vt, vn;
+    int v, vt, vn, mat;
     bool operator==(const VertKey& o) const noexcept {
-        return v == o.v && vt == o.vt && vn == o.vn;
+        return v == o.v && vt == o.vt && vn == o.vn && mat == o.mat;
     }
 };
 
@@ -85,10 +89,113 @@ struct VertKeyHash {
             h = (h << 6) | (h >> 26);
             h *= 16777619u;
         };
-        mix(k.v); mix(k.vt); mix(k.vn);
+        mix(k.v); mix(k.vt); mix(k.vn); mix(k.mat);
         return h;
     }
 };
+
+// ── Leitura de .mtl ───────────────────────────────────────────
+
+static std::string TrimCopy(const std::string& s) {
+    const size_t first = s.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return std::string();
+    const size_t last = s.find_last_not_of(" \t\r\n");
+    return s.substr(first, last - first + 1);
+}
+
+// Pasta de um caminho ("Assets/3D/modelo.obj" → "Assets/3D/"), "" sem pasta.
+static std::string DirectoryOf(const std::string& path) {
+    const size_t slash = path.find_last_of("/\\");
+    if (slash == std::string::npos) return std::string();
+    return path.substr(0, slash + 1);
+}
+
+struct MTLData {
+    std::vector<OBJMaterial> list;                 // na ordem definida no .mtl
+    std::unordered_map<std::string, size_t> byName;
+    bool found = false;
+};
+
+static bool ParseFloats(std::istringstream& stream, float* out, int count) {
+    for (int i = 0; i < count; ++i) {
+        if (!(stream >> out[i])) return false;
+    }
+    return true;
+}
+
+// Lê um .mtl. Nunca lança: arquivo ausente só marca found=false.
+static MTLData LoadMTLFile(const std::string& path) {
+    MTLData data;
+    std::ifstream file(path);
+    if (!file.is_open()) return data;
+    data.found = true;
+
+    std::string line;
+    OBJMaterial* current = nullptr;
+    while (std::getline(file, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::istringstream stream(line);
+        std::string keyword;
+        if (!(stream >> keyword)) continue;
+        if (keyword[0] == '#') continue;
+
+        if (keyword == "newmtl") {
+            std::string name;
+            std::getline(stream, name);
+            name = TrimCopy(name);
+            if (name.empty()) { current = nullptr; continue; }
+            auto it = data.byName.find(name);
+            if (it != data.byName.end()) {
+                current = &data.list[it->second];
+            } else {
+                OBJMaterial mat;
+                mat.name = name;
+                data.byName[name] = data.list.size();
+                data.list.push_back(std::move(mat));
+                current = &data.list.back();
+            }
+        } else if (current == nullptr) {
+            continue;
+        } else if (keyword == "Kd") {
+            ParseFloats(stream, current->diffuse, 3);
+        } else if (keyword == "Ka") {
+            ParseFloats(stream, current->ambient, 3);
+        } else if (keyword == "Ks") {
+            ParseFloats(stream, current->specular, 3);
+        } else if (keyword == "Ns") {
+            stream >> current->shininess;
+        } else if (keyword == "d") {
+            stream >> current->opacity;
+        } else if (keyword == "Tr") {
+            float tr = 0.0f;
+            if (stream >> tr) current->opacity = 1.0f - tr;
+        } else if (keyword == "map_Kd") {
+            // Opções ("-s 1 1 1 ...") vêm antes; o arquivo é o último token.
+            std::string token, last;
+            while (stream >> token) last = token;
+            if (!last.empty()) {
+                if (last.size() >= 2 && last.front() == '"' && last.back() == '"')
+                    last = last.substr(1, last.size() - 2);
+                current->diffuseTextureFile = last;
+                current->hasDiffuseTexture = true;
+            }
+        }
+    }
+    return data;
+}
+
+static uint32_t ColorFromRGB(float r, float g, float b, float a) {
+    // Mesmo empacotamento de Renderer::Color::ToRGBA8():
+    // byte 0 = R, byte 1 = G, byte 2 = B, byte 3 = A.
+    auto byte = [](float v) {
+        return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+    };
+    const uint32_t ri = byte(r);
+    const uint32_t gi = byte(g);
+    const uint32_t bi = byte(b);
+    const uint32_t ai = byte(a);
+    return ri | (gi << 8) | (bi << 16) | (ai << 24);
+}
 
 // ── Cálculo de normais por face (flat shading) ────────────────
 
@@ -133,8 +240,16 @@ OBJResult LoadOBJ(const std::string& filePath) {
     bool hasNormals = false;
     bool hasUVs     = false;
 
-    // Faces como lista de FaceIndex (cada face tem 3+ vértices)
-    std::vector<std::vector<FaceIndex>> faces;
+    // Faces como lista de FaceIndex (cada face tem 3+ vértices).
+    // `material` é o nome do material ativo (usemtl) quando a face
+    // foi lida; "" quando nenhum material estava ativo.
+    struct ObjFace {
+        std::vector<FaceIndex> indices;
+        std::string material;
+    };
+    std::vector<ObjFace> faces;
+    std::string mtlLibFile;        // mtllib (primeiro encontrado)
+    std::string currentMaterial;   // usemtl ativo
 
     // Reservas iniciais razoáveis
     positions.reserve(1024);
@@ -203,16 +318,57 @@ OBJResult LoadOBJ(const std::string& filePath) {
             }
 
             if (face.size() >= 3) {
-                faces.push_back(std::move(face));
+                faces.push_back(ObjFace{std::move(face), currentMaterial});
             }
         }
-        // ── o / g / s / mtllib / usemtl → ignorados ──────────
+        // ── mtllib ───────────────────────────────────────────
+        else if (std::strncmp(p, "mtllib", 6) == 0 && (p[6] == ' ' || p[6] == '\t')) {
+            if (mtlLibFile.empty()) {
+                std::string name(p + 7);
+                mtlLibFile = TrimCopy(name);
+            }
+        }
+        // ── usemtl ───────────────────────────────────────────
+        else if (std::strncmp(p, "usemtl", 6) == 0 && (p[6] == ' ' || p[6] == '\t')) {
+            std::string name(p + 7);
+            currentMaterial = TrimCopy(name);
+        }
+        // ── o / g / s → ignorados ────────────────────────────
         // (já tratados por não entrar em nenhum branch acima)
     }
 
     if (positions.empty()) {
         result.errorMessage = "Arquivo OBJ sem vertices: " + filePath;
         return result;
+    }
+
+    // ── Materiais (.mtl) ──────────────────────────────────────
+    // Carrega depois do parse do .obj porque o usemtl pode citar
+    // um material definido em qualquer ponto do .mtl.
+    MTLData mtl;
+    if (!mtlLibFile.empty()) {
+        const std::string objDir = DirectoryOf(filePath);
+        const std::string mtlPath = objDir + mtlLibFile;
+        mtl = LoadMTLFile(mtlPath);
+        result.materials = mtl.list;
+        if (!mtl.found) {
+            result.materialWarning = "Arquivo .mtl '" + mtlLibFile +
+                "' nao encontrado — modelo sem cores de material.";
+        } else {
+            // Textura difusa do primeiro material que referencia uma.
+            for (const auto& mat : mtl.list) {
+                if (!mat.hasDiffuseTexture) continue;
+                result.diffuseTexturePath = DirectoryOf(mtlPath) + mat.diffuseTextureFile;
+                std::error_code ec;
+                result.diffuseTextureExists =
+                    std::filesystem::exists(result.diffuseTexturePath, ec);
+                if (!result.diffuseTextureExists) {
+                    result.materialWarning = "Textura '" + mat.diffuseTextureFile +
+                        "' nao encontrada — modelo sem textura.";
+                }
+                break;
+            }
+        }
     }
 
     // ── Montagem de vértices deduplicados ─────────────────────
@@ -229,13 +385,21 @@ OBJResult LoadOBJ(const std::string& filePath) {
     const int nNrm = static_cast<int>(normals.size());
     const int nUV  = static_cast<int>(uvs.size());
 
-    auto getOrAdd = [&](const FaceIndex& fi) -> uint32_t {
+    // Índice do material na lista do .mtl (-1 = sem material).
+    auto materialIndex = [&](const std::string& name) -> int {
+        if (name.empty()) return -1;
+        auto it = mtl.byName.find(name);
+        if (it == mtl.byName.end()) return -1;
+        return static_cast<int>(it->second);
+    };
+
+    auto getOrAdd = [&](const FaceIndex& fi, int matIndex) -> uint32_t {
         // Resolve para 0-based
         int iv  = ResolveIndex(fi.v,  nPos);
         int ivn = hasNormals ? ResolveIndex(fi.vn, nNrm) : -1;
         int ivt = hasUVs     ? ResolveIndex(fi.vt, nUV)  : -1;
 
-        VertKey key{ iv, ivt, ivn };
+        VertKey key{ iv, ivt, ivn, matIndex };
 
         auto it = cache.find(key);
         if (it != cache.end()) return it->second;
@@ -256,7 +420,15 @@ OBJResult LoadOBJ(const std::string& filePath) {
             vert.uv.y = uvs[static_cast<size_t>(ivt)].y;
         }
 
-        vert.color = 0xFFFFFFFF;
+        // Cor difusa (Kd) do material da face. Sem material, branco:
+        // a prévia e a viewport mostram o modelo com a luz do ambiente.
+        if (matIndex >= 0 && matIndex < static_cast<int>(mtl.list.size())) {
+            const OBJMaterial& mat = mtl.list[static_cast<size_t>(matIndex)];
+            vert.color = ColorFromRGB(mat.diffuse[0], mat.diffuse[1],
+                                      mat.diffuse[2], mat.opacity);
+        } else {
+            vert.color = 0xFFFFFFFF;
+        }
 
         uint32_t idx = static_cast<uint32_t>(vertices.size());
         vertices.push_back(vert);
@@ -266,10 +438,11 @@ OBJResult LoadOBJ(const std::string& filePath) {
 
     // Fan-triangulation: f v0 v1 v2 v3... → (v0,v1,v2), (v0,v2,v3), ...
     for (const auto& face : faces) {
-        uint32_t i0 = getOrAdd(face[0]);
-        for (size_t k = 1; k + 1 < face.size(); ++k) {
-            uint32_t ik  = getOrAdd(face[k]);
-            uint32_t ik1 = getOrAdd(face[k + 1]);
+        const int matIndex = materialIndex(face.material);
+        uint32_t i0 = getOrAdd(face.indices[0], matIndex);
+        for (size_t k = 1; k + 1 < face.indices.size(); ++k) {
+            uint32_t ik  = getOrAdd(face.indices[k], matIndex);
+            uint32_t ik1 = getOrAdd(face.indices[k + 1], matIndex);
             indices.push_back(i0);
             indices.push_back(ik);
             indices.push_back(ik1);

@@ -29,6 +29,24 @@ public:
     [[nodiscard]] size_t GetIndexCount() const noexcept { return indices.size(); }
     [[nodiscard]] size_t GetTriangleCount() const noexcept { return indices.size() / 3; }
 
+    // Axis-aligned bounds of the mesh in its own (raw OBJ) coordinates.
+    // Used by the 3D-model preview to frame the model and by the import
+    // flow to fit it to the scene. `valid` is false for an empty mesh.
+    struct Bounds {
+        Math::Vector3 min{0.0f, 0.0f, 0.0f};
+        Math::Vector3 max{0.0f, 0.0f, 0.0f};
+        Math::Vector3 center{0.0f, 0.0f, 0.0f};
+        Math::Vector3 extent{0.0f, 0.0f, 0.0f};
+        float largestExtent = 0.0f;
+        bool valid = false;
+    };
+    [[nodiscard]] Bounds ComputeBounds() const;
+
+    // Uniform scale that makes the mesh `targetHeight` tall, using its
+    // height when it is the dominant dimension, otherwise its largest
+    // extent (flat models). Returns 1.0 for an empty/degenerate mesh.
+    [[nodiscard]] static float ScaleToHeight(const Bounds& bounds, float targetHeight);
+
     void Clear() {
         vertices.clear();
         indices.clear();
