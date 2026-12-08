@@ -315,10 +315,35 @@ uniform float uStarIntensity;
 
 out vec4 fragColor;
 
+const float PI = 3.14159265;
+
 float hash31(vec3 p) {
     p = fract(p * 0.1031);
     p += dot(p, p.yzx + 33.33);
     return fract((p.x + p.y) * p.z);
+}
+
+float hash11(float p) {
+    p = fract(p * 0.1031);
+    p *= p + 33.33;
+    p *= p + p;
+    return fract(p);
+}
+
+// Ruido 1D suave e periodico usado para os feixes de luz em volta do sol.
+float rayNoise(float x, float period) {
+    float i = floor(x);
+    float f = fract(x);
+    float a = hash11(mod(i, period));
+    float b = hash11(mod(i + 1.0, period));
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(a, b, f);
+}
+
+// Henyey-Greenstein: espalhamento Mie (halo quente em volta do sol).
+float phaseMie(float c, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / (4.0 * PI * pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5));
 }
 
 void main() {
@@ -330,53 +355,99 @@ void main() {
     worldFar  /= worldFar.w;
     vec3 rayDir = normalize(worldFar.xyz - worldNear.xyz);
 
+    vec3 sunDirection = length(uSunDir) > 0.0001 ? normalize(uSunDir) : vec3(0.35, 0.62, 0.42);
+    float sunHeight = sunDirection.y;
+    float dayFactor = smoothstep(-0.12, 0.12, sunHeight);
+    float sunsetFactor = (1.0 - smoothstep(0.0, 0.45, abs(sunHeight))) * dayFactor;
+
+    // Massa de ar: mais atmosfera perto do horizonte (horizonte claro e leitoso).
+    float h = max(rayDir.y, 0.0);
+    float airMass = 1.0 / (h + 0.15 * pow(h + 0.02, 0.35) + 0.02);
+    airMass = min(airMass, 14.0);
+
     float t = clamp(rayDir.y, -1.0, 1.0);
     vec3 sky;
     if (t >= 0.0) {
-        sky = mix(uSkyHorizon, uSkyTop, sqrt(t));
+        sky = mix(uSkyHorizon, uSkyTop, pow(t, 0.42));
+        // brilho atmosferico no horizonte
+        sky += uSkyHorizon * 0.08 * exp(-t * 12.0);
     } else {
-        sky = mix(uSkyHorizon, uSkyHorizon * 0.70, smoothstep(0.0, 0.85, -t));
+        sky = mix(uSkyHorizon * 0.92, uSkyHorizon * 0.55, smoothstep(0.0, 0.6, -t));
     }
 
-    vec3 sunDirection = length(uSunDir) > 0.0001 ? normalize(uSunDir) : vec3(0.35, 0.62, 0.42);
-    float sunDot = max(dot(rayDir, sunDirection), 0.0);
-    float rayleighPhase = 0.75 * (1.0 + sunDot * sunDot);
-    sky += vec3(0.35, 0.60, 1.0) * rayleighPhase * uRayleigh * uSunIntensity * 0.04;
+    float cosTheta = dot(rayDir, sunDirection);
+    float sunDot = max(cosTheta, 0.0);
 
+    // Rayleigh: azul profundo no alto, extincao avermelhada perto do sol no por do sol.
+    float rayleighPhase = 0.75 * (1.0 + cosTheta * cosTheta);
+    vec3 betaR = vec3(0.18, 0.42, 1.0);
+    sky += betaR * rayleighPhase * uRayleigh * uSunIntensity * 0.035 * dayFactor;
+    vec3 extinction = exp(-vec3(0.25, 0.55, 1.15) * airMass * 0.09 * (0.4 + sunsetFactor));
+    vec3 sunsetTint = mix(vec3(1.0), vec3(1.25, 0.62, 0.32), sunsetFactor);
+    sky = mix(sky, sky * extinction * sunsetTint * 1.9, sunsetFactor * exp(-max(t, 0.0) * 3.0));
+
+    // Mie: halo quente e amplo em volta do sol.
+    vec3 sunTint = mix(vec3(1.0, 0.93, 0.82), vec3(1.0, 0.55, 0.25), sunsetFactor);
+    float mie = phaseMie(cosTheta, 0.76) * 0.07 + phaseMie(cosTheta, 0.93) * 0.025;
+    sky += uSunColor * sunTint * mie * (0.6 + uSunGlare) * dayFactor;
+
+    // Noite: escurece e mostra estrelas.
+    sky *= mix(0.08, 1.0, dayFactor);
     if (uStarsEnabled != 0 && uStarIntensity > 0.001 && rayDir.y > 0.0) {
         vec3 starCell = floor(rayDir * 550.0);
         float starVal = hash31(starCell);
-        float starLight = smoothstep(0.9985, 0.9998, starVal) * uStarIntensity * smoothstep(0.0, 0.25, rayDir.y);
-        sky += vec3(0.8, 0.9, 1.0) * starLight;
+        float twinkle = 0.6 + 0.4 * hash31(starCell + 17.0);
+        float starLight = smoothstep(0.9985, 0.9998, starVal) * uStarIntensity *
+                          smoothstep(0.0, 0.25, rayDir.y) * twinkle;
+        sky += vec3(0.8, 0.9, 1.0) * starLight * (1.0 - dayFactor * 0.85);
     }
 
-    float sunAngleDot = clamp(dot(rayDir, sunDirection), -1.0, 1.0);
-    float angle = acos(sunAngleDot);
-    float edge = max(fwidth(angle), 0.0006);
-    float sun = 1.0 - smoothstep(uSunSize - edge, uSunSize + edge, angle);
-    float limb = clamp(1.0 - angle / max(uSunSize, 0.001), 0.0, 1.0);
-    float limbDarkening = 0.72 + 0.28 * pow(limb, 0.36);
-    float corona = exp(-pow(angle / max(uSunSize * 2.8, 0.001), 2.0));
-    float glow = corona * uSunGlare * 0.16;
-    sky += uSunColor * glow;
+    float angle = acos(clamp(cosTheta, -1.0, 1.0));
+    float sunR = max(uSunSize, 0.001);
 
-    if (uGodRaysEnabled != 0 && rayDir.y >= -0.05 && sunDirection.y >= -0.05) {
-        float radialEnvelope = exp(-angle / max(uSunSize * 8.0, 0.001));
-        float radialFade = smoothstep(uSunSize * 1.05, uSunSize * 4.5, angle);
-        float sectorPattern = pow(max(
-            0.5 + 0.5 * sin((rayDir.x - rayDir.z * 0.37) * 21.0 + angle * 13.0),
-            0.0), 8.0);
-        float rays = radialEnvelope * radialFade * sectorPattern *
-                     uGodRaysIntensity * smoothstep(-0.05, 0.25, sunDirection.y);
-        sky += vec3(1.0, 0.72, 0.42) * rays * 0.22;
+    // Raios solares visiveis (feixes crepusculares) saindo do sol.
+    if (uGodRaysEnabled != 0 && sunHeight > -0.1) {
+        vec3 up = abs(sunDirection.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 axisX = normalize(cross(up, sunDirection));
+        vec3 axisY = cross(sunDirection, axisX);
+        vec3 local = rayDir - sunDirection * cosTheta;
+        float azimuth = atan(dot(local, axisY), dot(local, axisX)); // -PI..PI
+        float a = (azimuth / (2.0 * PI) + 0.5);
+        float beams = rayNoise(a * 48.0, 48.0) * 0.55 +
+                      rayNoise(a * 97.0 + 3.0, 97.0) * 0.30 +
+                      rayNoise(a * 211.0 + 7.0, 211.0) * 0.15;
+        beams = pow(smoothstep(0.35, 0.95, beams), 1.6);
+        float reach = exp(-angle / (sunR * 14.0 + 0.12));
+        float startFade = smoothstep(sunR * 0.9, sunR * 2.5, angle);
+        float horizonFade = smoothstep(-0.08, 0.06, rayDir.y);
+        float rays = beams * reach * startFade * horizonFade *
+                     uGodRaysIntensity * smoothstep(-0.1, 0.15, sunHeight);
+        // halo volumetrico suave por baixo dos feixes
+        float shaft = exp(-angle / (sunR * 5.0 + 0.04)) * 0.25 * uGodRaysIntensity * horizonFade;
+        sky += uSunColor * sunTint * (rays * 0.55 + shaft * 0.25);
     }
 
-    vec3 discColor = vec3(1.0, 0.78, 0.48) * max(uSunDiscIntensity, 0.0) * limbDarkening;
-    sky = mix(sky, discColor, sun * float(uSunEnabled));
+    // Disco solar com escurecimento de borda real e bloom.
+    if (uSunEnabled != 0) {
+        float edge = max(fwidth(angle), 0.0005);
+        float disc = 1.0 - smoothstep(sunR - edge, sunR + edge, angle);
+        float r = clamp(angle / sunR, 0.0, 1.0);
+        float mu = sqrt(max(1.0 - r * r, 0.0));
+        vec3 limb = pow(vec3(mu), vec3(0.40, 0.50, 0.65)); // borda mais avermelhada
+        vec3 discColor = mix(vec3(1.0, 0.97, 0.92), vec3(1.0, 0.62, 0.32), sunsetFactor) *
+                         max(uSunDiscIntensity, 0.0) * 1.6 * (0.55 + 0.45 * limb);
+        float bloom = exp(-pow(angle / (sunR * 2.2), 2.0)) * 0.9 +
+                      exp(-angle / (sunR * 6.0)) * 0.25;
+        sky += uSunColor * sunTint * bloom * (0.35 + uSunGlare * 0.5) * dayFactor;
+        sky = mix(sky, discColor, disc * smoothstep(-0.03, 0.01, rayDir.y));
+    }
 
     sky = max(sky * max(uExposure, 0.0), vec3(0.0));
+    // ACES filmico
     sky = clamp((sky * (2.51 * sky + 0.03)) / (sky * (2.43 * sky + 0.59) + 0.14), vec3(0.0), vec3(1.0));
     sky = pow(sky, vec3(1.0 / 2.2));
+    // dithering para evitar faixas no degrade
+    sky += (hash31(vec3(gl_FragCoord.xy, 1.0)) - 0.5) / 255.0;
 
     fragColor = vec4(sky, 1.0);
 }
@@ -397,31 +468,43 @@ uniform vec2 uFlow;
 out vec3 vWorldPos;
 out vec2 vPlaneUv;
 out float vCrest;
+out vec3 vNormal;
+
+// Ondas de Gerstner: cristas pontudas e vales largos, como o mar de verdade.
+void gerstner(vec2 dir, float wavelength, float steep, float amp, float speedMul,
+              vec2 p, inout vec3 offset, inout vec3 tangent, inout vec3 binormal) {
+    float k = 6.2831853 / wavelength;
+    float c = sqrt(9.8 / k) * uWaveSpeed * 0.35 * speedMul;
+    vec2 d = normalize(dir);
+    float f = k * (dot(d, p) - c * uTime);
+    float q = steep / (k * max(amp, 1e-4) * 6.0);
+    float s = sin(f), co = cos(f);
+    offset += vec3(d.x * q * amp * co, amp * s, d.y * q * amp * co);
+    float wa = k * amp;
+    tangent += vec3(-d.x * d.x * q * wa * s, d.x * wa * co, -d.x * d.y * q * wa * s);
+    binormal += vec3(-d.x * d.y * q * wa * s, d.y * wa * co, -d.y * d.y * q * wa * s);
+}
+
 void main() {
-    const vec2 d1 = vec2(0.9724, 0.2334);
-    const vec2 d2 = vec2(-0.3560, 0.9345);
-    const vec2 d3 = vec2(0.7220, 0.6919);
     vec2 p = aPosition * uSize;
-    p += uFlow * uTime * 0.018;
-    float k1 = 0.72 * uWaveScale;
-    float k2 = 1.13 * uWaveScale;
-    float k3 = 1.74 * uWaveScale;
-    float a1 = uWaveHeight * 0.52;
-    float a2 = uWaveHeight * 0.30;
-    float a3 = uWaveHeight * 0.18;
-    float phase1 = dot(p, d1) * k1 + uTime * uWaveSpeed;
-    float phase2 = dot(p, d2) * k2 - uTime * uWaveSpeed * 0.73;
-    float phase3 = dot(p, d3) * k3 + uTime * uWaveSpeed * 0.46;
-    float s1 = sin(phase1), c1 = cos(phase1);
-    float s2 = sin(phase2), c2 = cos(phase2);
-    float s3 = sin(phase3), c3 = cos(phase3);
-    float y = a1 * s1 + a2 * s2 + a3 * s3;
-    float horizontal = clamp(uChoppiness, 0.0, 1.0) * uWaveHeight;
-    vec2 displacement = horizontal * (0.13 * c1 * d1 + 0.08 * c2 * d2 + 0.04 * c3 * d3);
-    vec3 worldPos = uPosition + vec3(p.x + displacement.x, y, p.y + displacement.y);
+    vec2 world = uPosition.xz + p + uFlow * uTime * 0.018;
+    float scale = max(uWaveScale, 0.05);
+    float H = uWaveHeight;
+    float steep = clamp(uChoppiness, 0.0, 1.0) * 0.9 + 0.1;
+    vec3 offset = vec3(0.0);
+    vec3 tangent = vec3(1.0, 0.0, 0.0);
+    vec3 binormal = vec3(0.0, 0.0, 1.0);
+    gerstner(vec2( 1.00,  0.25), 14.0 / scale, steep, H * 0.42, 1.00, world, offset, tangent, binormal);
+    gerstner(vec2( 0.70,  0.80), 9.0  / scale, steep, H * 0.26, 1.07, world, offset, tangent, binormal);
+    gerstner(vec2(-0.35,  1.00), 6.3  / scale, steep, H * 0.16, 0.93, world, offset, tangent, binormal);
+    gerstner(vec2( 0.95, -0.55), 4.1  / scale, steep, H * 0.10, 1.15, world, offset, tangent, binormal);
+    gerstner(vec2(-0.80,  0.35), 2.7  / scale, steep, H * 0.06, 1.21, world, offset, tangent, binormal);
+    gerstner(vec2( 0.20, -1.00), 1.8  / scale, steep, H * 0.035, 1.33, world, offset, tangent, binormal);
+    vec3 worldPos = uPosition + vec3(p.x + offset.x, offset.y, p.y + offset.z);
     vWorldPos = worldPos;
     vPlaneUv = aPosition + 0.5;
-    vCrest = clamp((y / max(uWaveHeight, 0.0001) - 0.48) * 2.0, 0.0, 1.0);
+    vNormal = normalize(cross(binormal, tangent));
+    vCrest = clamp((offset.y / max(H, 0.0001)) * 1.4 + 0.15, 0.0, 1.0);
     gl_Position = uVP * vec4(worldPos, 1.0);
 }
 )GLSL";
@@ -449,35 +532,50 @@ uniform int uRippleCount;
 in vec3 vWorldPos;
 in vec2 vPlaneUv;
 in float vCrest;
+in vec3 vNormal;
 out vec4 fragColor;
 
-// Soma de ondas direcionais em varias frequencias (estilo FFT barato):
-// cada octava gira a direcao e dobra a frequencia, quebrando a repeticao.
-vec2 waveSlope(vec2 p, float t, float distanceToCamera) {
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash12(i), b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0)), d = hash12(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Micro-ondas (capilares) em varias oitavas; somem com a distancia (sem serrilhado).
+vec2 detailSlope(vec2 p, float t, float detail) {
     vec2 slope = vec2(0.0);
-    float freq = 0.55 * uWaveScale;
-    float amp = 1.0;
-    float speed = uWaveSpeed;
+    float freq = 1.6 * uWaveScale;
+    float amp = 0.20;
     float angle = 0.37;
-    float detail = clamp(1.0 - distanceToCamera / 140.0, 0.0, 1.0);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 6; ++i) {
         vec2 d = vec2(cos(angle), sin(angle));
-        float ph = dot(d, p) * freq + t * speed * (1.0 + float(i) * 0.17);
-        // onda "pontuda" (exp(sin)) da cristas finas como mar real
+        float ph = dot(d, p) * freq + t * uWaveSpeed * (1.3 + float(i) * 0.31);
         float w = exp(sin(ph) - 1.0);
-        float octaveFade = mix(1.0, detail, float(i) / 3.0);
-        slope += d * (w * cos(ph)) * amp * freq * octaveFade;
-        freq *= 1.83;
-        amp *= 0.56;
-        speed *= 1.12;
+        float fade = mix(1.0, detail, float(i) / 5.0);
+        slope += d * (w * cos(ph)) * amp * fade;
+        freq *= 1.74;
+        amp *= 0.62;
         angle += 2.399;
     }
     return slope;
 }
 
-vec3 skyColor(vec3 dir) {
+vec3 skyColor(vec3 dir, vec3 L) {
     float h = clamp(dir.y, 0.0, 1.0);
-    return mix(uSkyHorizonColor.rgb, uSkyZenithColor.rgb, pow(h, 0.45));
+    vec3 c = mix(uSkyHorizonColor.rgb, uSkyZenithColor.rgb, pow(h, 0.42));
+    c += uSkyHorizonColor.rgb * 0.08 * exp(-h * 12.0);
+    float s = max(dot(dir, L), 0.0);
+    float day = smoothstep(-0.1, 0.1, L.y);
+    c += uLightColor * vec3(1.0, 0.85, 0.65) * (pow(s, 8.0) * 0.35 + pow(s, 64.0) * 0.6) * day;
+    return c;
 }
 
 void main() {
@@ -486,36 +584,50 @@ void main() {
     float dist = length(toCam);
     vec3 V = toCam / max(dist, 0.0001);
 
-    // Atenua detalhe com a distancia para evitar aliasing/serrilhado.
-    float detail = clamp(1.0 - dist / 140.0, 0.15, 1.0);
+    float detail = clamp(1.0 - dist / 120.0, 0.0, 1.0);
     vec2 currentP = p - uFlow * uTime * 0.025;
-    vec2 slope = waveSlope(currentP, uTime, dist) * max(uWaveHeight, 0.05) * 0.9;
-    vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
+    vec2 slope = detailSlope(currentP, uTime, detail) * clamp(uWaveHeight + 0.25, 0.25, 1.5);
+    vec3 N = normalize(normalize(vNormal) + vec3(-slope.x, 0.0, -slope.y));
+    // longe a superficie fica mais lisa (como o mar visto do horizonte)
+    N = normalize(mix(vec3(0.0, 1.0, 0.0), N, mix(0.35, 1.0, detail)));
 
     vec3 L = length(uLightDir) > 0.0001 ? normalize(uLightDir) : vec3(0.35, 0.62, 0.42);
+    float day = smoothstep(-0.1, 0.1, L.y);
     vec3 R = reflect(-V, N);
     R.y = abs(R.y);
 
     float nDotV = clamp(dot(N, V), 0.0, 1.0);
+    // Fresnel de Schlick com F0 da agua (0.02)
     float fresnel = 0.02 + 0.98 * pow(1.0 - nDotV, 5.0);
+    fresnel = clamp(fresnel, 0.0, 0.92);
 
-    // Corpo da agua: mais escuro olhando para baixo, turquesa no espalhamento.
-    float sss = pow(clamp(1.0 - V.y, 0.0, 1.0), 2.0) * 0.5 * vCrest;
-    vec3 body = mix(uDeepColor.rgb, uShallowColor.rgb, clamp(0.15 + sss + 0.25 * nDotV * (1.0 - nDotV), 0.0, 1.0));
-    float diffuse = clamp(dot(N, L), 0.0, 1.0) * 0.35 + 0.65;
-    body *= diffuse;
+    // Corpo da agua: absorcao (fundo escuro) + espalhamento sub-superficial nas cristas.
+    float lookDown = clamp(V.y, 0.0, 1.0);
+    vec3 body = mix(uShallowColor.rgb, uDeepColor.rgb, 0.55 + 0.4 * lookDown);
+    float sssMask = pow(clamp(dot(V, -L) * 0.5 + 0.5, 0.0, 1.0), 3.0) *
+                    clamp(vCrest, 0.0, 1.0) * (1.0 - lookDown * 0.6);
+    vec3 sss = uShallowColor.rgb * vec3(0.55, 1.05, 0.95) * sssMask * 1.6 * day;
+    float wrap = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
+    body = body * (0.35 + 0.65 * wrap) * mix(0.25, 1.0, day) + sss;
 
-    vec3 refl = skyColor(R);
+    vec3 refl = skyColor(R, L) * mix(0.2, 1.0, day);
 
-    // Reflexo do sol: um nucleo suave e um lobo amplo para o rastro das marolas.
-    float rl = max(dot(R, L), 0.0);
+    // Brilho do sol (GGX): nucleo forte e rastro cintilante nas ondinhas.
+    vec3 Hv = normalize(L + V);
+    float nDotH = max(dot(N, Hv), 0.0);
+    float nDotL = max(dot(N, L), 0.0);
+    float rough = mix(0.035, 0.12, 1.0 - detail);
+    float a2 = rough * rough;
+    float dGGX = a2 / (3.14159 * pow(nDotH * nDotH * (a2 - 1.0) + 1.0, 2.0));
+    float sparkle = 0.75 + 0.5 * vnoise(currentP * 6.0 + uTime * 2.0);
+    float spec = dGGX * nDotL * fresnel * 0.6 * sparkle;
     float sunAbove = smoothstep(-0.05, 0.08, L.y);
-    float glint = pow(rl, 56.0) * 2.4 + pow(rl, 15.0) * 0.35;
-    vec3 sun = uLightColor * glint * max(uSpecularIntensity, 0.0) * sunAbove;
+    vec3 sunTint = mix(vec3(1.0, 0.55, 0.28), vec3(1.0, 0.96, 0.9), smoothstep(0.0, 0.4, L.y));
+    vec3 sunSpec = uLightColor * sunTint * min(spec, 60.0) * max(uSpecularIntensity, 0.0) * sunAbove;
 
-    vec3 color = mix(body, refl, fresnel) + sun;
+    vec3 color = mix(body, refl, fresnel) + sunSpec;
 
-    // Espuma fina so nas cristas mais altas.
+    // Ondulacoes de impacto
     float rippleEffect = 0.0;
     for (int i = 0; i < 4; ++i) {
         if (i >= uRippleCount) break;
@@ -529,21 +641,30 @@ void main() {
                         (1.0 - smoothstep(3.2, 4.5, age));
     }
 
+    // Espuma organica nas cristas (com textura de ruido, nao faixas).
+    float foamNoise = vnoise(currentP * 3.1 + uTime * 0.15) * 0.5 +
+                      vnoise(currentP * 9.7 - uTime * 0.2) * 0.5;
+    float crestFoam = smoothstep(0.86, 1.0, vCrest + (foamNoise - 0.5) * 0.25) *
+                      smoothstep(0.45, 0.8, foamNoise) * 0.6 * (0.3 + 0.7 * detail);
     float currentBand = pow(max(0.0, 1.0 - abs(sin(dot(currentP, normalize(uFlow + vec2(0.001))) * 0.42))),
-                            18.0) * min(length(uFlow) * 0.08, 0.25);
-    float crestFoam = smoothstep(0.82, 1.0, vCrest) * 0.25 * detail;
-    float foam = clamp((crestFoam + rippleEffect + currentBand) * uFoamIntensity, 0.0, 0.75);
-    color = mix(color, vec3(0.9, 0.96, 1.0), foam);
+                            18.0) * min(length(uFlow) * 0.08, 0.25) * foamNoise;
+    float foam = clamp((crestFoam + rippleEffect + currentBand) * uFoamIntensity, 0.0, 0.85);
+    vec3 foamColor = vec3(0.92, 0.96, 1.0) * (0.45 + 0.55 * wrap) * mix(0.2, 1.0, day);
+    color = mix(color, foamColor, foam);
 
-    // Neblina leve com o horizonte para a agua se fundir no ceu.
-    float fog = smoothstep(60.0, 260.0, dist);
-    color = mix(color, uSkyHorizonColor.rgb, fog * 0.85);
+    // Perspectiva aerea: funde suavemente com o horizonte.
+    float fog = 1.0 - exp(-max(dist - 40.0, 0.0) * 0.0065);
+    color = mix(color, uSkyHorizonColor.rgb * mix(0.2, 1.0, day), clamp(fog, 0.0, 0.9));
+
+    // Tonemapping filmico para combinar com o ceu
+    color = max(color, vec3(0.0));
+    color = clamp((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
 
     float edgeDistance = min(min(vPlaneUv.x, 1.0 - vPlaneUv.x),
                              min(vPlaneUv.y, 1.0 - vPlaneUv.y));
     float edgeFade = smoothstep(0.0, 0.03, edgeDistance);
     float baseAlpha = max(uShallowColor.a, uDeepColor.a);
-    float alpha = clamp(mix(baseAlpha, 1.0, fresnel) + foam + min(glint, 1.0), 0.0, 1.0) * edgeFade;
+    float alpha = clamp(mix(baseAlpha, 1.0, fresnel) + foam + min(spec, 1.0), 0.0, 1.0) * edgeFade;
     fragColor = vec4(color, alpha);
 }
 )GLSL";
@@ -1132,7 +1253,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     }
 
     if (!m_WaterVAO) {
-        constexpr int segments = 32;
+        constexpr int segments = 160;
         std::vector<float> vertices;
         std::vector<uint32_t> indices;
         vertices.reserve((segments + 1) * (segments + 1) * 2);
