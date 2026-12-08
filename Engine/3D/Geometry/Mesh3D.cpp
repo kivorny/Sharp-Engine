@@ -27,6 +27,39 @@ void Mesh3D::CalculateTangents() {
     }
 }
 const Mesh3D::LODLevel* Mesh3D::SelectLOD(float distance) const { const LODLevel* out=nullptr; for(const auto& l:lodLevels) if(distance>=l.maxDistance) out=&l; return out; }
+
+Mesh3D::Bounds Mesh3D::ComputeBounds() const {
+    Bounds bounds;
+    if (vertices.empty()) return bounds;
+    Math::Vector3 minimum = vertices.front().position;
+    Math::Vector3 maximum = minimum;
+    for (const auto& vertex : vertices) {
+        minimum.x = std::min(minimum.x, vertex.position.x);
+        minimum.y = std::min(minimum.y, vertex.position.y);
+        minimum.z = std::min(minimum.z, vertex.position.z);
+        maximum.x = std::max(maximum.x, vertex.position.x);
+        maximum.y = std::max(maximum.y, vertex.position.y);
+        maximum.z = std::max(maximum.z, vertex.position.z);
+    }
+    bounds.min = minimum;
+    bounds.max = maximum;
+    bounds.center = (minimum + maximum) * 0.5f;
+    bounds.extent = maximum - minimum;
+    bounds.largestExtent = std::max({bounds.extent.x, bounds.extent.y, bounds.extent.z, 0.001f});
+    bounds.valid = true;
+    return bounds;
+}
+
+float Mesh3D::ScaleToHeight(const Bounds& bounds, float targetHeight) {
+    if (!bounds.valid || targetHeight <= 0.0f) return 1.0f;
+    // Height is the reference when the model is taller than it is wide/deep
+    // (characters, trees); otherwise fall back to the largest extent so a
+    // flat model (floor, plane) still gets a sensible size.
+    const float reference = bounds.extent.y >= bounds.extent.x && bounds.extent.y >= bounds.extent.z
+        ? bounds.extent.y : bounds.largestExtent;
+    if (reference <= 1e-4f) return 1.0f;
+    return targetHeight / reference;
+}
 void Mesh3D::GenerateAutoLODs(float d1,float d2){
     lodLevels.clear(); size_t tris=indices.size()/3; if(tris<4)return;
     std::vector<uint32_t>a,b; for(size_t t=0;t<tris;t+=2) a.insert(a.end(),{indices[t*3],indices[t*3+1],indices[t*3+2]}); AddLOD(d1,std::move(a));

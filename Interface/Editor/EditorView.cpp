@@ -3233,7 +3233,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
 
             float availWidth = ImGui::GetContentRegionAvail().x;
             float cardWidth = std::clamp(availWidth / 3.2f, 106.0f * scale, 150.0f * scale);
-            float cardHeight = 112.0f * scale;
+            float cardHeight = 128.0f * scale;
             float iconSize = 52.0f * scale;
             const float cardGap = 9.0f * scale;
             int columns = std::max(1, static_cast<int>((availWidth + cardGap) / (cardWidth + cardGap)));
@@ -3362,7 +3362,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                     }
                 }
 
-                const float labelY = cardScreenPos.y + cardHeight - 33.0f * scale;
+                const float labelY = cardScreenPos.y + cardHeight - 49.0f * scale;
                 ImU32 textCol = entry.isDirectory ? IM_COL32(255, 204, 128, 255) : IM_COL32(220, 225, 230, 240);
                 dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
                             ImVec2(cardScreenPos.x + 7.0f * scale, labelY),
@@ -3371,6 +3371,20 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                     : (IsModel3DFile(entry.name) ? "MODELO 3D" : "ARQUIVO");
                 dl->AddText(ImVec2(cardScreenPos.x + 7.0f * scale, labelY + 16.0f * scale),
                             IM_COL32(125, 155, 175, 230), kind.c_str());
+                if (!entry.isDirectory) {
+                    char sizeBuf[32];
+                    if (entry.sizeBytes >= 1024 * 1024) {
+                        std::snprintf(sizeBuf, sizeof(sizeBuf), "%.1f MB",
+                                      static_cast<double>(entry.sizeBytes) / 1048576.0);
+                    } else if (entry.sizeBytes >= 1024) {
+                        std::snprintf(sizeBuf, sizeof(sizeBuf), "%.0f KB",
+                                      static_cast<double>(entry.sizeBytes) / 1024.0);
+                    } else {
+                        std::snprintf(sizeBuf, sizeof(sizeBuf), "%zu B", entry.sizeBytes);
+                    }
+                    dl->AddText(ImVec2(cardScreenPos.x + 7.0f * scale, labelY + 32.0f * scale),
+                                IM_COL32(125, 155, 175, 230), sizeBuf);
+                }
 
                 ImGui::PopID();
                 itemIndex++;
@@ -3442,6 +3456,29 @@ void EditorView::OpenMeshPreview(const std::string& relativePath) {
     m_ShowMeshPreview   = true;
     m_PreviewMeshLoaded = false;
     m_PreviewMeshError  = false;
+    m_PreviewErrorMessage.clear();
+    m_PreviewMaterialWarning.clear();
+    m_PreviewDiffuseTexture.clear();
+    m_PreviewDiffuseTextureExists = false;
+    m_PreviewMaterialCount = 0;
+    m_PreviewHasMaterials = false;
+    m_PreviewFileSize = 0;
+    m_PreviewBounds = Geometry::Mesh3D::Bounds{};
+    m_PreviewFrameWidth = 0;
+    m_PreviewFrameHeight = 0;
+    m_PreviewMeshScale = 1.0f;
+    m_PreviewRotation = 0.0f;
+    ResetPreviewView();
+    // Opções de importação: nome padrão = nome do arquivo sem extensão.
+    m_PreviewImportName = relativePath;
+    const size_t slash = m_PreviewImportName.find_last_of("/\\");
+    if (slash != std::string::npos) m_PreviewImportName = m_PreviewImportName.substr(slash + 1);
+    const size_t dot = m_PreviewImportName.find_last_of('.');
+    if (dot != std::string::npos) m_PreviewImportName.resize(dot);
+    m_PreviewFitToScene = true;
+    m_PreviewImportScaleMult = 1.0f;
+    m_PreviewImportRotationY = 0.0f;
+    m_PreviewImportPlacement = 0;
     // Mesh carregada de forma lazy no primeiro frame de RenderMeshPreviewModal
 }
 
@@ -3450,6 +3487,9 @@ void EditorView::CloseMeshPreview() {
     m_PreviewMeshLoaded = false;
     m_PreviewMeshPath.clear();
     m_PreviewMeshError = false;
+    m_PreviewErrorMessage.clear();
+    m_PreviewMaterialWarning.clear();
+    m_PreviewDiffuseTexture.clear();
     if (m_PreviewTextureID != 0) {
         ImGuiSoftwareRenderer::UnregisterTexture(m_PreviewTextureID);
         m_PreviewTextureID = 0;
@@ -3460,69 +3500,104 @@ void EditorView::CloseMeshPreview() {
     m_PreviewTexture.reset();
 }
 
-void EditorView::RenderMeshPreview() {
-    constexpr int width = 256;
-    constexpr int height = 192;
-    if (!m_PreviewFramebuffer) {
+void EditorView::ResetPreviewView() {
+    m_PreviewUserYaw = 0.0f;
+    m_PreviewUserPitch = 0.0f;
+    m_PreviewZoom = 1.0f;
+    m_PreviewAutoRotate = true;
+}
+
+//  Prévia 3D: estúdio escuro, sem céu atmosférico.
+//
+//  O céu antigo (DrawSky com sol e raios) deixava o fundo claro e
+//  estourado no celular e competia com o modelo. Aqui o fundo é um
+//  cinza-azulado escuro fixo com uma grade no chão, como no editor:
+//  o modelo é o assunto, em qualquer aparelho. O modelo fica apoiado
+//  no chão (base da bbox em y=0) e a câmera é posicionada pela
+//  distância que enquadra o modelo inteiro, então ele nunca nasce
+//  minúsculo nem cortado, não importa a escala do .obj.
+void EditorView::RenderMeshPreview(int width, int height) {
+    width = std::clamp(width, 64, 640);
+    height = std::clamp(height, 48, 480);
+    if (!m_PreviewFramebuffer || width != m_PreviewFrameWidth || height != m_PreviewFrameHeight) {
+        if (m_PreviewTextureID != 0) {
+            ImGuiSoftwareRenderer::UnregisterTexture(m_PreviewTextureID);
+            m_PreviewTextureID = 0;
+        }
+        m_PreviewRenderer.reset();
         m_PreviewFramebuffer = std::make_shared<Renderer::Framebuffer>(
             width, height, Renderer::Color::Black);
         m_PreviewDepthBuffer = std::make_shared<Renderer::DepthBuffer>(width, height);
         m_PreviewRenderer = std::make_unique<Renderer::SoftwareRenderer3D>(
             m_PreviewFramebuffer, m_PreviewDepthBuffer);
-        m_PreviewTexture = std::make_shared<Renderer::Texture2D>(
-            width, height, std::vector<uint8_t>(static_cast<size_t>(width * height * 4), 255));
-        m_PreviewTextureID = ImGuiSoftwareRenderer::RegisterTexture(m_PreviewTexture);
-
-        Math::Vector3 minimum = m_PreviewMesh.vertices.front().position;
-        Math::Vector3 maximum = minimum;
-        for (const auto& vertex : m_PreviewMesh.vertices) {
-            minimum.x = std::min(minimum.x, vertex.position.x);
-            minimum.y = std::min(minimum.y, vertex.position.y);
-            minimum.z = std::min(minimum.z, vertex.position.z);
-            maximum.x = std::max(maximum.x, vertex.position.x);
-            maximum.y = std::max(maximum.y, vertex.position.y);
-            maximum.z = std::max(maximum.z, vertex.position.z);
+        // Fundo escuro desde o primeiro frame (antes era branco 255).
+        std::vector<uint8_t> dark(static_cast<size_t>(width * height * 4), 255);
+        for (size_t i = 0; i + 3 < dark.size(); i += 4) {
+            dark[i] = 13; dark[i + 1] = 18; dark[i + 2] = 26; dark[i + 3] = 255;
         }
-        m_PreviewMeshCenter = (minimum + maximum) * 0.5f;
-        const Math::Vector3 extent = maximum - minimum;
-        const float largestExtent = std::max({extent.x, extent.y, extent.z, 0.001f});
-        m_PreviewMeshScale = 2.2f / largestExtent;
+        m_PreviewTexture = std::make_shared<Renderer::Texture2D>(
+            width, height, std::move(dark));
+        m_PreviewTextureID = ImGuiSoftwareRenderer::RegisterTexture(m_PreviewTexture);
+        m_PreviewFrameWidth = width;
+        m_PreviewFrameHeight = height;
+
+        // Enquadramento a partir da bbox: o modelo é normalizado para
+        // ~2.4 unidades na maior dimensão e apoiado no chão.
+        m_PreviewBounds = m_PreviewMesh.ComputeBounds();
+        m_PreviewMeshCenter = m_PreviewBounds.center;
+        m_PreviewMeshScale = 2.4f / m_PreviewBounds.largestExtent;
     }
 
-    Renderer::SkySettings sky;
-    sky.enableClouds = false;
-    sky.enableStars = false;
-    sky.exposure = 0.8f;
-    sky.zenithColor = Renderer::Color(0.055f, 0.09f, 0.15f, 1.0f);
-    sky.horizonColor = Renderer::Color(0.20f, 0.29f, 0.37f, 1.0f);
-    sky.groundColor = Renderer::Color(0.36f, 0.43f, 0.52f, 0.55f);
+    if (m_PreviewAutoRotate) {
+        m_PreviewRotation += std::max(m_FrameDeltaTime, 0.0f) * 0.45f;
+    }
 
-    m_PreviewRotation += std::max(m_FrameDeltaTime, 0.0f) * 0.45f;
+    // Câmera orbital: alvo no centro do modelo apoiado no chão.
+    const float scaledHeight = m_PreviewBounds.extent.y * m_PreviewMeshScale;
+    const float scaledWidth = std::max(m_PreviewBounds.extent.x, m_PreviewBounds.extent.z) * m_PreviewMeshScale;
+    const float aspect = static_cast<float>(width) / static_cast<float>(height);
+    const float halfFovTan = std::tan(1.04719755f * 0.5f); // Camera3D fov 60°
+    const float fitHeight = (scaledHeight * 0.5f) / halfFovTan;
+    const float fitWidth = (scaledWidth * 0.5f) / (halfFovTan * aspect);
+    const float distance = std::max(fitHeight, fitWidth) * 1.35f / m_PreviewZoom;
+
+    const float yaw = m_PreviewRotation + m_PreviewUserYaw;
+    const float pitch = std::clamp(0.35f + m_PreviewUserPitch, -0.15f, 1.1f);
+    const Math::Vector3 target(0.0f, scaledHeight * 0.5f, 0.0f);
+    const Math::Vector3 offset(
+        std::sin(yaw) * std::cos(pitch),
+        std::sin(pitch),
+        std::cos(yaw) * std::cos(pitch));
     Renderer::Camera3D camera;
-    camera.position = Math::Vector3(3.2f, 2.1f, 4.2f);
-    camera.target = Math::Vector3(0.0f, 0.0f, 0.0f);
-    camera.aspectRatio = static_cast<float>(width) / height;
+    camera.position = target + offset * distance;
+    camera.target = target;
+    camera.aspectRatio = aspect;
     camera.farPlane = 100.0f;
 
-    m_PreviewRenderer->SetSky(sky);
+    m_PreviewRenderer->ClearSky();
     m_PreviewRenderer->SetLightDirection(Math::Vector3(-0.45f, -0.8f, -0.5f));
     m_PreviewRenderer->SetLightColor(Renderer::Color(1.0f, 0.91f, 0.78f, 1.0f));
-    m_PreviewRenderer->SetAmbientIntensity(0.28f);
-    m_PreviewRenderer->SetDiffuseStrength(0.88f);
-    m_PreviewRenderer->SetSpecularStrength(0.22f);
-    m_PreviewRenderer->SetShininess(40.0f);
+    m_PreviewRenderer->SetAmbientIntensity(0.38f);
+    m_PreviewRenderer->SetDiffuseStrength(0.9f);
+    m_PreviewRenderer->SetSpecularStrength(0.35f);
+    m_PreviewRenderer->SetShininess(32.0f);
     m_PreviewRenderer->SetToneMappingEnabled(true);
     m_PreviewRenderer->SetGammaCorrectionEnabled(true);
-    m_PreviewRenderer->SetExposure(0.9f);
+    m_PreviewRenderer->SetExposure(0.95f);
     m_PreviewRenderer->Clear(Renderer::Color(0.05f, 0.07f, 0.10f, 1.0f));
-    m_PreviewRenderer->DrawSky(camera);
+    m_PreviewRenderer->DrawGrid(camera, 0.5f, Renderer::Color(0.36f, 0.43f, 0.52f, 0.35f));
 
-    const Math::Matrix4x4 model = Math::Matrix4x4::RotationY(m_PreviewRotation)
+    // Translada a bbox para o centro em X/Z e a base em y=0, escala e gira.
+    const Math::Matrix4x4 model = Math::Matrix4x4::RotationY(yaw)
         * Math::Matrix4x4::Scale(m_PreviewMeshScale)
-        * Math::Matrix4x4::Translation(-m_PreviewMeshCenter);
+        * Math::Matrix4x4::Translation(Math::Vector3(-m_PreviewMeshCenter.x,
+                                                     -m_PreviewBounds.min.y,
+                                                     -m_PreviewMeshCenter.z));
+    // Albedo branco: a cor por vértice (Kd do .mtl, quando há) aparece
+    // com a cor real. Sem .mtl os vértices são brancos e a luz dá o volume.
     Renderer::Material3D material;
-    material.albedo = Renderer::Color(0.68f, 0.76f, 0.84f, 1.0f);
-    material.roughness = 0.62f;
+    material.albedo = Renderer::Color(1.0f, 1.0f, 1.0f, 1.0f);
+    material.roughness = 0.6f;
     material.specular = 0.3f;
     m_PreviewRenderer->DrawMesh(m_PreviewMesh, model, camera, material);
 
@@ -3532,6 +3607,26 @@ void EditorView::RenderMeshPreview() {
 }
 
 void EditorView::AddPreviewMeshToScene(const std::string& displayName) {
+    // Só adiciona o que foi carregado de verdade. Antes, formatos sem
+    // loader (.fbx, .gltf...) também adicionavam — e a viewport mostrava
+    // um cubo no lugar do modelo, sem nenhum aviso.
+    if (!m_PreviewMeshLoaded) {
+        m_Functions.AddLog("[ERROR] Não foi possível adicionar o modelo: a prévia não carregou.");
+        return;
+    }
+
+    // Nome do nó: o escolhido no modal, sem extensão e sem caracteres
+    // inválidos. Se estiver vazio, usa o nome do arquivo.
+    std::string nodeName = m_PreviewImportName.empty() ? displayName : m_PreviewImportName;
+    {
+        const size_t extension = nodeName.find_last_of('.');
+        if (extension != std::string::npos) nodeName.resize(extension);
+        for (char& ch : nodeName) {
+            if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '_' && ch != '-') ch = '_';
+        }
+        if (nodeName.empty()) nodeName = "Modelo3D";
+    }
+
     auto root = m_Functions.GetRootNode();
     const bool currentSceneIs3D =
         m_WorkspaceMode == WorkspaceMode::Mode3D &&
@@ -3540,14 +3635,7 @@ void EditorView::AddPreviewMeshToScene(const std::string& displayName) {
 
     if (!currentSceneIs3D) {
         m_Functions.StageCurrentScene();
-        std::string sceneName = displayName;
-        const size_t extension = sceneName.find_last_of('.');
-        if (extension != std::string::npos) sceneName.resize(extension);
-        for (char& ch : sceneName) {
-            if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '_' && ch != '-') ch = '_';
-        }
-        if (sceneName.empty()) sceneName = "Modelo3D";
-        const std::string baseName = "Modelo_" + sceneName;
+        const std::string baseName = "Modelo_" + nodeName;
         std::string candidate = baseName + ".shcn";
         unsigned int suffix = 2;
         const auto scenes = m_Functions.GetAvailableScenes();
@@ -3564,12 +3652,58 @@ void EditorView::AddPreviewMeshToScene(const std::string& displayName) {
         return;
     }
 
-    auto meshNode = m_Functions.AddNode(root, displayName, "MeshInstance3D");
+    auto meshNode = m_Functions.AddNode(root, nodeName, "MeshInstance3D");
     if (!meshNode) {
         m_Functions.AddLog("[ERROR] Não foi possível adicionar o modelo à cena 3D.");
         return;
     }
     meshNode->meshPath = m_PreviewMeshPath;
+
+    // Escala: com "ajustar à cena", a altura do modelo vira ~2 m
+    // (vezes o multiplicador extra); sem ele, escala 1:1 do .obj.
+    float finalScale = 1.0f;
+    if (m_PreviewFitToScene && m_PreviewBounds.valid) {
+        finalScale = Geometry::Mesh3D::ScaleToHeight(m_PreviewBounds, 2.0f);
+    }
+    finalScale = std::clamp(finalScale * m_PreviewImportScaleMult, 0.01f, 100.0f);
+    meshNode->scale[0] = finalScale;
+    meshNode->scale[1] = finalScale;
+    meshNode->scale[2] = finalScale;
+    meshNode->rotation[1] = m_PreviewImportRotationY;
+
+    // Posição: com "ajustar à cena" o modelo fica centralizado na
+    // origem e apoiado no chão (base da bbox em y=0), seja qual for
+    // a origem do .obj. Sem ajuste, fica exatamente como veio.
+    Math::Vector3 nodePos(0.0f, 0.0f, 0.0f);
+    if (m_PreviewImportPlacement == 1) {
+        const Math::Vector3 forward = ComputeCameraForward();
+        nodePos = m_CameraPos + forward * 4.0f;
+        nodePos.y = 0.0f;
+    }
+    if (m_PreviewFitToScene && m_PreviewBounds.valid) {
+        nodePos.x += -m_PreviewBounds.center.x * finalScale;
+        nodePos.z += -m_PreviewBounds.center.z * finalScale;
+        nodePos.y = -m_PreviewBounds.min.y * finalScale;
+    }
+    meshNode->position[0] = nodePos.x;
+    meshNode->position[1] = nodePos.y;
+    meshNode->position[2] = nodePos.z;
+
+    // AddNode já seleciona o nó novo; foca a câmera nele para o
+    // usuário ver o modelo imediatamente (mesma distância do botão
+    // de foco da barra 3D, ajustada ao tamanho do modelo).
+    const float focusDistance = std::max(6.0f, m_PreviewBounds.largestExtent * finalScale * 3.0f);
+    m_CameraPos = nodePos + ComputeCameraForward() * -focusDistance;
+
+    {
+        char scaleBuf[32];
+        std::snprintf(scaleBuf, sizeof(scaleBuf), "%.2f", finalScale);
+        m_Functions.AddLog("[INFO] Modelo adicionado: " + nodeName +
+                           " (escala " + scaleBuf + ")");
+    }
+    if (!m_PreviewMaterialWarning.empty()) {
+        m_Functions.AddLog("[WARN] " + m_PreviewMaterialWarning);
+    }
     m_Functions.StageCurrentScene();
     SetModified(true);
     SetWorkspaceMode(WorkspaceMode::Mode3D);
@@ -3608,15 +3742,37 @@ void EditorView::RenderMeshPreviewModal(float scale) {
             std::string fullPath = m_Functions.GetProjectPath();
             if (!fullPath.empty() && fullPath.back() != '/') fullPath += '/';
             fullPath += m_PreviewMeshPath;
+            {
+                std::error_code ec;
+                m_PreviewFileSize = static_cast<size_t>(
+                    std::filesystem::file_size(fullPath, ec));
+                if (ec) m_PreviewFileSize = 0;
+            }
             OBJResult res = Load3DModel(fullPath);
             if (res.success) {
                 m_PreviewMesh       = std::move(res.mesh);
                 m_PreviewMeshLoaded = true;
+                m_PreviewMaterialWarning = res.materialWarning;
+                m_PreviewMaterialCount = res.materials.size();
+                m_PreviewHasMaterials = !res.materials.empty();
+                if (!res.diffuseTexturePath.empty()) {
+                    const size_t slash = res.diffuseTexturePath.find_last_of("/\\");
+                    m_PreviewDiffuseTexture = slash == std::string::npos
+                        ? res.diffuseTexturePath
+                        : res.diffuseTexturePath.substr(slash + 1);
+                    m_PreviewDiffuseTextureExists = res.diffuseTextureExists;
+                }
+                m_PreviewBounds = m_PreviewMesh.ComputeBounds();
             } else {
                 m_PreviewMeshError = true;
+                m_PreviewErrorMessage = res.errorMessage.empty()
+                    ? "Erro ao ler o arquivo 3D."
+                    : res.errorMessage;
             }
         } else {
             m_PreviewMeshError = true;
+            m_PreviewErrorMessage = "Formato sem loader: " + ext +
+                " não é suportado ainda (só .obj, .stl e .ply).";
         }
     }
 
@@ -3638,8 +3794,10 @@ void EditorView::RenderMeshPreviewModal(float scale) {
     ImGui::PopStyleVar();
 
     // ── Dimensões do modal ────────────────────────────────────
-    const float modalW = std::min(560.0f * scale, io.DisplaySize.x * 0.92f);
-    const float modalH = std::min(500.0f * scale, io.DisplaySize.y * 0.90f);
+    // Mais alto que antes (500 → 700) para caber os controles da
+    // prévia e as opções de importação sem apertar a área 3D.
+    const float modalW = std::min(600.0f * scale, io.DisplaySize.x * 0.94f);
+    const float modalH = std::min(700.0f * scale, io.DisplaySize.y * 0.96f);
     const float pad    = 16.0f * scale;
     const float radius = 14.0f * scale;
 
@@ -3714,32 +3872,85 @@ void EditorView::RenderMeshPreviewModal(float scale) {
     }
 
     // ── Área de preview ───────────────────────────────────────
+    // Alturas fixas das seções abaixo da prévia: a prévia usa o resto.
     const float btnH   = 48.0f * scale;
     const float statsH = 54.0f * scale;
+    const float controlsH = 38.0f * scale;
+    const float hintH = 18.0f * scale;
+    const float infoH = 40.0f * scale;
+    const float importH = 178.0f * scale;
+    const float sectionGap = 8.0f * scale;
     const ImVec2 pMin = ImGui::GetCursorScreenPos();
     const float remaining = (wPos.y + modalH - pad) - pMin.y;
-    const float previewH = std::max(80.0f * scale, remaining - statsH - btnH - 20.0f * scale);
+    const float previewH = std::max(110.0f * scale,
+        remaining - statsH - controlsH - hintH - infoH - importH - btnH - sectionGap * 6.0f);
     const ImVec2 pMax(pMin.x + innerW, pMin.y + previewH);
 
     dl->AddRectFilled(pMin, pMax, IM_COL32(20, 28, 38, 255), 10.0f * scale);
     if (m_PreviewMeshLoaded) {
-        RenderMeshPreview();
+        // Framebuffer na proporção real da área (antes era 256x192 fixo
+        // e esticado para a área — o modelo ficava deformado).
+        const float fbW = std::min(innerW, 640.0f);
+        const float fbH = std::clamp(fbW * previewH / innerW, 48.0f, 480.0f);
+        RenderMeshPreview(static_cast<int>(fbW), static_cast<int>(fbH));
         if (m_PreviewTextureID != 0) {
             dl->AddImageRounded(m_PreviewTextureID, pMin, pMax, ImVec2(0, 0), ImVec2(1, 1),
                                 IM_COL32_WHITE, 10.0f * scale);
         }
     } else {
-        const char* placeholder = m_PreviewMeshError
-            ? (hasNativePreview ? "Erro ao ler o arquivo 3D" : "Preview indisponivel para este formato")
-            : "Carregando modelo...";
+        const char* placeholder = m_PreviewMeshError ? "Erro ao ler o arquivo 3D"
+                                                     : "Carregando modelo...";
         const ImVec2 ls = ImGui::CalcTextSize(placeholder);
         dl->AddText(ImVec2(pMin.x + (innerW - ls.x) * 0.5f, pMin.y + (previewH - ls.y) * 0.5f),
-                    m_PreviewMeshError && hasNativePreview ? IM_COL32(255, 150, 60, 255)
-                                                           : IM_COL32(170, 190, 205, 255),
+                    m_PreviewMeshError ? IM_COL32(255, 150, 60, 255)
+                                       : IM_COL32(170, 190, 205, 255),
                     placeholder);
     }
     dl->AddRect(pMin, pMax, IM_COL32(255, 255, 255, 18), 10.0f * scale);
-    ImGui::Dummy(ImVec2(innerW, previewH));
+
+    // ── Interação na prévia: arrastar gira, roda dá zoom ──────
+    // O botão invisível cobre a área da imagem e recebe toque/mouse.
+    ImGui::SetCursorScreenPos(pMin);
+    ImGui::InvisibleButton("##PreviewDrag", ImVec2(innerW, previewH));
+    if (m_PreviewMeshLoaded) {
+        if (ImGui::IsItemActive()) {
+            const ImVec2 drag = io.MouseDelta;
+            m_PreviewUserYaw += drag.x * 0.01f;
+            m_PreviewUserPitch = std::clamp(m_PreviewUserPitch - drag.y * 0.01f, -0.5f, 0.75f);
+            m_PreviewAutoRotate = false;
+        }
+        if (ImGui::IsItemHovered() && io.MouseWheel != 0.0f) {
+            m_PreviewZoom = std::clamp(m_PreviewZoom * (1.0f + io.MouseWheel * 0.1f), 0.5f, 2.5f);
+        }
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            ResetPreviewView();
+        }
+    }
+
+    // ── Controles da prévia ───────────────────────────────────
+    ImGui::Spacing();
+    {
+        const float smallBtnW = (innerW - 3.0f * 10.0f * scale) * 0.25f;
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.17f, 0.22f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.24f, 0.30f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+        if (ImGui::Button(m_PreviewAutoRotate ? "Girar: sim" : "Girar: nao",
+                          ImVec2(smallBtnW, controlsH))) {
+            m_PreviewAutoRotate = !m_PreviewAutoRotate;
+        }
+        ImGui::SameLine(0.0f, 10.0f * scale);
+        if (ImGui::Button("Recentrar", ImVec2(smallBtnW, controlsH))) ResetPreviewView();
+        ImGui::SameLine(0.0f, 10.0f * scale);
+        if (ImGui::Button("Zoom -", ImVec2(smallBtnW, controlsH))) {
+            m_PreviewZoom = std::clamp(m_PreviewZoom / 1.25f, 0.5f, 2.5f);
+        }
+        ImGui::SameLine(0.0f, 10.0f * scale);
+        if (ImGui::Button("Zoom +", ImVec2(smallBtnW, controlsH))) {
+            m_PreviewZoom = std::clamp(m_PreviewZoom * 1.25f, 0.5f, 2.5f);
+        }
+        ImGui::PopStyleColor(3);
+    }
+    ImGui::TextDisabled("Arraste para girar - roda para zoom - duplo toque recentra");
 
     // ── Stats em "chips" ──────────────────────────────────────
     {
@@ -3771,6 +3982,74 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         ImGui::Dummy(ImVec2(innerW, statsH));
     }
 
+    // ── Dimensões, tamanho e material ─────────────────────────
+    {
+        auto formatSize = [](size_t bytes) -> std::string {
+            char buf[32];
+            if (bytes >= 1024 * 1024) {
+                std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(bytes) / 1048576.0);
+            } else if (bytes >= 1024) {
+                std::snprintf(buf, sizeof(buf), "%.0f KB", static_cast<double>(bytes) / 1024.0);
+            } else {
+                std::snprintf(buf, sizeof(buf), "%zu B", bytes);
+            }
+            return std::string(buf);
+        };
+        if (m_PreviewMeshLoaded && m_PreviewBounds.valid) {
+            char dims[192];
+            std::snprintf(dims, sizeof(dims), "Tamanho: %.2f x %.2f x %.2f m  -  %s",
+                          m_PreviewBounds.extent.x, m_PreviewBounds.extent.y,
+                          m_PreviewBounds.extent.z, formatSize(m_PreviewFileSize).c_str());
+            ImGui::TextDisabled("%s", dims);
+        } else {
+            ImGui::TextDisabled("Tamanho: -  -  %s", formatSize(m_PreviewFileSize).c_str());
+        }
+        if (m_PreviewMeshLoaded) {
+            if (m_PreviewHasMaterials) {
+                std::string mat = "Material: " + std::to_string(m_PreviewMaterialCount) +
+                    (m_PreviewMaterialCount == 1 ? " cor (MTL)" : " cores (MTL)");
+                if (!m_PreviewDiffuseTexture.empty()) {
+                    mat += "  -  Textura: " + m_PreviewDiffuseTexture +
+                        (m_PreviewDiffuseTextureExists ? " (nao aplicada)"
+                                                       : " (arquivo nao encontrado)");
+                }
+                ImGui::TextDisabled("%s", mat.c_str());
+            } else {
+                ImGui::TextDisabled("Sem arquivo .mtl - modelo sem cores de material");
+            }
+        } else if (m_PreviewMeshError) {
+            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "%s",
+                               m_PreviewErrorMessage.c_str());
+        } else {
+            ImGui::TextDisabled("Carregando informacoes do modelo...");
+        }
+    }
+
+    // ── Opções de importação ──────────────────────────────────
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Adicionar a cena");
+    {
+        char nameBuf[128];
+        std::snprintf(nameBuf, sizeof(nameBuf), "%s", m_PreviewImportName.c_str());
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::InputTextWithHint("##ImportName", "Nome do nó", nameBuf, sizeof(nameBuf))) {
+            m_PreviewImportName = nameBuf;
+        }
+    }
+    ImGui::Checkbox("Ajustar altura para ~2 m", &m_PreviewFitToScene);
+    if (m_PreviewFitToScene) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("Escala extra:");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::SliderFloat("##ImportScaleMult", &m_PreviewImportScaleMult, 0.25f, 4.0f, "x%.2f");
+    }
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::SliderFloat("##ImportRotY", &m_PreviewImportRotationY, -180.0f, 180.0f, "Rotação Y: %.0f");
+    ImGui::RadioButton("Na origem", &m_PreviewImportPlacement, 0);
+    ImGui::SameLine();
+    ImGui::RadioButton("Em frente à câmera", &m_PreviewImportPlacement, 1);
+
     // ── Botões de ação ────────────────────────────────────────
     {
         const float btnGap = 12.0f * scale;
@@ -3786,7 +4065,10 @@ void EditorView::RenderMeshPreviewModal(float scale) {
 
         ImGui::SameLine(0.0f, btnGap);
 
-        const bool canAdd = m_PreviewMeshLoaded || IsModel3DFile(shortName);
+        // Só adiciona o que carregou de verdade: formatos sem loader
+        // (.fbx, .gltf...) antes adicionavam e a viewport mostrava um
+        // cubo no lugar do modelo, sem nenhum aviso.
+        const bool canAdd = m_PreviewMeshLoaded;
         if (!canAdd) ImGui::BeginDisabled();
         ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.0f, 0.62f, 0.76f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.72f, 0.88f, 1.0f));

@@ -339,20 +339,42 @@ private:
     Geometry::Mesh3D m_PreviewMesh;             // mesh carregado para preview
     bool m_PreviewMeshLoaded  = false;
     bool m_PreviewMeshError   = false;
+    std::string m_PreviewErrorMessage;          // detalhe do erro de leitura
+    std::string m_PreviewMaterialWarning;       // aviso não-fatal do .mtl
+    std::string m_PreviewDiffuseTexture;        // nome do arquivo map_Kd ("")
+    bool m_PreviewDiffuseTextureExists = false;
+    size_t m_PreviewMaterialCount = 0;          // materiais .mtl encontrados
+    bool m_PreviewHasMaterials = false;
+    size_t m_PreviewFileSize = 0;               // bytes do arquivo no disco
+    Geometry::Mesh3D::Bounds m_PreviewBounds;   // bbox do mesh (coords do .obj)
     std::shared_ptr<Renderer::Framebuffer> m_PreviewFramebuffer;
     std::shared_ptr<Renderer::DepthBuffer> m_PreviewDepthBuffer;
     std::shared_ptr<Renderer::Texture2D> m_PreviewTexture;
     std::unique_ptr<Renderer::SoftwareRenderer3D> m_PreviewRenderer;
     ImTextureID m_PreviewTextureID = 0;
+    int m_PreviewFrameWidth = 0;                // tamanho atual do framebuffer
+    int m_PreviewFrameHeight = 0;
     Math::Vector3 m_PreviewMeshCenter{0.0f, 0.0f, 0.0f};
     float m_PreviewMeshScale = 1.0f;
-    float m_PreviewRotation = 0.0f;
+    float m_PreviewRotation = 0.0f;             // giro automático acumulado
+    // Controles do usuário na prévia (arrastar / roda do mouse / pinça).
+    float m_PreviewUserYaw = 0.0f;              // rotação manual em Y (rad)
+    float m_PreviewUserPitch = 0.0f;            // inclinação manual (rad)
+    float m_PreviewZoom = 1.0f;                 // 0.5 (afastado) .. 2.5 (perto)
+    bool m_PreviewAutoRotate = true;
+    // Opções de importação escolhidas no modal antes de adicionar.
+    std::string m_PreviewImportName;            // nome do nó na cena
+    bool m_PreviewFitToScene = true;            // normalizar altura para ~2 m
+    float m_PreviewImportScaleMult = 1.0f;      // multiplicador extra (0.25..4)
+    float m_PreviewImportRotationY = 0.0f;      // graus
+    int m_PreviewImportPlacement = 0;           // 0 = origem, 1 = frente da câmera
 
     void OpenMeshPreview(const std::string& relativePath);
     void CloseMeshPreview();
     void RenderMeshPreviewModal(float scale);
-    void RenderMeshPreview();
+    void RenderMeshPreview(int width, int height);
     void AddPreviewMeshToScene(const std::string& displayName);
+    void ResetPreviewView();
 
     // Viewport workspace UI states
     std::string m_CurrentEditingScript;

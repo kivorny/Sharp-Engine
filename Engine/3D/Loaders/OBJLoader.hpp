@@ -10,8 +10,19 @@
 //    vt  coordenadas UV
 //    f   faces triangulares e quads (fan-triangulation)
 //    o / g  objetos / grupos → todos fundidos em uma única malha
-//    mtllib / usemtl  → ignorados (use Material3D separado)
+//    mtllib / usemtl  → materiais .mtl (cor difusa Kd, ambiente Ka,
+//                       especular Ks, brilho Ns, opacidade d e map_Kd)
 //    # comentários
+//
+//  Cor de material: a cor difusa (Kd) de cada material é aplicada
+//  na cor por vértice da malha, então ela aparece tanto na prévia
+//  quanto na viewport — os renderizadores multiplicam a cor do
+//  vértice pelo albedo do material e não amostram texturas.
+//  A textura difusa (map_Kd) é apenas localizada e validada:
+//  o caminho resolvido vai em OBJResult::diffuseTexturePath e a
+//  prévia avisa quando ela existe ou quando o arquivo não foi
+//  encontrado. Amostragem de textura por pixel ainda não existe
+//  nos renderizadores e fica como trabalho futuro.
 //
 //  Se o arquivo não tiver normais (vn) elas são calculadas
 //  automaticamente por face (flat shading).
@@ -21,13 +32,38 @@
 
 #include "Engine/3D/Geometry/Mesh3D.hpp"
 #include <string>
+#include <vector>
 
 namespace Sharp::Loaders {
+
+// Um material do arquivo .mtl referenciado pelo .obj.
+struct OBJMaterial {
+    std::string name;
+    float diffuse[3]  = {1.0f, 1.0f, 1.0f};  // Kd
+    float ambient[3]  = {0.2f, 0.2f, 0.2f};  // Ka
+    float specular[3] = {0.0f, 0.0f, 0.0f};  // Ks
+    float shininess   = 0.0f;                 // Ns
+    float opacity     = 1.0f;                 // d (ou 1 - Tr)
+    // Arquivo da textura difusa (map_Kd) como escrito no .mtl,
+    // relativo à pasta do .mtl. "" quando não há textura.
+    std::string diffuseTextureFile;
+    bool hasDiffuseTexture = false;
+};
 
 struct OBJResult {
     Geometry::Mesh3D mesh;
     bool  success = false;
     std::string errorMessage;
+    // Materiais do .mtl, na ordem em que foram definidos (vazio
+    // quando o .obj não referencia nenhum mtllib).
+    std::vector<OBJMaterial> materials;
+    // Aviso não-fatal sobre materiais (ex.: .mtl ou textura não
+    // encontrada). A malha carrega mesmo com aviso.
+    std::string materialWarning;
+    // Textura difusa do primeiro material que referencia uma,
+    // resolvida em relação à pasta do .obj ("" quando não há).
+    std::string diffuseTexturePath;
+    bool diffuseTextureExists = false;
 };
 
 // Carrega um arquivo .obj do disco e retorna um Mesh3D pronto.
@@ -49,5 +85,6 @@ namespace Sharp {
     using Loaders::LoadSTL;
     using Loaders::LoadPLY;
     using Loaders::Load3DModel;
+    using Loaders::OBJMaterial;
     using Loaders::OBJResult;
 }
