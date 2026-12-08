@@ -1557,6 +1557,104 @@ void TestEditorViewUIAndHubFlow() {
     std::cout << "  ✓ EditorView UI & Hub Flow passed!" << std::endl;
 }
 
+void TestMeshPreviewModalButtons() {
+    std::cout << "[Test] Mesh preview modal buttons (Cancelar / Adicionar a Cena)..." << std::endl;
+
+    const std::string testDir = "tests/temp_editor_preview";
+    CleanTestDir(testDir);
+    std::string err;
+    assert(Functions::MainFunctions::CreateNewProject("PreviewProject", testDir, &err));
+    fs::path projPath = fs::path(testDir) / "PreviewProject";
+
+    // Modelo .obj mínimo com 2 grupos (viram 2 partes / filhos).
+    fs::create_directories(projPath / "Assets");
+    {
+        std::ofstream obj(projPath / "Assets" / "cubo.obj");
+        obj << "o Corpo\n"
+               "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+               "f 1 2 3\n"
+               "g Cabeca\n"
+               "v 0 0 1\nv 1 0 1\nv 0 1 1\n"
+               "f 4 5 6\n";
+    }
+
+    const int w = 1024;
+    const int h = 720;
+    Interface::ImGuiSoftwareRenderer::Init(w, h);
+
+    Interface::EditorView editorView;
+    assert(editorView.OpenProject(projPath.string()));
+    editorView.GetFunctions().CreateNewScene3D("Cena3D.shcn");
+    // O modal antigo era desenhado de dentro do hub inferior, então o
+    // teste abre a aba de arquivos para ele renderizar também no
+    // código antigo (no código novo o modal independe do hub).
+    editorView.SetActiveBottomBarTab(Interface::BottomBarTab::FileManagement);
+
+    Renderer::Framebuffer fb(w, h, Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    auto frame = [&]() {
+        Input::Input::NewFrame();
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+        editorView.UpdateAndRender();
+        ImGui::Render();
+        fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    };
+
+    // Posição dos botões: mesma geometria do modal (600 x ~691,
+    // centralizado, botões de 48px no rodapé). Escala de fonte 1.0.
+    const float modalW = std::min(600.0f, static_cast<float>(w) * 0.94f);
+    const float modalH = std::min(700.0f, static_cast<float>(h) * 0.96f);
+    const float modalX = (static_cast<float>(w) - modalW) * 0.5f;
+    const float modalY = (static_cast<float>(h) - modalH) * 0.5f;
+    const float pad = 16.0f;
+    const float btnH = 48.0f;
+    const float innerW = modalW - pad * 2.0f;
+    const float btnW = (innerW - 12.0f) * 0.5f;
+    const float btnY = modalY + modalH - pad - btnH + btnH * 0.5f;
+    const ImVec2 cancelPos(modalX + pad + btnW * 0.5f, btnY);
+    const ImVec2 addPos(modalX + pad + btnW + 12.0f + btnW * 0.5f, btnY);
+    auto clickAt = [&](const ImVec2& pos) {
+        // Toque/clique realista: pressiona num frame, solta no seguinte.
+        // É exatamente essa sequência que o overlay antigo quebrava:
+        // o foco do overlay limpava o clique antes de ele completar.
+        Input::Input::SetMousePosition(Math::Vector2{pos.x, pos.y});
+        Input::Input::SetMouseButtonState(Input::MouseButton::Left, true);
+        frame();
+        Input::Input::SetMouseButtonState(Input::MouseButton::Left, false);
+        frame();
+        frame();
+    };
+
+    // 1. Cancelar fecha o modal sem alterar a cena.
+    for (int i = 0; i < 3; ++i) frame();
+    editorView.OpenMeshPreviewForTest("Assets/cubo.obj");
+    for (int i = 0; i < 3; ++i) frame();
+    assert(editorView.IsMeshPreviewOpen());
+    const size_t childrenBefore = editorView.GetFunctions().GetRootNode()->children.size();
+    clickAt(cancelPos);
+    assert(!editorView.IsMeshPreviewOpen());
+    assert(editorView.GetFunctions().GetRootNode()->children.size() == childrenBefore);
+
+    // 2. Adicionar entra na cena selecionada como Objeto 3D, com filhos.
+    editorView.OpenMeshPreviewForTest("Assets/cubo.obj");
+    for (int i = 0; i < 3; ++i) frame();
+    assert(editorView.IsMeshPreviewOpen());
+    clickAt(addPos);
+    assert(!editorView.IsMeshPreviewOpen());
+    auto root = editorView.GetFunctions().GetRootNode();
+    assert(root && root->children.size() == childrenBefore + 1);
+    auto added = root->children.back();
+    assert(added->type == "MeshInstance3D");
+    assert(added->name == "cubo");
+    assert(added->children.size() == 2);
+    assert(added->children[0]->name == "Corpo");
+    assert(added->children[1]->name == "Cabeca");
+
+    Interface::ImGuiSoftwareRenderer::Shutdown();
+    CleanTestDir(testDir);
+    std::cout << "  ✓ Mesh preview modal buttons passed!" << std::endl;
+}
+
 void TestEditorViewportTextureUpdates() {
     std::cout << "[Test] Editor Viewport Texture Updates (2D/3D frames reach the displayed texture)..." << std::endl;
 
@@ -1856,6 +1954,7 @@ int main() {
     TestProjectMainSceneSerialization();
 #if defined(SHARP_TEST_FULL_EDITOR)
     TestEditorViewUIAndHubFlow();
+    TestMeshPreviewModalButtons();
     TestEditorMainScenePlayFlow();
     TestEditorViewportTextureUpdates();
     TestEditorJoystickDirection();

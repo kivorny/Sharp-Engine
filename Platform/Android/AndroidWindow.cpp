@@ -462,6 +462,10 @@ int32_t AndroidWindow::HandleInput(AInputEvent* event) {
         if (keyAction == AKEY_EVENT_ACTION_UP && keyCode == AKEYCODE_BACK) {
             if (m_CurrentState == AndroidAppState::Editor && m_ActiveEditorView) {
                 // If sub-modals or dropdowns are open, close them first
+                if (m_ActiveEditorView->IsMeshPreviewOpen()) {
+                    m_ActiveEditorView->RequestCloseMeshPreview();
+                    return 1;
+                }
                 if (m_ActiveEditorView->IsHamburgerMenuOpen()) {
                     m_ActiveEditorView->SetHamburgerMenuOpen(false);
                     return 1;
