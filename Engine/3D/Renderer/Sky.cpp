@@ -619,6 +619,39 @@ Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings,
         const float below = Smoothstep(0.0f, 0.85f, -dir.y);
         color = ColorLerp(color, ColorScale(settings.horizonColor, 0.70f), below);
     }
+
+    if (settings.enableGodRays && settings.godRaysIntensity > 0.001f &&
+        dir.y >= -0.05f && sun.y >= -0.05f) {
+        const float sunAmount = std::clamp(dir.Dot(sun), 0.0f, 1.0f);
+        const float angle = std::acos(sunAmount);
+        const float discSize = std::clamp(settings.sunDiscSize, 0.01f, 0.12f);
+        const float radialEnvelope = std::exp(-angle / std::max(discSize * 8.0f, 0.001f));
+        const float radialFade = Smoothstep(discSize * 1.05f, discSize * 4.5f, angle);
+        const float sectorPattern =
+            std::pow(std::max(0.0f, 0.5f + 0.5f * std::sin(
+                (dir.x - dir.z * 0.37f) * 21.0f + angle * 13.0f)), 8.0f);
+        const float rayMask = radialEnvelope * radialFade * sectorPattern *
+                              std::clamp(settings.godRaysIntensity, 0.0f, 2.0f);
+        const Color rayColor = Color(1.0f, 0.72f, 0.42f, 1.0f);
+        color = ColorAdd(color, ColorScale(rayColor, rayMask * 0.22f));
+    }
+
+    if (settings.enableSunDisc) {
+        const float sunAmount = std::clamp(dir.Dot(sun), -1.0f, 1.0f);
+        const float angle = std::acos(sunAmount);
+        const float discSize = std::clamp(settings.sunDiscSize, 0.01f, 0.12f);
+        const float edge = 0.0015f;
+        const float disc = 1.0f - Smoothstep(discSize - edge, discSize + edge, angle);
+        const float limb = std::clamp(1.0f - angle / discSize, 0.0f, 1.0f);
+        const float limbDarkening = 0.72f + 0.28f * std::pow(limb, 0.36f);
+        const float corona = std::exp(-std::pow(angle / (discSize * 2.8f), 2.0f));
+        const Color core = Color(1.0f, 0.78f, 0.48f, 1.0f);
+        const Color solar = ColorScale(core, disc * settings.sunDiscIntensity *
+                                             limbDarkening);
+        const Color halo = ColorScale(Color(1.0f, 0.55f, 0.28f, 1.0f),
+                                      corona * settings.sunGlare * 0.16f);
+        color = ColorAdd(ColorAdd(color, solar), halo);
+    }
     return color;
 }
 
@@ -678,6 +711,10 @@ bool SkyRenderer::LutNeedsUpdate(const SkySettings& settings,
            !NearlyEqual(settings.exposure, old.exposure) ||
            settings.enableSunDisc != old.enableSunDisc ||
            !NearlyEqual(settings.sunDiscIntensity, old.sunDiscIntensity) ||
+           !NearlyEqual(settings.sunDiscSize, old.sunDiscSize) ||
+           !NearlyEqual(settings.sunGlare, old.sunGlare) ||
+           settings.enableGodRays != old.enableGodRays ||
+           !NearlyEqual(settings.godRaysIntensity, old.godRaysIntensity) ||
            !NearlyEqual(settings.ambientIntensity, old.ambientIntensity) ||
            settings.enableClouds != old.enableClouds ||
            !NearlyEqual(settings.cloudCoverage, old.cloudCoverage) ||
@@ -805,7 +842,6 @@ void SkyRenderer::Render(const Camera3D& camera,
 
     const float tanHalfFov = std::tan(camera.fov * 0.5f);
     const float aspect = camera.aspectRatio > 1e-5f ? camera.aspectRatio : 1.0f;
-    const Math::Vector3 sun = settings.sunDirection.Normalized();
     const int width = framebuffer.GetWidth();
     const int height = framebuffer.GetHeight();
 
@@ -818,15 +854,6 @@ void SkyRenderer::Render(const Camera3D& camera,
                                              up * (ndcY * tanHalfFov)).Normalized();
             Color color = SampleAt(direction, settings, camera.position);
 
-            if (settings.enableSunDisc && sun.LengthSquared() > 0.5f) {
-                const float angle = std::acos(std::clamp(direction.Dot(sun), -1.0f, 1.0f));
-                const float edge = std::max(0.0005f, tanHalfFov * 2.0f / height);
-                const float disc = 1.0f - Smoothstep(SunDiscAngularRadius - edge,
-                                                     SunDiscAngularRadius + edge, angle);
-                const float glow = std::exp(-std::pow(angle / (SunDiscAngularRadius * 2.0f), 2.0f)) * 0.12f;
-                color = ColorAdd(color, ColorScale(Color(1.0f, 0.94f, 0.76f, 1.0f),
-                                                   (disc + glow) * std::max(0.0f, settings.sunDiscIntensity)));
-            }
 
             color = TonemapColor(color, settings.exposure, true);
             framebuffer.SetPixelUnchecked(x, y, color.ToRGBA8());

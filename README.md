@@ -129,7 +129,7 @@ Header agregador: `#include "Engine/2D/Engine2D.hpp"`.
 
 | Renderer | Onde roda | Destaques |
 |---|---|---|
-| `GPURenderer3D` | **Usado pelo editor no Android** — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL móveis com ondas direcionais, correnteza, Fresnel realista, espuma, reflexo especular do sol, cores rasa/profunda e ondulações leves geradas por interações físicas |
+| `GPURenderer3D` | **Usado pelo editor no Android** — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL móveis com sol realista em discos com limbo/coroa, raios solares procedurais leves, ondas direcionais, correnteza, Fresnel, espuma e ondulações físicas |
 | `GLES3Renderer3D` | OpenGL ES 3.0 (Android ou `SHARP_HAS_GLES3`) | Renderer com suporte a texturas PBR (normal map, cache de texturas), grade do editor (`DrawGrid`) e céu. Sem GLES, compila como stub e `Initialize()` retorna `false` |
 | `SoftwareRenderer3D` | CPU (qualquer plataforma; usado na viewport desktop) | Interpolação perspectiva, near-plane clipping, iluminação por material roughness/metallic, fog, ACES, gamma, alpha blending, superfície de água animada, `DepthBuffer` e sombras direcionais aproximadas no plano do chão |
 
@@ -420,6 +420,7 @@ Esse teste não faz parte do CTest nem dos workflows atuais.
 - [x] Colisão e física 3D básica com passo fixo
 - [x] Água 3D realista para mobile: ondas, correnteza, espuma, Fresnel e ondulações de interação
 - [x] Flutuação 3D, arrasto hidrodinâmico e eventos de entrada/saída da água
+- [x] Sol 3D com disco realista, corona, brilho atmosférico e raios solares procedurais
 - [x] Sombras direcionais aproximadas nos renderizadores GPU e software
 - [ ] Suporte a Windows (Win32)
 - [ ] Renderização acelerada por GPU (OpenGL/Vulkan) no Desktop

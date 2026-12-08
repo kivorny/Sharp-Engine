@@ -305,6 +305,9 @@ uniform float uSunSize;
 uniform int uSunEnabled;
 uniform float uSunIntensity;
 uniform float uSunDiscIntensity;
+uniform float uSunGlare;
+uniform int uGodRaysEnabled;
+uniform float uGodRaysIntensity;
 uniform float uRayleigh;
 uniform float uExposure;
 uniform int uStarsEnabled;
@@ -351,9 +354,24 @@ void main() {
     float angle = acos(sunAngleDot);
     float edge = max(fwidth(angle), 0.0006);
     float sun = 1.0 - smoothstep(uSunSize - edge, uSunSize + edge, angle);
-    float glow = exp(-pow(angle / (uSunSize * 2.2), 2.0)) * 0.15;
+    float limb = clamp(1.0 - angle / max(uSunSize, 0.001), 0.0, 1.0);
+    float limbDarkening = 0.72 + 0.28 * pow(limb, 0.36);
+    float corona = exp(-pow(angle / max(uSunSize * 2.8, 0.001), 2.0));
+    float glow = corona * uSunGlare * 0.16;
     sky += uSunColor * glow;
-    vec3 discColor = vec3(1.0, 0.95, 0.80) * max(uSunDiscIntensity, 0.0);
+
+    if (uGodRaysEnabled != 0 && rayDir.y >= -0.05 && sunDirection.y >= -0.05) {
+        float radialEnvelope = exp(-angle / max(uSunSize * 8.0, 0.001));
+        float radialFade = smoothstep(uSunSize * 1.05, uSunSize * 4.5, angle);
+        float sectorPattern = pow(max(
+            0.5 + 0.5 * sin((rayDir.x - rayDir.z * 0.37) * 21.0 + angle * 13.0),
+            0.0), 8.0);
+        float rays = radialEnvelope * radialFade * sectorPattern *
+                     uGodRaysIntensity * smoothstep(-0.05, 0.25, sunDirection.y);
+        sky += vec3(1.0, 0.72, 0.42) * rays * 0.22;
+    }
+
+    vec3 discColor = vec3(1.0, 0.78, 0.48) * max(uSunDiscIntensity, 0.0) * limbDarkening;
     sky = mix(sky, discColor, sun * float(uSunEnabled));
 
     sky = max(sky * max(uExposure, 0.0), vec3(0.0));
@@ -722,6 +740,9 @@ bool GPURenderer3D::CompileShaders() {
         m_sSunEnabled = glGetUniformLocation(m_SkyProg, "uSunEnabled");
         m_sSunIntensity = glGetUniformLocation(m_SkyProg, "uSunIntensity");
         m_sSunDiscIntensity = glGetUniformLocation(m_SkyProg, "uSunDiscIntensity");
+        m_sSunGlare = glGetUniformLocation(m_SkyProg, "uSunGlare");
+        m_sGodRaysEnabled = glGetUniformLocation(m_SkyProg, "uGodRaysEnabled");
+        m_sGodRaysIntensity = glGetUniformLocation(m_SkyProg, "uGodRaysIntensity");
         m_sRayleigh = glGetUniformLocation(m_SkyProg, "uRayleigh");
         m_sExposure = glGetUniformLocation(m_SkyProg, "uExposure");
         m_sStarsEnabled = glGetUniformLocation(m_SkyProg, "uStarsEnabled");
@@ -911,10 +932,14 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     glUniform3f(m_sSkyHorizon, horizon.r, horizon.g, horizon.b);
     glUniform3f(m_sSunDir, sunDir.x, sunDir.y, sunDir.z);
     glUniform3f(m_sSunColor, sunColor.r, sunColor.g, sunColor.b);
-    glUniform1f(m_sSunSize, SunDiscAngularRadius);
+    glUniform1f(m_sSunSize, std::clamp(m_SkySettings.sunDiscSize, 0.01f, 0.12f));
     glUniform1i(m_sSunEnabled, m_SkySettings.enableSunDisc ? 1 : 0);
     glUniform1f(m_sSunIntensity, m_SkySettings.sunIntensity);
     glUniform1f(m_sSunDiscIntensity, m_SkySettings.sunDiscIntensity);
+    glUniform1f(m_sSunGlare, std::clamp(m_SkySettings.sunGlare, 0.0f, 2.0f));
+    glUniform1i(m_sGodRaysEnabled, m_SkySettings.enableGodRays ? 1 : 0);
+    glUniform1f(m_sGodRaysIntensity,
+                std::clamp(m_SkySettings.godRaysIntensity, 0.0f, 2.0f));
     glUniform1f(m_sRayleigh, m_SkySettings.rayleigh);
     glUniform1f(m_sExposure, m_SkySettings.exposure);
     glUniform1i(m_sStarsEnabled, m_SkySettings.enableStars ? 1 : 0);

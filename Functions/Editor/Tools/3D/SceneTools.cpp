@@ -156,6 +156,10 @@ void ApplySkySettingsToNode(SceneNode& node, const Renderer::SkySettings& settin
     node.skyExposure = settings.exposure;
     node.skySunIntensity = settings.sunIntensity;
     node.skySunDiscIntensity = settings.sunDiscIntensity;
+    node.skySunDiscSize = settings.sunDiscSize;
+    node.skySunGlare = settings.sunGlare;
+    node.skyEnableGodRays = settings.enableGodRays;
+    node.skyGodRaysIntensity = settings.godRaysIntensity;
     node.skyAmbientIntensity = settings.ambientIntensity;
     node.skyEnableSunDisc = settings.enableSunDisc;
     node.skyEnableClouds = settings.enableClouds;
@@ -194,6 +198,10 @@ Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
     settings.exposure = node.skyExposure;
     settings.sunIntensity = node.skySunIntensity;
     settings.sunDiscIntensity = node.skySunDiscIntensity;
+    settings.sunDiscSize = node.skySunDiscSize;
+    settings.sunGlare = node.skySunGlare;
+    settings.enableGodRays = node.skyEnableGodRays;
+    settings.godRaysIntensity = node.skyGodRaysIntensity;
     settings.ambientIntensity = node.skyAmbientIntensity;
     settings.enableSunDisc = node.skyEnableSunDisc;
     settings.enableClouds = node.skyEnableClouds;

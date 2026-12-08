@@ -72,6 +72,10 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float skyExposure = 0.55f;
     float skySunIntensity = 3.0f;
     float skySunDiscIntensity = 3.5f;
+    float skySunDiscSize = 0.045f;
+    float skySunGlare = 0.65f;
+    bool skyEnableGodRays = true;
+    float skyGodRaysIntensity = 0.28f;
     float skyAmbientIntensity = 0.12f;
     bool skyEnableSunDisc = true;
     bool skyEnableClouds = true;

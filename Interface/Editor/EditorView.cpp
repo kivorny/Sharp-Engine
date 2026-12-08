@@ -2664,6 +2664,19 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 if (beginInspectorCard("##InspectorSunCard")) {
                     skyColor(Functions::EditorTools::FindSky3DParent(selected));
                     sunToggle(selected);
+                    auto sunParent = Functions::EditorTools::FindSky3DParent(selected);
+                    if (sunParent) {
+                        selectedChanged |= ImGui::DragFloat("Tamanho aparente", &sunParent->skySunDiscSize,
+                            0.001f, 0.015f, 0.12f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                        selectedChanged |= ImGui::DragFloat("Intensidade do brilho", &sunParent->skySunGlare,
+                            0.01f, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        selectedChanged |= ImGui::Checkbox("Raios solares", &sunParent->skyEnableGodRays);
+                        if (sunParent->skyEnableGodRays) {
+                            selectedChanged |= ImGui::DragFloat("Intensidade dos raios",
+                                &sunParent->skyGodRaysIntensity,
+                                0.01f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        }
+                    }
                 }
                 endInspectorCard();
             } else {

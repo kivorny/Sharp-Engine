@@ -748,6 +748,9 @@ void TestSkyRenderer() {
 
     const Renderer::Color sampled = Renderer::SampleSky(Math::Vector3(0.0f, 1.0f, 0.0f), sky);
     assert(std::isfinite(sampled.r) && std::isfinite(sampled.g) && std::isfinite(sampled.b));
+    assert(sky.sunDiscSize >= 0.01f);
+    assert(sky.enableGodRays);
+    assert(sky.godRaysIntensity > 0.0f);
 
     std::cout << "  ✓ Atmospheric sky renderer passed!" << std::endl;
 }

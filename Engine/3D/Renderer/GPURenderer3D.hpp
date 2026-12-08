@@ -239,6 +239,9 @@ private:
     GLint m_sSunEnabled     = -1;
     GLint m_sSunIntensity   = -1;
     GLint m_sSunDiscIntensity = -1;
+    GLint m_sSunGlare        = -1;
+    GLint m_sGodRaysEnabled  = -1;
+    GLint m_sGodRaysIntensity = -1;
     GLint m_sRayleigh       = -1;
     GLint m_sExposure       = -1;
     GLint m_sStarsEnabled   = -1;

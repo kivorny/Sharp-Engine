@@ -500,7 +500,9 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << (node->skyEnableCirrus ? 1 : 0) << " "
            << node->skyCirrusCoverage << " " << node->skyCirrusThickness << " "
            << node->skyCirrusAbsorption << " " << node->skyCirrusIntensity << " "
-           << node->skyCirrusScale << " " << node->skyCirrusSpeed
+           << node->skyCirrusScale << " " << node->skyCirrusSpeed << " "
+           << node->skySunDiscSize << " " << node->skySunGlare << " "
+           << (node->skyEnableGodRays ? 1 : 0) << " " << node->skyGodRaysIntensity
            << "\n";
     }
 
@@ -646,6 +648,8 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float skySunDirection[3]{0.42f, 0.66f, 0.36f};
         float skyTurbidity = 2.4f, skyRayleigh = 1.8f, skyMie = 0.0045f, skyMieDirectionalG = 0.82f;
         float skyExposure = 0.55f, skySunIntensity = 3.0f, skySunDiscIntensity = 3.5f, skyAmbientIntensity = 0.12f;
+        float skySunDiscSize = 0.045f, skySunGlare = 0.65f, skyGodRaysIntensity = 0.28f;
+        bool skyEnableGodRays = true;
         bool skyEnableSunDisc = true, skyEnableClouds = true, skyEnableStars = true;
         float skyCloudCoverage = 0.44f, skyCloudSharpness = 1.25f, skyCloudAltitude = 1200.0f;
         float skyCloudScale = 0.00042f, skyCloudSpeed = 0.0045f, skyCloudOpacity = 0.92f, skyStarIntensity = 0.0f;
@@ -760,6 +764,12 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             if (!(iss >> nd.skyCirrusIntensity)) nd.skyCirrusIntensity = 1.6f;
             if (!(iss >> nd.skyCirrusScale)) nd.skyCirrusScale = 0.11f;
             if (!(iss >> nd.skyCirrusSpeed)) nd.skyCirrusSpeed = 0.2f;
+            if (!(iss >> nd.skySunDiscSize)) nd.skySunDiscSize = 0.045f;
+            if (!(iss >> nd.skySunGlare)) nd.skySunGlare = 0.65f;
+            int godRaysEnabled = 1;
+            if (!(iss >> godRaysEnabled)) godRaysEnabled = 1;
+            nd.skyEnableGodRays = (godRaysEnabled != 0);
+            if (!(iss >> nd.skyGodRaysIntensity)) nd.skyGodRaysIntensity = 0.28f;
             nd.hasSky = true;
             nd.skyEnabled = (en != 0);
             nd.skyEnableSunDisc = (sunDisc != 0);
@@ -846,6 +856,10 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             node->skyExposure = nd.skyExposure;
             node->skySunIntensity = nd.skySunIntensity;
             node->skySunDiscIntensity = nd.skySunDiscIntensity;
+            node->skySunDiscSize = nd.skySunDiscSize;
+            node->skySunGlare = nd.skySunGlare;
+            node->skyEnableGodRays = nd.skyEnableGodRays;
+            node->skyGodRaysIntensity = nd.skyGodRaysIntensity;
             node->skyAmbientIntensity = nd.skyAmbientIntensity;
             node->skyEnableSunDisc = nd.skyEnableSunDisc;
             node->skyEnableClouds = nd.skyEnableClouds;
@@ -1228,6 +1242,22 @@ std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
         copy->waterDensity = node->waterDensity;
         copy->waterWidth = node->waterWidth;
         copy->waterLength = node->waterLength;
+        copy->hasSkySettings = node->hasSkySettings;
+        copy->skyEnabled = node->skyEnabled;
+        for (int i = 0; i < 3; ++i) copy->skySunDirection[i] = node->skySunDirection[i];
+        copy->skyTurbidity = node->skyTurbidity;
+        copy->skyRayleigh = node->skyRayleigh;
+        copy->skyMie = node->skyMie;
+        copy->skyMieDirectionalG = node->skyMieDirectionalG;
+        copy->skyExposure = node->skyExposure;
+        copy->skySunIntensity = node->skySunIntensity;
+        copy->skySunDiscIntensity = node->skySunDiscIntensity;
+        copy->skySunDiscSize = node->skySunDiscSize;
+        copy->skySunGlare = node->skySunGlare;
+        copy->skyEnableGodRays = node->skyEnableGodRays;
+        copy->skyGodRaysIntensity = node->skyGodRaysIntensity;
+        copy->skyAmbientIntensity = node->skyAmbientIntensity;
+        copy->skyEnableSunDisc = node->skyEnableSunDisc;
         AddLog("[INFO] Nó duplicado: " + copy->name);
     }
     return copy;
