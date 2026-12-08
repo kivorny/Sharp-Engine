@@ -406,31 +406,58 @@ void main() {
     float angle = acos(clamp(cosTheta, -1.0, 1.0));
     float sunR = max(uSunSize, 0.001);
 
-    // Raios solares visiveis (feixes crepusculares) saindo do sol.
-    // Os feixes giram bem devagar com o tempo para o ceu parecer vivo.
-    // Antes os feixes eram quase invisiveis: o formato esmagava o ruido
-    // (smoothstep 0.35..0.95 + pow 1.6) e o ganho final era ~0.02.
+    // Feixe volumetrico LOCALIZADO (referencia do Theo: luz do sol
+    // entrando pela abertura de uma caverna). Nao e um glow radial na
+    // tela toda: e um cone estreito em volta da direcao do sol, com
+    // faixas claras e escuras dentro dele, para dar para diferenciar
+    // onde a luz entra e onde fica a sombra. Fora do cone, zero luz.
+    // Antes os feixes cobriam o ceu todo: alcance exp(-angle / ~1.0)
+    // ainda valia ~0.6 a 30 graus do sol, ganho 1.5 + halo 0.5 com
+    // intensidade 0.85 — a tela inteira virava branco em ~2 s e a
+    // agua sumia. Agora a contribuicao total tem teto fixo e o feixe
+    // some por completo fora do cone, nao importa o valor do slider.
     if (uGodRaysEnabled != 0 && sunHeight > -0.1) {
         vec3 up = abs(sunDirection.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
         vec3 axisX = normalize(cross(up, sunDirection));
         vec3 axisY = cross(sunDirection, axisX);
         vec3 local = rayDir - sunDirection * cosTheta;
         float azimuth = atan(dot(local, axisY), dot(local, axisX)); // -PI..PI
-        float a = (azimuth / (2.0 * PI) + 0.5) + uTime * 0.002;
-        float beams = rayNoise(a * 48.0, 48.0) * 0.55 +
-                      rayNoise(a * 97.0 + 3.0, 97.0) * 0.30 +
-                      rayNoise(a * 211.0 + 7.0, 211.0) * 0.15;
-        // Janela larga: valores medios do ruido (~0.5) sobrevivem ao
-        // contraste em vez de virarem quase zero.
-        beams = pow(smoothstep(0.18, 0.80, beams), 1.35);
-        float reach = exp(-angle / (sunR * 18.0 + 0.18));
-        float startFade = smoothstep(sunR * 0.9, sunR * 2.5, angle);
+        float a = azimuth / (2.0 * PI) + 0.5;
+
+        // Cone do feixe: raio angular de ~0.37 rad (~21 graus). A borda
+        // e suave, mas a transicao luz -> sombra acontece numa faixa
+        // curta, nao num degrade que cobre o ceu todo.
+        float shaftRadius = sunR * 6.0 + 0.10;
+        float inShaft = 1.0 - smoothstep(shaftRadius * 0.55, shaftRadius, angle);
+        // O feixe comeca na borda do disco solar, nao por cima dele.
+        float startFade = smoothstep(sunR * 0.9, sunR * 2.2, angle);
         float horizonFade = smoothstep(-0.08, 0.06, rayDir.y);
-        float rays = beams * reach * startFade * horizonFade *
-                     uGodRaysIntensity * smoothstep(-0.1, 0.15, sunHeight);
-        // halo volumetrico suave por baixo dos feixes
-        float shaft = exp(-angle / (sunR * 5.0 + 0.04)) * 0.5 * uGodRaysIntensity * horizonFade;
-        sky += uSunColor * sunTint * (rays * 1.5 + shaft * 0.5);
+        float sunFade = smoothstep(-0.1, 0.15, sunHeight);
+
+        // Faixas de luz e sombra dentro do feixe: poucas faixas largas,
+        // alongadas na direcao radial (o padrao varia com o azimute e
+        // quase nada com o angulo), com contraste forte — faixas escuras
+        // chegam perto de zero e as claras perto de um, como na caverna.
+        // Giram bem devagar com o tempo para o ceu parecer vivo.
+        float streaks = rayNoise(a * 7.0 + uTime * 0.0015, 7.0) * 0.65 +
+                        rayNoise(a * 13.0 + 5.0, 13.0) * 0.35;
+        streaks = smoothstep(0.30, 0.75, streaks);
+        // O feixe se dispersa devagar ao se afastar do sol.
+        float alongFade = exp(-angle / (shaftRadius * 1.4));
+
+        // Poeira no ar dentro do feixe: brilho fino, animado devagar,
+        // que so existe onde o feixe existe — fora dele, zero.
+        float dust = rayNoise(a * 47.0 + uTime * 0.004, 47.0) * 0.6 +
+                     rayNoise(a * 91.0 + uTime * 0.006 + 11.0, 91.0) * 0.4;
+        dust = smoothstep(0.55, 0.95, dust) * 0.18;
+
+        float shaftLight = (streaks * 0.85 + dust) * inShaft * startFade *
+                           horizonFade * sunFade * alongFade;
+        // Trava de seguranca: o feixe nunca soma mais que 0.45 em espaco
+        // linear, antes da exposicao e do ACES — sem whiteout, e a agua
+        // e a cena continuam visiveis fora do feixe.
+        shaftLight = min(shaftLight * uGodRaysIntensity, 0.45);
+        sky += uSunColor * sunTint * shaftLight;
     }
 
     // Disco solar com escurecimento de borda real e bloom.
@@ -446,9 +473,12 @@ void main() {
         vec3 limb = pow(vec3(mu), vec3(0.40, 0.50, 0.65)); // borda mais avermelhada
         vec3 discColor = mix(vec3(1.0, 0.97, 0.92), vec3(1.0, 0.62, 0.32), sunsetFactor) *
                          max(uSunDiscIntensity, 0.0) * 1.05 * (0.30 + 0.70 * limb);
+        // Corona do disco: so o termo proximo e forte; os termos largos
+        // foram cortados (0.32 -> 0.16 e 0.10 -> 0.04) porque, somados
+        // aos raios, eles lavavam o ceu em volta do sol ate virar branco.
         float bloom = exp(-pow(angle / (sunR * 2.2), 2.0)) * 0.9 +
-                      exp(-angle / (sunR * 8.0)) * 0.32 +
-                      exp(-angle / (sunR * 18.0)) * 0.10;
+                      exp(-angle / (sunR * 8.0)) * 0.16 +
+                      exp(-angle / (sunR * 18.0)) * 0.04;
         sky += uSunColor * sunTint * bloom * (0.35 + uSunGlare * 0.5) * dayFactor;
         sky = mix(sky, discColor, disc * smoothstep(-0.03, 0.01, rayDir.y));
     }
