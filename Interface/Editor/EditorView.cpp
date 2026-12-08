@@ -48,10 +48,10 @@ std::string NormalizeScenePath(std::string path) {
 
 std::string GetFriendlyNodeTypeName(const std::string& type) {
     if (type == "Cena3D" || type == "Scene3D") return "Cena 3D";
-    if (type == "Node3D") return "Nó 3D";
-    if (type == "MeshInstance3D") return "Malha 3D";
+    if (type == "Node3D") return "Grupo 3D";
+    if (type == "MeshInstance3D") return "Objeto 3D";
     if (type == "Camera3D") return "Câmera 3D";
-    if (type == "Light3D" || type == "DirectionalLight") return "Luz direcional";
+    if (type == "Light3D" || type == "DirectionalLight") return "Luz";
     if (type == "Sky3D") return "Céu";
     if (type == "Water3D") return "Água";
     if (type == "Sun3D") return "Sol";
@@ -1262,17 +1262,18 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             water->waterWidth, water->waterLength,
             Renderer::Color(water->waterShallowColor[0], water->waterShallowColor[1],
                             water->waterShallowColor[2], water->waterShallowColor[3]),
-            Renderer::Color(water->waterDeepColor[0], water->waterDeepColor[1],
-                            water->waterDeepColor[2], water->waterDeepColor[3]),
-            water->waterWaveSpeed, water->waterWaveHeight, water->waterWaveScale,
-            water->waterChoppiness, water->waterSpecularIntensity, m_SkyTime, camera);
+            Renderer::Color(water->waterShallowColor[0] * 0.45f, water->waterShallowColor[1] * 0.45f,
+                            water->waterShallowColor[2] * 0.45f, water->waterShallowColor[3]),
+            Functions::kEditorWaterWaveSpeed, Functions::kEditorWaterWaveHeight,
+            Functions::kEditorWaterWaveScale, Functions::kEditorWaterChoppiness,
+            Functions::kEditorWaterSpecularIntensity, m_SkyTime, camera);
 #else
         renderer->DrawWater(
             Math::Vector3(water->position[0], water->position[1], water->position[2]),
             water->waterWidth, water->waterLength,
             Renderer::Color(water->waterShallowColor[0], water->waterShallowColor[1],
                             water->waterShallowColor[2], water->waterShallowColor[3]),
-            water->waterWaveSpeed, water->waterWaveHeight, m_SkyTime, camera);
+            Functions::kEditorWaterWaveSpeed, Functions::kEditorWaterWaveHeight, m_SkyTime, camera);
 #endif
     }
     // Finalise GPU frame — unbinds FBO, restores ImGui GL state.
@@ -1339,10 +1340,10 @@ void EditorView::UpdateAndRender(float deltaTime) {
     float contentH = std::max(60.0f * scale, availableBottomY - availableTopY);
 
     // Left and Right Hubs span between below Top Bar (plus margin) and above screen bottom (plus margin)
-    // Left Hub default width: ~22% of screen width clamped
-    float defaultHubW = std::clamp(io.DisplaySize.x * 0.18f, 140.0f * scale, 240.0f * scale);
-    float defaultInspectorW = std::clamp(io.DisplaySize.x * 0.20f, 170.0f * scale, 260.0f * scale);
-    float maxHubW = std::max(180.0f * scale, io.DisplaySize.x * 0.32f);
+    // Compact side panels keep most of the width available to the scene.
+    float defaultHubW = std::clamp(io.DisplaySize.x * 0.16f, 120.0f * scale, 200.0f * scale);
+    float defaultInspectorW = std::clamp(io.DisplaySize.x * 0.19f, 160.0f * scale, 220.0f * scale);
+    float maxHubW = std::max(160.0f * scale, io.DisplaySize.x * 0.25f);
     float minHubW = 120.0f * scale;
     float minHubH = 100.0f * scale;
     float maxHubH = contentH;
@@ -1452,7 +1453,7 @@ void EditorView::RenderMobilePanel(float scale, float top, float bottom) {
     const float minHeight = std::min(180.0f * scale, availableHeight);
 
     if (!m_MobilePanelLayoutInitialized) {
-        m_MobilePanelSize = ImVec2(availableWidth * 0.9f, availableHeight * 0.82f);
+        m_MobilePanelSize = ImVec2(availableWidth * 0.78f, availableHeight * 0.60f);
         m_MobilePanelPos = ImVec2(
             margin + (availableWidth - m_MobilePanelSize.x) * 0.5f,
             top + (availableHeight - m_MobilePanelSize.y) * 0.5f);
@@ -1491,7 +1492,7 @@ void EditorView::RenderMobilePanel(float scale, float top, float bottom) {
             1.0f, panelWidth - closeWidth - resizeHandleSize - 36.0f * scale);
         ImGui::SetCursorScreenPos(headerPos);
         ImGui::InvisibleButton("##MobilePanelDrag", ImVec2(dragWidth, headerHeight));
-        if (ImGui::IsItemActive()) {
+        if (ImGui::IsItemActive() && !ImGui::IsItemActivated()) {
             m_MobilePanelPos.x += io.MouseDelta.x;
             m_MobilePanelPos.y += io.MouseDelta.y;
             m_MobilePanelPos.x = std::clamp(m_MobilePanelPos.x, margin,
@@ -1505,7 +1506,7 @@ void EditorView::RenderMobilePanel(float scale, float top, float bottom) {
             headerPos.y);
         ImGui::SetCursorScreenPos(resizeHandlePos);
         ImGui::InvisibleButton("##MobilePanelResize", ImVec2(resizeHandleSize, headerHeight));
-        if (ImGui::IsItemActive()) {
+        if (ImGui::IsItemActive() && !ImGui::IsItemActivated()) {
             m_MobilePanelSize.x = std::clamp(panelWidth + io.MouseDelta.x, minWidth, availableWidth);
             m_MobilePanelSize.y = std::clamp(panelHeight + io.MouseDelta.y, minHeight, availableHeight);
         }
@@ -2025,13 +2026,13 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     return std::any_of(node->children.begin(), node->children.end(), hasSearchMatch);
                 };
                 std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawNode;
-                const float nodeRowHeight = 40.0f * scale;
+                const float nodeRowHeight = 44.0f * scale;
                 const float nodeFramePaddingY = std::max(
                     11.0f * scale, (nodeRowHeight - ImGui::GetFontSize()) * 0.5f);
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                                    ImVec2(14.0f * scale, nodeFramePaddingY));
+                                    ImVec2(8.0f * scale, nodeFramePaddingY));
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f * scale);
-                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f * scale, 8.0f * scale));
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * scale, 2.0f * scale));
                 ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.10f, 0.30f, 0.39f, 0.72f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.12f, 0.35f, 0.44f, 0.82f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.10f, 0.39f, 0.49f, 0.95f));
@@ -2104,7 +2105,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         m_SceneNodeActionsNodeId = node->id;
                         m_OpenSceneNodeActionsPopupRequested = true;
                     }
-                    ImGui::SetItemTooltip("Clique para selecionar; segure para abrir as opções.");
+                    ImGui::SetItemTooltip("Toque para selecionar; segure para abrir as opções.");
 
                     if (rowHovered &&
                         ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
@@ -2137,7 +2138,6 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             5.0f * scale);
                     }
                     ImGui::SetCursorScreenPos(cursorAfterTree);
-                    const std::string nodeType = node->type;
                     const ImVec2 textPos(iconMin.x + iconSize + 12.0f * scale,
                                          rowCenter - ImGui::GetFontSize() * 0.5f);
                     ImDrawList* rowDrawList = ImGui::GetWindowDrawList();
@@ -2148,20 +2148,6 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             ImVec2(rowMin.x + 1.0f * scale, rowMin.y + 4.0f * scale),
                             ImVec2(rowMin.x + 4.0f * scale, rowMax.y - 4.0f * scale),
                             IM_COL32(0, 190, 220, 245), 2.0f * scale);
-                    }
-                    const ImVec2 typeSize = ImGui::CalcTextSize(nodeType.c_str());
-                    const float badgePadX = 7.0f * scale;
-                    const float badgePadY = 3.0f * scale;
-                    const ImVec2 badgeMin(rowMax.x - typeSize.x - badgePadX * 2.0f - 6.0f * scale,
-                                          rowCenter - ImGui::GetFontSize() * 0.42f - badgePadY);
-                    const ImVec2 badgeMax(badgeMin.x + typeSize.x + badgePadX * 2.0f,
-                                          badgeMin.y + ImGui::GetFontSize() * 0.84f + badgePadY * 2.0f);
-                    if (node->name != nodeType) {
-                        rowDrawList->AddRectFilled(badgeMin, badgeMax, IM_COL32(40, 58, 70, 220),
-                                                   7.0f * scale);
-                        rowDrawList->AddText(
-                            ImVec2(badgeMin.x + badgePadX, badgeMin.y + badgePadY),
-                            IM_COL32(155, 207, 218, 245), nodeType.c_str());
                     }
                     rowDrawList->PopClipRect();
 
@@ -2226,7 +2212,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         ImGui::EndGroup();
                         ImGui::Separator();
 
-                        if (ImGui::Button("Adicionar nó filho", ImVec2(-1.0f, 48.0f * scale))) {
+                        if (ImGui::Button("Adicionar Filho", ImVec2(-1.0f, 48.0f * scale))) {
                             m_AddChildParentId = actionNode->id;
                             m_OpenAddChildPopupRequested = true;
                             ImGui::CloseCurrentPopup();
@@ -2377,15 +2363,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
                             const std::string optionLabel = option.name == option.type
                                 ? GetFriendlyNodeTypeName(option.type) : option.name;
-                            std::string nodeName = option.name;
-                            if (std::string(option.type) == Functions::EditorTools::kSky3DType)
-                                nodeName = Functions::EditorTools::kSky3DName;
-                            else if (std::string(option.type) == Functions::EditorTools::kWater3DType)
-                                nodeName = Functions::EditorTools::kWater3DName;
-                            else if (std::string(option.type) == Functions::EditorTools::kSun3DType)
-                                nodeName = Functions::EditorTools::kSun3DName;
-                            else if (std::string(option.type) == "MeshInstance3D")
-                                nodeName = "Mesh";
+                            const std::string nodeName = optionLabel;
 
                             ImDrawList* optionDrawList = ImGui::GetWindowDrawList();
                             optionDrawList->PushClipRect(rowMin, rowMax, true);
@@ -2476,7 +2454,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
     // Right border handle (adjusts width)
     ImGui::SetCursorScreenPos(ImVec2(pos.x + size.x - handleThickness * 0.5f, pos.y));
     ImGui::InvisibleButton("##LeftHubResizeWidth", ImVec2(handleThickness, size.y));
-    if (ImGui::IsItemActive()) {
+    if (ImGui::IsItemActive() && !ImGui::IsItemActivated()) {
         float newW = size.x + io.MouseDelta.x;
         m_LeftHubCustomWidth = newW;
     }
@@ -2484,7 +2462,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
     // Bottom border handle (adjusts height)
     ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + size.y - handleThickness * 0.5f));
     ImGui::InvisibleButton("##LeftHubResizeHeight", ImVec2(size.x, handleThickness));
-    if (ImGui::IsItemActive()) {
+    if (ImGui::IsItemActive() && !ImGui::IsItemActivated()) {
         float newH = size.y + io.MouseDelta.y;
         m_LeftHubCustomHeight = newH;
     }
@@ -2511,7 +2489,7 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f * scale, 8.0f * scale));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * scale, 8.0f * scale));
 
-    if (ImGui::BeginChild("##RightEditorHub", size, true, ImGuiWindowFlags_AlwaysVerticalScrollbar)) {
+    if (ImGui::BeginChild("##RightEditorHub", size, true, ImGuiWindowFlags_None)) {
         // Hub Header
         ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Propriedades");
         ImGui::Separator();
@@ -2582,17 +2560,15 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 ImGui::TextDisabled("Posição");
                 const char* axisLabels[] = {"X", "Y", "Z"};
                 const char* axisIds[] = {"##posX", "##posY", "##posZ"};
-                const float gap = ImGui::GetStyle().ItemSpacing.x;
-                const float labelW = ImGui::CalcTextSize("X").x + 4.0f * scale;
-                const float fieldW = std::max(28.0f * scale,
-                    (ImGui::GetContentRegionAvail().x - (labelW + gap) * 3.0f - gap * 2.0f) / 3.0f);
-                for (int i = 0; i < 3; ++i) {
-                    if (i > 0) ImGui::SameLine(0.0f, gap);
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextDisabled("%s", axisLabels[i]);
-                    ImGui::SameLine(0.0f, 4.0f * scale);
-                    ImGui::SetNextItemWidth(fieldW);
-                    selectedChanged |= ImGui::DragFloat(axisIds[i], &selected->position[i], 0.05f, 0.0f, 0.0f, "%.1f");
+                if (ImGui::BeginTable("##PositionFields", 3, ImGuiTableFlags_SizingStretchSame)) {
+                    for (int i = 0; i < 3; ++i) {
+                        ImGui::TableNextColumn();
+                        ImGui::TextDisabled("%s", axisLabels[i]);
+                        ImGui::SetNextItemWidth(-1.0f);
+                        selectedChanged |= ImGui::DragFloat(axisIds[i], &selected->position[i],
+                            0.05f, 0.0f, 0.0f, "%.1f");
+                    }
+                    ImGui::EndTable();
                 }
                 endInspectorCard();
             };
@@ -2606,13 +2582,18 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 }
             };
 
+            const auto skyColor = [&](const auto& sky) {
+                if (!sky) return;
+                ImGui::TextDisabled("Cor do céu");
+                if (ImGui::ColorEdit3("##skyColor", sky->skyZenithColor,
+                                      ImGuiColorEditFlags_NoInputs)) {
+                    for (int i = 0; i < 3; ++i)
+                        sky->skyHorizonColor[i] = std::min(1.0f, sky->skyZenithColor[i] * 0.6f + 0.4f);
+                    selectedChanged = true;
+                }
+            };
+
             if (selected->type == Functions::EditorTools::kWater3DType) {
-                // Ondas, reflexo e física com valores ideais e fixos.
-                selected->waterWaveSpeed = 0.6f;
-                selected->waterWaveHeight = 0.08f;
-                selected->waterChoppiness = 0.25f;
-                selected->waterWaveScale = 0.8f;
-                selected->waterSpecularIntensity = 1.2f;
                 if (beginInspectorCard("##InspectorWaterCard")) {
                     ImGui::TextDisabled("Cor da água");
                     ImGui::SetNextItemWidth(-1.0f);
@@ -2625,33 +2606,35 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                         selectedChanged = true;
                     }
                     ImGui::TextDisabled("Tamanho");
-                    const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-                    ImGui::SetNextItemWidth(half);
-                    selectedChanged |= ImGui::DragFloat("##waterWidth", &selected->waterWidth, 0.1f, 0.1f, 1000.0f, "Largura %.1f");
-                    ImGui::SameLine();
+                    ImGui::TextDisabled("Largura");
                     ImGui::SetNextItemWidth(-1.0f);
-                    selectedChanged |= ImGui::DragFloat("##waterLength", &selected->waterLength, 0.1f, 0.1f, 1000.0f, "Compr. %.1f");
+                    selectedChanged |= ImGui::DragFloat("##waterWidth", &selected->waterWidth,
+                        0.1f, 0.1f, 1000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::TextDisabled("Comprimento");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    selectedChanged |= ImGui::DragFloat("##waterLength", &selected->waterLength,
+                        0.1f, 0.1f, 1000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
                 }
                 endInspectorCard();
             } else if (selected->type == Functions::EditorTools::kSky3DType) {
                 if (beginInspectorCard("##InspectorSkyCard")) {
-                    ImGui::TextDisabled("Cor do céu");
-                    if (ImGui::ColorEdit3("##skyColor", selected->skyZenithColor,
-                                          ImGuiColorEditFlags_NoInputs)) {
-                        for (int i = 0; i < 3; ++i)
-                            selected->skyHorizonColor[i] = std::min(1.0f, selected->skyZenithColor[i] * 0.6f + 0.4f);
-                        selectedChanged = true;
-                    }
-                    for (const auto& child : selected->children) {
-                        if (child && child->type == Functions::EditorTools::kSun3DType) {
-                            sunToggle(child);
-                            break;
+                    skyColor(selected);
+                    auto sun = Functions::EditorTools::FindNodeByType(
+                        selected, Functions::EditorTools::kSun3DType);
+                    if (sun) {
+                        sunToggle(sun);
+                    } else {
+                        bool sunOn = false;
+                        if (ImGui::Checkbox("Sol ligado", &sunOn) && sunOn) {
+                            if (m_Functions.AddNode(selected, "Sol", Functions::EditorTools::kSun3DType))
+                                selectedChanged = true;
                         }
                     }
                 }
                 endInspectorCard();
             } else if (selected->type == Functions::EditorTools::kSun3DType) {
                 if (beginInspectorCard("##InspectorSunCard")) {
+                    skyColor(Functions::EditorTools::FindSky3DParent(selected));
                     sunToggle(selected);
                 }
                 endInspectorCard();
@@ -2677,7 +2660,7 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
     // Left border handle (adjusts width - dragging left increases width)
     ImGui::SetCursorScreenPos(ImVec2(pos.x - handleThickness * 0.5f, pos.y));
     ImGui::InvisibleButton("##RightHubResizeWidth", ImVec2(handleThickness, size.y));
-    if (ImGui::IsItemActive()) {
+    if (ImGui::IsItemActive() && !ImGui::IsItemActivated()) {
         float newW = size.x - io.MouseDelta.x;
         m_RightHubCustomWidth = newW;
     }
@@ -2685,7 +2668,7 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
     // Bottom border handle (adjusts height)
     ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + size.y - handleThickness * 0.5f));
     ImGui::InvisibleButton("##RightHubResizeHeight", ImVec2(size.x, handleThickness));
-    if (ImGui::IsItemActive()) {
+    if (ImGui::IsItemActive() && !ImGui::IsItemActivated()) {
         float newH = size.y + io.MouseDelta.y;
         m_RightHubCustomHeight = newH;
     }
@@ -2767,42 +2750,45 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 }
             }
 
-            // Viewport Overlay Indicator (shows current scene and engine mode: 2D / 3D)
             ImDrawList* dl = ImGui::GetWindowDrawList();
-            ImVec2 tagPos(viewportPos.x + 10.0f * scale, viewportPos.y + 10.0f * scale);
-            std::string overlayText;
-            const std::string& scenePath = m_Functions.GetCurrentScenePath();
-            if (!scenePath.empty()) {
-                overlayText = scenePath;
-                if (m_Functions.IsCurrentSceneUnsaved() || m_IsModified) {
-                    overlayText += " (*)";
+            if (!has3DViewport) {
+                // Viewport Overlay Indicator (shows current scene and engine mode: 2D / 3D)
+                ImVec2 tagPos(viewportPos.x + 10.0f * scale, viewportPos.y + 10.0f * scale);
+                std::string overlayText;
+                const std::string& scenePath = m_Functions.GetCurrentScenePath();
+                if (!scenePath.empty()) {
+                    overlayText = scenePath;
+                    if (m_Functions.IsCurrentSceneUnsaved() || m_IsModified) {
+                        overlayText += " (*)";
+                    }
+                } else {
+                    overlayText = (m_WorkspaceMode == WorkspaceMode::Mode3D) ? "Sharp 3D View" : "Sharp 2D View";
                 }
-            } else {
-                overlayText = (m_WorkspaceMode == WorkspaceMode::Mode3D) ? "Sharp 3D View" : "Sharp 2D View";
+                const char* modeText = overlayText.c_str();
+                ImVec2 txtSz = ImGui::CalcTextSize(modeText);
+                ImVec2 tagPad(8.0f * scale, 4.0f * scale);
+    
+                dl->AddRectFilled(
+                    tagPos,
+                    ImVec2(tagPos.x + txtSz.x + tagPad.x * 2.0f, tagPos.y + txtSz.y + tagPad.y * 2.0f),
+                    IM_COL32(22, 27, 34, 210),
+                    4.0f * scale
+                );
+                dl->AddRect(
+                    tagPos,
+                    ImVec2(tagPos.x + txtSz.x + tagPad.x * 2.0f, tagPos.y + txtSz.y + tagPad.y * 2.0f),
+                    IM_COL32(0, 180, 216, 255),
+                    4.0f * scale,
+                    0,
+                    1.0f
+                );
+                dl->AddText(
+                    ImVec2(tagPos.x + tagPad.x, tagPos.y + tagPad.y),
+                    IM_COL32(255, 255, 255, 240),
+                    modeText
+                );
+    
             }
-            const char* modeText = overlayText.c_str();
-            ImVec2 txtSz = ImGui::CalcTextSize(modeText);
-            ImVec2 tagPad(8.0f * scale, 4.0f * scale);
-
-            dl->AddRectFilled(
-                tagPos,
-                ImVec2(tagPos.x + txtSz.x + tagPad.x * 2.0f, tagPos.y + txtSz.y + tagPad.y * 2.0f),
-                IM_COL32(22, 27, 34, 210),
-                4.0f * scale
-            );
-            dl->AddRect(
-                tagPos,
-                ImVec2(tagPos.x + txtSz.x + tagPad.x * 2.0f, tagPos.y + txtSz.y + tagPad.y * 2.0f),
-                IM_COL32(0, 180, 216, 255),
-                4.0f * scale,
-                0,
-                1.0f
-            );
-            dl->AddText(
-                ImVec2(tagPos.x + tagPad.x, tagPos.y + tagPad.y),
-                IM_COL32(255, 255, 255, 240),
-                modeText
-            );
 
             if (has3DViewport) {
                 DrawVirtualJoystick(dl, leftJoystickCenter, joystickOuterRadius,
@@ -2997,7 +2983,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
         const ImVec2 gripPos(pos.x + (size.x - gripWidth) * 0.5f, pos.y + 2.0f * scale);
         ImGui::SetCursorScreenPos(gripPos);
         ImGui::InvisibleButton("##BottomHubResizeHeight", ImVec2(gripWidth, 20.0f * scale));
-        if (ImGui::IsItemActive()) {
+        if (ImGui::IsItemActive() && !ImGui::IsItemActivated()) {
             m_BottomHubHeight = size.y - io.MouseDelta.y;
         }
         ImDrawList* gripDrawList = ImGui::GetWindowDrawList();

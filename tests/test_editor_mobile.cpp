@@ -76,6 +76,17 @@ int main() {
            Sharp::Renderer::CloudQuality::Balanced);
     std::filesystem::remove_all(testProjectPath);
 
+    // Newly created water uses the fixed calm preview settings without extra controls.
+    uint32_t nextNodeId = 1;
+    const auto water = Sharp::Functions::EditorTools::CreateEditorNode3D(
+        nextNodeId, "Água", Sharp::Functions::EditorTools::kWater3DType);
+    assert(water);
+    assert(water->waterWaveSpeed == 0.6f);
+    assert(water->waterWaveHeight == 0.08f);
+    assert(water->waterWaveScale == 0.8f);
+    assert(water->waterChoppiness == 0.25f);
+    assert(water->waterSpecularIntensity == 1.2f);
+
     ImGuiSoftwareRenderer::Init(1024, 720);
     {
         EditorView editor;
@@ -92,7 +103,8 @@ int main() {
         const auto scenePanelPos = editor.GetMobilePanelPos();
         const auto scenePanelSize = editor.GetMobilePanelSize();
         assert(scenePanelSize.x >= 240.0f && scenePanelSize.x < 390.0f);
-        assert(scenePanelSize.y >= 180.0f && scenePanelSize.y < 844.0f);
+        assert(scenePanelSize.y >= 180.0f && scenePanelSize.y < 844.0f * 0.65f);
+        assert(scenePanelSize.x < 390.0f * 0.80f);
         assert(scenePanelPos.x >= 0.0f && scenePanelPos.x + scenePanelSize.x <= 390.0f);
         assert(scenePanelPos.y >= 0.0f && scenePanelPos.y + scenePanelSize.y <= 844.0f);
 
@@ -100,6 +112,8 @@ int main() {
             Sharp::Math::Vector2{scenePanelPos.x + scenePanelSize.x * 0.5f, scenePanelPos.y + 20.0f});
         Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, true);
         RenderFrame(editor, 390, 844);
+        assert(editor.GetMobilePanelPos().x == scenePanelPos.x);
+        assert(editor.GetMobilePanelPos().y == scenePanelPos.y);
         Sharp::Input::Input::SetMousePosition(
             Sharp::Math::Vector2{scenePanelPos.x + scenePanelSize.x * 0.5f + 24.0f,
                                 scenePanelPos.y + 24.0f});
@@ -141,6 +155,8 @@ int main() {
                                 initialBottomHubPos.y + 14.0f});
         Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, true);
         RenderFrame(editor, 390, 844);
+        RenderFrame(editor, 390, 844);
+        assert(editor.GetBottomHubSize().y == initialBottomHubSize.y);
         Sharp::Input::Input::SetMousePosition(
             Sharp::Math::Vector2{initialBottomHubPos.x + initialBottomHubSize.x * 0.5f,
                                 initialBottomHubPos.y - 10.0f});
@@ -153,10 +169,20 @@ int main() {
         RenderFrame(editor, 1024, 720);
         assert(editor.GetLeftHubSize().x > 0.0f);
         assert(editor.GetRightHubSize().x > 0.0f);
-        assert(editor.GetCentralViewportSize().x > 0.0f);
+        assert(editor.GetCentralViewportSize().x > 1024.0f * 0.5f);
 
         editor.SetWorkspaceMode(WorkspaceMode::Mode3D);
         RenderFrame(editor, 960, 540);
+        auto root = Sharp::Functions::EditorTools::CreateCena3DScene(nextNodeId);
+        root->AddChild(water);
+        editor.GetFunctions().SetRootNode(root);
+        editor.GetFunctions().SelectNode(water->id);
+        water->waterWaveSpeed = 3.0f;
+        water->waterWaveHeight = 0.7f;
+        RenderFrame(editor, 960, 540);
+        assert(water->waterWaveSpeed == 3.0f);
+        assert(water->waterWaveHeight == 0.7f);
+
         const auto viewportTexture = editor.GetViewportTexture();
         assert(viewportTexture && viewportTexture->IsValid());
         size_t visiblePreviewPixels = 0;

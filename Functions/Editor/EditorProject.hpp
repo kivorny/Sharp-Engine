@@ -8,6 +8,14 @@
 
 namespace Sharp::Functions {
 
+// Calm, fixed editor water settings; shared by new nodes and both preview renderers.
+inline constexpr float kEditorWaterWaveSpeed = 0.6f;
+inline constexpr float kEditorWaterWaveHeight = 0.08f;
+inline constexpr float kEditorWaterWaveScale = 0.8f;
+inline constexpr float kEditorWaterChoppiness = 0.25f;
+inline constexpr float kEditorWaterSpecularIntensity = 1.2f;
+
+
 enum class EditorViewMode {
     Mode2D,
     Mode3D
@@ -95,11 +103,11 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float waterColor[4] = {0.10f, 0.58f, 0.62f, 0.50f};
     float waterShallowColor[4] = {0.14f, 0.77f, 0.73f, 0.38f};
     float waterDeepColor[4] = {0.015f, 0.09f, 0.24f, 0.78f};
-    float waterWaveSpeed = 1.2f;
-    float waterWaveHeight = 0.24f;
-    float waterWaveScale = 1.35f;
-    float waterChoppiness = 0.48f;
-    float waterSpecularIntensity = 2.4f;
+    float waterWaveSpeed = kEditorWaterWaveSpeed;
+    float waterWaveHeight = kEditorWaterWaveHeight;
+    float waterWaveScale = kEditorWaterWaveScale;
+    float waterChoppiness = kEditorWaterChoppiness;
+    float waterSpecularIntensity = kEditorWaterSpecularIntensity;
     float waterWidth = 20.0f;
     float waterLength = 20.0f;
 
