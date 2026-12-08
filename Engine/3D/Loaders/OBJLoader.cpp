@@ -110,6 +110,15 @@ static std::string DirectoryOf(const std::string& path) {
     return path.substr(0, slash + 1);
 }
 
+// Nome do arquivo sem pasta e sem extensão ("Assets/3D/sasuke.obj" → "sasuke").
+static std::string FileStem(const std::string& path) {
+    const size_t slash = path.find_last_of("/\\");
+    std::string base = slash == std::string::npos ? path : path.substr(slash + 1);
+    const size_t dot = base.find_last_of('.');
+    if (dot != std::string::npos) base.resize(dot);
+    return base;
+}
+
 struct MTLData {
     std::vector<OBJMaterial> list;                 // na ordem definida no .mtl
     std::unordered_map<std::string, size_t> byName;
@@ -243,13 +252,19 @@ OBJResult LoadOBJ(const std::string& filePath) {
     // Faces como lista de FaceIndex (cada face tem 3+ vértices).
     // `material` é o nome do material ativo (usemtl) quando a face
     // foi lida; "" quando nenhum material estava ativo.
+    // `partKey` é a parte da face: o grupo (`g`) mais recente, ou o
+    // objeto (`o`) quando não há grupo, ou o material quando não há
+    // nenhum dos dois ("": vira "Modelo" na hora de montar as partes).
     struct ObjFace {
         std::vector<FaceIndex> indices;
         std::string material;
+        std::string partKey;
     };
     std::vector<ObjFace> faces;
     std::string mtlLibFile;        // mtllib (primeiro encontrado)
     std::string currentMaterial;   // usemtl ativo
+    std::string currentObject;     // `o` ativo ("" = nenhum)
+    std::string currentGroup;      // `g` ativo ("" = nenhum)
 
     // Reservas iniciais razoáveis
     positions.reserve(1024);
@@ -318,8 +333,30 @@ OBJResult LoadOBJ(const std::string& filePath) {
             }
 
             if (face.size() >= 3) {
-                faces.push_back(ObjFace{std::move(face), currentMaterial});
+                // Parte da face: grupo vence, depois objeto, depois
+                // material — nessa ordem, para que um grupo com dois
+                // materiais continue sendo uma única parte.
+                std::string partKey = currentGroup;
+                if (partKey.empty()) partKey = currentObject;
+                if (partKey.empty()) partKey = currentMaterial;
+                faces.push_back(ObjFace{std::move(face), currentMaterial, partKey});
             }
+        }
+        // ── o (objeto) ───────────────────────────────────────
+        // Novo objeto: o grupo atual é zerado, porque os grupos
+        // pertencem ao objeto em que foram declarados.
+        else if (p[0] == 'o' && (p[1] == ' ' || p[1] == '\t' || p[1] == '\0')) {
+            std::string name(p + 1);
+            currentObject = TrimCopy(name);
+            currentGroup.clear();
+        }
+        // ── g (grupo) ────────────────────────────────────────
+        // `g` pode listar vários grupos; usa o resto da linha como
+        // um único nome (ex.: "g Corpo Cabeca" vira "Corpo Cabeca").
+        // Linha `g` vazia volta ao grupo padrão (sem nome).
+        else if (p[0] == 'g' && (p[1] == ' ' || p[1] == '\t' || p[1] == '\0')) {
+            std::string name(p + 1);
+            currentGroup = TrimCopy(name);
         }
         // ── mtllib ───────────────────────────────────────────
         else if (std::strncmp(p, "mtllib", 6) == 0 && (p[6] == ' ' || p[6] == '\t')) {
@@ -333,8 +370,8 @@ OBJResult LoadOBJ(const std::string& filePath) {
             std::string name(p + 7);
             currentMaterial = TrimCopy(name);
         }
-        // ── o / g / s → ignorados ────────────────────────────
-        // (já tratados por não entrar em nenhum branch acima)
+        // ── s (smoothing) e resto → ignorados ────────────────
+        // (não entram em nenhum branch acima)
     }
 
     if (positions.empty()) {
@@ -436,18 +473,41 @@ OBJResult LoadOBJ(const std::string& filePath) {
         return idx;
     };
 
-    // Fan-triangulation: f v0 v1 v2 v3... → (v0,v1,v2), (v0,v2,v3), ...
+    // ── Separa as faces por parte ────────────────────────────
+    // Agrupa por partKey preservando a ordem de primeira aparição
+    // no arquivo, para que cada parte vire um trecho CONTÍGUO do
+    // buffer de índices — é isso que permite desenhar uma parte
+    // sozinha depois (filho "Objeto 3D" na cena).
+    std::vector<std::string> partOrder;
+    std::unordered_map<std::string, std::vector<const ObjFace*>> facesByPart;
     for (const auto& face : faces) {
-        const int matIndex = materialIndex(face.material);
-        uint32_t i0 = getOrAdd(face.indices[0], matIndex);
-        for (size_t k = 1; k + 1 < face.indices.size(); ++k) {
-            uint32_t ik  = getOrAdd(face.indices[k], matIndex);
-            uint32_t ik1 = getOrAdd(face.indices[k + 1], matIndex);
-            indices.push_back(i0);
-            indices.push_back(ik);
-            indices.push_back(ik1);
-        }
+        if (facesByPart.find(face.partKey) == facesByPart.end())
+            partOrder.push_back(face.partKey);
+        facesByPart[face.partKey].push_back(&face);
     }
+
+    // Fan-triangulation: f v0 v1 v2 v3... → (v0,v1,v2), (v0,v2,v3), ...
+    // Uma parte por vez, na ordem do arquivo.
+    std::vector<OBJPart> parts;
+    for (const auto& key : partOrder) {
+        OBJPart part;
+        part.name = key.empty() ? "Modelo" : key;
+        part.indexStart = indices.size();
+        for (const ObjFace* face : facesByPart[key]) {
+            const int matIndex = materialIndex(face->material);
+            uint32_t i0 = getOrAdd(face->indices[0], matIndex);
+            for (size_t k = 1; k + 1 < face->indices.size(); ++k) {
+                uint32_t ik  = getOrAdd(face->indices[k], matIndex);
+                uint32_t ik1 = getOrAdd(face->indices[k + 1], matIndex);
+                indices.push_back(i0);
+                indices.push_back(ik);
+                indices.push_back(ik1);
+            }
+        }
+        part.indexCount = indices.size() - part.indexStart;
+        parts.push_back(std::move(part));
+    }
+    result.parts = parts;
 
     if (indices.empty()) {
         result.errorMessage = "Nenhuma face valida no arquivo: " + filePath;
@@ -462,6 +522,12 @@ OBJResult LoadOBJ(const std::string& filePath) {
     // ── Monta Mesh3D e calcula tangentes ─────────────────────
     result.mesh = Geometry::Mesh3D(std::move(vertices), std::move(indices));
     result.mesh.CalculateTangents();
+    // A malha carrega a mesma lista de partes: a viewport desenha
+    // cada filho com o seu trecho, sem recarregar o arquivo.
+    for (const auto& part : result.parts) {
+        result.mesh.parts.push_back(
+            Geometry::Mesh3D::Part{part.name, part.indexStart, part.indexCount});
+    }
 
     result.success = true;
     return result;
@@ -533,6 +599,10 @@ OBJResult LoadSTL(const std::string& filePath) {
     OBJResult result;
     result.mesh = Geometry::Mesh3D(std::move(vertices), std::move(indices));
     result.mesh.CalculateTangents();
+    // STL não tem grupos: uma única parte com o nome do arquivo.
+    result.parts.push_back(OBJPart{FileStem(filePath), 0, result.mesh.indices.size()});
+    result.mesh.parts.push_back(
+        Geometry::Mesh3D::Part{result.parts[0].name, 0, result.mesh.indices.size()});
     result.success = true;
     return result;
 }
@@ -596,6 +666,10 @@ OBJResult LoadPLY(const std::string& filePath) {
     OBJResult result;
     result.mesh = Geometry::Mesh3D(std::move(vertices), std::move(indices));
     result.mesh.CalculateTangents();
+    // PLY não tem grupos: uma única parte com o nome do arquivo.
+    result.parts.push_back(OBJPart{FileStem(filePath), 0, result.mesh.indices.size()});
+    result.mesh.parts.push_back(
+        Geometry::Mesh3D::Part{result.parts[0].name, 0, result.mesh.indices.size()});
     result.success = true;
     return result;
 }

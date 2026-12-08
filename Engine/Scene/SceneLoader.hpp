@@ -27,6 +27,9 @@ struct SceneNodeData {
     int collisionShape = 0;
     std::string texturePath;
     std::string meshPath;
+    // Trecho do mesh que o nó desenha (-1 = inteiro; -2 = só agrupa
+    // os filhos, sem geometria; >= 0 = parte em Mesh3D::parts).
+    int meshPartIndex = -1;
     std::string scriptPath;
     bool hasSky = false;
     bool skyEnabled = true;

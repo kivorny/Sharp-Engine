@@ -307,6 +307,115 @@ void TestEditorSceneHierarchyAndNodes() {
     std::cout << "  ✓ Editor Scene Hierarchy tests passed!" << std::endl;
 }
 
+void TestAddModelToScene() {
+    std::cout << "[Test] Add model to selected scene (Objeto 3D + parts)..." << std::endl;
+
+    // 1. Com cena 3D aberta: o modelo entra nela, como "Objeto 3D",
+    // com um filho por parte do arquivo.
+    {
+        Functions::EditorFunctions editor;
+        editor.CreateNewScene3D("Cena3D.shcn");
+        auto cena = editor.GetRootNode();
+        assert(cena && cena->type == Functions::EditorTools::kCena3DType);
+
+        auto root = editor.AddModelToScene(
+            "Assets/3D/sasuke.obj", {"Corpo", "Cabeca", "Armature"}, "sasuke");
+        assert(root);
+        assert(root->type == "MeshInstance3D");
+        assert(root->name == "sasuke");
+        assert(root->meshPath == "Assets/3D/sasuke.obj");
+        assert(root->meshPartIndex == Functions::kMeshPartGroupOnly);
+        assert(root->parent.lock() == cena);
+        assert(root->children.size() == 3);
+        assert(root->children[0]->name == "Corpo");
+        assert(root->children[0]->type == "MeshInstance3D");
+        assert(root->children[0]->meshPath == "Assets/3D/sasuke.obj");
+        assert(root->children[0]->meshPartIndex == 0);
+        assert(root->children[1]->name == "Cabeca");
+        assert(root->children[1]->meshPartIndex == 1);
+        // Grupo "Armature" vira filho "Esqueleto" (.obj não tem ossos).
+        assert(root->children[2]->name == "Esqueleto");
+        assert(root->children[2]->meshPartIndex == 2);
+        // O raiz fica selecionado e entra na escala original, na origem.
+        assert(editor.GetSelectedNode() == root);
+        assert(root->position[0] == 0.0f && root->position[1] == 0.0f);
+        assert(root->scale[0] == 1.0f && root->scale[1] == 1.0f);
+        assert(root->rotation[1] == 0.0f);
+
+    }
+
+    // 1b. Salvar e recarregar preserva a hierarquia e o MESHPART.
+    {
+        const std::string testDir = "tests/temp_add_model_project";
+        CleanTestDir(testDir);
+        std::string err;
+        assert(Functions::MainFunctions::CreateNewProject("AddModelGame", testDir, &err));
+        const fs::path projPath = fs::path(testDir) / "AddModelGame";
+
+        Functions::EditorFunctions saved;
+        assert(saved.LoadProject(projPath.string()));
+        saved.CreateNewScene3D("Cena3D.shcn");
+        auto savedRoot = saved.AddModelToScene(
+            "Assets/3D/sasuke.obj", {"Corpo", "Cabeca", "Armature"}, "sasuke");
+        assert(savedRoot);
+        assert(saved.SaveCurrentScene());
+
+        std::ifstream savedFile(projPath / "Scenes" / "Cena3D.shcn");
+        const std::string serialized((std::istreambuf_iterator<char>(savedFile)),
+                                     std::istreambuf_iterator<char>());
+        assert(serialized.find("MESHPART -2") != std::string::npos);
+        assert(serialized.find("MESHPART 0") != std::string::npos);
+        assert(serialized.find("MESHPART 2") != std::string::npos);
+
+        Functions::EditorFunctions reloaded;
+        assert(reloaded.LoadProject(projPath.string()));
+        assert(reloaded.LoadScene("Scenes/Cena3D.shcn"));
+        auto reloadedRoot = reloaded.GetRootNode()->FindById(savedRoot->id);
+        assert(reloadedRoot);
+        assert(reloadedRoot->children.size() == 3);
+        assert(reloadedRoot->children[2]->name == "Esqueleto");
+        assert(reloadedRoot->children[2]->meshPartIndex == 2);
+        assert(reloadedRoot->meshPartIndex == Functions::kMeshPartGroupOnly);
+        CleanTestDir(testDir);
+    }
+
+    // 2. Com uma única parte: sem filhos, o raiz desenha o mesh inteiro.
+    {
+        Functions::EditorFunctions editor;
+        editor.CreateNewScene3D("Cena3D.shcn");
+        auto root = editor.AddModelToScene("Assets/3D/caixa.obj", {"Modelo"}, "caixa");
+        assert(root && root->children.empty());
+        assert(root->meshPartIndex == Functions::kMeshPartWhole);
+        assert(root->meshPath == "Assets/3D/caixa.obj");
+    }
+
+    // 3. Sem nenhuma Cena3D (só cena 2D): cria uma cena 3D nova.
+    {
+        Functions::EditorFunctions editor;
+        editor.CreateNewScene2D("Cena2D.shcn");
+        assert(!editor.HasCena3D());
+        auto root = editor.AddModelToScene(
+            "Assets/3D/sasuke.obj", {"Corpo", "Cabeca"}, "sasuke");
+        assert(root);
+        assert(editor.HasCena3D());
+        assert(editor.GetRootNode()->type == Functions::EditorTools::kCena3DType);
+        assert(!editor.GetCurrentScenePath().empty());
+        assert(root->parent.lock() == editor.GetRootNode());
+    }
+
+    // 4. Argumentos inválidos não alteram nada na cena.
+    {
+        Functions::EditorFunctions editor;
+        editor.CreateNewScene3D("Cena3D.shcn");
+        const size_t before = editor.GetRootNode()->children.size();
+        assert(editor.AddModelToScene("", {"A"}, "x") == nullptr);
+        assert(editor.AddModelToScene("Assets/3D/x.obj", {"A"}, "") == nullptr);
+        assert(editor.GetRootNode()->children.size() == before);
+    }
+
+    std::cout << "  ✓ Add model to scene tests passed!" << std::endl;
+}
+
 void TestEditorScenePersistence() {
     std::cout << "[Test] Editor Scene Persistence (Save/Load scene.sharp)..." << std::endl;
 
@@ -1738,6 +1847,7 @@ int main() {
     std::cout << "Running Sharp Engine Editor Test Suite..." << std::endl;
     TestEditorProjectLoadingAndAssets();
     TestEditorSceneHierarchyAndNodes();
+    TestAddModelToScene();
     TestEditorScenePersistence();
     TestEditorScriptManagement();
     TestCppProjectExport();

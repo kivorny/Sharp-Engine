@@ -91,6 +91,25 @@ public:
     // in-memory scene (even when not saved to disk yet).
     [[nodiscard]] std::vector<std::string> GetAvailableScenes() const;
 
+    // Adiciona um modelo 3D à cena 3D atual — é o que o botão
+    // "+ Adicionar a Cena" da prévia de modelo faz.
+    //   - Se já houver uma Cena3D na cena atual (ela mesma ou aninhada
+    //     numa cena 2D), o modelo entra nela.
+    //   - Se não houver nenhuma Cena3D, cria uma cena 3D nova
+    //     ("Modelo_<nome>.shcn", em memória) e coloca o modelo lá.
+    // O modelo entra na escala original do arquivo, na origem, como
+    // um nó "MeshInstance3D" (exibido como "Objeto 3D") com o nome
+    // `baseName`. Cada parte do arquivo (objeto/grupo do .obj, ou
+    // material quando não há grupos) vira um filho MeshInstance3D
+    // com o nome da parte — e uma parte chamada "armature", "bone",
+    // "esqueleto" etc. vira um filho chamado "Esqueleto". Com uma
+    // única parte não há filhos: o raiz desenha o mesh inteiro.
+    // Retorna o nó raiz criado, ou nullptr em caso de falha.
+    std::shared_ptr<SceneNode> AddModelToScene(
+        const std::string& meshPath,
+        const std::vector<std::string>& partNames,
+        const std::string& baseName);
+
     // View & Play State
     [[nodiscard]] EditorViewMode GetViewMode() const noexcept { return m_ViewMode; }
     void SetViewMode(EditorViewMode mode) noexcept { m_ViewMode = mode; }

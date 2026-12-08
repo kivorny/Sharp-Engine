@@ -5,6 +5,7 @@
 #include <fstream>
 #include <sstream>
 #include <iostream>
+#include <cctype>
 #include <chrono>
 #include <unordered_map>
 #include <functional>
@@ -74,6 +75,101 @@ void EditorFunctions::CreateNewScene3D(const std::string& sceneName) {
     m_IsCurrentSceneUnsaved = true;
     StageFile(m_CurrentScenePath, SerializeScene());
     AddLog("[INFO] Cena 3D criada em memória: " + m_CurrentScenePath);
+}
+
+namespace {
+
+// Nome de parte que é esqueleto. O .obj não tem ossos de verdade,
+// mas quando o grupo/material do arquivo se chama armature, bone,
+// skeleton, esqueleto, rig ou ossos, o filho aparece como
+// "Esqueleto" na árvore. Esqueleto de verdade (com animação) só
+// virá com um loader de formato que tenha ossos (FBX/GLTF).
+bool IsSkeletonPartName(const std::string& name) {
+    std::string lower;
+    lower.reserve(name.size());
+    for (char ch : name) {
+        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    }
+    static const char* kSkeletonWords[] = {
+        "armature", "bone", "skeleton", "esqueleto", "rig", "ossos"
+    };
+    for (const char* word : kSkeletonWords) {
+        if (lower.find(word) != std::string::npos) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+std::shared_ptr<SceneNode> EditorFunctions::AddModelToScene(
+    const std::string& meshPath,
+    const std::vector<std::string>& partNames,
+    const std::string& baseName
+) {
+    if (meshPath.empty() || baseName.empty()) return nullptr;
+
+    // Cena 3D atual: a própria raiz, se for Cena3D, ou uma Cena3D
+    // aninhada na cena atual (cena 2D com Cena3D dentro, 2.5D).
+    auto cena = m_RootNode ? EditorTools::FindCena3DNode(m_RootNode) : nullptr;
+    if (!cena) {
+        // Sem nenhuma Cena3D: cria uma cena 3D nova e usa ela.
+        StageCurrentScene();
+        std::string candidate = "Modelo_" + baseName + ".shcn";
+        unsigned int suffix = 2;
+        const auto scenes = GetAvailableScenes();
+        while (std::find(scenes.begin(), scenes.end(), "Scenes/" + candidate) != scenes.end()) {
+            candidate = "Modelo_" + baseName + "_" + std::to_string(suffix++) + ".shcn";
+        }
+        CreateNewScene3D(candidate);
+        cena = m_RootNode;
+        if (!cena) {
+            AddLog("[ERROR] Não foi possível criar a cena 3D para o modelo.");
+            return nullptr;
+        }
+    }
+
+    // Raiz do modelo: MeshInstance3D, exibido como "Objeto 3D" na
+    // árvore. Entra na escala original do arquivo, na origem, sem
+    // ajuste de altura, sem rotação e sem deslocamento.
+    auto root = AddNode(cena, baseName, "MeshInstance3D");
+    if (!root) {
+        AddLog("[ERROR] Não foi possível adicionar o modelo à cena 3D.");
+        return nullptr;
+    }
+    root->meshPath = meshPath;
+
+    if (partNames.size() <= 1) {
+        // Uma única parte: o raiz desenha o mesh inteiro, sem filhos.
+        root->meshPartIndex = kMeshPartWhole;
+        SelectNode(root->id);
+        AddLog("[INFO] Modelo adicionado à cena: " + baseName);
+        return root;
+    }
+
+    // Várias partes: o raiz só agrupa (não desenha geometria) e cada
+    // parte vira um filho MeshInstance3D com o seu trecho do mesh.
+    root->meshPartIndex = kMeshPartGroupOnly;
+    std::vector<std::string> usedNames;
+    for (size_t i = 0; i < partNames.size(); ++i) {
+        std::string childName = partNames[i];
+        if (IsSkeletonPartName(childName)) childName = "Esqueleto";
+        if (childName.empty()) childName = "Parte " + std::to_string(i + 1);
+        // Nomes repetidos ganham sufixo ("Esqueleto", "Esqueleto 2"...).
+        std::string uniqueName = childName;
+        unsigned int dup = 2;
+        while (std::find(usedNames.begin(), usedNames.end(), uniqueName) != usedNames.end()) {
+            uniqueName = childName + " " + std::to_string(dup++);
+        }
+        usedNames.push_back(uniqueName);
+        auto child = AddNode(root, uniqueName, "MeshInstance3D");
+        if (!child) continue;
+        child->meshPath = meshPath;
+        child->meshPartIndex = static_cast<int>(i);
+    }
+    SelectNode(root->id);
+    AddLog("[INFO] Modelo adicionado à cena: " + baseName +
+           " (" + std::to_string(partNames.size()) + " partes)");
+    return root;
 }
 
 const std::string& EditorFunctions::GetCurrentScenePath() const noexcept {
@@ -463,6 +559,11 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
     os << "VISUAL "
        << (node->texturePath.empty() ? "-" : node->texturePath) << " "
        << (node->meshPath.empty() ? "-" : node->meshPath) << "\n";
+    // Só grava quando não é o padrão (-1 = mesh inteiro): cenas
+    // antigas continuam iguais e continuam carregando.
+    if (node->meshPartIndex != kMeshPartWhole) {
+        os << "MESHPART " << node->meshPartIndex << "\n";
+    }
     os << "SCRIPT " << (node->scriptPath.empty() ? "-" : node->scriptPath) << "\n";
     if (node->type == EditorTools::kWater3DType) {
         os << "WATER "
@@ -642,6 +743,7 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         int collisionShape = 0;
         std::string texturePath;
         std::string meshPath;
+        int meshPartIndex = -1;  // -1 = mesh inteiro (padrão)
         std::string script;
         bool hasSky = false;
         bool skyEnabled = true;
@@ -724,6 +826,9 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             iss >> tex >> mesh;
             if (tex != "-") nd.texturePath = tex;
             if (mesh != "-") nd.meshPath = mesh;
+        } else if (tag == "MESHPART" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            if (!(iss >> nd.meshPartIndex)) nd.meshPartIndex = -1;
         } else if (tag == "SCRIPT" && !rawNodes.empty()) {
             auto& nd = rawNodes.back();
             std::string sc;
@@ -829,6 +934,7 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         node->collisionShape = nd.collisionShape;
         node->texturePath = nd.texturePath;
         node->meshPath = nd.meshPath;
+        node->meshPartIndex = nd.meshPartIndex;
         node->scriptPath = nd.script;
         for (int i = 0; i < 4; ++i) node->waterColor[i] = nd.waterColor[i];
         for (int i = 0; i < 4; ++i) {
@@ -1226,6 +1332,7 @@ std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
         copy->collisionShape = node->collisionShape;
         copy->texturePath = node->texturePath;
         copy->meshPath = node->meshPath;
+        copy->meshPartIndex = node->meshPartIndex;
         copy->scriptPath = node->scriptPath;
         for (int i = 0; i < 4; ++i) {
             copy->waterColor[i] = node->waterColor[i];

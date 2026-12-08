@@ -211,6 +211,10 @@ void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matr
 }
 
 void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matrix4x4& modelMatrix, const Camera3D& camera, const Material3D& material) {
+    DrawMeshPart(mesh, modelMatrix, camera, material, 0, mesh.indices.size());
+}
+
+void SoftwareRenderer3D::DrawMeshPart(const Geometry::Mesh3D& mesh, const Math::Matrix4x4& modelMatrix, const Camera3D& camera, const Material3D& material, size_t indexStart, size_t indexCount) {
     if (!m_Framebuffer || !m_DepthBuffer || !m_Framebuffer->IsValid() || !m_DepthBuffer->IsValid()) {
         return;
     }
@@ -220,9 +224,11 @@ void SoftwareRenderer3D::DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matr
     const Math::Matrix4x4 viewProjection = camera.GetViewProjectionMatrix();
     const Math::Matrix4x4 modelViewProjection = viewProjection * modelMatrix;
     const Math::Matrix4x4 normalMatrix = modelMatrix.Inversed().Transposed();
-    const size_t indexCount = indices.size();
+    // Trecho fora do buffer (ou vazio) não desenha nada.
+    if (indexStart >= indices.size() || indexCount < 3) return;
+    const size_t indexEnd = std::min(indexStart + indexCount, indices.size());
 
-    for (size_t i = 0; i + 2 < indexCount; i += 3) {
+    for (size_t i = indexStart; i + 2 < indexEnd; i += 3) {
         const uint32_t i0 = indices[i];
         const uint32_t i1 = indices[i + 1];
         const uint32_t i2 = indices[i + 2];

@@ -102,6 +102,11 @@ public:
     void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Transform3D& transform, const Camera3D& camera, const Color& tint = Color::White);
     void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Matrix4x4& modelMatrix, const Camera3D& camera, const Material3D& material);
     void DrawMesh(const Geometry::Mesh3D& mesh, const Math::Transform3D& transform, const Camera3D& camera, const Material3D& material);
+    // Desenha só um trecho do buffer de índices — uma parte do modelo
+    // (Mesh3D::Part: indexStart/indexCount). O editor usa isso para
+    // desenhar cada filho "Objeto 3D" com a sua parte do .obj.
+    // Trecho inválido (fora do buffer) não desenha nada.
+    void DrawMeshPart(const Geometry::Mesh3D& mesh, const Math::Matrix4x4& modelMatrix, const Camera3D& camera, const Material3D& material, size_t indexStart, size_t indexCount);
     void DrawWater(const Math::Vector3& position,
                    float width,
                    float length,

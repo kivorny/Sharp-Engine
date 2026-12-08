@@ -16,6 +16,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace Sharp::Interface {
 
@@ -362,12 +363,9 @@ private:
     float m_PreviewUserPitch = 0.0f;            // inclinação manual (rad)
     float m_PreviewZoom = 1.0f;                 // 0.5 (afastado) .. 2.5 (perto)
     bool m_PreviewAutoRotate = true;
-    // Opções de importação escolhidas no modal antes de adicionar.
-    std::string m_PreviewImportName;            // nome do nó na cena
-    bool m_PreviewFitToScene = true;            // normalizar altura para ~2 m
-    float m_PreviewImportScaleMult = 1.0f;      // multiplicador extra (0.25..4)
-    float m_PreviewImportRotationY = 0.0f;      // graus
-    int m_PreviewImportPlacement = 0;           // 0 = origem, 1 = frente da câmera
+    // Nomes das partes do modelo (objetos/grupos do .obj, na ordem do
+    // arquivo): viram os filhos do "Objeto 3D" ao adicionar à cena.
+    std::vector<std::string> m_PreviewPartNames;
 
     void OpenMeshPreview(const std::string& relativePath);
     void CloseMeshPreview();

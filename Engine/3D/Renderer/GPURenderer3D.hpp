@@ -99,6 +99,17 @@ public:
                   const Camera3D& camera,
                   const Material3D& material);
 
+    // Desenha só um trecho do buffer de índices — uma parte do modelo
+    // (Mesh3D::Part: indexStart/indexCount). O editor usa isso para
+    // desenhar cada filho "Objeto 3D" com a sua parte do .obj.
+    // Trecho inválido (fora do buffer) não desenha nada.
+    void DrawMeshPart(const Geometry::Mesh3D& mesh,
+                      const Math::Matrix4x4& modelMatrix,
+                      const Camera3D& camera,
+                      const Material3D& material,
+                      size_t indexStart,
+                      size_t indexCount);
+
     // Projects a mesh onto a horizontal receiver plane using the directional light.
     void DrawShadow(const Geometry::Mesh3D& mesh,
                     const Math::Matrix4x4& modelMatrix,
@@ -177,7 +188,9 @@ private:
                           const Material3D& material,
                           bool shadowPass,
                           float receiverHeight,
-                          float shadowOpacity);
+                          float shadowOpacity,
+                          size_t indexStart = 0,
+                          size_t indexCount = 0);  // 0 = buffer inteiro
 
     // ── FBO ───────────────────────────────────────────────────
     GLuint m_FBO        = 0;

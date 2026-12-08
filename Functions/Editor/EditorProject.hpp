@@ -8,6 +8,10 @@
 
 namespace Sharp::Functions {
 
+// Valores de SceneNode::meshPartIndex (ver o comentário no campo).
+inline constexpr int kMeshPartWhole = -1;      // desenha o mesh inteiro
+inline constexpr int kMeshPartGroupOnly = -2;  // só agrupa filhos, sem geometria
+
 // Ondas visiveis logo de cara no editor (antes a agua nascia quase
 // parada: altura 0.08 e choppiness 0.25 pareciam um espelho).
 inline constexpr float kEditorWaterWaveSpeed = 0.9f;
@@ -49,6 +53,13 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float color[4] = {1.0f, 1.0f, 1.0f, 1.0f}; // RGBA tint / modulation
     std::string texturePath;
     std::string meshPath;
+
+    // Qual trecho do mesh este nó desenha (só vale para MeshInstance3D
+    // com meshPath). -1 = o mesh inteiro; -2 = só agrupar os filhos,
+    // sem desenhar geometria (é o caso do "Objeto 3D" raiz de um
+    // modelo importado); >= 0 = índice da parte em Mesh3D::parts
+    // (objeto/grupo do .obj). Salvo no .shcn como "MESHPART n".
+    int meshPartIndex = -1;
 
     // Physics & Collision properties
     bool hasCollision = false;

@@ -1206,12 +1206,18 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     auto root = m_Functions.GetRootNode();
     std::vector<std::shared_ptr<Functions::SceneNode>> waterNodes;
     if (root) {
-        std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawSceneNode;
-        drawSceneNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
+        // O transform do pai compõe com o do filho: mover o nó raiz
+        // de um modelo ("Objeto 3D") move o modelo inteiro, e cada
+        // filho desenha a sua parte no lugar certo.
+        std::function<void(const std::shared_ptr<Functions::SceneNode>&,
+                           const Math::Matrix4x4&)> drawSceneNode;
+        drawSceneNode = [&](const std::shared_ptr<Functions::SceneNode>& node,
+                            const Math::Matrix4x4& parentMatrix) {
             if (!node || !node->visible) return;
             if (node->type == Functions::EditorTools::kWater3DType) {
                 waterNodes.push_back(node);
             }
+            Math::Matrix4x4 modelMatrix = parentMatrix;
             if (node->type == "MeshInstance3D" || node->type == "Node3D") {
                 const Math::Transform3D nodeTransform(
                     Math::Vector3(node->position[0], node->position[1], node->position[2]),
@@ -1221,7 +1227,9 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                                                 node->rotation[2] * kDegToRad),
                     Math::Vector3(node->scale[0], node->scale[1], node->scale[2])
                 );
-                if (node->type == "MeshInstance3D") {
+                modelMatrix = parentMatrix * nodeTransform.GetWorldMatrix();
+                if (node->type == "MeshInstance3D" &&
+                    node->meshPartIndex != Functions::kMeshPartGroupOnly) {
                     Renderer::Material3D nodeMaterial;
                     nodeMaterial.albedo = Renderer::Color(node->color[0], node->color[1],
                                                           node->color[2], node->color[3]);
@@ -1247,19 +1255,29 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                             // Se falhar, mantém cubo — erros não crasham o editor
                         }
                     }
-                    const Math::Matrix4x4 modelMatrix = nodeTransform.GetWorldMatrix();
                     if (nodeTransform.position.y > 0.05f) {
                         renderer->DrawShadow(*meshToUse, modelMatrix, camera, 0.0f, 0.24f);
                     }
-                    renderer->DrawMesh(*meshToUse, modelMatrix, camera, nodeMaterial);
+                    // Parte do modelo (filho de um "Objeto 3D"): desenha
+                    // só o trecho dela; o raiz (-1) desenha o mesh todo.
+                    // Parte inválida (arquivo mudou depois de salvo)
+                    // cai no mesh inteiro, para o modelo não sumir.
+                    if (node->meshPartIndex >= 0 &&
+                        node->meshPartIndex < static_cast<int>(meshToUse->parts.size())) {
+                        const auto& part = meshToUse->parts[static_cast<size_t>(node->meshPartIndex)];
+                        renderer->DrawMeshPart(*meshToUse, modelMatrix, camera, nodeMaterial,
+                                               part.indexStart, part.indexCount);
+                    } else {
+                        renderer->DrawMesh(*meshToUse, modelMatrix, camera, nodeMaterial);
+                    }
                 }
             }
             for (const auto& child : node->children) {
-                drawSceneNode(child);
+                drawSceneNode(child, modelMatrix);
             }
         };
         for (const auto& child : root->children) {
-            drawSceneNode(child);
+            drawSceneNode(child, Math::Matrix4x4::Identity());
         }
     }
     for (const auto& water : waterNodes) {
@@ -3453,6 +3471,7 @@ void EditorView::OpenMeshPreview(const std::string& relativePath) {
     m_PreviewTexture.reset();
     m_PreviewMesh.Clear();
     m_PreviewMeshPath   = relativePath;
+    m_PreviewPartNames.clear();
     m_ShowMeshPreview   = true;
     m_PreviewMeshLoaded = false;
     m_PreviewMeshError  = false;
@@ -3469,23 +3488,16 @@ void EditorView::OpenMeshPreview(const std::string& relativePath) {
     m_PreviewMeshScale = 1.0f;
     m_PreviewRotation = 0.0f;
     ResetPreviewView();
-    // Opções de importação: nome padrão = nome do arquivo sem extensão.
-    m_PreviewImportName = relativePath;
-    const size_t slash = m_PreviewImportName.find_last_of("/\\");
-    if (slash != std::string::npos) m_PreviewImportName = m_PreviewImportName.substr(slash + 1);
-    const size_t dot = m_PreviewImportName.find_last_of('.');
-    if (dot != std::string::npos) m_PreviewImportName.resize(dot);
-    m_PreviewFitToScene = true;
-    m_PreviewImportScaleMult = 1.0f;
-    m_PreviewImportRotationY = 0.0f;
-    m_PreviewImportPlacement = 0;
     // Mesh carregada de forma lazy no primeiro frame de RenderMeshPreviewModal
 }
 
 void EditorView::CloseMeshPreview() {
+    // Fechar a prévia não altera nada na cena: nenhum nó é criado,
+    // nenhuma cena é criada e nada é salvo. Só limpa o estado da prévia.
     m_ShowMeshPreview   = false;
     m_PreviewMeshLoaded = false;
     m_PreviewMeshPath.clear();
+    m_PreviewPartNames.clear();
     m_PreviewMeshError = false;
     m_PreviewErrorMessage.clear();
     m_PreviewMaterialWarning.clear();
@@ -3615,9 +3627,9 @@ void EditorView::AddPreviewMeshToScene(const std::string& displayName) {
         return;
     }
 
-    // Nome do nó: o escolhido no modal, sem extensão e sem caracteres
-    // inválidos. Se estiver vazio, usa o nome do arquivo.
-    std::string nodeName = m_PreviewImportName.empty() ? displayName : m_PreviewImportName;
+    // Nome do nó raiz: o nome do arquivo, sem extensão e sem caracteres
+    // inválidos. Se estiver vazio, usa "Modelo3D".
+    std::string nodeName = displayName;
     {
         const size_t extension = nodeName.find_last_of('.');
         if (extension != std::string::npos) nodeName.resize(extension);
@@ -3627,79 +3639,15 @@ void EditorView::AddPreviewMeshToScene(const std::string& displayName) {
         if (nodeName.empty()) nodeName = "Modelo3D";
     }
 
-    auto root = m_Functions.GetRootNode();
-    const bool currentSceneIs3D =
-        m_WorkspaceMode == WorkspaceMode::Mode3D &&
-        !m_Functions.GetCurrentScenePath().empty() &&
-        root && root->type == Functions::EditorTools::kCena3DType;
-
-    if (!currentSceneIs3D) {
-        m_Functions.StageCurrentScene();
-        const std::string baseName = "Modelo_" + nodeName;
-        std::string candidate = baseName + ".shcn";
-        unsigned int suffix = 2;
-        const auto scenes = m_Functions.GetAvailableScenes();
-        while (std::find(scenes.begin(), scenes.end(), "Scenes/" + candidate) != scenes.end()) {
-            candidate = baseName + "_" + std::to_string(suffix++) + ".shcn";
-        }
-        m_Functions.CreateNewScene3D(candidate);
-        SetWorkspaceMode(WorkspaceMode::Mode3D);
-        root = m_Functions.GetRootNode();
-    }
-
+    // O modelo entra na cena 3D atual — ou numa cena 3D nova, quando
+    // não há nenhuma — como "Objeto 3D", na escala original do
+    // arquivo e na origem. As partes do arquivo (objetos/grupos do
+    // .obj) viram filhos dele. Sem opções de escala, rotação ou
+    // posição: o que o arquivo tem é o que entra na cena.
+    auto root = m_Functions.AddModelToScene(m_PreviewMeshPath, m_PreviewPartNames, nodeName);
     if (!root) {
-        m_Functions.AddLog("[ERROR] Não foi possível criar a cena 3D para o modelo.");
-        return;
-    }
-
-    auto meshNode = m_Functions.AddNode(root, nodeName, "MeshInstance3D");
-    if (!meshNode) {
         m_Functions.AddLog("[ERROR] Não foi possível adicionar o modelo à cena 3D.");
         return;
-    }
-    meshNode->meshPath = m_PreviewMeshPath;
-
-    // Escala: com "ajustar à cena", a altura do modelo vira ~2 m
-    // (vezes o multiplicador extra); sem ele, escala 1:1 do .obj.
-    float finalScale = 1.0f;
-    if (m_PreviewFitToScene && m_PreviewBounds.valid) {
-        finalScale = Geometry::Mesh3D::ScaleToHeight(m_PreviewBounds, 2.0f);
-    }
-    finalScale = std::clamp(finalScale * m_PreviewImportScaleMult, 0.01f, 100.0f);
-    meshNode->scale[0] = finalScale;
-    meshNode->scale[1] = finalScale;
-    meshNode->scale[2] = finalScale;
-    meshNode->rotation[1] = m_PreviewImportRotationY;
-
-    // Posição: com "ajustar à cena" o modelo fica centralizado na
-    // origem e apoiado no chão (base da bbox em y=0), seja qual for
-    // a origem do .obj. Sem ajuste, fica exatamente como veio.
-    Math::Vector3 nodePos(0.0f, 0.0f, 0.0f);
-    if (m_PreviewImportPlacement == 1) {
-        const Math::Vector3 forward = ComputeCameraForward();
-        nodePos = m_CameraPos + forward * 4.0f;
-        nodePos.y = 0.0f;
-    }
-    if (m_PreviewFitToScene && m_PreviewBounds.valid) {
-        nodePos.x += -m_PreviewBounds.center.x * finalScale;
-        nodePos.z += -m_PreviewBounds.center.z * finalScale;
-        nodePos.y = -m_PreviewBounds.min.y * finalScale;
-    }
-    meshNode->position[0] = nodePos.x;
-    meshNode->position[1] = nodePos.y;
-    meshNode->position[2] = nodePos.z;
-
-    // AddNode já seleciona o nó novo; foca a câmera nele para o
-    // usuário ver o modelo imediatamente (mesma distância do botão
-    // de foco da barra 3D, ajustada ao tamanho do modelo).
-    const float focusDistance = std::max(6.0f, m_PreviewBounds.largestExtent * finalScale * 3.0f);
-    m_CameraPos = nodePos + ComputeCameraForward() * -focusDistance;
-
-    {
-        char scaleBuf[32];
-        std::snprintf(scaleBuf, sizeof(scaleBuf), "%.2f", finalScale);
-        m_Functions.AddLog("[INFO] Modelo adicionado: " + nodeName +
-                           " (escala " + scaleBuf + ")");
     }
     if (!m_PreviewMaterialWarning.empty()) {
         m_Functions.AddLog("[WARN] " + m_PreviewMaterialWarning);
@@ -3752,6 +3700,12 @@ void EditorView::RenderMeshPreviewModal(float scale) {
             if (res.success) {
                 m_PreviewMesh       = std::move(res.mesh);
                 m_PreviewMeshLoaded = true;
+                // Nomes das partes do modelo (objetos/grupos do .obj):
+                // viram os filhos do "Objeto 3D" ao adicionar à cena.
+                m_PreviewPartNames.clear();
+                for (const auto& part : res.parts) {
+                    m_PreviewPartNames.push_back(part.name);
+                }
                 m_PreviewMaterialWarning = res.materialWarning;
                 m_PreviewMaterialCount = res.materials.size();
                 m_PreviewHasMaterials = !res.materials.empty();
@@ -3878,7 +3832,8 @@ void EditorView::RenderMeshPreviewModal(float scale) {
     const float controlsH = 38.0f * scale;
     const float hintH = 18.0f * scale;
     const float infoH = 40.0f * scale;
-    const float importH = 178.0f * scale;
+    // Só uma linha explicando o que o botão faz (sem opções de importação).
+    const float importH = 28.0f * scale;
     const float sectionGap = 8.0f * scale;
     const ImVec2 pMin = ImGui::GetCursorScreenPos();
     const float remaining = (wPos.y + modalH - pad) - pMin.y;
@@ -4025,30 +3980,17 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         }
     }
 
-    // ── Opções de importação ──────────────────────────────────
+    // ── O que o botão faz ─────────────────────────────────────
+    // Sem opções de importação: o modelo entra na cena 3D atual
+    // (ou numa cena nova, se não houver nenhuma) como "Objeto 3D",
+    // na escala original do arquivo, e cada parte dele vira um filho.
     ImGui::Separator();
-    ImGui::TextColored(ImVec4(0.0f, 0.706f, 0.847f, 1.0f), "Adicionar a cena");
-    {
-        char nameBuf[128];
-        std::snprintf(nameBuf, sizeof(nameBuf), "%s", m_PreviewImportName.c_str());
-        ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::InputTextWithHint("##ImportName", "Nome do nó", nameBuf, sizeof(nameBuf))) {
-            m_PreviewImportName = nameBuf;
-        }
+    if (m_PreviewMeshLoaded && m_PreviewPartNames.size() > 1) {
+        ImGui::TextDisabled("Adicionar cria \"Objeto 3D\" com %zu partes.",
+                            m_PreviewPartNames.size());
+    } else {
+        ImGui::TextDisabled("Adicionar cria \"Objeto 3D\" na cena 3D atual.");
     }
-    ImGui::Checkbox("Ajustar altura para ~2 m", &m_PreviewFitToScene);
-    if (m_PreviewFitToScene) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("Escala extra:");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-1.0f);
-        ImGui::SliderFloat("##ImportScaleMult", &m_PreviewImportScaleMult, 0.25f, 4.0f, "x%.2f");
-    }
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::SliderFloat("##ImportRotY", &m_PreviewImportRotationY, -180.0f, 180.0f, "Rotação Y: %.0f");
-    ImGui::RadioButton("Na origem", &m_PreviewImportPlacement, 0);
-    ImGui::SameLine();
-    ImGui::RadioButton("Em frente à câmera", &m_PreviewImportPlacement, 1);
 
     // ── Botões de ação ────────────────────────────────────────
     {

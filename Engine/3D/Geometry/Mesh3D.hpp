@@ -14,6 +14,20 @@ public:
     std::vector<uint32_t> indices;
     struct LODLevel { float maxDistance{50.0f}; std::vector<uint32_t> indices; };
     std::vector<LODLevel> lodLevels;
+
+    // Uma "parte" do modelo: um trecho contíguo do buffer de índices
+    // que veio de um mesmo objeto/grupo do arquivo (linhas `o`/`g`
+    // do .obj, ou do material quando o arquivo não tem grupos).
+    // O editor usa isso para criar um filho "Objeto 3D" por parte:
+    // cada filho desenha só o seu trecho (meshPartIndex), e o nó
+    // raiz move o modelo inteiro. `indexStart`/`indexCount` são
+    // contados em índices (não em triângulos).
+    struct Part {
+        std::string name;
+        size_t indexStart = 0;
+        size_t indexCount = 0;
+    };
+    std::vector<Part> parts;
     void CalculateTangents();
     void AddLOD(float maxDistance, std::vector<uint32_t> lodIndices) { lodLevels.push_back({maxDistance, std::move(lodIndices)}); }
     bool HasLODs() const { return !lodLevels.empty(); }
@@ -50,6 +64,7 @@ public:
     void Clear() {
         vertices.clear();
         indices.clear();
+        parts.clear();
     }
 
     static Mesh3D CreateCube(float size = 1.0f);
