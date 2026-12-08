@@ -620,25 +620,62 @@ Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings,
         color = ColorLerp(color, ColorScale(settings.horizonColor, 0.70f), below);
     }
 
+    // Feixe volumetrico LOCALIZADO (mesma ideia do shader da GPU, para
+    // a viewport desktop): um cone estreito em volta da direcao do sol,
+    // com faixas claras e escuras dentro dele, para dar para diferenciar
+    // onde a luz entra e onde fica a sombra — como a luz entrando pela
+    // abertura de uma caverna. Fora do cone, zero luz. Antes o envelope
+    // radial exp(-angle / (discSize * 12)) ainda valia ~0.4 a 30 graus
+    // do sol e o ganho 0.8 * 0.85 lavava o ceu todo.
+    // Limitacao honesta: nao ha shadow map nem profundidade da cena
+    // neste shader, entao o feixe e direcional no ceu e nao e ocluido
+    // por rochas ou objetos da cena.
     if (settings.enableGodRays && settings.godRaysIntensity > 0.001f &&
         dir.y >= -0.05f && sun.y >= -0.05f) {
         const float sunAmount = std::clamp(dir.Dot(sun), 0.0f, 1.0f);
         const float angle = std::acos(sunAmount);
         const float discSize = std::clamp(settings.sunDiscSize, 0.01f, 0.12f);
-        const float radialEnvelope = std::exp(-angle / std::max(discSize * 12.0f, 0.001f));
-        const float radialFade = Smoothstep(discSize * 1.05f, discSize * 4.5f, angle);
-        // Dois harmonicos: feixes largos + feixes finos, para o padrao
-        // nao virar uma onda senoidal regular. Antes o pow 8.0 com
-        // ganho 0.22 deixava os raios praticamente invisiveis.
-        const float sectorPattern =
+        const Math::Vector3 up = std::abs(sun.y) < 0.99f
+                                     ? Math::Vector3(0.0f, 1.0f, 0.0f)
+                                     : Math::Vector3(1.0f, 0.0f, 0.0f);
+        const Math::Vector3 axisX = up.Cross(sun).Normalized();
+        const Math::Vector3 axisY = sun.Cross(axisX);
+        const Math::Vector3 local = dir - sun * sunAmount;
+        const float azimuth = std::atan2(local.Dot(axisY), local.Dot(axisX));
+        const float a = azimuth / (2.0f * Pi) + 0.5f;
+        const float drift = settings.cloudTime * 0.0015f;
+
+        // Cone do feixe: ~0.37 rad (~21 graus). Borda suave, mas a
+        // transicao luz -> sombra acontece numa faixa curta.
+        const float shaftRadius = discSize * 6.0f + 0.10f;
+        const float inShaft = 1.0f - Smoothstep(shaftRadius * 0.55f, shaftRadius, angle);
+        const float startFade = Smoothstep(discSize * 0.9f, discSize * 2.2f, angle);
+        const float horizonFade = Smoothstep(-0.08f, 0.06f, dir.y);
+        const float sunFade = Smoothstep(-0.1f, 0.15f, sun.y);
+
+        // Faixas de luz e sombra dentro do feixe: poucas faixas largas,
+        // com contraste forte — escuras perto de zero, claras perto de um.
+        const float streaks = Smoothstep(0.30f, 0.75f,
             std::pow(std::max(0.0f, 0.5f + 0.5f * std::sin(
-                (dir.x - dir.z * 0.37f) * 21.0f + angle * 13.0f)), 4.0f) * 0.7f +
+                (a + drift) * 2.0f * Pi * 5.0f)), 2.0f) * 0.65f +
             std::pow(std::max(0.0f, 0.5f + 0.5f * std::sin(
-                (dir.x * 0.8f + dir.z) * 9.0f - angle * 7.0f)), 4.0f) * 0.3f;
-        const float rayMask = radialEnvelope * radialFade * sectorPattern *
-                              std::clamp(settings.godRaysIntensity, 0.0f, 2.0f);
+                (a + drift) * 2.0f * Pi * 9.0f + 1.7f)), 2.0f) * 0.35f);
+        const float alongFade = std::exp(-angle / (shaftRadius * 1.4f));
+
+        // Poeira no ar dentro do feixe: brilho fino, animado devagar,
+        // que so existe onde o feixe existe — fora dele, zero.
+        const float dust = std::pow(std::max(0.0f, 0.5f + 0.5f * std::sin(
+            (a + settings.cloudTime * 0.004f) * 2.0f * Pi * 23.0f)), 8.0f) * 0.18f;
+
+        // Trava de seguranca: o feixe nunca soma mais que 0.45, nao
+        // importa o valor do slider — sem whiteout.
+        const float rayMask = std::min(
+            (streaks * 0.85f + dust) * inShaft * startFade * horizonFade *
+                sunFade * alongFade *
+                std::clamp(settings.godRaysIntensity, 0.0f, 2.0f),
+            0.45f);
         const Color rayColor = Color(1.0f, 0.72f, 0.42f, 1.0f);
-        color = ColorAdd(color, ColorScale(rayColor, rayMask * 0.8f));
+        color = ColorAdd(color, ColorScale(rayColor, rayMask));
     }
 
     if (settings.enableSunDisc) {

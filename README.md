@@ -129,7 +129,7 @@ Header agregador: `#include "Engine/2D/Engine2D.hpp"`.
 
 | Renderer | Onde roda | Destaques |
 |---|---|---|
-| `GPURenderer3D` | **Usado pelo editor no Android** — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL móveis com sol realista em disco com escurecimento de borda e corona, raios solares procedurais visíveis (feixes com rotação lenta + halo volumétrico), água com ondas de Gerstner em 6 camadas, Fresnel, SSS, espuma nas cristas e na borda, correnteza, ondulações de impacto e caminho de brilho do sol alongado |
+| `GPURenderer3D` | **Usado pelo editor no Android** — OpenGL ES 3.0 | Renderiza em um FBO cuja textura vai direto para o `ImGui::Image` (sem cópia pela CPU a cada frame). Shaders GLSL móveis com sol realista em disco com escurecimento de borda e corona, feixe volumétrico de luz localizado em cone estreito em volta do sol (faixas de luz e sombra + poeira, com teto de brilho para nunca lavar a tela), água com ondas de Gerstner em 6 camadas, Fresnel, SSS, espuma nas cristas e na borda, correnteza, ondulações de impacto e caminho de brilho do sol alongado |
 | `GLES3Renderer3D` | OpenGL ES 3.0 (Android ou `SHARP_HAS_GLES3`) | Renderer com suporte a texturas PBR (normal map, cache de texturas), grade do editor (`DrawGrid`) e céu. Sem GLES, compila como stub e `Initialize()` retorna `false` |
 | `SoftwareRenderer3D` | CPU (qualquer plataforma; usado na viewport desktop) | Interpolação perspectiva, near-plane clipping, iluminação por material roughness/metallic, fog, ACES, gamma, alpha blending, superfície de água animada com 3 ondas direcionais e espuma nas cristas e na borda, `DepthBuffer` e sombras direcionais aproximadas no plano do chão |
 
