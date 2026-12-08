@@ -8,12 +8,13 @@
 
 namespace Sharp::Functions {
 
-// Calm, fixed editor water settings; shared by new nodes and both preview renderers.
-inline constexpr float kEditorWaterWaveSpeed = 0.6f;
-inline constexpr float kEditorWaterWaveHeight = 0.08f;
+// Ondas visiveis logo de cara no editor (antes a agua nascia quase
+// parada: altura 0.08 e choppiness 0.25 pareciam um espelho).
+inline constexpr float kEditorWaterWaveSpeed = 0.9f;
+inline constexpr float kEditorWaterWaveHeight = 0.30f;
 inline constexpr float kEditorWaterWaveScale = 0.8f;
-inline constexpr float kEditorWaterChoppiness = 0.25f;
-inline constexpr float kEditorWaterSpecularIntensity = 1.2f;
+inline constexpr float kEditorWaterChoppiness = 0.55f;
+inline constexpr float kEditorWaterSpecularIntensity = 1.6f;
 
 
 enum class EditorViewMode {
@@ -69,13 +70,13 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float skyRayleigh = 1.8f;
     float skyMie = 0.0045f;
     float skyMieDirectionalG = 0.82f;
-    float skyExposure = 0.55f;
-    float skySunIntensity = 3.0f;
-    float skySunDiscIntensity = 3.5f;
+    float skyExposure = 0.70f;
+    float skySunIntensity = 4.5f;
+    float skySunDiscIntensity = 4.0f;
     float skySunDiscSize = 0.045f;
-    float skySunGlare = 0.65f;
+    float skySunGlare = 0.85f;
     bool skyEnableGodRays = true;
-    float skyGodRaysIntensity = 0.28f;
+    float skyGodRaysIntensity = 0.85f;
     float skyAmbientIntensity = 0.12f;
     bool skyEnableSunDisc = true;
     bool skyEnableClouds = true;

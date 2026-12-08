@@ -1141,6 +1141,10 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     } else {
         renderer->SetSky(sky);
     }
+#if SHARP_EDITOR_HAS_GPU_3D
+    // Anima a rotacao lenta dos raios solares no ceu da GPU.
+    renderer->SetTime(m_SkyTime);
+#endif
     renderer->SetLightDirection(-sky.sunDirection);
     Renderer::Color sunColor(sky.horizonColor.r, sky.horizonColor.g,
                              sky.horizonColor.b, 1.0f);
@@ -1265,8 +1269,10 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             water->waterWidth, water->waterLength,
             Renderer::Color(water->waterShallowColor[0], water->waterShallowColor[1],
                             water->waterShallowColor[2], water->waterShallowColor[3]),
-            Renderer::Color(water->waterShallowColor[0] * 0.45f, water->waterShallowColor[1] * 0.45f,
-                            water->waterShallowColor[2] * 0.45f, water->waterShallowColor[3]),
+            // Antes a cor profunda era ignorada: passava o raso * 0.45,
+            // entao a cor profunda escolhida no inspetor nao tinha efeito.
+            Renderer::Color(water->waterDeepColor[0], water->waterDeepColor[1],
+                            water->waterDeepColor[2], water->waterDeepColor[3]),
             water->waterWaveSpeed, water->waterWaveHeight,
             water->waterWaveScale, water->waterChoppiness,
             water->waterSpecularIntensity,

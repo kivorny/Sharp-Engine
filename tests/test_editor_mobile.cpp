@@ -77,16 +77,17 @@ int main() {
            Sharp::Renderer::CloudQuality::Balanced);
     std::filesystem::remove_all(testProjectPath);
 
-    // Newly created water uses the fixed calm preview settings without extra controls.
+    // Agua criada agora ja nasce com ondas visiveis (altura 0.30,
+    // choppiness 0.55) em vez do espelho quase parado de antes.
     uint32_t nextNodeId = 1;
     const auto water = Sharp::Functions::EditorTools::CreateEditorNode3D(
         nextNodeId, "Água", Sharp::Functions::EditorTools::kWater3DType);
     assert(water);
-    assert(water->waterWaveSpeed == 0.6f);
-    assert(water->waterWaveHeight == 0.08f);
+    assert(water->waterWaveSpeed == 0.9f);
+    assert(water->waterWaveHeight == 0.30f);
     assert(water->waterWaveScale == 0.8f);
-    assert(water->waterChoppiness == 0.25f);
-    assert(water->waterSpecularIntensity == 1.2f);
+    assert(water->waterChoppiness == 0.55f);
+    assert(water->waterSpecularIntensity == 1.6f);
 
     ImGuiSoftwareRenderer::Init(1024, 720);
     {

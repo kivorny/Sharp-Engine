@@ -625,15 +625,20 @@ Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings,
         const float sunAmount = std::clamp(dir.Dot(sun), 0.0f, 1.0f);
         const float angle = std::acos(sunAmount);
         const float discSize = std::clamp(settings.sunDiscSize, 0.01f, 0.12f);
-        const float radialEnvelope = std::exp(-angle / std::max(discSize * 8.0f, 0.001f));
+        const float radialEnvelope = std::exp(-angle / std::max(discSize * 12.0f, 0.001f));
         const float radialFade = Smoothstep(discSize * 1.05f, discSize * 4.5f, angle);
+        // Dois harmonicos: feixes largos + feixes finos, para o padrao
+        // nao virar uma onda senoidal regular. Antes o pow 8.0 com
+        // ganho 0.22 deixava os raios praticamente invisiveis.
         const float sectorPattern =
             std::pow(std::max(0.0f, 0.5f + 0.5f * std::sin(
-                (dir.x - dir.z * 0.37f) * 21.0f + angle * 13.0f)), 8.0f);
+                (dir.x - dir.z * 0.37f) * 21.0f + angle * 13.0f)), 4.0f) * 0.7f +
+            std::pow(std::max(0.0f, 0.5f + 0.5f * std::sin(
+                (dir.x * 0.8f + dir.z) * 9.0f - angle * 7.0f)), 4.0f) * 0.3f;
         const float rayMask = radialEnvelope * radialFade * sectorPattern *
                               std::clamp(settings.godRaysIntensity, 0.0f, 2.0f);
         const Color rayColor = Color(1.0f, 0.72f, 0.42f, 1.0f);
-        color = ColorAdd(color, ColorScale(rayColor, rayMask * 0.22f));
+        color = ColorAdd(color, ColorScale(rayColor, rayMask * 0.8f));
     }
 
     if (settings.enableSunDisc) {
@@ -643,13 +648,16 @@ Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings,
         const float edge = 0.0015f;
         const float disc = 1.0f - Smoothstep(discSize - edge, discSize + edge, angle);
         const float limb = std::clamp(1.0f - angle / discSize, 0.0f, 1.0f);
-        const float limbDarkening = 0.72f + 0.28f * std::pow(limb, 0.36f);
+        // Escurecimento de borda forte o bastante para sobreviver ao
+        // tone mapping: antes 0.72 + 0.28 * limb saturava e o disco
+        // parecia um circulo chapado.
+        const float limbDarkening = 0.30f + 0.70f * std::pow(limb, 0.5f);
         const float corona = std::exp(-std::pow(angle / (discSize * 2.8f), 2.0f));
         const Color core = Color(1.0f, 0.78f, 0.48f, 1.0f);
         const Color solar = ColorScale(core, disc * settings.sunDiscIntensity *
                                              limbDarkening);
         const Color halo = ColorScale(Color(1.0f, 0.55f, 0.28f, 1.0f),
-                                      corona * settings.sunGlare * 0.16f);
+                                      corona * settings.sunGlare * 0.22f);
         color = ColorAdd(ColorAdd(color, solar), halo);
     }
     return color;
