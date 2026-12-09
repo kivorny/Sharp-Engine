@@ -258,6 +258,7 @@ private:
                             const ImVec2& contentSize, float scale);
     [[nodiscard]] bool IsGizmoNode(const std::shared_ptr<Functions::SceneNode>& node) const;
     [[nodiscard]] Math::Matrix4x4 GetSelectedNodeWorldMatrix() const;
+    [[nodiscard]] Math::Matrix4x4 GetSelectedNodeParentWorldMatrix() const;
     [[nodiscard]] Math::Quaternion GetSelectedNodeParentWorldRotation() const;
     // Copies the CPU framebuffer into the viewport texture and pushes it to the GPU (glTexSubImage2D on Android)
     void PresentViewportToTexture(int width, int height);
@@ -352,6 +353,21 @@ private:
     Math::Vector3 m_GizmoDragStartRotation{0.0f, 0.0f, 0.0f};
     Math::Vector3 m_GizmoDragStartScale{1.0f, 1.0f, 1.0f};
     Math::Quaternion m_GizmoDragParentRotation = Math::Quaternion::Identity();
+    // Inversa da matriz de mundo do PAI (sem o nó): converte o delta do
+    // arraste do mundo para o espaço local do nó — com rotação E escala
+    // do pai (antes só a rotação era corrigida e filho de pai escalado
+    // andava errado). O arraste em si é medido no plano de arraste do
+    // eixo (ver TransformGizmo.hpp); m_GizmoDragStartAxisT é a posição
+    // do ponto agarrado ao longo do eixo, em metros, no início.
+    Math::Matrix4x4 m_GizmoDragParentWorldInverse = Math::Matrix4x4::Identity();
+    Math::Vector3 m_GizmoDragPlaneNormal{0.0f, 0.0f, 1.0f};
+    float m_GizmoDragStartAxisT = 0.0f;
+    // Eixo (quase) paralelo à câmera: o plano degenera e o arraste usa
+    // o fallback (arrastar vertical na tela). O sinal faz "para baixo"
+    // andar no sentido positivo do eixo, igual ao caso em que a ponta
+    // do eixo aparece embaixo do centro na tela.
+    bool m_GizmoDragUsePlane = true;
+    float m_GizmoDragFallbackSign = 1.0f;
     float m_GizmoDragStartAngle = 0.0f;
     int m_LastGizmoHandleCount = 0;
     ImVec2 m_LastGizmoCenter{0.0f, 0.0f};

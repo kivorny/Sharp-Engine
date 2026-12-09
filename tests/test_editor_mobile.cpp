@@ -246,6 +246,39 @@ int main() {
             assert(editor.GetTransformMode() == 2);
             assert(editor.GetLastGizmoHandleCount() == 3);
 
+            // REGRESSÃO: mover no eixo Z (azul, para frente — encurtado
+            // na tela com a câmera padrão). O cubo está na origem, então
+            // a ponta da seta Z aparece ~70 px abaixo do centro; arrastar
+            // a ponta 60 px para baixo tem que andar o cubo ~1.1 m no
+            // eixo Z. Antes, a projeção na tela andava só ~0.83 m e a
+            // alça ficava atrás do dedo.
+            editor.SetTransformModeForTest(0);
+            RenderFrame(editor, 1280, 800);
+            const ImVec2 zCenter0 = editor.GetLastGizmoCenter();
+            const ImVec2 zTip0 = editor.GetLastGizmoAxisTip(2);
+            const float zLen0 = std::sqrt((zTip0.x - zCenter0.x) * (zTip0.x - zCenter0.x) +
+                                          (zTip0.y - zCenter0.y) * (zTip0.y - zCenter0.y));
+            assert(zLen0 > 20.0f);
+            const ImVec2 zDir0((zTip0.x - zCenter0.x) / zLen0, (zTip0.y - zCenter0.y) / zLen0);
+            Sharp::Input::Input::SetMousePosition(
+                Sharp::Math::Vector2{zTip0.x, zTip0.y});
+            Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, true);
+            RenderFrame(editor, 1280, 800);
+            assert(editor.IsGizmoDragging());
+            Sharp::Input::Input::SetMousePosition(
+                Sharp::Math::Vector2{zTip0.x + zDir0.x * 60.0f, zTip0.y + zDir0.y * 60.0f});
+            RenderFrame(editor, 1280, 800);
+            Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, false);
+            RenderFrame(editor, 1280, 800);
+            assert(!editor.IsGizmoDragging());
+            assert(cube->position[2] > 0.95f && cube->position[2] < 1.25f);
+            assert(std::abs(cube->position[0]) < 0.03f);
+            assert(std::abs(cube->position[1]) < 0.03f);
+            // Volta para a origem, para os testes seguintes (mover X,
+            // escalar, rotacionar) partirem do estado conhecido.
+            cube->position[2] = 0.0f;
+            RenderFrame(editor, 1280, 800);
+
             // Arrastar a ponta do eixo X (mover): o cubo anda para o lado.
             editor.SetTransformModeForTest(0);
             RenderFrame(editor, 1280, 800);
@@ -288,6 +321,12 @@ int main() {
             // Arrastar o anel (rotacionar): o cubo gira. O topo do anel
             // fica a um raio da ponta do eixo X (o anel de frente tem o
             // mesmo raio do gizmo na tela).
+            // REGRESSÃO: agarrar o topo do círculo visível (anel Z) tem
+            // que girar no eixo Z e no sentido do dedo — arrastar para
+            // a direita (horário na tela) gira Z NEGATIVO. Antes, o
+            // empate na distância medida na tela era ganho pelo anel X
+            // (de lado) e o ângulo medido ao redor do centro invertia
+            // o giro: o cubo girava +17° no eixo errado.
             editor.SetTransformModeForTest(1);
             RenderFrame(editor, 1280, 800);
             const ImVec2 ringCenter = editor.GetLastGizmoCenter();
@@ -300,12 +339,68 @@ int main() {
             RenderFrame(editor, 1280, 800);
             assert(editor.IsGizmoDragging());
             Sharp::Input::Input::SetMousePosition(
-                Sharp::Math::Vector2{ringTop.x + 60.0f, ringTop.y});
+                Sharp::Math::Vector2{ringTop.x + 120.0f, ringTop.y});
             RenderFrame(editor, 1280, 800);
             Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, false);
             RenderFrame(editor, 1280, 800);
-            assert(std::abs(cube->rotation[0]) + std::abs(cube->rotation[2]) > 5.0f);
+            assert(cube->rotation[2] < -5.0f);
+            assert(std::abs(cube->rotation[0]) < 1.5f);
+            assert(std::abs(cube->rotation[1]) < 1.5f);
             assert(std::abs(cube->position[0] - (startX + 0.95f)) < 0.6f);
+
+            // REGRESSÃO: mover o filho de um pai rotacionado (yaw 90°) e
+            // escalado (2x) — o delta do mundo tem que voltar para o
+            // espaço local com rotação E escala do pai. Antes só a
+            // rotação era corrigida: o filho andava o dobro no local.
+            {
+                auto parent = Sharp::Functions::EditorTools::CreateEditorNode3D(
+                    nextNodeId, "Grupo", "Node3D");
+                assert(parent);
+                parent->rotation[1] = 90.0f;
+                parent->scale[0] = 2.0f;
+                parent->scale[1] = 2.0f;
+                parent->scale[2] = 2.0f;
+                root->AddChild(parent);
+                auto child = Sharp::Functions::EditorTools::CreateEditorNode3D(
+                    nextNodeId, "Filho", "MeshInstance3D");
+                assert(child);
+                parent->AddChild(child);
+                editor.GetFunctions().SelectNode(child->id);
+                editor.SetTransformModeForTest(0);
+                RenderFrame(editor, 1280, 800);
+                assert(editor.GetLastGizmoHandleCount() == 3);
+                const ImVec2 childCenter = editor.GetLastGizmoCenter();
+                const ImVec2 childXTip = editor.GetLastGizmoAxisTip(0);
+                // O filho está na origem do mundo (pai na origem): o
+                // centro do gizmo é o centro da tela do viewport.
+                assert(std::abs(childXTip.x - childCenter.x) > 50.0f);
+                Sharp::Input::Input::SetMousePosition(
+                    Sharp::Math::Vector2{childXTip.x, childXTip.y});
+                Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, true);
+                RenderFrame(editor, 1280, 800);
+                assert(editor.IsGizmoDragging());
+                Sharp::Input::Input::SetMousePosition(
+                    Sharp::Math::Vector2{childXTip.x + 60.0f, childXTip.y});
+                RenderFrame(editor, 1280, 800);
+                Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, false);
+                RenderFrame(editor, 1280, 800);
+                assert(!editor.IsGizmoDragging());
+                // 60 px no mundo viram 60 * metros-por-pixel no eixo X
+                // do mundo; no local do filho (yaw 90° + escala 2) isso
+                // é metade no eixo Z local, e zero em X e Y.
+                const float camDist = editor.GetCameraPosition().Length();
+                const float vpH = editor.GetCentralViewportSize().y;
+                const float expectedLocalZ =
+                    60.0f * (2.0f * camDist * 0.57735027f / vpH) / 2.0f;
+                assert(std::abs(child->position[2] - expectedLocalZ) < 0.08f);
+                assert(std::abs(child->position[0]) < 0.03f);
+                assert(std::abs(child->position[1]) < 0.03f);
+                // Esconde o grupo de teste: sem isso os dois cubos a mais
+                // ficariam na frente da água e o teste de pixels visíveis
+                // da água no fim do arquivo falharia.
+                parent->visible = false;
+                editor.GetFunctions().SelectNode(cube->id);
+            }
 
             // Com um nó sem transform (a raiz Cena3D), o gizmo some.
             editor.GetFunctions().SelectNode(root->id);
@@ -333,11 +428,16 @@ int main() {
 
         const auto viewportTexture = editor.GetViewportTexture();
         assert(viewportTexture && viewportTexture->IsValid());
+        // A água reflete o céu e é renderizada azul-clara, não verde-azulada
+        // escura: a banda antiga (r < 90) só pegava uma dezena de pixels e
+        // variava com a fase das ondas, então o teste falhava quando a cena
+        // ganhava mais nós/frames. Conta pixels azuis (b dominante) na
+        // metade de baixo do viewport, onde está a água.
         size_t visiblePreviewPixels = 0;
-        for (int y = 0; y < viewportTexture->GetHeight(); ++y) {
+        for (int y = viewportTexture->GetHeight() / 2; y < viewportTexture->GetHeight(); ++y) {
             for (int x = 0; x < viewportTexture->GetWidth(); ++x) {
                 const Sharp::Renderer::Color32 pixel = viewportTexture->GetPixel(x, y);
-                if (pixel.r < 90 && pixel.g > 100 && pixel.b > 120) {
+                if (pixel.b > pixel.r + 20 && pixel.g > pixel.r && pixel.b > 120) {
                     ++visiblePreviewPixels;
                 }
             }

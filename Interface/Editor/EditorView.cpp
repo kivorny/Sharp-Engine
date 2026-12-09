@@ -1286,6 +1286,33 @@ Math::Matrix4x4 EditorView::GetSelectedNodeWorldMatrix() const {
     return world;
 }
 
+Math::Matrix4x4 EditorView::GetSelectedNodeParentWorldMatrix() const {
+    const auto root = m_Functions.GetRootNode();
+    if (!root) return Math::Matrix4x4::Identity();
+    const auto selected = root->FindById(m_Functions.GetSelectedNodeId());
+    if (!selected) return Math::Matrix4x4::Identity();
+    // Mesma cadeia de GetSelectedNodeWorldMatrix, mas sem o próprio nó:
+    // é o mundo do pai, que leva o transform local do filho para o mundo.
+    std::vector<std::shared_ptr<Functions::SceneNode>> chain;
+    for (auto cur = selected; cur;) {
+        chain.push_back(cur);
+        cur = cur->parent.lock();
+    }
+    Math::Matrix4x4 world = Math::Matrix4x4::Identity();
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        if (*it == selected) break;
+        const auto& node = *it;
+        const Math::Transform3D local(
+            Math::Vector3(node->position[0], node->position[1], node->position[2]),
+            Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
+                                        node->rotation[1] * kDegToRad,
+                                        node->rotation[2] * kDegToRad),
+            Math::Vector3(node->scale[0], node->scale[1], node->scale[2]));
+        world = world * local.GetWorldMatrix();
+    }
+    return world;
+}
+
 Math::Quaternion EditorView::GetSelectedNodeParentWorldRotation() const {
     const auto root = m_Functions.GetRootNode();
     if (!root) return Math::Quaternion::Identity();
@@ -1371,47 +1398,44 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
         mouse.y >= viewportPos.y && mouse.y <= viewportPos.y + contentSize.y;
     // Raio de acerto da alça: grande no toque (dedo) e menor no desktop.
     const float hitRadius = (scale > 1.1f ? 30.0f : 18.0f) * scale;
+    // Raio do ponteiro no mundo (para o arraste e o teste de acerto).
+    const GizmoRay mouseRay = RayFromViewportPoint(
+        mouse.x - viewportPos.x, mouse.y - viewportPos.y, viewProjection,
+        contentSize.x, contentSize.y);
 
     const auto axisTipScreen = [&](int axis) {
         const Math::Vector3 tip = center + GizmoAxisVector(axis) * gizmoLength;
         return ProjectWorldToViewport(tip, viewProjection, contentSize.x, contentSize.y);
     };
-    // Distância do ponteiro ao anel de rotação de um eixo (anel
-    // projetado na tela, aproximado por segmentos).
-    const auto ringDistance = [&](int axis) {
+    // Distância do ponteiro ao anel de rotação de um eixo, medida NO
+    // MUNDO: o raio do ponteiro cruza o plano do anel e a distância é
+    // |raio do ponto de cruzamento - raio do anel|. Anéis de lado (o
+    // raio é quase paralelo ao plano) não são pegos — antes, a
+    // distância era medida na tela e o anel de lado passava pelo mesmo
+    // ponto que o anel de frente, então o empate era ganho pelo eixo
+    // errado (agarrar o círculo visível girava o cubo em outro eixo).
+    const auto ringDistanceWorld = [&](int axis) {
         const Math::Vector3 a = GizmoAxisVector(axis);
-        const Math::Vector3 ref = std::abs(a.y) < 0.9f ? Math::Vector3(0.0f, 1.0f, 0.0f)
-                                                       : Math::Vector3(1.0f, 0.0f, 0.0f);
-        const Math::Vector3 u = a.Cross(ref).Normalized();
-        const Math::Vector3 v = a.Cross(u).Normalized();
-        constexpr int kSegments = 48;
-        constexpr float kTwoPi = 6.28318530717958647692f;
-        float best = 1e9f;
-        GizmoScreenPoint prev{0.0f, 0.0f, true};
-        for (int i = 0; i <= kSegments; ++i) {
-            const float t = static_cast<float>(i) / static_cast<float>(kSegments) * kTwoPi;
-            const Math::Vector3 p = center + (u * std::cos(t) + v * std::sin(t)) * gizmoLength;
-            const GizmoScreenPoint cur = ProjectWorldToViewport(p, viewProjection,
-                                                                contentSize.x, contentSize.y);
-            if (!prev.behind && !cur.behind) {
-                best = std::min(best, DistancePointToSegment(
-                    mouse.x - viewportPos.x, mouse.y - viewportPos.y,
-                    prev.x, prev.y, cur.x, cur.y));
-            }
-            prev = cur;
-        }
-        return best;
+        float t = 0.0f;
+        if (!IntersectRayPlane(mouseRay, center, a, t)) return 1e9f;
+        const Math::Vector3 hit = mouseRay.origin + mouseRay.direction * t;
+        return std::abs((hit - center).Length() - gizmoLength);
     };
 
     if (!m_GizmoDragging) {
+        // Um widget ativo (botão da barra, campo do painel) ganhou o
+        // clique: o gizmo não começa um arraste junto com ele.
         if (mouseInViewport && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+            !ImGui::IsAnyItemActive() &&
             !IsPointerOnJoystick(mouse, viewportPos, contentSize, scale)) {
             int bestAxis = -1;
             float bestDist = hitRadius;
             for (int axis = 0; axis < 3; ++axis) {
                 float dist = 1e9f;
                 if (m_3DTransformMode == 1) {
-                    dist = ringDistance(axis);
+                    // Rotação: distância no mundo ao anel; o limiar é
+                    // o raio de acerto convertido para metros.
+                    dist = ringDistanceWorld(axis) / std::max(worldPerPixel, 1e-6f);
                 } else {
                     const GizmoScreenPoint tip = axisTipScreen(axis);
                     if (!tip.behind) {
@@ -1446,8 +1470,40 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
                                                       selected->scale[1],
                                                       selected->scale[2]);
                 m_GizmoDragParentRotation = GetSelectedNodeParentWorldRotation();
+                m_GizmoDragParentWorldInverse = GetSelectedNodeParentWorldMatrix().Inversed();
+                const Math::Vector3 axisVec = GizmoAxisVector(bestAxis);
                 if (m_GizmoDragMode == 1) {
-                    m_GizmoDragStartAngle = std::atan2(mouse.y - centerPx.y, mouse.x - centerPx.x);
+                    // Ângulo no plano do anel, no ponto onde o raio do
+                    // ponteiro cruza o plano — não o ângulo do mouse
+                    // ao redor do centro na tela (que invertia o giro
+                    // e media o ângulo errado).
+                    float t = 0.0f;
+                    if (IntersectRayPlane(mouseRay, center, axisVec, t)) {
+                        const Math::Vector3 hit = mouseRay.origin + mouseRay.direction * t;
+                        m_GizmoDragStartAngle = RingAngle(hit, center, axisVec);
+                    } else {
+                        m_GizmoDragStartAngle = 0.0f;
+                    }
+                } else {
+                    // Plano de arraste do eixo + posição do ponto
+                    // agarrado ao longo do eixo, no início do arraste.
+                    m_GizmoDragUsePlane = DragPlaneNormal(axisVec, forward, m_GizmoDragPlaneNormal);
+                    if (m_GizmoDragUsePlane) {
+                        float t = 0.0f;
+                        m_GizmoDragStartAxisT = 0.0f;
+                        if (IntersectRayPlane(mouseRay, center, m_GizmoDragPlaneNormal, t)) {
+                            const Math::Vector3 hit = mouseRay.origin + mouseRay.direction * t;
+                            m_GizmoDragStartAxisT = AxisParameter(hit, center, axisVec);
+                        }
+                    } else {
+                        // Eixo apontando para a câmera: o plano
+                        // degenera; o fallback é arrastar vertical na
+                        // tela (para baixo = sentido positivo do eixo
+                        // quando ele aponta para a câmera, igual ao
+                        // caso em que a ponta aparece embaixo do centro).
+                        m_GizmoDragFallbackSign =
+                            Math::Vector3::Dot(axisVec, forward) < 0.0f ? 1.0f : -1.0f;
+                    }
                 }
             }
         }
@@ -1462,67 +1518,86 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
         return;
     }
     const int axis = m_GizmoDragAxis;
+    const Math::Vector3 axisVec = GizmoAxisVector(axis);
     bool changed = false;
     if (m_GizmoDragMode == 0 || m_GizmoDragMode == 2) {
-        // Mover / escalar: arrastar ao longo do eixo projetado na tela.
-        const GizmoScreenPoint tip = axisTipScreen(axis);
-        if (!tip.behind) {
-            const float dx = tip.x - centerScreen.x;
-            const float dy = tip.y - centerScreen.y;
-            const float length = std::sqrt(dx * dx + dy * dy);
-            if (length > 8.0f) {
-                const float pixels = (mouse.x - m_GizmoDragStartMouse.x) * (dx / length) +
-                                     (mouse.y - m_GizmoDragStartMouse.y) * (dy / length);
-                if (m_GizmoDragMode == 0) {
-                    const Math::Vector3 deltaWorld =
-                        GizmoAxisVector(axis) * (pixels * worldPerPixel);
-                    const Math::Vector3 localDelta =
-                        m_GizmoDragParentRotation.Inversed() * deltaWorld;
-                    selected->position[0] = m_GizmoDragStartPosition.x + localDelta.x;
-                    selected->position[1] = m_GizmoDragStartPosition.y + localDelta.y;
-                    selected->position[2] = m_GizmoDragStartPosition.z + localDelta.z;
-                    changed = true;
-                } else {
-                    const float factor = std::clamp(1.0f + pixels * 0.004f, 0.05f, 20.0f);
-                    // Eixo local dominante (o pai pode estar rotacionado).
-                    const Math::Vector3 localDir =
-                        m_GizmoDragParentRotation.Inversed() * GizmoAxisVector(axis);
-                    int localAxis = 0;
-                    float best = std::abs(localDir.x);
-                    if (std::abs(localDir.y) > best) { localAxis = 1; best = std::abs(localDir.y); }
-                    if (std::abs(localDir.z) > best) { localAxis = 2; }
-                    const float start = localAxis == 0 ? m_GizmoDragStartScale.x
-                                      : localAxis == 1 ? m_GizmoDragStartScale.y
-                                                       : m_GizmoDragStartScale.z;
-                    const float value = std::max(0.01f, start * factor);
-                    if (localAxis == 0) selected->scale[0] = value;
-                    else if (localAxis == 1) selected->scale[1] = value;
-                    else selected->scale[2] = value;
-                    changed = true;
-                }
+        // Mover / escalar: quantos metros o ponto agarrado andou ao
+        // longo do eixo, medido no plano de arraste (a alça segue o
+        // dedo; a projeção na tela errava por 1/sin do ângulo).
+        float axisDelta = 0.0f;
+        bool haveDelta = false;
+        if (m_GizmoDragUsePlane) {
+            float t = 0.0f;
+            if (IntersectRayPlane(mouseRay, center, m_GizmoDragPlaneNormal, t)) {
+                const Math::Vector3 hit = mouseRay.origin + mouseRay.direction * t;
+                axisDelta = AxisParameter(hit, center, axisVec) - m_GizmoDragStartAxisT;
+                haveDelta = true;
+            }
+        } else {
+            axisDelta = (mouse.y - m_GizmoDragStartMouse.y) * worldPerPixel *
+                        m_GizmoDragFallbackSign;
+            haveDelta = true;
+        }
+        if (haveDelta) {
+            if (m_GizmoDragMode == 0) {
+                const Math::Vector3 deltaWorld = axisVec * axisDelta;
+                // Pai rotacionado E escalado: a inversa da matriz de
+                // mundo do pai leva o delta para o espaço local.
+                const Math::Vector3 localDelta =
+                    m_GizmoDragParentWorldInverse.MultiplyDirection(deltaWorld);
+                selected->position[0] = m_GizmoDragStartPosition.x + localDelta.x;
+                selected->position[1] = m_GizmoDragStartPosition.y + localDelta.y;
+                selected->position[2] = m_GizmoDragStartPosition.z + localDelta.z;
+                changed = true;
+            } else {
+                const float factor = std::clamp(1.0f + axisDelta / gizmoLength, 0.05f, 20.0f);
+                // Eixo local dominante (o pai pode estar rotacionado).
+                const Math::Vector3 localDir =
+                    m_GizmoDragParentRotation.Inversed() * axisVec;
+                int localAxis = 0;
+                float best = std::abs(localDir.x);
+                if (std::abs(localDir.y) > best) { localAxis = 1; best = std::abs(localDir.y); }
+                if (std::abs(localDir.z) > best) { localAxis = 2; }
+                const float start = localAxis == 0 ? m_GizmoDragStartScale.x
+                                  : localAxis == 1 ? m_GizmoDragStartScale.y
+                                                   : m_GizmoDragStartScale.z;
+                const float value = std::max(0.01f, start * factor);
+                if (localAxis == 0) selected->scale[0] = value;
+                else if (localAxis == 1) selected->scale[1] = value;
+                else selected->scale[2] = value;
+                changed = true;
             }
         }
     } else if (m_GizmoDragMode == 1) {
-        // Rotacionar: ângulo do ponteiro ao redor do centro do anel.
-        constexpr float kPi = 3.14159265358979323846f;
-        const float angleNow = std::atan2(mouse.y - centerPx.y, mouse.x - centerPx.x);
-        float delta = angleNow - m_GizmoDragStartAngle;
-        while (delta > kPi) delta -= 2.0f * kPi;
-        while (delta < -kPi) delta += 2.0f * kPi;
-        const Math::Quaternion startLocal = Math::Quaternion::FromEuler(
-            m_GizmoDragStartRotation.x * kDegToRad,
-            m_GizmoDragStartRotation.y * kDegToRad,
-            m_GizmoDragStartRotation.z * kDegToRad);
-        const Math::Quaternion worldRotation = m_GizmoDragParentRotation * startLocal;
-        const Math::Quaternion rotated =
-            Math::Quaternion::FromAxisAngle(GizmoAxisVector(axis), delta) * worldRotation;
-        const Math::Quaternion localRotation =
-            m_GizmoDragParentRotation.Inversed() * rotated;
-        const Math::Vector3 euler = EulerDegreesFromQuaternion(localRotation);
-        selected->rotation[0] = euler.x;
-        selected->rotation[1] = euler.y;
-        selected->rotation[2] = euler.z;
-        changed = true;
+        // Rotacionar: ângulo do ponto onde o raio do ponteiro cruza o
+        // plano do anel, medido no plano do anel. O anel gira junto
+        // com o dedo, no sentido certo e no eixo certo.
+        float t = 0.0f;
+        if (IntersectRayPlane(mouseRay, center, axisVec, t)) {
+            const Math::Vector3 hit = mouseRay.origin + mouseRay.direction * t;
+            const float angleNow = RingAngle(hit, center, axisVec);
+            float delta = angleNow - m_GizmoDragStartAngle;
+            constexpr float kPi = 3.14159265358979323846f;
+            while (delta > kPi) delta -= 2.0f * kPi;
+            while (delta < -kPi) delta += 2.0f * kPi;
+            const Math::Quaternion startLocal = Math::Quaternion::FromEuler(
+                m_GizmoDragStartRotation.x * kDegToRad,
+                m_GizmoDragStartRotation.y * kDegToRad,
+                m_GizmoDragStartRotation.z * kDegToRad);
+            const Math::Quaternion worldRotation = m_GizmoDragParentRotation * startLocal;
+            const Math::Quaternion rotated =
+                Math::Quaternion::FromAxisAngle(axisVec, delta) * worldRotation;
+            const Math::Quaternion localRotation =
+                m_GizmoDragParentRotation.Inversed() * rotated;
+            const Math::Vector3 euler = EulerDegreesFromQuaternion(localRotation);
+            selected->rotation[0] = euler.x;
+            selected->rotation[1] = euler.y;
+            selected->rotation[2] = euler.z;
+            changed = true;
+        }
+        // Sem interseção (raio quase paralelo ao plano do anel): não
+        // mexe — o ângulo anterior fica valendo até o raio voltar a
+        // cruzar o plano.
     }
     if (changed) SetModified(true);
 }
@@ -3297,6 +3372,10 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
             ImGui::EndGroup();
             ImGui::Spacing();
             // Inspetor simplificado: apenas o essencial para cada tipo de nó.
+            // Posição, rotação e escala: antes o inspetor só tinha
+            // Posição — rotação e escala só existiam no gizmo, então
+            // quando o gizmo falhava não havia outro jeito de girar ou
+            // escalar o objeto no 3D.
             const auto compactPosition = [&]() {
                 if (!beginInspectorCard("##InspectorPositionCard")) { endInspectorCard(); return; }
                 ImGui::TextDisabled("Posição");
@@ -3309,6 +3388,45 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                         ImGui::SetNextItemWidth(-1.0f);
                         selectedChanged |= ImGui::DragFloat(axisIds[i], &selected->position[i],
                             0.05f, 0.0f, 0.0f, "%.1f");
+                    }
+                    ImGui::EndTable();
+                }
+                endInspectorCard();
+            };
+
+            const auto compactRotation = [&]() {
+                if (!beginInspectorCard("##InspectorRotationCard")) { endInspectorCard(); return; }
+                ImGui::TextDisabled("Rotação");
+                const char* axisLabels[] = {"X", "Y", "Z"};
+                const char* axisIds[] = {"##rotX", "##rotY", "##rotZ"};
+                if (ImGui::BeginTable("##RotationFields", 3, ImGuiTableFlags_SizingStretchSame)) {
+                    for (int i = 0; i < 3; ++i) {
+                        ImGui::TableNextColumn();
+                        ImGui::TextDisabled("%s", axisLabels[i]);
+                        ImGui::SetNextItemWidth(-1.0f);
+                        selectedChanged |= ImGui::DragFloat(axisIds[i], &selected->rotation[i],
+                            0.5f, 0.0f, 0.0f, "%.1f");
+                    }
+                    ImGui::EndTable();
+                }
+                endInspectorCard();
+            };
+
+            const auto compactScale = [&]() {
+                if (!beginInspectorCard("##InspectorScaleCard")) { endInspectorCard(); return; }
+                ImGui::TextDisabled("Escala");
+                const char* axisLabels[] = {"X", "Y", "Z"};
+                const char* axisIds[] = {"##scaleX", "##scaleY", "##scaleZ"};
+                if (ImGui::BeginTable("##ScaleFields", 3, ImGuiTableFlags_SizingStretchSame)) {
+                    for (int i = 0; i < 3; ++i) {
+                        ImGui::TableNextColumn();
+                        ImGui::TextDisabled("%s", axisLabels[i]);
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat(axisIds[i], &selected->scale[i],
+                                             0.02f, 0.0f, 0.0f, "%.2f")) {
+                            if (selected->scale[i] < 0.01f) selected->scale[i] = 0.01f;
+                            selectedChanged = true;
+                        }
                     }
                     ImGui::EndTable();
                 }
@@ -3453,6 +3571,14 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 endInspectorCard();
             } else {
                 compactPosition();
+                // Rotação e escala numéricas no inspetor (só para nós
+                // 3D com transform: os demais tipos — raiz da cena,
+                // nós 2D — continuam só com a posição).
+                if (selected->type == "MeshInstance3D" || selected->type == "Node3D" ||
+                    selected->type == "Camera3D" || selected->type == "Light3D") {
+                    compactRotation();
+                    compactScale();
+                }
             }
             // Física 3D no Play (Objeto 3D / Node3D): sem "Corpo rígido"
             // o nó é só visual — cai na água sem quebrar onda nenhuma.
@@ -3730,9 +3856,11 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                             m_Show3DGrid = !m_Show3DGrid;
                         } else if (i == 1) {
                             if (selectedNode) {
-                                const Math::Vector3 target(selectedNode->position[0],
-                                                           selectedNode->position[1],
-                                                           selectedNode->position[2]);
+                                // Posição NO MUNDO do nó (antes era a
+                                // posição local: filho de pai movido ou
+                                // rotacionado focava no lugar errado).
+                                const Math::Matrix4x4 world = GetSelectedNodeWorldMatrix();
+                                const Math::Vector3 target(world(0, 3), world(1, 3), world(2, 3));
                                 m_CameraPos = target + ComputeCameraForward() * -6.0f;
                             }
                         } else {
@@ -3754,7 +3882,10 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                     const bool isWater = selectedNode->type == Functions::EditorTools::kWater3DType;
                     const float fieldsW = std::min(barMaxW, 300.0f * scale);
                     const float rowH = ImGui::GetFrameHeightWithSpacing();
-                    const float fieldsH = rowH * (isWater ? 3.0f : 1.0f) + 12.0f * scale;
+                    // 3 linhas: posição + rotação + escala (água: posição
+                    // + largura + comprimento). Antes só havia Posição —
+                    // rotação e escala não tinham campo nenhum no 3D.
+                    const float fieldsH = rowH * 3.0f + 12.0f * scale;
                     dl->AddRectFilled(infoPos, ImVec2(infoPos.x + fieldsW, infoPos.y + fieldsH),
                                       IM_COL32(18, 22, 30, 190), 10.0f * scale);
                     ImGui::SetCursorScreenPos(ImVec2(infoPos.x + 8.0f * scale, infoPos.y + 6.0f * scale));
@@ -3764,6 +3895,22 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                     ImGui::TextUnformatted("Posição");
                     ImGui::SameLine(80.0f * scale + infoPos.x - ImGui::GetWindowPos().x);
                     changed |= ImGui::DragFloat3("##ToolbarPos", &selectedNode->position[0], 0.05f);
+                    if (!isWater) {
+                        ImGui::SetCursorScreenPos(ImVec2(infoPos.x + 8.0f * scale, ImGui::GetCursorScreenPos().y));
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted("Rotação");
+                        ImGui::SameLine(80.0f * scale + infoPos.x - ImGui::GetWindowPos().x);
+                        changed |= ImGui::DragFloat3("##ToolbarRot", &selectedNode->rotation[0], 0.5f);
+                        ImGui::SetCursorScreenPos(ImVec2(infoPos.x + 8.0f * scale, ImGui::GetCursorScreenPos().y));
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted("Escala");
+                        ImGui::SameLine(80.0f * scale + infoPos.x - ImGui::GetWindowPos().x);
+                        if (ImGui::DragFloat3("##ToolbarScale", &selectedNode->scale[0], 0.02f)) {
+                            for (int i = 0; i < 3; ++i)
+                                if (selectedNode->scale[i] < 0.01f) selectedNode->scale[i] = 0.01f;
+                            changed = true;
+                        }
+                    }
                     if (isWater) {
                         ImGui::SetCursorScreenPos(ImVec2(infoPos.x + 8.0f * scale, ImGui::GetCursorScreenPos().y));
                         ImGui::AlignTextToFramePadding();

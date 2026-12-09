@@ -396,6 +396,157 @@ void TestSunControlsAndTransformGizmoMath() {
     std::cout << "  ✓ Sun controls and gizmo math passed!" << std::endl;
 }
 
+void TestTransformGizmoDragMath() {
+    std::cout << "[Test] Transform gizmo drag math (ray/plane, not screen projection)..." << std::endl;
+    using namespace Sharp::Interface;
+    // Câmera padrão do editor: pos (0, 2.4, 7), olhando para a origem.
+    Camera3D camera;
+    camera.position = Math::Vector3(0.0f, 2.4f, 7.0f);
+    camera.target = Math::Vector3(0.0f, 2.4f - 0.159f, 7.0f - 0.987f);
+    camera.up = Math::Vector3(0.0f, 1.0f, 0.0f);
+    camera.aspectRatio = 1280.0f / 800.0f;
+    camera.fov = 1.04719755f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 1500.0f;
+    const auto vp = camera.GetViewProjectionMatrix();
+    const Math::Vector3 center(0.0f, 0.0f, 0.0f);
+    const float distance = (center - camera.position).Length();
+    const float gizmoLength = std::clamp(distance * 0.28f, 0.4f, 4.0f);
+    const float worldPerPixel = (2.0f * distance * std::tan(camera.fov * 0.5f)) / 800.0f;
+    const auto centerScreen = ProjectWorldToViewport(center, vp, 1280.0f, 800.0f);
+    assert(!centerScreen.behind);
+
+    // Raio do ponteiro: passa pelo ponto projetado e sai da câmera.
+    for (const auto& p : {Math::Vector3(0.0f, 0.0f, 0.0f), Math::Vector3(1.0f, 2.0f, -3.0f),
+                          Math::Vector3(-2.0f, 0.5f, 1.0f)}) {
+        const auto sp = ProjectWorldToViewport(p, vp, 1280.0f, 800.0f);
+        assert(!sp.behind);
+        const auto ray = RayFromViewportPoint(sp.x, sp.y, vp, 1280.0f, 800.0f);
+        const float along = Math::Vector3::Dot(p - ray.origin, ray.direction);
+        assert(along > 0.0f);
+        const auto closest = ray.origin + ray.direction * along;
+        assert((closest - p).Length() < 0.01f);
+        assert((ray.origin - camera.position).Length() < 0.2f);
+    }
+    // Raio x plano: acerta, é paralelo (não acerta) e plano atrás (não acerta).
+    {
+        const GizmoRay ray{Math::Vector3(0.0f, 0.0f, 5.0f), Math::Vector3(0.0f, 0.0f, -1.0f)};
+        float t = 0.0f;
+        assert(IntersectRayPlane(ray, Math::Vector3(0.0f, 0.0f, 0.0f), Math::Vector3(0.0f, 0.0f, 1.0f), t));
+        assert(std::abs(t - 5.0f) < 0.001f);
+        assert(!IntersectRayPlane(ray, Math::Vector3(0.0f, 0.0f, 0.0f), Math::Vector3(1.0f, 0.0f, 0.0f), t));
+        assert(!IntersectRayPlane(ray, Math::Vector3(0.0f, 0.0f, 9.0f), Math::Vector3(0.0f, 0.0f, 1.0f), t));
+    }
+    // Plano de arraste: contém o eixo, é de frente para a câmera e
+    // degenera quando o eixo aponta para a câmera.
+    {
+        const Math::Vector3 view(0.0f, -0.159f, -0.987f);
+        Math::Vector3 normal;
+        assert(DragPlaneNormal(Math::Vector3(1.0f, 0.0f, 0.0f), view, normal));
+        assert(std::abs(normal.Length() - 1.0f) < 0.001f);
+        assert(std::abs(Math::Vector3::Dot(normal, Math::Vector3(1.0f, 0.0f, 0.0f))) < 0.001f);
+        assert(!DragPlaneNormal(view, view, normal));
+        assert(!DragPlaneNormal(Math::Vector3(0.0f, 0.159f, 0.987f), view, normal));
+    }
+    // Ângulo no anel: pontos conhecidos do anel Z.
+    {
+        const Math::Vector3 zAxis(0.0f, 0.0f, 1.0f);
+        const float r = gizmoLength;
+        assert(std::abs(RingAngle(Math::Vector3(r, 0.0f, 0.0f), center, zAxis) - 3.14159265f) < 0.01f);
+        assert(std::abs(RingAngle(Math::Vector3(0.0f, r, 0.0f), center, zAxis) + 1.57079633f) < 0.01f);
+        assert(std::abs(RingAngle(Math::Vector3(-r, 0.0f, 0.0f), center, zAxis)) < 0.01f);
+        assert(std::abs(RingAngle(Math::Vector3(0.0f, -r, 0.0f), center, zAxis) - 1.57079633f) < 0.01f);
+    }
+
+    // REGRESSÃO 1 — mover no eixo Z (encurtado na tela): a alça tem
+    // que acompanhar o dedo. Arrastar a ponta do eixo Z 60 px ao longo
+    // da direção dele na tela tem que andar o cubo ~0.84 m (o valor
+    // medido no plano); a projeção antiga andava só 0.64 m e a ponta
+    // ficava ~13 px atrás do dedo — e perto do centro o erro chegava
+    // a 3x (a ponta andava 1/3 do dedo).
+    {
+        const Math::Vector3 zAxis(0.0f, 0.0f, 1.0f);
+        const auto tip = ProjectWorldToViewport(center + zAxis * gizmoLength, vp, 1280.0f, 800.0f);
+        assert(!tip.behind);
+        const float dx = tip.x - centerScreen.x, dy = tip.y - centerScreen.y;
+        const float len = std::sqrt(dx * dx + dy * dy);
+        assert(len > 20.0f); // a ponta aparece na tela
+        const float ux = dx / len, uy = dy / len;
+        Math::Vector3 normal;
+        const Math::Vector3 view = (camera.target - camera.position).Normalized();
+        assert(DragPlaneNormal(zAxis, view, normal));
+        const auto ray0 = RayFromViewportPoint(tip.x, tip.y, vp, 1280.0f, 800.0f);
+        const auto ray1 = RayFromViewportPoint(tip.x + ux * 60.0f, tip.y + uy * 60.0f, vp, 1280.0f, 800.0f);
+        float t0 = 0.0f, t1 = 0.0f;
+        assert(IntersectRayPlane(ray0, center, normal, t0));
+        assert(IntersectRayPlane(ray1, center, normal, t1));
+        const auto h0 = ray0.origin + ray0.direction * t0;
+        const auto h1 = ray1.origin + ray1.direction * t1;
+        const float axisDelta = AxisParameter(h1, center, zAxis) - AxisParameter(h0, center, zAxis);
+        // O método antigo (60 px * metros-por-pixel) dava 0.64 m.
+        assert(axisDelta > 0.75f && axisDelta < 0.95f);
+        assert(axisDelta > 60.0f * worldPerPixel * 1.2f);
+        // E a ponta termina embaixo do dedo: projetar o ponto final
+        // tem que dar o pixel do mouse.
+        const auto endScreen = ProjectWorldToViewport(center + zAxis * (gizmoLength + axisDelta), vp, 1280.0f, 800.0f);
+        assert(std::abs(endScreen.x - (tip.x + ux * 60.0f)) < 2.0f);
+        assert(std::abs(endScreen.y - (tip.y + uy * 60.0f)) < 2.0f);
+    }
+
+    // REGRESSÃO 2 — agarrar o anel: no topo do círculo visível (anel
+    // Z), o anel X (de lado) e o Y não podem ganhar. Antes, a
+    // distância era medida na tela e os três anéis passavam pelo
+    // ponto — o empate era ganho pelo eixo X e o cubo girava no eixo
+    // errado.
+    {
+        const auto xTip = ProjectWorldToViewport(center + Math::Vector3(1.0f, 0.0f, 0.0f) * gizmoLength,
+                                                 vp, 1280.0f, 800.0f);
+        const float ringR = std::abs(xTip.x - centerScreen.x);
+        const auto ray = RayFromViewportPoint(centerScreen.x, centerScreen.y - ringR, vp, 1280.0f, 800.0f);
+        float bestDist = 1e9f;
+        int bestAxis = -1;
+        for (int axis = 0; axis < 3; ++axis) {
+            const Math::Vector3 a = axis == 0 ? Math::Vector3(1.0f, 0.0f, 0.0f)
+                                  : axis == 1 ? Math::Vector3(0.0f, 1.0f, 0.0f)
+                                              : Math::Vector3(0.0f, 0.0f, 1.0f);
+            float t = 0.0f;
+            if (!IntersectRayPlane(ray, center, a, t)) continue; // anel de lado: não pega
+            const auto hit = ray.origin + ray.direction * t;
+            const float d = std::abs((hit - center).Length() - gizmoLength);
+            if (d < bestDist) { bestDist = d; bestAxis = axis; }
+        }
+        assert(bestAxis == 2); // o anel Z, o círculo que se vê na tela
+        assert(bestDist < 0.05f);
+    }
+
+    // REGRESSÃO 3 — girar o anel: arrastar o topo do anel Z para a
+    // direita (sentido horário na tela) tem que girar o cubo no
+    // sentido horário, ou seja, rotação Z NEGATIVA. O método antigo
+    // (ângulo do mouse ao redor do centro, com Y da tela para baixo)
+    // dava +17° — o cubo girava ao contrário do dedo.
+    {
+        const Math::Vector3 zAxis(0.0f, 0.0f, 1.0f);
+        const auto xTip = ProjectWorldToViewport(center + Math::Vector3(1.0f, 0.0f, 0.0f) * gizmoLength,
+                                                 vp, 1280.0f, 800.0f);
+        const float ringR = std::abs(xTip.x - centerScreen.x);
+        const auto ray0 = RayFromViewportPoint(centerScreen.x, centerScreen.y - ringR, vp, 1280.0f, 800.0f);
+        const auto ray1 = RayFromViewportPoint(centerScreen.x + 60.0f, centerScreen.y - ringR, vp, 1280.0f, 800.0f);
+        float t0 = 0.0f, t1 = 0.0f;
+        assert(IntersectRayPlane(ray0, center, zAxis, t0));
+        assert(IntersectRayPlane(ray1, center, zAxis, t1));
+        const auto h0 = ray0.origin + ray0.direction * t0;
+        const auto h1 = ray1.origin + ray1.direction * t1;
+        const float delta = RingAngle(h1, center, zAxis) - RingAngle(h0, center, zAxis);
+        assert(delta < -0.15f && delta > -0.45f); // ~-16°: horário, no eixo certo
+        // O método antigo dava +17° (sinal trocado) para o mesmo arraste.
+        const float oldStart = std::atan2(-ringR, 0.0f);
+        const float oldEnd = std::atan2(-ringR, 60.0f);
+        assert(oldEnd - oldStart > 0.25f);
+    }
+
+    std::cout << "  ✓ Transform gizmo drag math passed!" << std::endl;
+}
+
 void TestAddModelToScene() {
     std::cout << "[Test] Add model to selected scene (Objeto 3D + parts)..." << std::endl;
 
@@ -2116,6 +2267,7 @@ int main() {
     TestEditorProjectLoadingAndAssets();
     TestEditorSceneHierarchyAndNodes();
     TestSunControlsAndTransformGizmoMath();
+    TestTransformGizmoDragMath();
     TestAddModelToScene();
     TestEditorScenePersistence();
     TestEditorScriptManagement();
