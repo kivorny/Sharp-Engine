@@ -396,6 +396,195 @@ void TestSunControlsAndTransformGizmoMath() {
     std::cout << "  ✓ Sun controls and gizmo math passed!" << std::endl;
 }
 
+void TestSunNodeSyncWithSky() {
+    std::cout << "[Test] Sun node <-> sky sync (gizmo/fields agree with elevation/azimuth)..." << std::endl;
+
+    // Rotação do node <-> direção: ida e volta.
+    const float cases[][2] = {{51.0f, 40.0f}, {10.0f, 0.0f}, {85.0f, 270.0f}, {30.0f, 359.0f}, {2.0f, 180.0f}};
+    for (const auto& c : cases) {
+        const auto dir = Functions::EditorTools::SunDirectionFromElevationAzimuth(c[0], c[1]);
+        const auto rot = Functions::EditorTools::SunNodeRotationFromDirection(dir);
+        float rotDeg[3] = {rot.x, rot.y, rot.z};
+        const auto back = Functions::EditorTools::SunDirectionFromNodeRotation(rotDeg);
+        assert(std::abs(back.Length() - 1.0f) < 0.001f);
+        assert(std::abs(back.x - dir.x) < 0.001f);
+        assert(std::abs(back.y - dir.y) < 0.001f);
+        assert(std::abs(back.z - dir.z) < 0.001f);
+    }
+
+    Functions::SceneNode sky(1, "sky3D", Functions::EditorTools::kSky3DType);
+    Functions::EditorTools::ApplySkySettingsToNode(sky, Functions::EditorTools::DefaultSkySettings());
+    Functions::SceneNode sun(2, "sun3D", Functions::EditorTools::kSun3DType);
+
+    // Céu -> node: posição na esfera de 10 m, rotação de frente para a cena.
+    Functions::EditorTools::ApplySkyToSunNode(sun, sky);
+    const Math::Vector3 sunDir(sky.skySunDirection[0], sky.skySunDirection[1], sky.skySunDirection[2]);
+    const Math::Vector3 sunPos(sun.position[0], sun.position[1], sun.position[2]);
+    assert(std::abs(sunPos.Length() - 10.0f) < 0.001f);
+    assert(std::abs(sunPos.Normalized().x - sunDir.Normalized().x) < 0.001f);
+    assert(std::abs(sunPos.Normalized().y - sunDir.Normalized().y) < 0.001f);
+    assert(std::abs(sunPos.Normalized().z - sunDir.Normalized().z) < 0.001f);
+    assert(std::abs(sun.scale[0] - 1.0f) < 0.001f); // disco padrão = 0.045
+    const auto backDir = Functions::EditorTools::SunDirectionFromNodeRotation(sun.rotation);
+    assert(std::abs(backDir.Normalized().x - sunDir.Normalized().x) < 0.001f);
+    assert(std::abs(backDir.Normalized().y - sunDir.Normalized().y) < 0.001f);
+    assert(std::abs(backDir.Normalized().z - sunDir.Normalized().z) < 0.001f);
+
+    // Node -> céu: mover o node para cima muda a direção para o zênite.
+    sun.position[0] = 0.0f; sun.position[1] = 10.0f; sun.position[2] = 0.0f;
+    Functions::EditorTools::ApplySunNodePositionToSky(sun, sky);
+    assert(std::abs(sky.skySunDirection[0]) < 0.001f);
+    assert(std::abs(sky.skySunDirection[1] - 1.0f) < 0.001f);
+    assert(std::abs(sky.skySunDirection[2]) < 0.001f);
+    // Posição degenerada (no céu, direção indefinida): não muda nada.
+    sun.position[0] = 0.0f; sun.position[1] = 0.0f; sun.position[2] = 0.0f;
+    Functions::EditorTools::ApplySunNodePositionToSky(sun, sky);
+    assert(std::abs(sky.skySunDirection[1] - 1.0f) < 0.001f);
+
+    // Node -> céu: girar o node aponta o sol para outro lugar.
+    const auto targetDir = Functions::EditorTools::SunDirectionFromElevationAzimuth(30.0f, 120.0f);
+    const auto targetRot = Functions::EditorTools::SunNodeRotationFromDirection(targetDir);
+    sun.rotation[0] = targetRot.x; sun.rotation[1] = targetRot.y; sun.rotation[2] = targetRot.z;
+    Functions::EditorTools::ApplySunNodeRotationToSky(sun, sky);
+    assert(std::abs(sky.skySunDirection[0] - targetDir.x) < 0.001f);
+    assert(std::abs(sky.skySunDirection[1] - targetDir.y) < 0.001f);
+    assert(std::abs(sky.skySunDirection[2] - targetDir.z) < 0.001f);
+
+    // Node -> céu: escala vira o tamanho do disco (2x = 0.09).
+    sun.scale[0] = 2.0f;
+    Functions::EditorTools::ApplySunNodeScaleToSky(sun, sky);
+    assert(std::abs(sky.skySunDiscSize - 0.09f) < 0.001f);
+
+    // Convergência: depois de ApplySkyToSunNode, posição, rotação e
+    // escala descrevem o mesmo céu — sem briga.
+    Functions::EditorTools::ApplySkyToSunNode(sun, sky);
+    const Math::Vector3 pos2(sun.position[0], sun.position[1], sun.position[2]);
+    assert(std::abs(pos2.Length() - 10.0f) < 0.001f);
+    assert(std::abs(sun.scale[0] - 2.0f) < 0.001f);
+    const auto dir2 = Functions::EditorTools::SunDirectionFromNodeRotation(sun.rotation);
+    assert(std::abs(dir2.Normalized().x - targetDir.x) < 0.001f);
+    assert(std::abs(dir2.Normalized().y - targetDir.y) < 0.001f);
+    assert(std::abs(dir2.Normalized().z - targetDir.z) < 0.001f);
+
+    std::cout << "  ✓ Sun node <-> sky sync passed!" << std::endl;
+}
+
+void TestWaterEffectiveSize() {
+    std::cout << "[Test] Water effective size (width/length x node scale)..." << std::endl;
+
+    float w = 0.0f, l = 0.0f;
+    Functions::EditorTools::WaterEffectiveSize(20.0f, 20.0f, 1.0f, 1.0f, w, l);
+    assert(std::abs(w - 20.0f) < 0.001f && std::abs(l - 20.0f) < 0.001f);
+    Functions::EditorTools::WaterEffectiveSize(20.0f, 20.0f, 2.0f, 0.5f, w, l);
+    assert(std::abs(w - 40.0f) < 0.001f && std::abs(l - 10.0f) < 0.001f);
+    Functions::EditorTools::WaterEffectiveSize(20.0f, 30.0f, 3.0f, 0.25f, w, l);
+    assert(std::abs(w - 60.0f) < 0.001f && std::abs(l - 7.5f) < 0.001f);
+    // Escala zero ou negativa não some com a água: trava no mínimo.
+    Functions::EditorTools::WaterEffectiveSize(20.0f, 30.0f, 0.0f, -1.0f, w, l);
+    assert(std::abs(w - 0.2f) < 0.001f && std::abs(l - 0.3f) < 0.001f);
+
+    std::cout << "  ✓ Water effective size passed!" << std::endl;
+}
+
+void TestLight3DSaveLoad() {
+    std::cout << "[Test] Light3D save/load (.shcn LIGHT record)..." << std::endl;
+
+    const std::string testDir = "tests/temp_light3d_persist";
+    CleanTestDir(testDir);
+
+    std::string err;
+    assert(Functions::MainFunctions::CreateNewProject("LightGame", testDir, &err));
+    fs::path projPath = fs::path(testDir) / "LightGame";
+
+    Functions::EditorFunctions editor;
+    assert(editor.LoadProject(projPath.string()));
+    editor.CreateNewScene3D("Cena3D.shcn");
+    auto cena = editor.GetRootNode();
+    assert(cena && cena->type == Functions::EditorTools::kCena3DType);
+
+    auto light = editor.AddNode(cena, "Poste", "Light3D");
+    assert(light != nullptr);
+    light->lightType = 1;
+    light->lightIntensity = 3.5f;
+    light->lightColor[0] = 1.0f; light->lightColor[1] = 0.5f; light->lightColor[2] = 0.25f;
+    light->lightRange = 12.0f;
+    light->lightConeAngle = 30.0f;
+    light->position[0] = 2.0f; light->position[1] = 3.0f; light->position[2] = -1.0f;
+    auto pointLight = editor.AddNode(cena, "Lâmpada", "Light3D");
+    assert(pointLight != nullptr);
+    pointLight->lightType = 0;
+    pointLight->lightIntensity = 1.5f;
+
+    // Duplicar copia os campos da luz.
+    auto copy = editor.DuplicateNode(light->id);
+    assert(copy != nullptr);
+    assert(copy->lightType == 1);
+    assert(std::abs(copy->lightIntensity - 3.5f) < 0.001f);
+    assert(std::abs(copy->lightRange - 12.0f) < 0.001f);
+    assert(std::abs(copy->lightConeAngle - 30.0f) < 0.001f);
+    assert(std::abs(copy->lightColor[1] - 0.5f) < 0.001f);
+
+    // Salvar a cena e carregar de novo: tudo volta.
+    assert(editor.SaveCurrentScene());
+    const fs::path sceneFile = projPath / "Scenes" / "Cena3D.shcn";
+    assert(fs::exists(sceneFile));
+    {
+        std::ifstream in(sceneFile);
+        const std::string serialized((std::istreambuf_iterator<char>(in)),
+                                     std::istreambuf_iterator<char>());
+        assert(serialized.find("LIGHT") != std::string::npos);
+    }
+    Functions::EditorFunctions reloaded;
+    assert(reloaded.LoadProject(projPath.string()));
+    assert(reloaded.LoadScene("Scenes/Cena3D.shcn"));
+    auto reloadedRoot = reloaded.GetRootNode();
+    assert(reloadedRoot != nullptr);
+    auto reloadedLight = Functions::EditorTools::FindNodeByType(reloadedRoot, "Light3D");
+    assert(reloadedLight != nullptr);
+    assert(reloadedLight->name == "Poste");
+    assert(reloadedLight->lightType == 1);
+    assert(std::abs(reloadedLight->lightIntensity - 3.5f) < 0.001f);
+    assert(std::abs(reloadedLight->lightColor[0] - 1.0f) < 0.001f);
+    assert(std::abs(reloadedLight->lightColor[1] - 0.5f) < 0.001f);
+    assert(std::abs(reloadedLight->lightColor[2] - 0.25f) < 0.001f);
+    assert(std::abs(reloadedLight->lightRange - 12.0f) < 0.001f);
+    assert(std::abs(reloadedLight->lightConeAngle - 30.0f) < 0.001f);
+    assert(std::abs(reloadedLight->position[0] - 2.0f) < 0.001f);
+    assert(std::abs(reloadedLight->position[1] - 3.0f) < 0.001f);
+
+    // Cena antiga sem LIGHT: carrega com os padrões (spot, 2, 8 m, 45°).
+    const std::string legacy =
+        "# SHARP SCENE FILE\n"
+        "NODE 1 0 Cena3D Cena 3D\n"
+        "TRANSFORM 0 0 0 0 0 0 1 1 1\n"
+        "PROPERTIES 1 0 0 1 1 1 1\n"
+        "PHYSICS 1 1 0.5 0 0\n"
+        "VISUAL - -\n"
+        "SCRIPT -\n"
+        "NODE 2 1 Light3D LampadaAntiga\n"
+        "TRANSFORM 0 1.5 0 0 0 0 1 1 1\n"
+        "PROPERTIES 1 0 0 1 1 1 1\n"
+        "PHYSICS 1 1 0.5 0 0\n"
+        "VISUAL - -\n"
+        "SCRIPT -\n";
+    {
+        std::ofstream out(projPath / "Scenes" / "Legado.shcn", std::ios::trunc);
+        out << legacy;
+    }
+    Functions::EditorFunctions legacyEditor;
+    assert(legacyEditor.LoadProject(projPath.string()));
+    assert(legacyEditor.LoadScene("Scenes/Legado.shcn"));
+    auto legacyLight = Functions::EditorTools::FindNodeByType(
+        legacyEditor.GetRootNode(), "Light3D");
+    assert(legacyLight != nullptr);
+    assert(legacyLight->lightType == 1);
+    assert(std::abs(legacyLight->lightIntensity - 2.0f) < 0.001f);
+    assert(std::abs(legacyLight->lightRange - 8.0f) < 0.001f);
+    assert(std::abs(legacyLight->lightConeAngle - 45.0f) < 0.001f);
+
+    std::cout << "  ✓ Light3D save/load passed!" << std::endl;
+}
+
 void TestTransformGizmoDragMath() {
     std::cout << "[Test] Transform gizmo drag math (ray/plane, not screen projection)..." << std::endl;
     using namespace Sharp::Interface;
@@ -2267,6 +2456,9 @@ int main() {
     TestEditorProjectLoadingAndAssets();
     TestEditorSceneHierarchyAndNodes();
     TestSunControlsAndTransformGizmoMath();
+    TestSunNodeSyncWithSky();
+    TestWaterEffectiveSize();
+    TestLight3DSaveLoad();
     TestTransformGizmoDragMath();
     TestAddModelToScene();
     TestEditorScenePersistence();

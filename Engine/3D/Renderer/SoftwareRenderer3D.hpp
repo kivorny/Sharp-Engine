@@ -4,6 +4,7 @@
 #include "Engine/2D/Renderer/Color.hpp"
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Engine/3D/Renderer/Material3D.hpp"
+#include "Engine/3D/Renderer/PointLight3D.hpp"
 #include "Engine/3D/Renderer/Sky.hpp"
 #include "Engine/3D/Math/Vector3.hpp"
 #include "Engine/3D/Math/Matrix4x4.hpp"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <vector>
 
 namespace Sharp::Renderer {
 
@@ -47,6 +49,21 @@ public:
     [[nodiscard]] Math::Vector3 GetLightDirection() const noexcept { return m_LightDirection; }
     void SetLightColor(const Color& color) noexcept { m_LightColor = color; }
     [[nodiscard]] Color GetLightColor() const noexcept { return m_LightColor; }
+    // Luzes de ponto/cone dos nodes Light3D (até kMaxPointLights;
+    // as demais são ignoradas). Valem para os meshes desenhados
+    // depois desta chamada, até a próxima.
+    void SetPointLights(const std::vector<PointLight3D>& lights);
+    [[nodiscard]] const std::vector<PointLight3D>& GetPointLights() const noexcept { return m_PointLights; }
+
+    // Desenha a textura (ex.: o SVG da lâmpada) como um quad 3D de
+    // frente para a câmera, visível dos dois lados. O editor usa para
+    // o ícone do Light3D no viewport. Sem textura válida, não desenha
+    // nada.
+    void DrawBillboard(const Texture2D& texture,
+                       const Math::Vector3& center,
+                       float size,
+                       const Camera3D& camera,
+                       const Color& tint = Color::White);
 
     void SetAmbientIntensity(float ambient) noexcept {
         if (std::isfinite(ambient)) m_AmbientIntensity = std::clamp(ambient, 0.0f, 1.0f);
@@ -188,6 +205,7 @@ private:
     CullMode m_CullMode = CullMode::Back;
     Math::Vector3 m_LightDirection{0.40824829f, -0.81649658f, 0.40824829f};
     Color m_LightColor{1.0f, 1.0f, 1.0f, 1.0f};
+    std::vector<PointLight3D> m_PointLights;
     float m_AmbientIntensity = 0.2f;
     float m_DiffuseStrength = 0.8f;
     float m_SpecularStrength = 0.12f;

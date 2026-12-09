@@ -1009,6 +1009,39 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                         (f0 + (1.0f - f0) * std::pow(1.0f - vDotH, 5.0f));
                     const float specular = diffuse > 0.0f
                         ? specularScale * fresnel : 0.0f;
+                    // Luzes de ponto/cone dos Light3D: difusa + brilho de
+                    // Blinn, com atenuação por distância e cone suave no
+                    // spot. Mesma matemática do GPURenderer3D.
+                    Color pointLight(0.0f, 0.0f, 0.0f, 1.0f);
+                    for (const auto& light : m_PointLights) {
+                        const Math::Vector3 toLight = light.position - worldPosition;
+                        const float distance = toLight.Length();
+                        if (distance < 0.001f || distance >= light.range) continue;
+                        const Math::Vector3 lightDirection = toLight / distance;
+                        const float attenuation =
+                            PointLightAttenuation(distance, light.range) *
+                            PointLightConeFactor(lightDirection, light.direction,
+                                               light.cosConeAngle);
+                        if (attenuation <= 0.0f) continue;
+                        const float nDotLight = std::max(
+                            0.0f, Math::Vector3::Dot(normal, lightDirection));
+                        const Math::Vector3 halfDirection =
+                            (lightDirection + viewDirection).Normalized();
+                        const float nDotHalf = std::max(
+                            0.0f, Math::Vector3::Dot(normal, halfDirection));
+                        const float diffusePoint = nDotLight *
+                            (1.0f - fresnel) * (1.0f - metallic);
+                        const float specularPoint = std::pow(nDotHalf, m_Shininess) *
+                            m_SpecularStrength * nDotLight;
+                        const float scale = attenuation * m_DiffuseStrength *
+                            light.intensity;
+                        pointLight.r += (baseColor.r * diffusePoint + specularPoint) *
+                            scale * light.color.x;
+                        pointLight.g += (baseColor.g * diffusePoint + specularPoint) *
+                            scale * light.color.y;
+                        pointLight.b += (baseColor.b * diffusePoint + specularPoint) *
+                            scale * light.color.z;
+                    }
                     const float diffuseLighting = std::clamp(
                         m_AmbientIntensity + m_DiffuseStrength * diffuse *
                             (1.0f - fresnel) * (1.0f - metallic),
@@ -1025,15 +1058,15 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                         baseColor.r * (diffuseLighting * m_LightColor.r +
                                        m_AmbientIntensity * hemiR * 0.22f + rim) +
                             specular * m_LightColor.r +
-                            baseColor.r * material.emissive,
+                            baseColor.r * material.emissive + pointLight.r,
                         baseColor.g * (diffuseLighting * m_LightColor.g +
                                        m_AmbientIntensity * hemiG * 0.22f + rim) +
                             specular * m_LightColor.g +
-                            baseColor.g * material.emissive,
+                            baseColor.g * material.emissive + pointLight.g,
                         baseColor.b * (diffuseLighting * m_LightColor.b +
                                        m_AmbientIntensity * hemiB * 0.22f + rim) +
                             specular * m_LightColor.b +
-                            baseColor.b * material.emissive,
+                            baseColor.b * material.emissive + pointLight.b,
                         baseColor.a
                     );
 
@@ -1062,6 +1095,132 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
     for (size_t i = 1; i + 1 < clippedVertexCount; ++i) {
         rasterizeTriangle(clippedPolygon[0], clippedPolygon[i], clippedPolygon[i + 1]);
     }
+}
+
+void SoftwareRenderer3D::SetPointLights(const std::vector<PointLight3D>& lights) {
+    m_PointLights.clear();
+    for (const auto& light : lights) {
+        if (static_cast<int>(m_PointLights.size()) >= kMaxPointLights) break;
+        if (!std::isfinite(light.position.x) || !std::isfinite(light.position.y) ||
+            !std::isfinite(light.position.z) || !std::isfinite(light.intensity) ||
+            !std::isfinite(light.range)) {
+            continue;
+        }
+        m_PointLights.push_back(light);
+    }
+}
+
+void SoftwareRenderer3D::DrawBillboard(const Texture2D& texture,
+                                       const Math::Vector3& center,
+                                       float size,
+                                       const Camera3D& camera,
+                                       const Color& tint) {
+    if (!m_Framebuffer || !m_DepthBuffer || !m_Framebuffer->IsValid() ||
+        !m_DepthBuffer->IsValid()) {
+        return;
+    }
+    if (!texture.IsValid() || size <= 0.0f || !std::isfinite(size) ||
+        !std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z)) {
+        return;
+    }
+    const int32_t width = m_Framebuffer->GetWidth();
+    const int32_t height = m_Framebuffer->GetHeight();
+
+    // Base da câmera: o quad olha para a câmera, com o "cima" do mundo.
+    // Mesma matemática do GPURenderer3D::DrawBillboard.
+    Math::Vector3 forward = camera.target - camera.position;
+    if (forward.LengthSquared() < 1e-8f) forward = Math::Vector3(0.0f, 0.0f, -1.0f);
+    forward = forward.Normalized();
+    Math::Vector3 right = Math::Vector3::Cross(forward, camera.up);
+    if (right.LengthSquared() < 1e-8f) right = Math::Vector3(1.0f, 0.0f, 0.0f);
+    right = right.Normalized();
+    const Math::Vector3 up = Math::Vector3::Cross(right, forward).Normalized();
+
+    const float half = size * 0.5f;
+    const Math::Matrix4x4 vp = camera.GetViewProjectionMatrix();
+    struct ScreenVertex {
+        float x, y, z, invW, u, v;
+    };
+    // Cantos do quad (v = 0 é o topo da imagem, como SampleNearest).
+    const std::array<Math::Vector3, 4> worldCorners{
+        center - right * half - up * half,
+        center + right * half - up * half,
+        center + right * half + up * half,
+        center - right * half + up * half,
+    };
+    const std::array<std::array<float, 2>, 4> uvs{{
+        {0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f},
+    }};
+    std::array<ScreenVertex, 4> screen{};
+    for (size_t i = 0; i < 4; ++i) {
+        const Math::Vector4 clip = vp * Math::Vector4(worldCorners[i], 1.0f);
+        if (clip.w <= 1e-6f) return; // quad atrás da câmera: não desenha
+        const float invW = 1.0f / clip.w;
+        const float ndcX = clip.x * invW;
+        const float ndcY = clip.y * invW;
+        const float ndcZ = clip.z * invW;
+        screen[i] = {
+            (ndcX + 1.0f) * 0.5f * static_cast<float>(width),
+            (1.0f - ndcY) * 0.5f * static_cast<float>(height),
+            (ndcZ + 1.0f) * 0.5f,
+            invW,
+            uvs[i][0],
+            uvs[i][1],
+        };
+    }
+
+    const auto rasterizeTextured = [&](const ScreenVertex& a,
+                                       const ScreenVertex& b,
+                                       const ScreenVertex& c) {
+        const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (std::abs(area) < 1e-6f) return;
+        const float invArea = 1.0f / area;
+        const float fW = static_cast<float>(width);
+        const float fH = static_cast<float>(height);
+        const int minX = static_cast<int>(std::floor(
+            std::clamp(std::min({a.x, b.x, c.x}), 0.0f, fW - 1.0f)));
+        const int maxX = static_cast<int>(std::ceil(
+            std::clamp(std::max({a.x, b.x, c.x}), 0.0f, fW - 1.0f)));
+        const int minY = static_cast<int>(std::floor(
+            std::clamp(std::min({a.y, b.y, c.y}), 0.0f, fH - 1.0f)));
+        const int maxY = static_cast<int>(std::ceil(
+            std::clamp(std::max({a.y, b.y, c.y}), 0.0f, fH - 1.0f)));
+        for (int y = minY; y <= maxY; ++y) {
+            const float py = static_cast<float>(y) + 0.5f;
+            for (int x = minX; x <= maxX; ++x) {
+                const float px = static_cast<float>(x) + 0.5f;
+                const float w0 = ((c.x - b.x) * (py - b.y) - (c.y - b.y) * (px - b.x)) * invArea;
+                const float w1 = ((a.x - c.x) * (py - c.y) - (a.y - c.y) * (px - c.x)) * invArea;
+                const float w2 = ((b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x)) * invArea;
+                if (w0 < -1e-5f || w1 < -1e-5f || w2 < -1e-5f) continue;
+                const float depth = w0 * a.z + w1 * b.z + w2 * c.z;
+                const float perspectiveWeight = w0 * a.invW + w1 * b.invW + w2 * c.invW;
+                if (perspectiveWeight <= 1e-8f || !std::isfinite(perspectiveWeight)) continue;
+                if (!m_DepthBuffer->TestAndSet(x, y, depth)) continue;
+                const float p0 = w0 * a.invW / perspectiveWeight;
+                const float p1 = w1 * b.invW / perspectiveWeight;
+                const float p2 = w2 * c.invW / perspectiveWeight;
+                const float u = a.u * p0 + b.u * p1 + c.u * p2;
+                const float v = a.v * p0 + b.v * p1 + c.v * p2;
+                const Color texel = texture.SampleNearest(u, v);
+                if (texel.a < 0.05f) continue; // transparente: não pinta
+                const Color pixel(
+                    std::clamp(texel.r * tint.r, 0.0f, 1.0f),
+                    std::clamp(texel.g * tint.g, 0.0f, 1.0f),
+                    std::clamp(texel.b * tint.b, 0.0f, 1.0f),
+                    std::clamp(texel.a * tint.a, 0.0f, 1.0f));
+                const uint32_t rgba = pixel.ToRGBA8();
+                if (pixel.a < 0.999f) {
+                    m_Framebuffer->SetPixelBlend(x, y, rgba);
+                } else {
+                    m_Framebuffer->SetPixelUnchecked(x, y, rgba);
+                }
+            }
+        }
+    };
+
+    rasterizeTextured(screen[0], screen[1], screen[2]);
+    rasterizeTextured(screen[0], screen[2], screen[3]);
 }
 
 } // namespace Sharp::Renderer

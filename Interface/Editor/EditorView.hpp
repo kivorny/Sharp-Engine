@@ -256,6 +256,10 @@ private:
     void UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& contentSize, float scale);
     void DrawTransformGizmo(ImDrawList* drawList, const ImVec2& viewportPos,
                             const ImVec2& contentSize, float scale);
+    // Sincroniza o node do sol com o céu depois de um arraste do gizmo
+    // ou de uma edição de campo (transformMode: 0 mover, 1 girar, 2 escalar).
+    void SyncSunNodeAfterTransform(
+        const std::shared_ptr<Functions::SceneNode>& node, int transformMode);
     [[nodiscard]] bool IsGizmoNode(const std::shared_ptr<Functions::SceneNode>& node) const;
     [[nodiscard]] Math::Matrix4x4 GetSelectedNodeWorldMatrix() const;
     [[nodiscard]] Math::Matrix4x4 GetSelectedNodeParentWorldMatrix() const;
@@ -334,6 +338,8 @@ private:
     Geometry::Mesh3D m_TorusMesh;
     Geometry::Mesh3D m_ShadowDiscMesh;
     bool m_EditorMeshesInitialized = false;
+    // Textura do SVG da lâmpada (ícone 3D do Light3D no viewport).
+    std::shared_ptr<Renderer::Texture2D> m_LightBulbTexture;
     // Cache de meshes OBJ carregados do disco: path → Mesh3D
     std::unordered_map<std::string, Geometry::Mesh3D> m_MeshCache;
     Math::Vector2 m_LeftStick{0.0f, 0.0f};

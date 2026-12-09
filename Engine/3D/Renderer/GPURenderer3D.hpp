@@ -8,6 +8,7 @@
 // ============================================================
 
 #include "Engine/3D/Renderer/Material3D.hpp"
+#include "Engine/3D/Renderer/PointLight3D.hpp"
 #include "Engine/3D/Renderer/Sky.hpp"
 #include "Engine/3D/Math/Vector3.hpp"
 #include "Engine/3D/Math/Matrix4x4.hpp"
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
+#include <vector>
 
 namespace Sharp::Renderer {
 
@@ -57,6 +59,22 @@ public:
     // ── Light ─────────────────────────────────────────────────
     void SetLightDirection(const Math::Vector3& dir) noexcept;
     void SetLightColor(const Color& color) noexcept { m_LightColor = color; }
+    // Luzes de ponto/cone dos nodes Light3D (até kMaxPointLights;
+    // as demais são ignoradas). Valem para os meshes desenhados
+    // depois desta chamada, até a próxima.
+    void SetPointLights(const std::vector<PointLight3D>& lights);
+    [[nodiscard]] const std::vector<PointLight3D>& GetPointLights() const noexcept { return m_PointLights; }
+
+    // ── Billboard ─────────────────────────────────────────────
+    // Desenha a textura (ex.: o SVG da lâmpada) como um quad 3D de
+    // frente para a câmera, visível dos dois lados. O editor usa para
+    // o ícone do Light3D no viewport. Sem textura válida, não desenha
+    // nada. Só vale dentro de um Begin()/End().
+    void DrawBillboard(const Texture2D& texture,
+                       const Math::Vector3& center,
+                       float size,
+                       const Camera3D& camera,
+                       const Color& tint = Color::White);
     void SetAmbientIntensity(float v) noexcept;
     void SetDiffuseStrength(float v) noexcept;
     void SetSpecularStrength(float v) noexcept;
@@ -206,6 +224,7 @@ private:
     GLuint m_GridProg   = 0;   // Flat-colour line program
     GLuint m_SkyProg    = 0;   // Fullscreen sky gradient program
     GLuint m_WaterProg  = 0;   // Animated transparent water surface
+    GLuint m_BillboardProg = 0; // Textured camera-facing quad (lamp icon)
 
     bool   m_ShadersReady = false;
 
@@ -240,6 +259,24 @@ private:
     GLint m_uShadowOpacity  = -1;
     GLint m_uShadowCenter   = -1;
     GLint m_uShadowExtent   = -1;
+    GLint m_uPointLightCount    = -1;
+    GLint m_uPointLightPos      = -1;
+    GLint m_uPointLightColor    = -1;
+    GLint m_uPointLightRange    = -1;
+    GLint m_uPointLightDir      = -1;
+    GLint m_uPointLightCosAngle = -1;
+
+    // ── Billboard uniform locations / geometry ────────────────
+    GLint m_bMVP     = -1;
+    GLint m_bTexture = -1;
+    GLint m_bTint    = -1;
+    GLuint m_BillboardVAO = 0;
+    GLuint m_BillboardVBO = 0;
+    bool   m_BillboardReady = false;
+    void   EnsureBillboard();
+    // Texturas do editor subidas para a GPU (chave: o Texture2D da CPU).
+    std::unordered_map<const Texture2D*, GLuint> m_BillboardTextures;
+    GLuint UploadBillboardTexture(const Texture2D& texture);
 
     // ── Grid/Line uniform locations ───────────────────────────
     GLint m_gVP             = -1;
@@ -318,6 +355,7 @@ private:
     // ── Lighting state ────────────────────────────────────────
     Math::Vector3 m_LightDirection{0.40824829f, -0.81649658f, 0.40824829f};
     Color         m_LightColor{1.0f, 1.0f, 1.0f, 1.0f};
+    std::vector<PointLight3D> m_PointLights;
     float         m_AmbientIntensity = 0.2f;
     float         m_DiffuseStrength  = 0.8f;
     float         m_SpecularStrength = 0.12f;

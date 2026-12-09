@@ -1622,6 +1622,195 @@ void TestSoftwareWaterColorFollowsInspector() {
     std::cout << "  ✓ Software water color follows inspector passed!" << std::endl;
 }
 
+void TestSoftwareWaterSizeFollowsWidthLength() {
+    std::cout << "[Test] Software water size follows width/length..." << std::endl;
+
+    // Câmera do editor (baixa, rasante, como no celular do Theo).
+    auto countWaterPixels = [](float width, float length) {
+        constexpr int fbWidth = 256;
+        constexpr int fbHeight = 192;
+        auto fb = std::make_shared<Renderer::Framebuffer>(
+            fbWidth, fbHeight, Renderer::Color::Black);
+        auto db = std::make_shared<Renderer::DepthBuffer>(fbWidth, fbHeight);
+        Renderer::SoftwareRenderer3D renderer(fb, db);
+        Renderer::Camera3D camera;
+        camera.position = {0.0f, 2.4f, 7.0f};
+        camera.target = {0.0f, 0.0f, 0.0f};
+        camera.aspectRatio = static_cast<float>(fbWidth) / static_cast<float>(fbHeight);
+        camera.fov = 1.04719755f;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 100.0f;
+        renderer.Clear(Renderer::Color::Black, 1.0f);
+        renderer.DrawWater({0.0f, 0.0f, 0.0f}, width, length,
+                           Renderer::Color(0.14f, 0.77f, 0.73f, 0.38f),
+                           Renderer::Color(0.015f, 0.09f, 0.24f, 0.78f),
+                           0.9f, 0.3f, 0.8f, 0.55f, 1.6f,
+                           Math::Vector3::Zero, 1.0f, 2.0f, camera);
+        int count = 0;
+        for (int y = 0; y < fbHeight; ++y) {
+            for (int x = 0; x < fbWidth; ++x) {
+                const Renderer::Color px = fb->GetPixelColor(x, y);
+                if (px.r + px.g + px.b > 0.02) ++count;
+            }
+        }
+        return count;
+    };
+
+    const int tiny = countWaterPixels(5.0f, 5.0f);
+    const int normal = countWaterPixels(20.0f, 20.0f);
+    const int huge = countWaterPixels(100.0f, 100.0f);
+    const int wide = countWaterPixels(60.0f, 20.0f);
+    const int longWater = countWaterPixels(20.0f, 60.0f);
+    assert(tiny > 100);
+    assert(tiny * 2 < normal);       // água pequena cobre bem menos tela
+    assert(huge > normal);           // água gigante cobre mais tela
+    assert(wide > normal);           // mais larga cobre mais tela
+    assert(longWater > normal);      // mais comprida cobre mais tela
+
+    std::cout << "  ✓ Software water size follows width/length passed!" << std::endl;
+}
+
+void TestPointLightHelpers() {
+    std::cout << "[Test] Point light attenuation + cone factor..." << std::endl;
+
+    // Atenuação: 1 na lâmpada, 0 no alcance, suave no meio.
+    assert(std::abs(Renderer::PointLightAttenuation(0.0f, 8.0f) - 1.0f) < 0.001f);
+    assert(std::abs(Renderer::PointLightAttenuation(8.0f, 8.0f)) < 0.001f);
+    assert(std::abs(Renderer::PointLightAttenuation(9.0f, 8.0f)) < 0.001f);
+    assert(std::abs(Renderer::PointLightAttenuation(4.0f, 8.0f) - 0.25f) < 0.001f);
+    assert(std::abs(Renderer::PointLightAttenuation(2.0f, 8.0f) - 0.7119f) < 0.001f);
+    assert(std::abs(Renderer::PointLightAttenuation(0.0f, 0.0f) - 1.0f) < 0.001f);
+
+    // Cone: ponto sempre ilumina; spot só dentro do cone.
+    const Math::Vector3 down(0.0f, -1.0f, 0.0f);
+    const float cos45 = std::cos(45.0f * 0.01745329252f);
+    assert(Renderer::PointLightConeFactor(Math::Vector3(0.0f, 1.0f, 0.0f), down,
+                                          Renderer::kPointLightNoCone) == 1.0f);
+    assert(Renderer::PointLightConeFactor(Math::Vector3(0.0f, 1.0f, 0.0f), down, cos45) == 1.0f);
+    assert(Renderer::PointLightConeFactor(Math::Vector3(1.0f, 0.0f, 0.0f), down, cos45) == 0.0f);
+    assert(Renderer::PointLightConeFactor(Math::Vector3(0.0f, -1.0f, 0.0f), down, cos45) == 0.0f);
+    // Na borda do cone o fator fica entre 0 e 1 (borda suave): luz a
+    // 40° do eixo, dentro do cone de 45° mas fora do núcleo.
+    const float edge = Renderer::PointLightConeFactor(
+        Math::Vector3(0.6428f, 0.7660f, 0.0f), down, cos45);
+    assert(edge > 0.0f && edge < 1.0f);
+
+    std::cout << "  ✓ Point light attenuation + cone factor passed!" << std::endl;
+}
+
+void TestSoftwarePointLightIlluminates() {
+    std::cout << "[Test] Software point light illuminates a mesh..." << std::endl;
+
+    // Cubo branco de frente para a câmera, com o sol atrás dele (a face
+    // da frente só recebe ambiente): sem a luz de ponto ele fica
+    // escuro; com a lâmpada na frente, o brilho médio tem que subir.
+    auto renderMeanBrightness = [](bool withLight) {
+        constexpr int width = 128;
+        constexpr int height = 128;
+        auto fb = std::make_shared<Renderer::Framebuffer>(
+            width, height, Renderer::Color::Black);
+        auto db = std::make_shared<Renderer::DepthBuffer>(width, height);
+        Renderer::SoftwareRenderer3D renderer(fb, db);
+        Renderer::Camera3D camera;
+        camera.position = {0.0f, 0.0f, 5.0f};
+        camera.target = {0.0f, 0.0f, 0.0f};
+        camera.aspectRatio = 1.0f;
+        camera.fov = 1.04719755f;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 100.0f;
+        renderer.SetAmbientIntensity(0.05f);
+        renderer.SetDiffuseStrength(0.8f);
+        renderer.Clear(Renderer::Color::Black, 1.0f);
+        if (withLight) {
+            Renderer::PointLight3D light;
+            light.position = Math::Vector3(0.0f, 0.0f, 2.0f);
+            light.color = Math::Vector3(1.0f, 1.0f, 1.0f);
+            light.intensity = 3.0f;
+            light.range = 10.0f;
+            light.cosConeAngle = Renderer::kPointLightNoCone;
+            renderer.SetPointLights({light});
+        }
+        const auto cube = Geometry::Mesh3D::CreateCube(1.0f);
+        Renderer::Material3D material;
+        material.albedo = Renderer::Color(1.0f, 1.0f, 1.0f, 1.0f);
+        renderer.DrawMesh(cube, Math::Matrix4x4::Identity(), camera, material);
+        double sum = 0.0;
+        int count = 0;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const Renderer::Color px = fb->GetPixelColor(x, y);
+                if (px.r + px.g + px.b > 0.02) {
+                    sum += px.r + px.g + px.b;
+                    ++count;
+                }
+            }
+        }
+        assert(count > 100);
+        return sum / count;
+    };
+
+    const double dark = renderMeanBrightness(false);
+    const double lit = renderMeanBrightness(true);
+    assert(lit > dark * 1.5);
+
+    // Mais de 8 luzes: só as 8 primeiras valem.
+    {
+        Renderer::SoftwareRenderer3D renderer;
+        std::vector<Renderer::PointLight3D> many(12);
+        renderer.SetPointLights(many);
+        assert(renderer.GetPointLights().size() == 8u);
+    }
+
+    std::cout << "  ✓ Software point light illuminates a mesh passed!" << std::endl;
+}
+
+void TestSoftwareBillboardDraws() {
+    std::cout << "[Test] Software billboard draws a textured quad..." << std::endl;
+
+    constexpr int width = 128;
+    constexpr int height = 128;
+    auto renderRedPixels = [&](const Renderer::Texture2D& texture, float size) {
+        auto fb = std::make_shared<Renderer::Framebuffer>(
+            width, height, Renderer::Color::Black);
+        auto db = std::make_shared<Renderer::DepthBuffer>(width, height);
+        Renderer::SoftwareRenderer3D renderer(fb, db);
+        Renderer::Camera3D camera;
+        camera.position = {0.0f, 0.0f, 5.0f};
+        camera.target = {0.0f, 0.0f, 0.0f};
+        camera.aspectRatio = 1.0f;
+        camera.fov = 1.04719755f;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 100.0f;
+        renderer.Clear(Renderer::Color::Black, 1.0f);
+        renderer.DrawBillboard(texture, Math::Vector3::Zero, size, camera);
+        int red = 0;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const Renderer::Color px = fb->GetPixelColor(x, y);
+                if (px.r > 0.5f && px.g < 0.2f && px.b < 0.2f) ++red;
+            }
+        }
+        return red;
+    };
+
+    auto redTexture = Renderer::Texture2D::Create(
+        16, 16, Renderer::Color32{255, 0, 0, 255});
+    assert(redTexture && redTexture->IsValid());
+    const int redPixels = renderRedPixels(*redTexture, 1.0f);
+    assert(redPixels > 100);
+    // Billboard maior cobre mais tela.
+    assert(renderRedPixels(*redTexture, 2.0f) > redPixels);
+    // Textura transparente não pinta nada.
+    auto clearTexture = Renderer::Texture2D::Create(
+        16, 16, Renderer::Color32{255, 0, 0, 0});
+    assert(renderRedPixels(*clearTexture, 1.0f) == 0);
+    // Textura inválida não quebra nada.
+    Renderer::Texture2D invalid;
+    assert(renderRedPixels(invalid, 1.0f) == 0);
+
+    std::cout << "  ✓ Software billboard draws a textured quad passed!" << std::endl;
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
@@ -1647,6 +1836,10 @@ void RunEngine3DTests() {
     TestSoftwareWaterRipples();
     TestWaterImpactSplashShape();
     TestSoftwareWaterColorFollowsInspector();
+    TestSoftwareWaterSizeFollowsWidthLength();
+    TestPointLightHelpers();
+    TestSoftwarePointLightIlluminates();
+    TestSoftwareBillboardDraws();
     TestSoftwareRenderer3DShadows();
     std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
 }

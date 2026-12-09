@@ -581,6 +581,14 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << node->waterFlow[2] << " " << node->waterFoamIntensity << " "
            << node->waterDensity << "\n";
     }
+    if (node->type == "Light3D") {
+        os << "LIGHT "
+           << node->lightType << " "
+           << node->lightIntensity << " "
+           << node->lightColor[0] << " " << node->lightColor[1] << " " << node->lightColor[2] << " "
+           << node->lightRange << " "
+           << node->lightConeAngle << "\n";
+    }
     if (node->hasSkySettings || node->type == EditorTools::kSky3DType) {
         os << "SKY "
            << (node->skyEnabled ? 1 : 0) << " "
@@ -782,6 +790,11 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float waterDensity = 1.0f;
         float waterWidth = 20.0f;
         float waterLength = 20.0f;
+        int lightType = 1;
+        float lightIntensity = 2.0f;
+        float lightColor[3]{1.0f, 0.85f, 0.65f};
+        float lightRange = 8.0f;
+        float lightConeAngle = 45.0f;
     };
 
     std::vector<NodeData> rawNodes;
@@ -918,6 +931,17 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
                     nd.waterDensity = 1.0f;
                 }
             }
+        } else if (tag == "LIGHT" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            if (!(iss >> nd.lightType >> nd.lightIntensity
+                      >> nd.lightColor[0] >> nd.lightColor[1] >> nd.lightColor[2]
+                      >> nd.lightRange >> nd.lightConeAngle)) {
+                nd.lightType = 1;
+                nd.lightIntensity = 2.0f;
+                nd.lightColor[0] = 1.0f; nd.lightColor[1] = 0.85f; nd.lightColor[2] = 0.65f;
+                nd.lightRange = 8.0f;
+                nd.lightConeAngle = 45.0f;
+            }
         }
     }
 
@@ -959,6 +983,11 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         node->waterDensity = nd.waterDensity;
         node->waterWidth = nd.waterWidth;
         node->waterLength = nd.waterLength;
+        node->lightType = std::clamp(nd.lightType, 0, 1);
+        node->lightIntensity = nd.lightIntensity;
+        for (int i = 0; i < 3; ++i) node->lightColor[i] = nd.lightColor[i];
+        node->lightRange = nd.lightRange;
+        node->lightConeAngle = nd.lightConeAngle;
         if (nd.hasSky) {
             node->hasSkySettings = true;
             node->skyEnabled = nd.skyEnabled;
@@ -1359,6 +1388,11 @@ std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
         copy->waterDensity = node->waterDensity;
         copy->waterWidth = node->waterWidth;
         copy->waterLength = node->waterLength;
+        copy->lightType = node->lightType;
+        copy->lightIntensity = node->lightIntensity;
+        for (int i = 0; i < 3; ++i) copy->lightColor[i] = node->lightColor[i];
+        copy->lightRange = node->lightRange;
+        copy->lightConeAngle = node->lightConeAngle;
         copy->hasSkySettings = node->hasSkySettings;
         copy->skyEnabled = node->skyEnabled;
         for (int i = 0; i < 3; ++i) copy->skySunDirection[i] = node->skySunDirection[i];

@@ -134,6 +134,16 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float waterWidth = 20.0f;
     float waterLength = 20.0f;
 
+    // Light3D (poste, lâmpada, etc.): luz de ponto ou cone (spot) que
+    // ilumina os meshes da cena. Sem sombra própria — o motor só tem
+    // sombra do sol direcional.
+    // lightType: 0 = ponto (ilumina em todas as direções), 1 = cone.
+    int lightType = 1;
+    float lightIntensity = 2.0f;
+    float lightColor[3] = {1.0f, 0.85f, 0.65f};
+    float lightRange = 8.0f;
+    float lightConeAngle = 45.0f; // graus, só vale para o cone
+
     // Hierarchy
     std::weak_ptr<SceneNode> parent;
     std::vector<std::shared_ptr<SceneNode>> children;
