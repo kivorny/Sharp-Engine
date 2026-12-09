@@ -1,5 +1,14 @@
 #include "Engine/3D/Renderer/GPURenderer3D.hpp"
 
+// Nota de atribuicao (agua): o modelo de sombreamento da agua
+// (L = Fr * (Ls + La) + Ft * Lu, Fresnel completo, luz subaquatica com
+// absorcao) foi adaptado de kentril0/WaterSurfaceRendering
+// (https://github.com/kentril0/WaterSurfaceRendering, Copyright (c) 2022
+// Martin Smutny, licenca MIT). O FFT em CPU (FFTW + AVX + OpenMP) e o
+// Vulkan da referencia foram descartados: a Sharp Engine e OpenGL ES 3.0
+// e Android primeiro, sem libs externas novas — as ondas continuam sendo
+// Gerstner analitico multi-escala, e a espuma e propria da engine.
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -509,10 +518,53 @@ uniform float uWaveScale;
 uniform float uChoppiness;
 uniform float uTime;
 uniform vec2 uFlow;
+// Mesmos uniforms do fragment shader (um unico uniform do programa):
+// ate 8 impactos recentes (x, z, instante de nascimento, forca).
+uniform vec4 uRipples[8];
+uniform highp int uRippleCount;
 out vec3 vWorldPos;
 out vec2 vPlaneUv;
 out float vCrest;
 out vec3 vNormal;
+
+float hash12v(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float vnoisev(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash12v(i), b = hash12v(i + vec2(1.0, 0.0));
+    float c = hash12v(i + vec2(0.0, 1.0)), d = hash12v(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Impacto (splash): o anel LEVANTA a agua de verdade — frente em
+// expansao + aneis secundarios atras dela + coroa central no instante
+// do impacto — e o ruido angular quebra o circulo perfeito (nunca um
+// anel liso). Devolve a altura em metros e acumula o empurrao
+// horizontal (choppy, ideia de Tessendorf) e a inclinacao radial.
+float rippleDisp(vec2 p, vec4 ripple, inout vec2 horizPush, inout vec2 radialSlope) {
+    float age = uTime - ripple.z;
+    if (age < 0.0 || age > 4.5 || ripple.w <= 0.001) return 0.0;
+    vec2 d = p - ripple.xy;
+    float r = length(d);
+    float ang = atan(d.y, d.x);
+    float n = 0.55 + 0.9 * vnoisev(vec2(ang * 1.6 + ripple.x * 0.31, age * 0.9));
+    float fade = smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(3.0, 4.5, age));
+    float r0 = age * 2.4;
+    float wdt = 0.25 + age * 0.35;
+    float front = exp(-pow((r - r0) / wdt, 2.0));
+    float trail = sin((r - r0) * 9.0) * exp(-max(r0 - r, 0.0) * 0.9) * step(r, r0);
+    float trail2 = sin((r - r0 * 0.8) * 16.0) * exp(-max(r0 * 0.8 - r, 0.0) * 1.4) * step(r, r0 * 0.8);
+    float crown = exp(-r * r * 1.8) * exp(-age * 2.0);
+    vec2 radial = r > 1e-4 ? d / r : vec2(0.0);
+    horizPush += radial * ripple.w * front * 0.10 * n * fade;
+    radialSlope += radial * ripple.w * (front * 0.9 + trail * 0.4) * n * fade;
+    return ripple.w * (front * 1.1 + trail * 0.4 + trail2 * 0.18 + crown * 0.9) * n * fade * 0.22;
+}
 
 // Ondas de Gerstner: cristas pontudas e vales largos, como o mar de verdade.
 void gerstner(vec2 dir, float wavelength, float steep, float amp, float speedMul,
@@ -544,10 +596,20 @@ void main() {
     gerstner(vec2( 0.95, -0.55), 4.1  / scale, steep, H * 0.10, 1.15, world, offset, tangent, binormal);
     gerstner(vec2(-0.80,  0.35), 2.7  / scale, steep, H * 0.06, 1.21, world, offset, tangent, binormal);
     gerstner(vec2( 0.20, -1.00), 1.8  / scale, steep, H * 0.035, 1.33, world, offset, tangent, binormal);
+    // Ondulacoes de impacto: deslocam a malha de verdade (a grade tem
+    // 160x160 segmentos, densa o bastante para o anel aparecer em 3D).
+    vec2 horizPush = vec2(0.0);
+    vec2 radialSlope = vec2(0.0);
+    vec2 baseXZ = uPosition.xz + p;
+    for (int i = 0; i < 8; ++i) {
+        if (i >= uRippleCount) break;
+        offset.y += rippleDisp(baseXZ, uRipples[i], horizPush, radialSlope);
+    }
+    offset.xz += horizPush;
     vec3 worldPos = uPosition + vec3(p.x + offset.x, offset.y, p.y + offset.z);
     vWorldPos = worldPos;
     vPlaneUv = aPosition + 0.5;
-    vNormal = normalize(cross(binormal, tangent));
+    vNormal = normalize(cross(binormal, tangent) + vec3(-radialSlope.x, 0.0, -radialSlope.y));
     vCrest = clamp((offset.y / max(H, 0.0001)) * 1.4 + 0.15, 0.0, 1.0);
     gl_Position = uVP * vec4(worldPos, 1.0);
 }
@@ -572,7 +634,7 @@ uniform float uTime;
 uniform vec2 uFlow;
 uniform float uFoamIntensity;
 uniform vec4 uRipples[8];
-uniform int uRippleCount;
+uniform highp int uRippleCount;
 in vec3 vWorldPos;
 in vec2 vPlaneUv;
 in float vCrest;
@@ -622,6 +684,30 @@ vec3 skyColor(vec3 dir, vec3 L) {
     return c;
 }
 
+// Sombreamento adaptado de kentril0/WaterSurfaceRendering
+// (Copyright (c) 2022 Martin Smutny, licenca MIT — ver o cabecalho do
+// arquivo): L = Fr * (Ls + La) + Ft * Lu, com Fresnel completo para luz
+// nao polarizada, ceu de Preetham/Rayleigh ja existente na engine como
+// La, e luz subaquatica Lu que atravessa um plano imaginario abaixo da
+// superficie, atenuada por absorcao/espalhamento na agua. O FFT da
+// referencia (FFTW + AVX + OpenMP + Vulkan) foi descartado: no celular
+// nao cabe — as ondas continuam sendo Gerstner analitico multi-escala,
+// que e o limite em forma fechada do espectro de Tessendorf.
+// Indice de refracao da agua (kentril0).
+#define WATER_IOR 1.33477
+
+float fresnelFull(float cosTi, float cosTt) {
+    if (cosTi <= 0.00001) {
+        float at0 = (WATER_IOR - 1.0) / (WATER_IOR + 1.0);
+        return at0 * at0;
+    }
+    float thetaI = acos(clamp(cosTi, -1.0, 1.0));
+    float thetaT = acos(clamp(cosTt, -1.0, 1.0));
+    float t1 = sin(thetaI - thetaT) / sin(thetaI + thetaT);
+    float t2 = tan(thetaI - thetaT) / tan(thetaI + thetaT);
+    return clamp(0.5 * (t1 * t1 + t2 * t2), 0.0, 1.0);
+}
+
 void main() {
     vec2 p = vWorldPos.xz;
     vec3 toCam = uCameraPos - vWorldPos;
@@ -630,8 +716,38 @@ void main() {
 
     float detail = clamp(1.0 - dist / 120.0, 0.0, 1.0);
     vec2 currentP = p - uFlow * uTime * 0.025;
+
+    // Splash do impacto: mesma frente em expansao do vertex shader,
+    // mas aqui vira espuma com ruido — a espuma se desfaz em manchas
+    // (nao some por fade uniforme) e a inclinacao radial entra na
+    // normal, entao o anel reflete a luz de verdade em vez de so
+    // clarear um circulo branco.
+    float splashFoam = 0.0;
+    vec2 rippleSlope = vec2(0.0);
+    for (int i = 0; i < 8; ++i) {
+        if (i >= uRippleCount) break;
+        vec4 ripple = uRipples[i];
+        float age = uTime - ripple.z;
+        if (age < 0.0 || age > 4.5 || ripple.w <= 0.001) continue;
+        vec2 d = p - ripple.xy;
+        float r = length(d);
+        float ang = atan(d.y, d.x);
+        float n = vnoise(vec2(ang * 1.6 + ripple.x * 0.31, age * 0.9));
+        float decay = smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(2.6, 4.5, age));
+        float r0 = age * 2.4;
+        float wdt = 0.25 + age * 0.35;
+        float front = exp(-pow((r - r0) / wdt, 2.0));
+        float trail = max(sin((r - r0) * 9.0), 0.0) * exp(-max(r0 - r, 0.0) * 0.9) * step(r, r0);
+        float crown = exp(-r * r * 1.8) * exp(-age * 2.0);
+        float breakup = smoothstep(0.30, 0.75, n + (1.0 - age / 4.5) * 0.75);
+        splashFoam += (front * 0.9 + trail * 0.45 + crown * 0.8) *
+                      (0.35 + 0.9 * n) * breakup * decay * ripple.w * 0.5;
+        vec2 radial = r > 1e-4 ? d / r : vec2(0.0);
+        rippleSlope += radial * (front * 0.9 + trail * 0.4) * (0.35 + 0.9 * n) * decay * ripple.w;
+    }
+
     vec2 slope = detailSlope(currentP, uTime, detail) * clamp(uWaveHeight + 0.25, 0.25, 1.5);
-    vec3 N = normalize(normalize(vNormal) + vec3(-slope.x, 0.0, -slope.y));
+    vec3 N = normalize(normalize(vNormal) + vec3(-slope.x - rippleSlope.x, 0.0, -slope.y - rippleSlope.y));
     // longe a superficie fica mais lisa (como o mar visto do horizonte)
     N = normalize(mix(vec3(0.0, 1.0, 0.0), N, mix(0.35, 1.0, detail)));
 
@@ -641,25 +757,42 @@ void main() {
     R.y = abs(R.y);
 
     float nDotV = clamp(dot(N, V), 0.0, 1.0);
-    // Fresnel de Schlick com F0 da agua (0.02)
-    float fresnel = 0.02 + 0.98 * pow(1.0 - nDotV, 5.0);
-    fresnel = clamp(fresnel, 0.0, 0.92);
+    // Fresnel completo (kentril0): o peso do reflexo agora vem da otica
+    // (n = 1.33477), nao so da aproximacao de Schlick — de frente a
+    // agua mostra o fundo, de rasante vira espelho do ceu.
+    vec3 refrDir = refract(-V, N, 1.0 / WATER_IOR);
+    float cosTt = clamp(dot(-N, refrDir), 0.0, 1.0);
+    // Reflexao interna total: nada e transmitido, tudo reflete.
+    float fresnel = length(refrDir) < 1e-4 ? 1.0 : fresnelFull(nDotV, cosTt);
+    float transmittance = 1.0 - fresnel;
 
-    // Corpo da agua: absorcao (fundo escuro) + espalhamento sub-superficial nas cristas.
-    // Perto da borda do plano a agua fica rasa (tom claro), como na beira de um lago.
+    // Corpo da agua (kentril0): o raio refratado atinge um plano
+    // imaginario abaixo da superficie e volta atenuado por absorcao
+    // (o vermelho some primeiro com a profundidade) + luz difusa
+    // sub-superficial. Olhando para baixo a agua mostra o fundo;
+    // de rasante o caminho na agua e longo e ela fica escura/azul.
     float edgeDistance = min(min(vPlaneUv.x, 1.0 - vPlaneUv.x),
                              min(vPlaneUv.y, 1.0 - vPlaneUv.y));
     float shore = 1.0 - smoothstep(0.0, 0.05, edgeDistance);
     float lookDown = clamp(V.y, 0.0, 1.0);
-    vec3 body = mix(uShallowColor.rgb, uDeepColor.rgb, 0.55 + 0.4 * lookDown);
-    body = mix(body, uShallowColor.rgb, shore * 0.55);
+    vec3 refl = skyColor(R, L) * mix(0.2, 1.0, day);
+    float waterDepth = clamp(max(uSize.x, uSize.y) * 0.25, 1.5, 4.0);
+    float tG = waterDepth / max(-refrDir.y, 0.08);
+    vec3 absorp = vec3(0.32, 0.10, 0.045);
+    vec3 atten = exp(-absorp * tG);
+    vec3 terrain = uDeepColor.rgb * (0.55 + 0.45 * vnoise(p * 0.35));
+    vec3 Lg = terrain * max(dot(vec3(0.0, 1.0, 0.0), -refrDir), 0.0);
+    vec3 Ed0 = 3.14159 * refl;
+    vec3 Ldf0 = (0.33 * 0.02 / absorp) * (Ed0 / 3.14159);
+    vec3 Lu = atten * Lg + (1.0 - exp(-absorp * waterDepth)) * Ldf0;
     float sssMask = pow(clamp(dot(V, -L) * 0.5 + 0.5, 0.0, 1.0), 3.0) *
                     clamp(vCrest, 0.0, 1.0) * (1.0 - lookDown * 0.6);
     vec3 sss = uShallowColor.rgb * vec3(0.55, 1.05, 0.95) * sssMask * 2.1 * day;
     float wrap = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
-    body = body * (0.35 + 0.65 * wrap) * mix(0.25, 1.0, day) + sss;
-
-    vec3 refl = skyColor(R, L) * mix(0.2, 1.0, day);
+    vec3 body = Lu + sss;
+    // Perto da borda do plano a agua fica rasa (tom claro), como na beira de um lago.
+    body = mix(body, uShallowColor.rgb, shore * 0.55);
+    body = body * (0.35 + 0.65 * wrap) * mix(0.25, 1.0, day);
 
     // Brilho do sol (GGX): nucleo forte e rastro cintilante nas ondinhas.
     // Caminho de brilho (glitter path): a rugosidade aparente e menor ao
@@ -678,26 +811,16 @@ void main() {
     float a2 = rough * rough;
     float dGGX = a2 / (3.14159 * pow(nDotH * nDotH * (a2 - 1.0) + 1.0, 2.0));
     float sparkle = 0.75 + 0.5 * vnoise(currentP * 6.0 + uTime * 2.0);
-    float spec = dGGX * nDotL * fresnel * 0.6 * sparkle;
+    // Ls (kentril0): brilho direto do sol; o peso de Fresnel entra uma
+    // unica vez na composicao abaixo, nao aqui dentro.
+    float spec = dGGX * nDotL * 0.6 * sparkle;
     float sunAbove = smoothstep(-0.05, 0.08, L.y);
     vec3 sunTint = mix(vec3(1.0, 0.55, 0.28), vec3(1.0, 0.96, 0.9), smoothstep(0.0, 0.4, L.y));
     vec3 sunSpec = uLightColor * sunTint * min(spec, 60.0) * max(uSpecularIntensity, 0.0) * sunAbove;
 
-    vec3 color = mix(body, refl, fresnel) + sunSpec;
-
-    // Ondulacoes de impacto
-    float rippleEffect = 0.0;
-    for (int i = 0; i < 8; ++i) {
-        if (i >= uRippleCount) break;
-        vec4 ripple = uRipples[i];
-        float age = uTime - ripple.z;
-        float radius = length(p - ripple.xy);
-        float ring = sin(radius * 10.0 - age * 7.5);
-        float envelope = exp(-radius * 0.28) * exp(-age * 0.52);
-        rippleEffect += smoothstep(0.72, 1.0, ring) * envelope *
-                        ripple.w * smoothstep(0.0, 0.12, age) *
-                        (1.0 - smoothstep(3.2, 4.5, age));
-    }
+    // L = Fr * (Ls + La) + Ft * Lu (kentril0): reflexo do ceu + sol
+    // ponderados pelo Fresnel completo, e luz subaquatica transmitida.
+    vec3 color = fresnel * (refl + sunSpec) + transmittance * body;
 
     // Espuma organica nas cristas (com textura de ruido, nao faixas).
     float foamNoise = vnoise(currentP * 3.1 + uTime * 0.15) * 0.5 +
@@ -707,8 +830,9 @@ void main() {
     float currentBand = pow(max(0.0, 1.0 - abs(sin(dot(currentP, normalize(uFlow + vec2(0.001))) * 0.42))),
                             18.0) * min(length(uFlow) * 0.08, 0.25) * foamNoise;
     float shoreFoam = shore * smoothstep(0.35, 0.75, foamNoise) * 0.7;
-    float foam = clamp((crestFoam + rippleEffect + currentBand + shoreFoam) * uFoamIntensity, 0.0, 0.85);
-    vec3 foamColor = vec3(0.92, 0.96, 1.0) * (0.45 + 0.55 * wrap) * mix(0.2, 1.0, day);
+    float foam = clamp((crestFoam + splashFoam + currentBand + shoreFoam) * uFoamIntensity, 0.0, 0.9);
+    // Espuma tingida com a cor da propria agua — nunca branco puro chapado.
+    vec3 foamColor = mix(uShallowColor.rgb, vec3(0.88, 0.93, 0.95), 0.55) * (0.45 + 0.55 * wrap) * mix(0.2, 1.0, day);
     color = mix(color, foamColor, foam);
 
     // Perspectiva aerea: funde suavemente com o horizonte.
