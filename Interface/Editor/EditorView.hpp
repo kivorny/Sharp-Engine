@@ -138,6 +138,9 @@ public:
     void ToggleBottomBarTab(BottomBarTab tab) noexcept {
         m_ActiveBottomTab = (m_ActiveBottomTab == tab) ? BottomBarTab::None : tab;
     }
+    // Test hook: altura da linha da árvore de cena no último frame
+    // renderizado (0 antes do primeiro frame com cena aberta).
+    [[nodiscard]] float GetLastSceneTreeRowHeight() const noexcept { return m_LastSceneTreeRowHeight; }
     [[nodiscard]] float GetBottomHubHeight() const noexcept { return m_BottomHubHeight; }
     void SetBottomHubHeight(float height) noexcept { m_BottomHubHeight = height; }
     [[nodiscard]] ImVec2 GetBottomHubPos() const noexcept { return m_BottomHubPos; }
@@ -254,6 +257,7 @@ private:
     std::string m_SceneActionError;
     uint32_t m_PressedSceneNodeId = 0;
     float m_SceneNodePressDuration = 0.0f;
+    float m_LastSceneTreeRowHeight = 0.0f;
     char m_SceneNodeSearchBuffer[128] = {};
     bool m_ExpandSceneNodesRequested = false;
     bool m_CollapseSceneNodesRequested = false;
