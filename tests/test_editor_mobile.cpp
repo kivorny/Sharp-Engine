@@ -198,6 +198,27 @@ int main() {
         assert(water->waterWaveSpeed == 3.0f);
         assert(water->waterWaveHeight == 0.7f);
 
+        // Árvore de cena no celular: linhas com altura de toque
+        // (mínimo 96*scale, ~144 px com scale 1.5) e ícones maiores,
+        // para o dedo acertar o nó certo; no desktop a linha continua
+        // com 48 px. A área clicável é a linha inteira (TreeNode com
+        // SpanAvailWidth), então a altura da linha é o alvo de toque.
+        // A árvore só é desenhada com cena aberta (path não vazio),
+        // por isso a cena é criada pelo fluxo do app e a raiz do
+        // teste (com a água) é recolocada em seguida.
+        editor.GetFunctions().CreateNewScene3D("Cena3D.shcn");
+        editor.GetFunctions().SetRootNode(root);
+        editor.GetFunctions().SelectNode(water->id);
+        editor.SetMobilePanel(EditorMobilePanel::Scene);
+        ImGuiSoftwareRenderer::SetScaleFactor(1.5f);
+        RenderFrame(editor, 390, 844);
+        assert(editor.GetLastSceneTreeRowHeight() >= 96.0f * 1.5f - 0.01f);
+        ImGuiSoftwareRenderer::SetScaleFactor(1.0f);
+        RenderFrame(editor, 390, 844);
+        assert(editor.GetLastSceneTreeRowHeight() >= 48.0f - 0.01f);
+        assert(editor.GetLastSceneTreeRowHeight() < 96.0f);
+        editor.SetMobilePanel(EditorMobilePanel::None);
+
         const auto viewportTexture = editor.GetViewportTexture();
         assert(viewportTexture && viewportTexture->IsValid());
         size_t visiblePreviewPixels = 0;

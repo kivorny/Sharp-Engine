@@ -2334,14 +2334,26 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     return std::any_of(node->children.begin(), node->children.end(), hasSearchMatch);
                 };
                 std::function<void(const std::shared_ptr<Functions::SceneNode>&)> drawNode;
-                // Minimum 48px rows so nodes are easy to tap and labels never get clipped.
-                const float nodeRowHeight = std::max(48.0f * scale, ImGui::GetFontSize() + 24.0f * scale);
+                // Altura da linha: no celular o dedo precisa de ~48dp. A
+                // linha antiga tinha 48*scale px físicos — no celular do
+                // Theo (1080x2400, scale 1.5) só ~4,2 mm, metade do
+                // recomendado, e os ícones ficavam grudados. No toque a
+                // linha mínima dobra (96*scale = ~144 px, ~8,4 mm no
+                // celular dele) e o ícone cresce; no desktop nada muda.
+                // `scale > 1.1f` é o mesmo limite que o modo touch do
+                // renderer usa (ImGuiSoftwareRenderer::SetScaleFactor).
+                const bool touchLayout = scale > 1.1f;
+                const float nodeRowMinHeight = (touchLayout ? 96.0f : 48.0f) * scale;
+                const float nodeRowHeight = std::max(nodeRowMinHeight, ImGui::GetFontSize() + 24.0f * scale);
+                m_LastSceneTreeRowHeight = nodeRowHeight;
                 const float nodeFramePaddingY = std::max(
                     12.0f * scale, (nodeRowHeight - ImGui::GetFontSize()) * 0.5f);
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                                     ImVec2(8.0f * scale, nodeFramePaddingY));
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f * scale);
-                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * scale, 2.0f * scale));
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                                    ImVec2((touchLayout ? 6.0f : 4.0f) * scale,
+                                           (touchLayout ? 6.0f : 2.0f) * scale));
                 ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.10f, 0.30f, 0.39f, 0.72f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.12f, 0.35f, 0.44f, 0.82f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.10f, 0.39f, 0.49f, 0.95f));
@@ -2437,8 +2449,9 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     }
 
                     ImGui::SetCursorScreenPos(cursorAfterTree);
-                    const float iconSize = 27.0f * scale;
-                    const ImVec2 iconMin(treeLabelX + 10.0f * scale, rowCenter - iconSize * 0.5f);
+                    const float iconSize = (touchLayout ? 40.0f : 27.0f) * scale;
+                    const ImVec2 iconMin(treeLabelX + (touchLayout ? 12.0f : 10.0f) * scale,
+                                         rowCenter - iconSize * 0.5f);
                     const ImTextureID nodeIcon = iconForType(node->type);
                     if (nodeIcon != 0) {
                         ImGui::GetWindowDrawList()->AddImageRounded(
@@ -2447,7 +2460,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             5.0f * scale);
                     }
                     ImGui::SetCursorScreenPos(cursorAfterTree);
-                    const ImVec2 textPos(iconMin.x + iconSize + 12.0f * scale,
+                    const ImVec2 textPos(iconMin.x + iconSize + (touchLayout ? 16.0f : 12.0f) * scale,
                                          rowCenter - ImGui::GetFontSize() * 0.5f);
                     ImDrawList* rowDrawList = ImGui::GetWindowDrawList();
                     rowDrawList->PushClipRect(rowMin, rowMax, true);
