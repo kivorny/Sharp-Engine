@@ -40,6 +40,8 @@ struct SceneNodeData {
     float skyMieDirectionalG = 0.82f;
     float skyExposure = 0.55f;
     float skySunIntensity = 3.0f;
+    float skySunColor[3] = {1.0f, 1.0f, 1.0f};
+    float skyShadowStrength = 1.0f;
     float skySunDiscIntensity = 3.5f;
     float skyAmbientIntensity = 0.12f;
     bool skyEnableSunDisc = true;

@@ -133,6 +133,22 @@ bool ParseScene(std::istream& input, SceneData& scene, std::string& error) {
                 if (!(row >> node.skyCirrusIntensity)) node.skyCirrusIntensity = 1.6f;
                 if (!(row >> node.skyCirrusScale)) node.skyCirrusScale = 0.11f;
                 if (!(row >> node.skyCirrusSpeed)) node.skyCirrusSpeed = 0.2f;
+                // Campos finais do SKY do editor (tamanho do disco,
+                // brilho, raios, cor do sol e força da sombra): opcionais,
+                // para cenas salvas antes deles continuarem carregando.
+                float skySunDiscSize = 0.045f, skySunGlare = 0.60f;
+                float skyGodRaysIntensity = 0.45f;
+                int godRaysEnabled = 1;
+                if (!(row >> skySunDiscSize)) skySunDiscSize = 0.045f;
+                if (!(row >> skySunGlare)) skySunGlare = 0.60f;
+                if (!(row >> godRaysEnabled)) godRaysEnabled = 1;
+                if (!(row >> skyGodRaysIntensity)) skyGodRaysIntensity = 0.45f;
+                (void)skySunDiscSize; (void)skySunGlare;
+                (void)godRaysEnabled; (void)skyGodRaysIntensity;
+                if (!(row >> node.skySunColor[0] >> node.skySunColor[1] >> node.skySunColor[2])) {
+                    node.skySunColor[0] = node.skySunColor[1] = node.skySunColor[2] = 1.0f;
+                }
+                if (!(row >> node.skyShadowStrength)) node.skyShadowStrength = 1.0f;
             }
             node.hasSky = true;
         } else {

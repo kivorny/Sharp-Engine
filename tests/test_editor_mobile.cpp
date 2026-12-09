@@ -219,6 +219,118 @@ int main() {
         assert(editor.GetLastSceneTreeRowHeight() < 96.0f);
         editor.SetMobilePanel(EditorMobilePanel::None);
 
+        // Gizmo de transformar no viewport 3D: aparece sobre o nó
+        // selecionado (3 alças, uma por eixo), segue a ferramenta
+        // escolhida e arrasta o objeto de verdade.
+        {
+            auto cube = Sharp::Functions::EditorTools::CreateEditorNode3D(
+                nextNodeId, "Objeto 3D", "MeshInstance3D");
+            assert(cube);
+            root->AddChild(cube);
+            editor.GetFunctions().SelectNode(cube->id);
+            editor.SetWorkspaceMode(WorkspaceMode::Mode3D);
+            ImGuiSoftwareRenderer::SetScaleFactor(1.0f);
+            RenderFrame(editor, 1280, 800);
+            assert(editor.GetLastGizmoHandleCount() == 3);
+            const ImVec2 gizmoCenter = editor.GetLastGizmoCenter();
+            const ImVec2 vpPos = editor.GetCentralViewportPos();
+            const ImVec2 vpSize = editor.GetCentralViewportSize();
+            assert(gizmoCenter.x > vpPos.x && gizmoCenter.x < vpPos.x + vpSize.x);
+            assert(gizmoCenter.y > vpPos.y && gizmoCenter.y < vpPos.y + vpSize.y);
+            editor.SetTransformModeForTest(1);
+            RenderFrame(editor, 1280, 800);
+            assert(editor.GetTransformMode() == 1);
+            assert(editor.GetLastGizmoHandleCount() == 3);
+            editor.SetTransformModeForTest(2);
+            RenderFrame(editor, 1280, 800);
+            assert(editor.GetTransformMode() == 2);
+            assert(editor.GetLastGizmoHandleCount() == 3);
+
+            // Arrastar a ponta do eixo X (mover): o cubo anda para o lado.
+            editor.SetTransformModeForTest(0);
+            RenderFrame(editor, 1280, 800);
+            const ImVec2 xTip = editor.GetLastGizmoAxisTip(0);
+            assert(xTip.x > gizmoCenter.x + 20.0f);
+            const float startX = cube->position[0];
+            Sharp::Input::Input::SetMousePosition(
+                Sharp::Math::Vector2{xTip.x, xTip.y});
+            Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, true);
+            RenderFrame(editor, 1280, 800);
+            assert(editor.IsGizmoDragging());
+            Sharp::Input::Input::SetMousePosition(
+                Sharp::Math::Vector2{xTip.x + 60.0f, xTip.y});
+            RenderFrame(editor, 1280, 800);
+            Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, false);
+            RenderFrame(editor, 1280, 800);
+            assert(!editor.IsGizmoDragging());
+            assert(cube->position[0] > startX + 0.4f);
+            assert(cube->position[0] < startX + 1.6f);
+            assert(std::abs(cube->position[1]) < 0.01f);
+
+            // Arrastar a ponta do eixo X (escalar): o cubo cresce.
+            editor.SetTransformModeForTest(2);
+            RenderFrame(editor, 1280, 800);
+            const ImVec2 xTipScale = editor.GetLastGizmoAxisTip(0);
+            const float startScaleX = cube->scale[0];
+            Sharp::Input::Input::SetMousePosition(
+                Sharp::Math::Vector2{xTipScale.x, xTipScale.y});
+            Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, true);
+            RenderFrame(editor, 1280, 800);
+            assert(editor.IsGizmoDragging());
+            Sharp::Input::Input::SetMousePosition(
+                Sharp::Math::Vector2{xTipScale.x + 60.0f, xTipScale.y});
+            RenderFrame(editor, 1280, 800);
+            Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, false);
+            RenderFrame(editor, 1280, 800);
+            assert(cube->scale[0] > startScaleX * 1.1f);
+            assert(cube->scale[0] < startScaleX * 1.5f);
+
+            // Arrastar o anel (rotacionar): o cubo gira. O topo do anel
+            // fica a um raio da ponta do eixo X (o anel de frente tem o
+            // mesmo raio do gizmo na tela).
+            editor.SetTransformModeForTest(1);
+            RenderFrame(editor, 1280, 800);
+            const ImVec2 ringCenter = editor.GetLastGizmoCenter();
+            const float ringRadius = std::abs(editor.GetLastGizmoAxisTip(0).x - ringCenter.x);
+            assert(ringRadius > 50.0f);
+            const ImVec2 ringTop(ringCenter.x, ringCenter.y - ringRadius);
+            Sharp::Input::Input::SetMousePosition(
+                Sharp::Math::Vector2{ringTop.x, ringTop.y});
+            Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, true);
+            RenderFrame(editor, 1280, 800);
+            assert(editor.IsGizmoDragging());
+            Sharp::Input::Input::SetMousePosition(
+                Sharp::Math::Vector2{ringTop.x + 60.0f, ringTop.y});
+            RenderFrame(editor, 1280, 800);
+            Sharp::Input::Input::SetMouseButtonState(Sharp::Input::MouseButton::Left, false);
+            RenderFrame(editor, 1280, 800);
+            assert(std::abs(cube->rotation[0]) + std::abs(cube->rotation[2]) > 5.0f);
+            assert(std::abs(cube->position[0] - (startX + 0.95f)) < 0.6f);
+
+            // Com um nó sem transform (a raiz Cena3D), o gizmo some.
+            editor.GetFunctions().SelectNode(root->id);
+            RenderFrame(editor, 1280, 800);
+            assert(editor.GetLastGizmoHandleCount() == 0);
+            editor.GetFunctions().SelectNode(cube->id);
+        }
+
+        // Modal "Opções do Nó" no celular: abre com todos os rótulos
+        // legíveis e sem precisar rolar (antes, o padding da árvore
+        // vazava para o modal e o texto dos botões saía cortado).
+        {
+            editor.GetFunctions().SelectNode(water->id);
+            editor.SetMobilePanel(EditorMobilePanel::Scene);
+            ImGuiSoftwareRenderer::SetScaleFactor(1.5f);
+            RenderFrame(editor, 390, 844);
+            editor.OpenSceneNodeActionsForTest(water->id);
+            RenderFrame(editor, 390, 844);
+            RenderFrame(editor, 390, 844);
+            assert(editor.IsSceneNodeActionsPopupOpen());
+            assert(editor.GetLastSceneNodeActionsScrollMaxY() <= 0.01f);
+            ImGuiSoftwareRenderer::SetScaleFactor(1.0f);
+            editor.SetMobilePanel(EditorMobilePanel::None);
+        }
+
         const auto viewportTexture = editor.GetViewportTexture();
         assert(viewportTexture && viewportTexture->IsValid());
         size_t visiblePreviewPixels = 0;

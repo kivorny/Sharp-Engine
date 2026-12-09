@@ -1218,7 +1218,11 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     else sunDir = Math::Vector3(0.0f, -1.0f, 0.0f);
 
     const float sunBrightness = std::max(0.0f, m_SkySettings.sunIntensity);
-    const Color sunColor{sunBrightness, sunBrightness * 0.92f, sunBrightness * 0.78f, 1.0f};
+    // Base quente do sol (1, 0.92, 0.78) tingida pela cor escolhida no
+    // nó do sol; com a cor padrão (1,1,1) o visual não muda.
+    const Color sunColor{sunBrightness * m_SkySettings.sunColor.r,
+                         sunBrightness * 0.92f * m_SkySettings.sunColor.g,
+                         sunBrightness * 0.78f * m_SkySettings.sunColor.b, 1.0f};
 
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);

@@ -316,9 +316,11 @@ Color Atmosphere(const Math::Vector3& direction,
 
     const Color betaRScat = ColorScale(betaR, 8.0e3f);
     const Color betaMScat = ColorScale(betaM, 1.2f);
-    const Color sunColor = ColorLerp(Color(1.0f, 0.42f, 0.24f, 1.0f),
-                                    Color(1.0f, 0.94f, 0.84f, 1.0f),
-                                    Smoothstep(-0.15f, 0.32f, sunDirection.y));
+    const Color sunColor = ColorMul(
+        ColorLerp(Color(1.0f, 0.42f, 0.24f, 1.0f),
+                  Color(1.0f, 0.94f, 0.84f, 1.0f),
+                  Smoothstep(-0.15f, 0.32f, sunDirection.y)),
+        settings.sunColor);
 
     Color scattering = ColorAdd(
         ColorScale(ColorMul(betaRScat, sunColor), rayleighPhase * settings.sunIntensity * opticalDepth),
@@ -396,8 +398,10 @@ Color CloudLayer(const Math::Vector3& direction,
 
     // Sun and sky light, in place of skygl's Bruneton atmosphere lookups.
     const float day = Smoothstep(-0.12f, 0.25f, sunDirection.y);
-    const Color sunColor = ColorLerp(Color(1.0f, 0.50f, 0.26f), Color(1.0f, 0.96f, 0.90f),
-                                     Smoothstep(0.0f, 0.45f, sunDirection.y));
+    const Color sunColor = ColorMul(
+        ColorLerp(Color(1.0f, 0.50f, 0.26f), Color(1.0f, 0.96f, 0.90f),
+                  Smoothstep(0.0f, 0.45f, sunDirection.y)),
+        settings.sunColor);
     const float sunStrength = std::clamp(settings.sunIntensity / 5.0f, 0.0f, 2.0f) *
                               std::max(settings.cloudIntensity, 0.0f) * day * 1.8f;
     const Color sunLight = ColorScale(sunColor, sunStrength);
@@ -555,8 +559,10 @@ Color CirrusLayer(const Math::Vector3& direction,
     const float mu = direction.Dot(sunDirection);
     const float phase = Mix(HenyeyGreenstein(-0.1f, mu), HenyeyGreenstein(0.2f, mu), 0.2f) * 4.0f * Pi;
     const float day = Smoothstep(-0.12f, 0.25f, sunDirection.y);
-    const Color sunColor = ColorLerp(Color(1.0f, 0.55f, 0.32f), Color(1.0f, 0.97f, 0.93f),
-                                     Smoothstep(0.0f, 0.4f, sunDirection.y));
+    const Color sunColor = ColorMul(
+        ColorLerp(Color(1.0f, 0.55f, 0.32f), Color(1.0f, 0.97f, 0.93f),
+                  Smoothstep(0.0f, 0.4f, sunDirection.y)),
+        settings.sunColor);
     const float shadow = std::exp(-std::max(settings.cirrusAbsorption, 0.0f) * 0.25f * (cirrus + alto));
     const Color scatter = ColorAdd(
         ColorScale(sunColor, phase * day * shadow * std::max(settings.cirrusIntensity, 0.0f) * 0.9f),
@@ -753,6 +759,7 @@ bool SkyRenderer::LutNeedsUpdate(const SkySettings& settings,
            !NearlyEqual(settings.mie, old.mie) ||
            !NearlyEqual(settings.mieDirectionalG, old.mieDirectionalG) ||
            !NearlyEqual(settings.sunIntensity, old.sunIntensity) ||
+           !SameColor(settings.sunColor, old.sunColor) ||
            !NearlyEqual(settings.exposure, old.exposure) ||
            settings.enableSunDisc != old.enableSunDisc ||
            !NearlyEqual(settings.sunDiscIntensity, old.sunDiscIntensity) ||

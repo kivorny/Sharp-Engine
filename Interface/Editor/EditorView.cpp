@@ -1,4 +1,6 @@
 #include "Interface/Editor/EditorView.hpp"
+#include "Interface/Editor/TransformGizmo.hpp"
+#include "Engine/3D/Math/Transform3D.hpp"
 #include "Engine/3D/Renderer/GPURenderer3D.hpp"
 #include "Engine/3D/Loaders/OBJLoader.hpp"
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
@@ -38,6 +40,38 @@ namespace Sharp::Interface {
 namespace {
 
 constexpr float kDegToRad = 0.01745329252f;
+
+// Gizmo de transformar: eixos do mundo e cores padrão (X vermelho,
+// Y verde, Z azul).
+Math::Vector3 GizmoAxisVector(int axis) {
+    return axis == 0 ? Math::Vector3(1.0f, 0.0f, 0.0f)
+         : axis == 1 ? Math::Vector3(0.0f, 1.0f, 0.0f)
+                     : Math::Vector3(0.0f, 0.0f, 1.0f);
+}
+
+ImU32 GizmoAxisColor(int axis, int alpha = 235) {
+    static constexpr int kColors[3][3] = {{242, 64, 64}, {64, 214, 76}, {76, 128, 255}};
+    const int a = std::clamp(axis, 0, 2);
+    return IM_COL32(kColors[a][0], kColors[a][1], kColors[a][2], alpha);
+}
+
+// O toque só agarra um joystick quando COMEÇA em cima dele; o gizmo
+// não deve roubar esse toque (e vice-versa).
+bool IsPointerOnJoystick(const ImVec2& p, const ImVec2& viewportPos,
+                         const ImVec2& contentSize, float scale) {
+    const float outer = 65.0f * scale;
+    const float margin = 16.0f * scale;
+    const float cy = viewportPos.y + contentSize.y - margin - outer;
+    const ImVec2 left(viewportPos.x + margin + outer, cy);
+    const ImVec2 right(viewportPos.x + contentSize.x - margin - outer, cy);
+    const float grab = outer * 1.35f;
+    const auto inside = [&](const ImVec2& c) {
+        const float dx = p.x - c.x;
+        const float dy = p.y - c.y;
+        return dx * dx + dy * dy <= grab * grab;
+    };
+    return inside(left) || inside(right);
+}
 
 std::string NormalizeScenePath(std::string path) {
     for (char& c : path) {
@@ -1219,6 +1253,362 @@ void EditorView::UpdateCamera(float deltaTime) {
     }
 }
 
+bool EditorView::IsGizmoNode(const std::shared_ptr<Functions::SceneNode>& node) const {
+    if (!node) return false;
+    return node->type == "MeshInstance3D" || node->type == "Node3D" ||
+           node->type == Functions::EditorTools::kWater3DType ||
+           node->type == "Camera3D" || node->type == "Light3D";
+}
+
+Math::Matrix4x4 EditorView::GetSelectedNodeWorldMatrix() const {
+    const auto root = m_Functions.GetRootNode();
+    if (!root) return Math::Matrix4x4::Identity();
+    const auto selected = root->FindById(m_Functions.GetSelectedNodeId());
+    if (!selected) return Math::Matrix4x4::Identity();
+    // Cadeia do nó até a raiz, composta de cima para baixo (o mesmo
+    // cálculo que o desenho da cena usa).
+    std::vector<std::shared_ptr<Functions::SceneNode>> chain;
+    for (auto cur = selected; cur;) {
+        chain.push_back(cur);
+        cur = cur->parent.lock();
+    }
+    Math::Matrix4x4 world = Math::Matrix4x4::Identity();
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        const auto& node = *it;
+        const Math::Transform3D local(
+            Math::Vector3(node->position[0], node->position[1], node->position[2]),
+            Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
+                                        node->rotation[1] * kDegToRad,
+                                        node->rotation[2] * kDegToRad),
+            Math::Vector3(node->scale[0], node->scale[1], node->scale[2]));
+        world = world * local.GetWorldMatrix();
+    }
+    return world;
+}
+
+Math::Quaternion EditorView::GetSelectedNodeParentWorldRotation() const {
+    const auto root = m_Functions.GetRootNode();
+    if (!root) return Math::Quaternion::Identity();
+    const auto selected = root->FindById(m_Functions.GetSelectedNodeId());
+    if (!selected) return Math::Quaternion::Identity();
+    std::vector<std::shared_ptr<Functions::SceneNode>> chain;
+    for (auto cur = selected; cur;) {
+        chain.push_back(cur);
+        cur = cur->parent.lock();
+    }
+    Math::Quaternion parentRotation = Math::Quaternion::Identity();
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        if (*it == selected) break;
+        const auto& node = *it;
+        parentRotation = parentRotation *
+            Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
+                                        node->rotation[1] * kDegToRad,
+                                        node->rotation[2] * kDegToRad);
+    }
+    return parentRotation.Normalized();
+}
+
+void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& contentSize, float scale) {
+    m_LastGizmoValid = false;
+    m_LastGizmoHandleCount = 0;
+    const auto root = m_Functions.GetRootNode();
+    const auto selected = root ? root->FindById(m_Functions.GetSelectedNodeId()) : nullptr;
+    if (!IsGizmoNode(selected) || IsPlaying() || m_WorkspaceMode != WorkspaceMode::Mode3D ||
+        contentSize.x <= 4.0f || contentSize.y <= 4.0f) {
+        m_GizmoDragging = false;
+        m_GizmoDragAxis = -1;
+        return;
+    }
+
+    // Câmera igual à da viewport 3D (mesmos parâmetros de RenderEngineScene3D).
+    const Math::Vector3 forward = ComputeCameraForward();
+    Camera3D camera;
+    camera.position = m_CameraPos;
+    camera.target = m_CameraPos + forward;
+    camera.up = Math::Vector3{0.0f, 1.0f, 0.0f};
+    camera.aspectRatio = contentSize.x / std::max(contentSize.y, 1.0f);
+    camera.fov = 1.04719755f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 1500.0f;
+    const Math::Matrix4x4 viewProjection = camera.GetViewProjectionMatrix();
+
+    const Math::Matrix4x4 worldMatrix = GetSelectedNodeWorldMatrix();
+    const Math::Vector3 center(worldMatrix(0, 3), worldMatrix(1, 3), worldMatrix(2, 3));
+    const float distance = std::max(0.5f, (center - m_CameraPos).Length());
+    // Tamanho do gizmo constante na tela, sem importar a distância.
+    const float gizmoLength = std::clamp(distance * 0.28f, 0.4f, 4.0f);
+    const float worldPerPixel =
+        (2.0f * distance * std::tan(camera.fov * 0.5f)) / std::max(contentSize.y, 1.0f);
+    const GizmoScreenPoint centerScreen =
+        ProjectWorldToViewport(center, viewProjection, contentSize.x, contentSize.y);
+    if (centerScreen.behind) {
+        m_GizmoDragging = false;
+        m_GizmoDragAxis = -1;
+        return;
+    }
+    const ImVec2 centerPx(viewportPos.x + centerScreen.x, viewportPos.y + centerScreen.y);
+
+    m_LastGizmoValid = true;
+    m_LastGizmoCenterWorld = center;
+    m_LastGizmoViewProjection = viewProjection;
+    m_LastGizmoLength = gizmoLength;
+    m_LastGizmoWorldPerPixel = worldPerPixel;
+    m_LastGizmoCenter = centerPx;
+    m_LastGizmoHandleCount = 3;
+    for (int axis = 0; axis < 3; ++axis) {
+        const Math::Vector3 tipWorld = center + GizmoAxisVector(axis) * gizmoLength;
+        const GizmoScreenPoint tip = ProjectWorldToViewport(tipWorld, viewProjection,
+                                                            contentSize.x, contentSize.y);
+        m_LastGizmoTips[axis] = tip.behind
+            ? ImVec2(0.0f, 0.0f)
+            : ImVec2(viewportPos.x + tip.x, viewportPos.y + tip.y);
+    }
+
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 mouse = io.MousePos;
+    const bool mouseInViewport =
+        mouse.x >= viewportPos.x && mouse.x <= viewportPos.x + contentSize.x &&
+        mouse.y >= viewportPos.y && mouse.y <= viewportPos.y + contentSize.y;
+    // Raio de acerto da alça: grande no toque (dedo) e menor no desktop.
+    const float hitRadius = (scale > 1.1f ? 30.0f : 18.0f) * scale;
+
+    const auto axisTipScreen = [&](int axis) {
+        const Math::Vector3 tip = center + GizmoAxisVector(axis) * gizmoLength;
+        return ProjectWorldToViewport(tip, viewProjection, contentSize.x, contentSize.y);
+    };
+    // Distância do ponteiro ao anel de rotação de um eixo (anel
+    // projetado na tela, aproximado por segmentos).
+    const auto ringDistance = [&](int axis) {
+        const Math::Vector3 a = GizmoAxisVector(axis);
+        const Math::Vector3 ref = std::abs(a.y) < 0.9f ? Math::Vector3(0.0f, 1.0f, 0.0f)
+                                                       : Math::Vector3(1.0f, 0.0f, 0.0f);
+        const Math::Vector3 u = a.Cross(ref).Normalized();
+        const Math::Vector3 v = a.Cross(u).Normalized();
+        constexpr int kSegments = 48;
+        constexpr float kTwoPi = 6.28318530717958647692f;
+        float best = 1e9f;
+        GizmoScreenPoint prev{0.0f, 0.0f, true};
+        for (int i = 0; i <= kSegments; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(kSegments) * kTwoPi;
+            const Math::Vector3 p = center + (u * std::cos(t) + v * std::sin(t)) * gizmoLength;
+            const GizmoScreenPoint cur = ProjectWorldToViewport(p, viewProjection,
+                                                                contentSize.x, contentSize.y);
+            if (!prev.behind && !cur.behind) {
+                best = std::min(best, DistancePointToSegment(
+                    mouse.x - viewportPos.x, mouse.y - viewportPos.y,
+                    prev.x, prev.y, cur.x, cur.y));
+            }
+            prev = cur;
+        }
+        return best;
+    };
+
+    if (!m_GizmoDragging) {
+        if (mouseInViewport && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+            !IsPointerOnJoystick(mouse, viewportPos, contentSize, scale)) {
+            int bestAxis = -1;
+            float bestDist = hitRadius;
+            for (int axis = 0; axis < 3; ++axis) {
+                float dist = 1e9f;
+                if (m_3DTransformMode == 1) {
+                    dist = ringDistance(axis);
+                } else {
+                    const GizmoScreenPoint tip = axisTipScreen(axis);
+                    if (!tip.behind) {
+                        dist = DistancePointToSegment(
+                            mouse.x - viewportPos.x, mouse.y - viewportPos.y,
+                            centerScreen.x, centerScreen.y, tip.x, tip.y);
+                        if (m_3DTransformMode == 2) {
+                            // Escala: o quadradinho da ponta também vale.
+                            const float dx = mouse.x - viewportPos.x - tip.x;
+                            const float dy = mouse.y - viewportPos.y - tip.y;
+                            dist = std::min(dist, std::sqrt(dx * dx + dy * dy));
+                        }
+                    }
+                }
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    bestAxis = axis;
+                }
+            }
+            if (bestAxis >= 0) {
+                m_GizmoDragging = true;
+                m_GizmoDragAxis = bestAxis;
+                m_GizmoDragMode = m_3DTransformMode;
+                m_GizmoDragStartMouse = mouse;
+                m_GizmoDragStartPosition = Math::Vector3(selected->position[0],
+                                                         selected->position[1],
+                                                         selected->position[2]);
+                m_GizmoDragStartRotation = Math::Vector3(selected->rotation[0],
+                                                         selected->rotation[1],
+                                                         selected->rotation[2]);
+                m_GizmoDragStartScale = Math::Vector3(selected->scale[0],
+                                                      selected->scale[1],
+                                                      selected->scale[2]);
+                m_GizmoDragParentRotation = GetSelectedNodeParentWorldRotation();
+                if (m_GizmoDragMode == 1) {
+                    m_GizmoDragStartAngle = std::atan2(mouse.y - centerPx.y, mouse.x - centerPx.x);
+                }
+            }
+        }
+        return;
+    }
+
+    // Arraste em andamento: soltar o botão termina; o transform do nó
+    // sempre parte do estado inicial do arraste (sem acumular erro).
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        m_GizmoDragging = false;
+        m_GizmoDragAxis = -1;
+        return;
+    }
+    const int axis = m_GizmoDragAxis;
+    bool changed = false;
+    if (m_GizmoDragMode == 0 || m_GizmoDragMode == 2) {
+        // Mover / escalar: arrastar ao longo do eixo projetado na tela.
+        const GizmoScreenPoint tip = axisTipScreen(axis);
+        if (!tip.behind) {
+            const float dx = tip.x - centerScreen.x;
+            const float dy = tip.y - centerScreen.y;
+            const float length = std::sqrt(dx * dx + dy * dy);
+            if (length > 8.0f) {
+                const float pixels = (mouse.x - m_GizmoDragStartMouse.x) * (dx / length) +
+                                     (mouse.y - m_GizmoDragStartMouse.y) * (dy / length);
+                if (m_GizmoDragMode == 0) {
+                    const Math::Vector3 deltaWorld =
+                        GizmoAxisVector(axis) * (pixels * worldPerPixel);
+                    const Math::Vector3 localDelta =
+                        m_GizmoDragParentRotation.Inversed() * deltaWorld;
+                    selected->position[0] = m_GizmoDragStartPosition.x + localDelta.x;
+                    selected->position[1] = m_GizmoDragStartPosition.y + localDelta.y;
+                    selected->position[2] = m_GizmoDragStartPosition.z + localDelta.z;
+                    changed = true;
+                } else {
+                    const float factor = std::clamp(1.0f + pixels * 0.004f, 0.05f, 20.0f);
+                    // Eixo local dominante (o pai pode estar rotacionado).
+                    const Math::Vector3 localDir =
+                        m_GizmoDragParentRotation.Inversed() * GizmoAxisVector(axis);
+                    int localAxis = 0;
+                    float best = std::abs(localDir.x);
+                    if (std::abs(localDir.y) > best) { localAxis = 1; best = std::abs(localDir.y); }
+                    if (std::abs(localDir.z) > best) { localAxis = 2; }
+                    const float start = localAxis == 0 ? m_GizmoDragStartScale.x
+                                      : localAxis == 1 ? m_GizmoDragStartScale.y
+                                                       : m_GizmoDragStartScale.z;
+                    const float value = std::max(0.01f, start * factor);
+                    if (localAxis == 0) selected->scale[0] = value;
+                    else if (localAxis == 1) selected->scale[1] = value;
+                    else selected->scale[2] = value;
+                    changed = true;
+                }
+            }
+        }
+    } else if (m_GizmoDragMode == 1) {
+        // Rotacionar: ângulo do ponteiro ao redor do centro do anel.
+        constexpr float kPi = 3.14159265358979323846f;
+        const float angleNow = std::atan2(mouse.y - centerPx.y, mouse.x - centerPx.x);
+        float delta = angleNow - m_GizmoDragStartAngle;
+        while (delta > kPi) delta -= 2.0f * kPi;
+        while (delta < -kPi) delta += 2.0f * kPi;
+        const Math::Quaternion startLocal = Math::Quaternion::FromEuler(
+            m_GizmoDragStartRotation.x * kDegToRad,
+            m_GizmoDragStartRotation.y * kDegToRad,
+            m_GizmoDragStartRotation.z * kDegToRad);
+        const Math::Quaternion worldRotation = m_GizmoDragParentRotation * startLocal;
+        const Math::Quaternion rotated =
+            Math::Quaternion::FromAxisAngle(GizmoAxisVector(axis), delta) * worldRotation;
+        const Math::Quaternion localRotation =
+            m_GizmoDragParentRotation.Inversed() * rotated;
+        const Math::Vector3 euler = EulerDegreesFromQuaternion(localRotation);
+        selected->rotation[0] = euler.x;
+        selected->rotation[1] = euler.y;
+        selected->rotation[2] = euler.z;
+        changed = true;
+    }
+    if (changed) SetModified(true);
+}
+
+void EditorView::DrawTransformGizmo(ImDrawList* drawList, const ImVec2& viewportPos,
+                                    const ImVec2& contentSize, float scale) {
+    if (!drawList || !m_LastGizmoValid) return;
+    const ImVec2 center = m_LastGizmoCenter;
+    const float lineWidth = std::max(2.0f, 3.0f * scale);
+    const float tipSize = 11.0f * scale;
+    // Desenha primeiro o eixo mais longe da câmera, para o mais perto
+    // ficar por cima.
+    const Math::Vector3 forward = ComputeCameraForward();
+    int order[3] = {0, 1, 2};
+    std::sort(order, order + 3, [&](int a, int b) {
+        return GizmoAxisVector(a).Dot(forward) < GizmoAxisVector(b).Dot(forward);
+    });
+    for (int oi = 0; oi < 3; ++oi) {
+        const int axis = order[oi];
+        const bool active = m_GizmoDragging && m_GizmoDragAxis == axis &&
+                            m_GizmoDragMode == m_3DTransformMode;
+        const ImU32 col = GizmoAxisColor(axis, active ? 255 : 230);
+        const float width = active ? lineWidth * 1.8f : lineWidth;
+        if (m_3DTransformMode == 1) {
+            // Anel no plano perpendicular ao eixo.
+            const Math::Vector3 a = GizmoAxisVector(axis);
+            const Math::Vector3 ref = std::abs(a.y) < 0.9f ? Math::Vector3(0.0f, 1.0f, 0.0f)
+                                                           : Math::Vector3(1.0f, 0.0f, 0.0f);
+            const Math::Vector3 u = a.Cross(ref).Normalized();
+            const Math::Vector3 v = a.Cross(u).Normalized();
+            constexpr int kSegments = 48;
+            constexpr float kTwoPi = 6.28318530717958647692f;
+            ImVec2 prev{0.0f, 0.0f};
+            bool havePrev = false;
+            for (int i = 0; i <= kSegments; ++i) {
+                const float t = static_cast<float>(i) / static_cast<float>(kSegments) * kTwoPi;
+                const Math::Vector3 p = m_LastGizmoCenterWorld +
+                    (u * std::cos(t) + v * std::sin(t)) * m_LastGizmoLength;
+                const GizmoScreenPoint sp = ProjectWorldToViewport(
+                    p, m_LastGizmoViewProjection, contentSize.x, contentSize.y);
+                if (sp.behind) {
+                    havePrev = false;
+                    continue;
+                }
+                const ImVec2 cur(viewportPos.x + sp.x, viewportPos.y + sp.y);
+                if (havePrev) drawList->AddLine(prev, cur, col, width);
+                prev = cur;
+                havePrev = true;
+            }
+            continue;
+        }
+        const Math::Vector3 tipWorld = m_LastGizmoCenterWorld + GizmoAxisVector(axis) * m_LastGizmoLength;
+        const GizmoScreenPoint tip = ProjectWorldToViewport(
+            tipWorld, m_LastGizmoViewProjection, contentSize.x, contentSize.y);
+        if (tip.behind) continue;
+        const ImVec2 tipPx(viewportPos.x + tip.x, viewportPos.y + tip.y);
+        drawList->AddLine(center, tipPx, col, width);
+        const float dx = tipPx.x - center.x;
+        const float dy = tipPx.y - center.y;
+        const float length = std::sqrt(dx * dx + dy * dy);
+        if (length < 1e-3f) continue;
+        const float ux = dx / length;
+        const float uy = dy / length;
+        const float px = -uy;
+        const float py = ux;
+        if (m_3DTransformMode == 0) {
+            // Seta na ponta (triângulo).
+            const ImVec2 b1(tipPx.x - ux * tipSize + px * tipSize * 0.45f,
+                            tipPx.y - uy * tipSize + py * tipSize * 0.45f);
+            const ImVec2 b2(tipPx.x - ux * tipSize - px * tipSize * 0.45f,
+                            tipPx.y - uy * tipSize - py * tipSize * 0.45f);
+            drawList->AddTriangleFilled(tipPx, b1, b2, col);
+        } else {
+            // Escala: quadradinho na ponta.
+            const float s = tipSize * 0.5f;
+            drawList->AddRectFilled(ImVec2(tipPx.x - s, tipPx.y - s),
+                                    ImVec2(tipPx.x + s, tipPx.y + s), col, 2.0f * scale);
+        }
+    }
+    // Centro do gizmo: quadradinho branco.
+    const float cs = 4.0f * scale;
+    drawList->AddRectFilled(ImVec2(center.x - cs, center.y - cs),
+                            ImVec2(center.x + cs, center.y + cs),
+                            IM_COL32(255, 255, 255, 240), 2.0f * scale);
+}
+
 void EditorView::UpdateVirtualJoysticks(const ImVec2& viewportPos,
                                         const ImVec2& contentSize,
                                         float scale,
@@ -1406,13 +1796,17 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->SetTime(m_SkyTime);
 #endif
     renderer->SetLightDirection(-sky.sunDirection);
+    // Cor da luz: base quente do sol tingida pela cor escolhida no nó
+    // do sol (sky.sunColor vem do Sky3D). Sem sol visível, cai para a
+    // cor do horizonte, como antes.
     Renderer::Color sunColor(sky.horizonColor.r, sky.horizonColor.g,
                              sky.horizonColor.b, 1.0f);
     if (const auto skyNode = m_Functions.GetSky3DNode()) {
         for (const auto& child : skyNode->children) {
             if (child && child->type == Functions::EditorTools::kSun3DType && child->visible) {
-                sunColor = Renderer::Color(child->color[0], child->color[1],
-                                           child->color[2], 1.0f);
+                sunColor = Renderer::Color(sky.sunColor.r,
+                                           sky.sunColor.g * 0.92f,
+                                           sky.sunColor.b * 0.78f, 1.0f);
                 break;
             }
         }
@@ -1516,7 +1910,8 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                         }
                     }
                     if (nodeTransform.position.y > 0.05f) {
-                        renderer->DrawShadow(*meshToUse, modelMatrix, camera, 0.0f, 0.24f);
+                        renderer->DrawShadow(*meshToUse, modelMatrix, camera, 0.0f,
+                                             0.24f * std::clamp(sky.shadowStrength, 0.0f, 2.0f));
                     }
                     // Parte do modelo (filho de um "Objeto 3D"): desenha
                     // só o trecho dela; o raiz (-1) desenha o mesh todo.
@@ -2483,22 +2878,34 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 drawNode(root);
                 m_ExpandSceneNodesRequested = false;
                 m_CollapseSceneNodesRequested = false;
+                // Os estilos da árvore (FramePadding grande no toque,
+                // para a linha ter ~48dp) valem SÓ para a árvore: se
+                // ficarem ativos, os botões dos modais abaixo herdam o
+                // padding gigante e o texto sai cortado na borda de
+                // baixo do botão (era o bug do modal "Opções do Nó").
+                // Ordem LIFO: as cores foram empilhadas por último.
+                ImGui::PopStyleColor(3);
+                ImGui::PopStyleVar(3);
                 if (m_OpenSceneNodeActionsPopupRequested) {
                     ImGui::OpenPopup("SceneNodeActionsPopup");
                     m_OpenSceneNodeActionsPopupRequested = false;
                 }
                 const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+                // Altura com folga para caber no celular em paisagem
+                // sem precisar rolar (92% da tela).
                 ImGui::SetNextWindowSize(
                     ImVec2(std::min(440.0f * scale, displaySize.x * 0.92f),
-                           std::min(560.0f * scale, displaySize.y * 0.88f)),
+                           std::min(620.0f * scale, displaySize.y * 0.92f)),
                     ImGuiCond_Appearing);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f * scale);
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 9.0f * scale);
                 ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                                    ImVec2(8.0f * scale, 8.0f * scale));
-                if (ImGui::BeginPopupModal("SceneNodeActionsPopup", nullptr,
+                                    ImVec2(8.0f * scale, 6.0f * scale));
+                const bool nodeActionsOpen = ImGui::BeginPopupModal("SceneNodeActionsPopup", nullptr,
                                            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                                               ImGuiWindowFlags_NoSavedSettings)) {
+                                               ImGuiWindowFlags_NoSavedSettings);
+                m_SceneNodeActionsPopupOpen = nodeActionsOpen;
+                if (nodeActionsOpen) {
                     const auto actionNode = root->FindById(m_SceneNodeActionsNodeId);
                     if (!actionNode) {
                         ImGui::CloseCurrentPopup();
@@ -2534,7 +2941,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         ImGui::EndGroup();
                         ImGui::Separator();
 
-                        if (ImGui::Button("Adicionar Filho", ImVec2(-1.0f, 48.0f * scale))) {
+                        if (ImGui::Button("Adicionar Filho", ImVec2(-1.0f, 42.0f * scale))) {
                             m_AddChildParentId = actionNode->id;
                             m_OpenAddChildPopupRequested = true;
                             ImGui::CloseCurrentPopup();
@@ -2545,7 +2952,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         ImGui::SetNextItemWidth(-1.0f);
                         ImGui::InputText("##SceneNodeRename", m_SceneNodeRenameBuffer,
                                          sizeof(m_SceneNodeRenameBuffer));
-                        if (ImGui::Button("Renomear", ImVec2(-1.0f, 44.0f * scale))) {
+                        if (ImGui::Button("Renomear", ImVec2(-1.0f, 38.0f * scale))) {
                             const std::string newName(m_SceneNodeRenameBuffer);
                             bool renamed = false;
                             if (newName.empty()) {
@@ -2578,23 +2985,26 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         };
                         ImGui::Spacing();
                         ImGui::BeginDisabled(actionNode == root);
-                        if (ImGui::Button("Duplicar", ImVec2(-1.0f, 44.0f * scale)))
+                        if (ImGui::Button("Duplicar", ImVec2(-1.0f, 38.0f * scale)))
                             queueAction(SceneNodeAction::Duplicate);
-                        if (ImGui::Button("Cortar", ImVec2(-1.0f, 44.0f * scale)))
+                        if (ImGui::Button("Cortar", ImVec2(-1.0f, 38.0f * scale)))
                             queueAction(SceneNodeAction::Cut);
                         ImGui::EndDisabled();
                         ImGui::BeginDisabled(!m_CutSceneNode);
-                        if (ImGui::Button("Colar", ImVec2(-1.0f, 44.0f * scale)))
+                        if (ImGui::Button("Colar", ImVec2(-1.0f, 38.0f * scale)))
                             queueAction(SceneNodeAction::Paste);
                         ImGui::EndDisabled();
                         ImGui::BeginDisabled(actionNode == root);
-                        if (ImGui::Button("Excluir", ImVec2(-1.0f, 44.0f * scale)))
+                        if (ImGui::Button("Excluir", ImVec2(-1.0f, 38.0f * scale)))
                             queueAction(SceneNodeAction::Delete);
                         ImGui::EndDisabled();
 
                         ImGui::Spacing();
-                        if (ImGui::Button("Fechar", ImVec2(-1.0f, 44.0f * scale)))
+                        if (ImGui::Button("Fechar", ImVec2(-1.0f, 38.0f * scale)))
                             ImGui::CloseCurrentPopup();
+                        // Rolagem necessária neste frame (0 = o conteúdo
+                        // cabe inteiro no modal, sem cortar nenhum rótulo).
+                        m_LastSceneNodeActionsScrollMaxY = ImGui::GetScrollMaxY();
                     }
                     ImGui::EndPopup();
                 }
@@ -2729,8 +3139,8 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     ImGui::EndPopup();
                 }
                 ImGui::PopStyleVar(4);
-                ImGui::PopStyleColor(3);
-                ImGui::PopStyleVar(3);
+                // Os estilos da árvore já foram desempilhados logo após
+                // a árvore (antes dos modais) — nada mais a desempilhar.
 
                 if (pendingAction != SceneNodeAction::None) {
                     const auto actionNode = root->FindById(pendingActionNodeId);
@@ -2979,6 +3389,55 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                     sunToggle(selected);
                     auto sunParent = Functions::EditorTools::FindSky3DParent(selected);
                     if (sunParent) {
+                        // Posição do sol: elevação e azimute viram a
+                        // direção do sol no céu (disco, luz, sombras e
+                        // brilho na água seguem juntos).
+                        float sunElevation = 0.0f, sunAzimuth = 0.0f;
+                        Functions::EditorTools::ElevationAzimuthFromDirection(
+                            Math::Vector3(sunParent->skySunDirection[0],
+                                          sunParent->skySunDirection[1],
+                                          sunParent->skySunDirection[2]),
+                            sunElevation, sunAzimuth);
+                        const auto applySunDirection = [&]() {
+                            const auto dir = Functions::EditorTools::
+                                SunDirectionFromElevationAzimuth(sunElevation, sunAzimuth);
+                            sunParent->skySunDirection[0] = dir.x;
+                            sunParent->skySunDirection[1] = dir.y;
+                            sunParent->skySunDirection[2] = dir.z;
+                            selectedChanged = true;
+                        };
+                        ImGui::TextDisabled("Elevação");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat("##sunElevation", &sunElevation,
+                                             0.5f, 2.0f, 88.0f, "%.0f°",
+                                             ImGuiSliderFlags_AlwaysClamp))
+                            applySunDirection();
+                        ImGui::TextDisabled("Azimute");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat("##sunAzimuth", &sunAzimuth,
+                                             0.5f, 0.0f, 360.0f, "%.0f°",
+                                             ImGuiSliderFlags_AlwaysClamp))
+                            applySunDirection();
+                        ImGui::TextDisabled("Força do sol");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        selectedChanged |= ImGui::DragFloat("##sunIntensity", &sunParent->skySunIntensity,
+                            0.05f, 0.0f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::TextDisabled("Cor do sol");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::ColorEdit3("##sunColor", sunParent->skySunColor,
+                                              ImGuiColorEditFlags_NoInputs)) {
+                            // Mantém a cor do próprio nó do sol igual à
+                            // escolhida aqui, para não ficar desatualizada.
+                            selected->color[0] = sunParent->skySunColor[0];
+                            selected->color[1] = sunParent->skySunColor[1];
+                            selected->color[2] = sunParent->skySunColor[2];
+                            selectedChanged = true;
+                        }
+                        ImGui::TextDisabled("Força da sombra");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        selectedChanged |= ImGui::DragFloat("##sunShadowStrength",
+                            &sunParent->skyShadowStrength,
+                            0.01f, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                         selectedChanged |= ImGui::DragFloat("Tamanho aparente", &sunParent->skySunDiscSize,
                             0.001f, 0.015f, 0.12f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
                         selectedChanged |= ImGui::DragFloat("Intensidade do brilho", &sunParent->skySunGlare,
@@ -3190,7 +3649,10 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             if (has3DViewport) {
                 // 3D toolbar: translucent rounded bar with transform modes and quick actions.
                 EnsureSceneNodeIcons();
-                const float btn = 40.0f * scale;
+                // Botões maiores no toque (52*scale em vez de 40*scale):
+                // no celular do Theo os 40*scale eram pequenos demais
+                // para o dedo e o ícone ficava apertado.
+                const float btn = (scale > 1.1f ? 52.0f : 40.0f) * scale;
                 const float pad = 6.0f * scale;
                 const float spacing = 6.0f * scale;
                 const ImVec2 barPos(viewportPos.x + 8.0f * scale, viewportPos.y + 8.0f * scale);
@@ -3227,6 +3689,12 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                     const ImU32 bg = active ? IM_COL32(0, 180, 216, 230)
                                    : hovered ? IM_COL32(48, 58, 72, 220) : IM_COL32(32, 38, 48, 200);
                     dl->AddRectFilled(ImVec2(x, y), ImVec2(x + btn, y + btn), bg, 8.0f * scale);
+                    // Ferramenta ativa bem visível: borda clara em volta
+                    // do botão, além do fundo ciano.
+                    if (active)
+                        dl->AddRect(ImVec2(x, y), ImVec2(x + btn, y + btn),
+                                    IM_COL32(255, 255, 255, 220), 8.0f * scale, 0,
+                                    2.0f * scale);
                     const auto icon = m_SceneNodeIconIDs.find(modes[i].icon);
                     if (icon != m_SceneNodeIconIDs.end()) {
                         const float inset = 7.0f * scale;
@@ -3318,6 +3786,11 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                     dl->AddText(ImVec2(infoPos.x + 8.0f * scale, infoPos.y + 5.0f * scale),
                                 IM_COL32(200, 210, 220, 230), hint);
                 }
+
+                // Gizmo de transformar sobre o nó selecionado (setas /
+                // anéis / quadradinhos coloridos, arrastáveis com o dedo).
+                UpdateTransformGizmo(viewportPos, contentSize, scale);
+                DrawTransformGizmo(dl, viewportPos, contentSize, scale);
 
                 DrawVirtualJoystick(dl, leftJoystickCenter, joystickOuterRadius,
                                     joystickKnobRadius, m_LeftStick);
