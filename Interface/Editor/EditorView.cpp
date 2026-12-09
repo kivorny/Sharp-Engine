@@ -2034,7 +2034,13 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             water->waterWidth, water->waterLength,
             Renderer::Color(water->waterShallowColor[0], water->waterShallowColor[1],
                             water->waterShallowColor[2], water->waterShallowColor[3]),
-            water->waterWaveSpeed, water->waterWaveHeight, m_SkyTime, camera);
+            Renderer::Color(water->waterDeepColor[0], water->waterDeepColor[1],
+                            water->waterDeepColor[2], water->waterDeepColor[3]),
+            water->waterWaveSpeed, water->waterWaveHeight,
+            water->waterWaveScale, water->waterChoppiness,
+            water->waterSpecularIntensity,
+            Math::Vector3(water->waterFlow[0], water->waterFlow[1], water->waterFlow[2]),
+            water->waterFoamIntensity, m_SkyTime, camera);
 #endif
     }
     // Finalise GPU frame — unbinds FBO, restores ImGui GL state.
@@ -3455,14 +3461,24 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
 
             if (selected->type == Functions::EditorTools::kWater3DType) {
                 if (beginInspectorCard("##InspectorWaterCard")) {
-                    ImGui::TextDisabled("Cor da água");
+                    // Duas cores separadas: a rasa tinge as cristas, a
+                    // beira e a espuma; a profunda tinge o corpo da
+                    // agua. Antes havia um unico seletor que derivava
+                    // a profunda como rasa * 0.45 — a profunda nao
+                    // podia ser escolhida e a agua parecia nao seguir
+                    // a cor. A espuma nao tem seletor proprio: ela e
+                    // branca tingida com a cor rasa (acompanha o tom).
+                    ImGui::TextDisabled("Cor rasa");
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::ColorEdit3("##waterColor", selected->waterShallowColor,
+                    if (ImGui::ColorEdit3("##waterShallowColor", selected->waterShallowColor,
                                           ImGuiColorEditFlags_NoInputs)) {
                         std::copy_n(selected->waterShallowColor, 4, selected->waterColor);
-                        for (int i = 0; i < 3; ++i)
-                            selected->waterDeepColor[i] = selected->waterShallowColor[i] * 0.45f;
-                        selected->waterDeepColor[3] = selected->waterShallowColor[3];
+                        selectedChanged = true;
+                    }
+                    ImGui::TextDisabled("Cor profunda");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::ColorEdit3("##waterDeepColor", selected->waterDeepColor,
+                                          ImGuiColorEditFlags_NoInputs)) {
                         selectedChanged = true;
                     }
                     ImGui::TextDisabled("Tamanho");

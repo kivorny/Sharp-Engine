@@ -630,6 +630,7 @@ uniform vec3 uPosition;
 uniform float uWaveSpeed;
 uniform float uWaveHeight;
 uniform float uWaveScale;
+uniform float uChoppiness;
 uniform float uTime;
 uniform vec2 uFlow;
 uniform float uFoamIntensity;
@@ -777,13 +778,22 @@ void main() {
     float lookDown = clamp(V.y, 0.0, 1.0);
     vec3 refl = skyColor(R, L) * mix(0.2, 1.0, day);
     float waterDepth = clamp(max(uSize.x, uSize.y) * 0.25, 1.5, 4.0);
-    float tG = waterDepth / max(-refrDir.y, 0.08);
+    // O caminho refratado explode em angulos rasantes (o raio quase
+    // nao desce), e a absorcao apagava a cor profunda — a agua virava
+    // so reflexo do ceu, nao importava a cor escolhida no inspetor. O
+    // teto de 12 m mantem a absorcao (o vermelho some primeiro) mas
+    // deixa a cor profunda sobreviver em qualquer angulo de vista.
+    float tG = min(waterDepth / max(-refrDir.y, 0.08), 12.0);
     vec3 absorp = vec3(0.32, 0.10, 0.045);
     vec3 atten = exp(-absorp * tG);
     vec3 terrain = uDeepColor.rgb * (0.55 + 0.45 * vnoise(p * 0.35));
     vec3 Lg = terrain * max(dot(vec3(0.0, 1.0, 0.0), -refrDir), 0.0);
     vec3 Ed0 = 3.14159 * refl;
     vec3 Ldf0 = (0.33 * 0.02 / absorp) * (Ed0 / 3.14159);
+    // A luz difusa espalhada dentro da agua tambem carrega a cor da
+    // agua (45% vem da cor profunda): sem isso, cores quentes como o
+    // vermelho continuavam azuladas, porque a luz difusa era so ceu.
+    Ldf0 = mix(Ldf0, uDeepColor.rgb * 0.6, 0.45);
     vec3 Lu = atten * Lg + (1.0 - exp(-absorp * waterDepth)) * Ldf0;
     float sssMask = pow(clamp(dot(V, -L) * 0.5 + 0.5, 0.0, 1.0), 3.0) *
                     clamp(vCrest, 0.0, 1.0) * (1.0 - lookDown * 0.6);
@@ -820,19 +830,38 @@ void main() {
 
     // L = Fr * (Ls + La) + Ft * Lu (kentril0): reflexo do ceu + sol
     // ponderados pelo Fresnel completo, e luz subaquatica transmitida.
-    vec3 color = fresnel * (refl + sunSpec) + transmittance * body;
+    // O reflexo e tingido com a cor rasa escolhida (40%): de rasante
+    // a agua continua espelhando o ceu, mas com o tom da agua — sem
+    // isso, mudar a cor no inspetor quase nao aparecia no angulo baixo
+    // da camera do editor, onde o Fresnel domina.
+    vec3 reflTinted = mix(refl, uShallowColor.rgb, 0.40);
+    vec3 color = fresnel * (reflTinted + sunSpec) + transmittance * body;
 
     // Espuma organica nas cristas (com textura de ruido, nao faixas).
+    // Ela aparece nas cristas altas E nas faces ingremes das ondas,
+    // em faixas alongadas na direcao da onda dominante (nao manchas
+    // redondas), e cresce com a altura e o choppiness das ondas: mar
+    // calmo quase nao espuma, mar agitado espuma muito.
     float foamNoise = vnoise(currentP * 3.1 + uTime * 0.15) * 0.5 +
                       vnoise(currentP * 9.7 - uTime * 0.2) * 0.5;
-    float crestFoam = smoothstep(0.86, 1.0, vCrest + (foamNoise - 0.5) * 0.25) *
-                      smoothstep(0.45, 0.8, foamNoise) * 0.6 * (0.3 + 0.7 * detail);
+    // Ruido esticado ao longo da onda dominante: a espuma vira faixas,
+    // como o rastro branco no topo das ondas de verdade.
+    vec2 foamDir = normalize(vec2(1.0, 0.25));
+    vec2 foamPerp = vec2(-foamDir.y, foamDir.x);
+    float streakNoise = vnoise(vec2(dot(currentP, foamDir) * 0.9 + uTime * 0.05,
+                                    dot(currentP, foamPerp) * 3.4 - uTime * 0.10));
+    float tilt = 1.0 - clamp(normalize(vNormal).y, 0.0, 1.0);
+    float foamEnergy = clamp(uWaveHeight * 2.2, 0.2, 1.6) * (0.45 + 0.55 * uChoppiness);
+    float crestFoam = (smoothstep(0.68, 0.95, vCrest + (foamNoise - 0.5) * 0.30) * 0.7 +
+                       smoothstep(0.30, 0.60, tilt) * 0.5) *
+                      smoothstep(0.40, 0.75, streakNoise) *
+                      0.75 * foamEnergy * (0.3 + 0.7 * detail);
     float currentBand = pow(max(0.0, 1.0 - abs(sin(dot(currentP, normalize(uFlow + vec2(0.001))) * 0.42))),
                             18.0) * min(length(uFlow) * 0.08, 0.25) * foamNoise;
     float shoreFoam = shore * smoothstep(0.35, 0.75, foamNoise) * 0.7;
     float foam = clamp((crestFoam + splashFoam + currentBand + shoreFoam) * uFoamIntensity, 0.0, 0.9);
     // Espuma tingida com a cor da propria agua — nunca branco puro chapado.
-    vec3 foamColor = mix(uShallowColor.rgb, vec3(0.88, 0.93, 0.95), 0.55) * (0.45 + 0.55 * wrap) * mix(0.2, 1.0, day);
+    vec3 foamColor = mix(uShallowColor.rgb, vec3(0.88, 0.93, 0.95), 0.35) * (0.45 + 0.55 * wrap) * mix(0.2, 1.0, day);
     color = mix(color, foamColor, foam);
 
     // Perspectiva aerea: funde suavemente com o horizonte.

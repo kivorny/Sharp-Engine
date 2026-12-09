@@ -115,6 +115,26 @@ public:
                    float waveHeight,
                    float time,
                    const Camera3D& camera);
+    // Mesma agua, com as cores rasa/profunda separadas e os demais
+    // parametros (igual ao GPURenderer3D): o corpo usa a cor profunda,
+    // as cristas e a beira clareiam para a cor rasa e a espuma e branca
+    // tingida com a cor rasa. A sobrecarga simples delega para esta,
+    // com a profunda derivada da rasa (mesma regra do carregamento de
+    // cenas antigas).
+    void DrawWater(const Math::Vector3& position,
+                   float width,
+                   float length,
+                   const Color& shallowColor,
+                   const Color& deepColor,
+                   float waveSpeed,
+                   float waveHeight,
+                   float waveScale,
+                   float choppiness,
+                   float specularIntensity,
+                   const Math::Vector3& flow,
+                   float foamIntensity,
+                   float time,
+                   const Camera3D& camera);
     // Ondulações de impacto (mesma ideia do GPURenderer3D): até 8
     // impactos recentes, cada um com centro, força e instante de
     // nascimento (no mesmo relógio `time` do DrawWater). O anel
