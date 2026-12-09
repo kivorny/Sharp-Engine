@@ -123,6 +123,14 @@ public:
     void AddWaterRipple(const Math::Vector3& position, float strength, float time) noexcept;
     void ClearWaterRipples() noexcept;
     [[nodiscard]] int GetWaterRippleCount(float time) const noexcept;
+    // Impacto decomposto (mesmas formulas do shader da GPU):
+    // RippleDisplacement levanta a superficie em metros no ponto
+    // (frente em expansao + aneis + coroa central, com ruido angular);
+    // RippleFoam e a espuma do impacto (0..~1), que se desfaz em
+    // manchas em vez de sumir por fade uniforme. Sem impactos, ambos
+    // sao 0 e a agua e exatamente a de antes.
+    [[nodiscard]] float RippleDisplacement(float worldX, float worldZ, float time) const noexcept;
+    [[nodiscard]] float RippleFoam(float worldX, float worldZ, float time) const noexcept;
     void DrawShadow(const Geometry::Mesh3D& mesh,
                     const Math::Matrix4x4& modelMatrix,
                     const Camera3D& camera,
@@ -182,9 +190,6 @@ private:
         float birthTime = 0.0f;
     };
     WaterRipple m_WaterRipples[8];
-    // Efeito (0..~1) de todos os impactos vivos num ponto da água,
-    // na mesma fórmula do shader da GPU (anel que expande + espuma).
-    [[nodiscard]] float RippleEffect(float worldX, float worldZ, float time) const noexcept;
 };
 
 } // namespace Sharp::Renderer

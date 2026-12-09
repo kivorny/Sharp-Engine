@@ -1363,13 +1363,22 @@ void TestSoftwareWaterRipples() {
                            Renderer::Color(0.10f, 0.58f, 0.62f, 0.8f),
                            0.9f, 0.3f, time, camera);
         double sum = 0.0;
+        double centerSum = 0.0;
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
                 const Renderer::Color px = fb->GetPixelColor(x, y);
                 sum += px.r + px.g + px.b;
+                // Regiao central (perto do impacto): o splash novo e
+                // LOCALIZADO — a espuma fica em volta do ponto de
+                // impacto, nao num anel que cobre o plano todo como
+                // o antigo. O ganho de brilho se mede aqui, nao no
+                // total da tela.
+                if (x >= 24 && x < 104 && y >= 24 && y < 104) {
+                    centerSum += px.r + px.g + px.b;
+                }
             }
         }
-        return std::make_pair(sum, renderer.GetWaterRippleCount(time));
+        return std::make_tuple(sum, centerSum, renderer.GetWaterRippleCount(time));
     };
 
     // Limite de 8 impactos: 10 adicionados, no máximo 8 vivos.
@@ -1388,19 +1397,95 @@ void TestSoftwareWaterRipples() {
         assert(renderer.GetWaterRippleCount(1.2f) == 0);
     }
 
-    // O anel jovem clareia a água (espuma) em relação a sem impacto,
-    // e depois de expirar a água volta a ser a mesma de antes.
-    const auto plain = renderBrightness(false, 1.3f);
-    const auto rippled = renderBrightness(true, 1.3f);
-    assert(rippled.second == 1);
-    assert(rippled.first > plain.first * 1.02);
+    // O splash jovem clareia a água (espuma) perto do impacto em
+    // relação a sem impacto, e depois de expirar a água volta a ser
+    // a mesma de antes.
+    // Medido com 1 s de idade (frente a ~2.4 m): a espuma ja cobre
+    // um anel grande e o ganho de brilho e claro. Com 0.3 s o splash
+    // ainda e pequeno demais para um limiar global.
+    const auto plain = renderBrightness(false, 2.0f);
+    const auto rippled = renderBrightness(true, 2.0f);
+    assert(std::get<2>(rippled) == 1);
+    assert(std::get<1>(rippled) > std::get<1>(plain) * 1.03);
     const auto expired = renderBrightness(true, 6.0f);
-    assert(expired.second == 0);
+    assert(std::get<2>(expired) == 0);
     // Mesmo instante, sem ripple vivo: a água é idêntica à sem impacto.
     const auto plain6 = renderBrightness(false, 6.0f);
-    assert(std::abs(expired.first - plain6.first) < plain6.first * 0.001);
+    assert(std::abs(std::get<0>(expired) - std::get<0>(plain6)) < std::get<0>(plain6) * 0.001);
 
     std::cout << "  ✓ Software water impact ripples passed!" << std::endl;
+}
+
+void TestWaterImpactSplashShape() {
+    std::cout << "[Test] Water impact splash shape (displacement + noisy foam)..." << std::endl;
+
+    auto makeRenderer = []() {
+        auto fb = std::make_shared<Renderer::Framebuffer>(
+            128, 128, Renderer::Color::Black);
+        auto db = std::make_shared<Renderer::DepthBuffer>(128, 128);
+        auto renderer = std::make_shared<Renderer::SoftwareRenderer3D>(fb, db);
+        renderer->AddWaterRipple({0.0f, 0.0f, 0.0f}, 1.5f, 1.0f);
+        return renderer;
+    };
+
+    // Sem impacto: deslocamento e espuma sao zero.
+    {
+        auto fb = std::make_shared<Renderer::Framebuffer>(
+            128, 128, Renderer::Color::Black);
+        auto db = std::make_shared<Renderer::DepthBuffer>(128, 128);
+        Renderer::SoftwareRenderer3D plain(fb, db);
+        assert(plain.RippleDisplacement(0.0f, 0.0f, 1.3f) == 0.0f);
+        assert(plain.RippleFoam(0.0f, 0.0f, 1.3f) == 0.0f);
+    }
+
+    // Coroa central: logo apos o impacto (idade 0.3 s) a agua LEVANTA
+    // no ponto de impacto — nao e so um clareamento.
+    {
+        auto r = makeRenderer();
+        const float crown = r->RippleDisplacement(0.0f, 0.0f, 1.3f);
+        assert(crown > 0.03f);
+        // ... e vira espuma no mesmo ponto.
+        assert(r->RippleFoam(0.0f, 0.0f, 1.3f) > 0.05f);
+    }
+
+    // Frente em expansao: com idade 1.0 s a frente esta a ~2.4 m do
+    // centro, levantada; 2 m alem dela nao ha mais nada.
+    {
+        auto r = makeRenderer();
+        const float front = r->RippleDisplacement(2.4f, 0.0f, 2.0f);
+        assert(front > 0.15f);
+        assert(r->RippleDisplacement(4.4f, 0.0f, 2.0f) < 0.01f);
+    }
+
+    // O anel NAO e um circulo perfeito: a espuma varia com o angulo
+    // (ruido angular) ao longo da mesma frente.
+    {
+        auto r = makeRenderer();
+        float minFoam = 10.0f;
+        float maxFoam = 0.0f;
+        for (int k = 0; k < 8; ++k) {
+            const float ang = static_cast<float>(k) * 0.78539816f;
+            const float foam = r->RippleFoam(2.4f * std::cos(ang),
+                                             2.4f * std::sin(ang), 2.0f);
+            minFoam = std::min(minFoam, foam);
+            maxFoam = std::max(maxFoam, foam);
+        }
+        assert(maxFoam > 0.05f);
+        assert(maxFoam - minFoam > 0.03f);
+    }
+
+    // A espuma se desfaz: perto do fim da vida (idade 4.4 s) quase
+    // nao resta nada, sem precisar de fade uniforme.
+    {
+        auto r = makeRenderer();
+        const float young = r->RippleFoam(0.0f, 0.0f, 1.3f);
+        const float old = r->RippleFoam(0.0f, 0.0f, 5.4f);
+        assert(old < 0.02f);
+        assert(old < young * 0.2f);
+        assert(r->RippleDisplacement(0.0f, 0.0f, 6.0f) == 0.0f); // idade 5.0 s > 4.5 s: expirado
+    }
+
+    std::cout << "  ✓ Water impact splash shape passed!" << std::endl;
 }
 
 void RunEngine3DTests() {
@@ -1426,6 +1511,7 @@ void RunEngine3DTests() {
     TestCollision3DAndPhysicsWorld();
     TestWaterBuoyancyAndImpact();
     TestSoftwareWaterRipples();
+    TestWaterImpactSplashShape();
     TestSoftwareRenderer3DShadows();
     std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
 }

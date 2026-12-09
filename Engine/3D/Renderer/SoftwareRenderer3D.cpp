@@ -1,4 +1,13 @@
 #include "Engine/3D/Renderer/SoftwareRenderer3D.hpp"
+
+// Nota de atribuicao (agua): o modelo de sombreamento da agua
+// (L = Fr * (Ls + La) + Ft * Lu, Fresnel completo, luz subaquatica com
+// absorcao) foi adaptado de kentril0/WaterSurfaceRendering
+// (https://github.com/kentril0/WaterSurfaceRendering, Copyright (c) 2022
+// Martin Smutny, licenca MIT). O FFT em CPU (FFTW + AVX + OpenMP) e o
+// Vulkan da referencia foram descartados: a Sharp Engine e OpenGL ES 3.0
+// e Android primeiro, sem libs externas novas — as ondas continuam sendo
+// Gerstner analitico multi-escala, e a espuma e propria da engine.
 #include <cmath>
 #include <algorithm>
 #include <array>
@@ -278,22 +287,98 @@ int SoftwareRenderer3D::GetWaterRippleCount(float time) const noexcept {
     return count;
 }
 
-float SoftwareRenderer3D::RippleEffect(float worldX, float worldZ, float time) const noexcept {
-    float effect = 0.0f;
+// Ruido de valor deterministico (mesma ideia do vnoise do shader da
+// GPU): quebra o circulo perfeito do impacto em manchas irregulares.
+float SoftWaterHash(int x, int y) noexcept {
+    uint32_t h = static_cast<uint32_t>(x * 374761393 + y * 668265263);
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return static_cast<float>((h ^ (h >> 16)) & 0xffffu) / 65535.0f;
+}
+
+float SoftWaterNoise(float x, float y) noexcept {
+    const int ix = static_cast<int>(std::floor(x));
+    const int iy = static_cast<int>(std::floor(y));
+    const float fx = x - static_cast<float>(ix);
+    const float fy = y - static_cast<float>(iy);
+    const float ux = fx * fx * (3.0f - 2.0f * fx);
+    const float uy = fy * fy * (3.0f - 2.0f * fy);
+    const float a = SoftWaterHash(ix, iy);
+    const float b = SoftWaterHash(ix + 1, iy);
+    const float c = SoftWaterHash(ix, iy + 1);
+    const float d = SoftWaterHash(ix + 1, iy + 1);
+    return (a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy);
+}
+
+float SoftWaterSmoothstep(float e0, float e1, float x) noexcept {
+    const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// Altura em metros que os impactos vivos levantam a agua num ponto:
+// frente em expansao + aneis secundarios + coroa central no instante
+// do impacto, tudo quebrado por ruido angular (nunca um circulo
+// perfeito). Mesma formula do vertex shader da GPU.
+float SoftwareRenderer3D::RippleDisplacement(float worldX, float worldZ,
+                                             float time) const noexcept {
+    float height = 0.0f;
     for (const auto& ripple : m_WaterRipples) {
         const float age = time - ripple.birthTime;
         if (ripple.strength <= 0.001f || age < 0.0f || age > 4.5f) continue;
         const float dx = worldX - ripple.position.x;
         const float dz = worldZ - ripple.position.z;
         const float radius = std::sqrt(dx * dx + dz * dz);
-        const float ring = std::sin(radius * 10.0f - age * 7.5f);
-        const float envelope = std::exp(-radius * 0.28f) * std::exp(-age * 0.52f);
-        const float fadeIn = std::clamp(age / 0.12f, 0.0f, 1.0f);
-        const float fadeOut = 1.0f - std::clamp((age - 3.2f) / 1.3f, 0.0f, 1.0f);
-        effect += std::clamp((ring - 0.72f) / 0.28f, 0.0f, 1.0f) *
-                  envelope * ripple.strength * fadeIn * fadeOut;
+        const float ang = std::atan2(dz, dx);
+        const float n = 0.55f + 0.9f * SoftWaterNoise(ang * 1.6f + ripple.position.x * 0.31f,
+                                                      age * 0.9f);
+        const float fade = SoftWaterSmoothstep(0.0f, 0.10f, age) *
+                           (1.0f - SoftWaterSmoothstep(3.0f, 4.5f, age));
+        const float r0 = age * 2.4f;
+        const float wdt = 0.25f + age * 0.35f;
+        const float front = std::exp(-std::pow((radius - r0) / wdt, 2.0f));
+        const float trail = std::sin((radius - r0) * 9.0f) *
+                            std::exp(-std::max(r0 - radius, 0.0f) * 0.9f) *
+                            (radius <= r0 ? 1.0f : 0.0f);
+        const float trail2 = std::sin((radius - r0 * 0.8f) * 16.0f) *
+                             std::exp(-std::max(r0 * 0.8f - radius, 0.0f) * 1.4f) *
+                             (radius <= r0 * 0.8f ? 1.0f : 0.0f);
+        const float crown = std::exp(-radius * radius * 1.8f) * std::exp(-age * 2.0f);
+        height += ripple.strength *
+                  (front * 1.1f + trail * 0.4f + trail2 * 0.18f + crown * 0.9f) *
+                  n * fade * 0.22f;
     }
-    return effect;
+    return height;
+}
+
+// Espuma do impacto (0..~1): faixa em volta da frente em expansao,
+// com ruido angular e desfazimento em manchas — some se quebrando,
+// nao por fade uniforme. Mesma formula do fragment shader da GPU.
+float SoftwareRenderer3D::RippleFoam(float worldX, float worldZ,
+                                     float time) const noexcept {
+    float foam = 0.0f;
+    for (const auto& ripple : m_WaterRipples) {
+        const float age = time - ripple.birthTime;
+        if (ripple.strength <= 0.001f || age < 0.0f || age > 4.5f) continue;
+        const float dx = worldX - ripple.position.x;
+        const float dz = worldZ - ripple.position.z;
+        const float radius = std::sqrt(dx * dx + dz * dz);
+        const float ang = std::atan2(dz, dx);
+        const float n = SoftWaterNoise(ang * 1.6f + ripple.position.x * 0.31f,
+                                       age * 0.9f);
+        const float decay = SoftWaterSmoothstep(0.0f, 0.10f, age) *
+                            (1.0f - SoftWaterSmoothstep(2.6f, 4.5f, age));
+        const float r0 = age * 2.4f;
+        const float wdt = 0.25f + age * 0.35f;
+        const float front = std::exp(-std::pow((radius - r0) / wdt, 2.0f));
+        const float trail = std::max(std::sin((radius - r0) * 9.0f), 0.0f) *
+                            std::exp(-std::max(r0 - radius, 0.0f) * 0.9f) *
+                            (radius <= r0 ? 1.0f : 0.0f);
+        const float crown = std::exp(-radius * radius * 1.8f) * std::exp(-age * 2.0f);
+        const float breakup = SoftWaterSmoothstep(
+            0.30f, 0.75f, n + (1.0f - age / 4.5f) * 0.75f);
+        foam += (front * 0.9f + trail * 0.45f + crown * 0.8f) *
+                (0.35f + 0.9f * n) * breakup * decay * ripple.strength * 0.5f;
+    }
+    return foam;
 }
 
 void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
@@ -338,12 +423,14 @@ void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
                                  time * waveSpeed * 1.35f;
             const float wave = std::sin(phaseA) + std::cos(phaseB) * 0.45f +
                                std::sin(phaseC) * 0.22f;
-            // Anel de impacto: levanta um pouco a superfície e vira
-            // espuma (o `ripple` entra no `light` abaixo). O peso é
-            // maior que na GPU porque aqui o efeito é por vértice
-            // (48x48) e a interpolação dilui o anel fino.
-            const float ripple = RippleEffect(position.x + localX, position.z + localZ, time);
-            const float y = position.y + wave * waveHeight + ripple * 0.18f;
+            // Impacto de verdade: o anel LEVANTA a superficie (altura
+            // em metros, mesma formula do vertex shader da GPU) e vira
+            // espuma com ruido — nao e so um clareamento circular.
+            const float rippleDisp = RippleDisplacement(position.x + localX,
+                                                        position.z + localZ, time);
+            const float rippleFoam = RippleFoam(position.x + localX,
+                                                position.z + localZ, time);
+            const float y = position.y + wave * waveHeight + rippleDisp;
             const float slopeX = std::cos(phaseA) * waveHeight * 0.45f -
                                  std::sin(phaseB) * waveHeight * 0.1395f +
                                  std::cos(phaseC) * waveHeight * 0.1109f;
@@ -358,8 +445,17 @@ void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
             const float foam = foamT * foamT * (3.0f - 2.0f * foamT);
             const float edgeU = std::min(std::min(u, 1.0f - u), std::min(v, 1.0f - v));
             const float shore = 1.0f - std::clamp(edgeU / 0.06f, 0.0f, 1.0f);
-            const float light = std::clamp(0.30f + 0.70f * crest + foam * 0.45f + shore * 0.45f +
-                                           ripple * 0.80f,
+            // Espuma (crista + impacto com ruido) clareia o vertice,
+            // como antes — mas a espuma do impacto agora vem com
+            // quebra de ruido, nao e um anel uniforme. O peso do
+            // impacto e maior aqui que na GPU porque o efeito e por
+            // vertice (48x48) e a interpolacao dilui a faixa fina.
+            // (Misturar para um tom fixo de espuma aqui escureceria
+            // as cristas, que ja sao claras: neste caminho a cor e
+            // luz modulada, entao espuma soma luz.)
+            const float foamAmt = std::clamp(foam + rippleFoam * 1.8f, 0.0f, 1.0f);
+            const float light = std::clamp(0.30f + 0.70f * crest + foamAmt * 0.45f +
+                                           shore * 0.45f,
                                            0.0f, 1.0f);
             const Color tint(0.30f + 0.70f * light,
                              0.45f + 0.55f * light,
