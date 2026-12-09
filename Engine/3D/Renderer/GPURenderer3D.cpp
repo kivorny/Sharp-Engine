@@ -526,11 +526,15 @@ void main() {
         // quase nada com o angulo), com contraste forte — faixas escuras
         // chegam perto de zero e as claras perto de um, como na caverna.
         // Giram bem devagar com o tempo para o ceu parecer vivo.
-        float streaks = rayNoise(a * 7.0 + uTime * 0.0015, 7.0) * 0.65 +
-                        rayNoise(a * 13.0 + 5.0, 13.0) * 0.35;
+        float streaks = rayNoise(a * 7.0 + uTime * 0.012, 7.0) * 0.50 +
+                        rayNoise(a * 13.0 - uTime * 0.008 + 5.0, 13.0) * 0.30 +
+                        rayNoise(a * 29.0 + uTime * 0.02 + 3.0, 29.0) * 0.20;
         streaks = smoothstep(0.30, 0.75, streaks);
         // O feixe se dispersa devagar ao se afastar do sol.
         float alongFade = exp(-angle / (shaftRadius * 1.4));
+        // Raios crepusculares: no fim de tarde os feixes ficam mais longos
+        // e mais quentes, como luz atravessando nuvens baixas.
+        alongFade = mix(alongFade, exp(-angle / (shaftRadius * 2.2)), sunsetFactor);
 
         // Poeira no ar dentro do feixe: brilho fino, animado devagar,
         // que so existe onde o feixe existe — fora dele, zero.
@@ -557,8 +561,15 @@ void main() {
         float disc = 1.0 - smoothstep(sunR - edge, sunR + edge, angle);
         float r = clamp(angle / sunR, 0.0, 1.0);
         float mu = sqrt(max(1.0 - r * r, 0.0));
+        // Leve tremulacao do ar sobre o disco (cintilacao atmosferica).
+        mu *= 0.97 + 0.03 * rayNoise(r * 40.0 + uTime * 0.6, 40.0);
         vec3 limb = pow(vec3(mu), vec3(0.40, 0.50, 0.65)); // borda mais avermelhada
-        vec3 discColor = mix(vec3(1.0, 0.97, 0.92), vec3(1.0, 0.62, 0.32), sunsetFactor) *
+        // Extincao atmosferica real: perto do horizonte o disco atravessa
+        // muito mais ar, perde o azul e o verde e fica laranja/vermelho.
+        float sunH = max(sunHeight, 0.0);
+        float sunAirMass = min(1.0 / (sunH + 0.15 * pow(sunH + 0.02, 0.35) + 0.02), 14.0);
+        vec3 discExt = exp(-vec3(0.02, 0.06, 0.14) * sunAirMass);
+        vec3 discColor = mix(vec3(1.0, 0.97, 0.92), vec3(1.0, 0.62, 0.32), sunsetFactor) * discExt *
                          max(uSunDiscIntensity, 0.0) * 1.05 * (0.30 + 0.70 * limb);
         // Corona do disco: so o termo proximo e forte; os termos largos
         // foram cortados (0.32 -> 0.16 e 0.10 -> 0.04) porque, somados
@@ -756,7 +767,13 @@ vec3 skyColor(vec3 dir, vec3 L) {
     c += uSkyHorizonColor.rgb * 0.08 * exp(-h * 12.0);
     float s = max(dot(dir, L), 0.0);
     float day = smoothstep(-0.1, 0.1, L.y);
-    c += uLightColor * vec3(1.0, 0.85, 0.65) * (pow(s, 8.0) * 0.35 + pow(s, 64.0) * 0.6) * day;
+    c += uLightColor * vec3(1.0, 0.85, 0.65) * (pow(s, 8.0) * 0.30 + pow(s, 64.0) * 0.5) * day;
+    // Halo Mie do sol refletido (mesmo modelo do ceu): o reflexo do sol
+    // na agua ganha a aureola quente que o ceu mostra em volta dele.
+    float g = 0.82;
+    float mie = (1.0 - g * g) / (12.566 * pow(max(1.0 + g * g - 2.0 * g * s, 1e-4), 1.5));
+    float sunset = 1.0 - smoothstep(0.0, 0.45, abs(L.y));
+    c += uLightColor * mix(vec3(1.0, 0.9, 0.78), vec3(1.0, 0.5, 0.22), sunset) * mie * 0.05 * day;
     return c;
 }
 
@@ -862,6 +879,13 @@ void main() {
     vec3 absorp = vec3(0.32, 0.10, 0.045);
     vec3 atten = exp(-absorp * tG);
     vec3 terrain = uDeepColor.rgb * (0.55 + 0.45 * vnoise(p * 0.35));
+    // Causticas: a luz do sol focada pelas ondas desenha uma rede
+    // brilhante e tremida no fundo, visivel olhando de cima.
+    vec2 cp = (p + refrDir.xz * 1.5) * 0.9 * max(uWaveScale, 0.05);
+    float c1 = 1.0 - abs(vnoise(cp + uTime * 0.35) * 2.0 - 1.0);
+    float c2 = 1.0 - abs(vnoise(cp * 1.7 - uTime * 0.28 + 7.3) * 2.0 - 1.0);
+    float caustic = pow(c1 * c2, 6.0) * 2.2;
+    terrain += uShallowColor.rgb * caustic * max(L.y, 0.0) * day * detail;
     vec3 Lg = terrain * max(dot(vec3(0.0, 1.0, 0.0), -refrDir), 0.0);
     vec3 Ed0 = 3.14159 * refl;
     vec3 Ldf0 = (0.33 * 0.02 / absorp) * (Ed0 / 3.14159);
@@ -896,6 +920,10 @@ void main() {
     float a2 = rough * rough;
     float dGGX = a2 / (3.14159 * pow(nDotH * nDotH * (a2 - 1.0) + 1.0, 2.0));
     float sparkle = 0.75 + 0.5 * vnoise(currentP * 6.0 + uTime * 2.0);
+    // Cintilas: pontos minusculos que piscam no caminho do sol, como
+    // o mar de verdade em dia ensolarado.
+    float glintCell = hash12(floor(currentP * 14.0) + floor(uTime * 6.0));
+    sparkle += smoothstep(0.985, 1.0, glintCell) * 6.0 * detail;
     // Ls (kentril0): brilho direto do sol; o peso de Fresnel entra uma
     // unica vez na composicao abaixo, nao aqui dentro.
     float spec = dGGX * nDotL * 0.6 * sparkle;
@@ -909,7 +937,7 @@ void main() {
     // a agua continua espelhando o ceu, mas com o tom da agua — sem
     // isso, mudar a cor no inspetor quase nao aparecia no angulo baixo
     // da camera do editor, onde o Fresnel domina.
-    vec3 reflTinted = mix(refl, uShallowColor.rgb, 0.40);
+    vec3 reflTinted = mix(refl, uShallowColor.rgb * mix(0.2, 1.0, day), 0.28);
     vec3 color = fresnel * (reflTinted + sunSpec) + transmittance * body;
 
     // Espuma organica nas cristas (com textura de ruido, nao faixas).
