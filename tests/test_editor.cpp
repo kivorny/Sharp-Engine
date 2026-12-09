@@ -1655,6 +1655,87 @@ void TestMeshPreviewModalButtons() {
     std::cout << "  ✓ Mesh preview modal buttons passed!" << std::endl;
 }
 
+void TestPlayWaterInteraction() {
+    std::cout << "[Test] Play physics: cube falls into water (buoyancy + splash ripples)..." << std::endl;
+
+    const std::string testDir = "tests/temp_editor_play_water";
+    CleanTestDir(testDir);
+    std::string err;
+    assert(Functions::MainFunctions::CreateNewProject("PlayWaterProject", testDir, &err));
+    fs::path projPath = fs::path(testDir) / "PlayWaterProject";
+
+    const int w = 1024;
+    const int h = 720;
+    Interface::ImGuiSoftwareRenderer::Init(w, h);
+
+    Interface::EditorView editorView;
+    assert(editorView.OpenProject(projPath.string()));
+    editorView.GetFunctions().CreateNewScene3D("Cena3D.shcn");
+    auto cena = editorView.GetFunctions().GetRootNode();
+    assert(cena && cena->type == Functions::EditorTools::kCena3DType);
+
+    // Água na origem, densidade 1.0.
+    auto water = editorView.GetFunctions().AddNode(
+        cena, "Água", Functions::EditorTools::kWater3DType);
+    assert(water);
+    water->position[1] = 0.0f;
+    water->waterDensity = 1.0f;
+    water->waterWidth = 20.0f;
+    water->waterLength = 20.0f;
+
+    // Cubo dinâmico leve (massa 0.5) a 3 m acima da água + cubo sem corpo.
+    auto cube = editorView.GetFunctions().AddNode(cena, "Cubo", "MeshInstance3D");
+    assert(cube);
+    cube->position[0] = 0.0f;
+    cube->position[1] = 3.0f;
+    cube->position[2] = 0.0f;
+    cube->isRigidBody = true;
+    cube->bodyType = Functions::PhysicsBodyType::Dynamic;
+    cube->mass = 0.5f;
+    auto staticCube = editorView.GetFunctions().AddNode(cena, "CuboParado", "MeshInstance3D");
+    assert(staticCube);
+    staticCube->position[0] = 0.0f;
+    staticCube->position[1] = 3.0f;
+    staticCube->position[2] = 2.0f;
+
+    editorView.SetWorkspaceMode(Interface::WorkspaceMode::Mode3D);
+    Renderer::Framebuffer fb(w, h, Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+    auto frame = [&]() {
+        Input::Input::NewFrame();
+        Interface::ImGuiSoftwareRenderer::NewFrame(1.0f / 60.0f, w, h);
+        editorView.UpdateAndRender();
+        ImGui::Render();
+        fb.Clear(Renderer::Color(0.051f, 0.067f, 0.090f, 1.0f));
+        Interface::ImGuiSoftwareRenderer::RenderDrawData(ImGui::GetDrawData(), fb);
+    };
+    for (int i = 0; i < 3; ++i) frame();
+    assert(!editorView.IsPlayPhysicsBuilt());
+
+    editorView.GetFunctions().SetPlayState(Functions::EditorPlayState::Playing);
+    assert(editorView.IsPlaying());
+    for (int i = 0; i < 90; ++i) frame(); // 1.5 s: já caiu e entrou na água
+    assert(editorView.IsPlayPhysicsBuilt());
+    assert(editorView.GetPlayBodyCount() == 1u); // só o cubo dinâmico
+    assert(cube->position[1] < 3.0f);            // caiu de verdade
+    assert(editorView.GetPlayRippleCount() > 0); // splash registrado
+    for (int i = 0; i < 150; ++i) frame(); // 4 s no total: flutuando
+    assert(cube->position[1] < 1.0f && cube->position[1] > -0.6f);
+    // O cubo sem corpo físico não se mexeu.
+    assert(staticCube->position[1] == 3.0f);
+
+    // Parar o Play restaura a posição original e limpa a física.
+    editorView.GetFunctions().SetPlayState(Functions::EditorPlayState::Stopped);
+    for (int i = 0; i < 3; ++i) frame();
+    assert(!editorView.IsPlayPhysicsBuilt());
+    assert(editorView.GetPlayBodyCount() == 0u);
+    assert(cube->position[1] == 3.0f);
+    assert(editorView.GetPlayRippleCount() == 0);
+
+    Interface::ImGuiSoftwareRenderer::Shutdown();
+    CleanTestDir(testDir);
+    std::cout << "  ✓ Play water interaction passed!" << std::endl;
+}
+
 void TestEditorViewportTextureUpdates() {
     std::cout << "[Test] Editor Viewport Texture Updates (2D/3D frames reach the displayed texture)..." << std::endl;
 
@@ -1955,6 +2036,7 @@ int main() {
 #if defined(SHARP_TEST_FULL_EDITOR)
     TestEditorViewUIAndHubFlow();
     TestMeshPreviewModalButtons();
+    TestPlayWaterInteraction();
     TestEditorMainScenePlayFlow();
     TestEditorViewportTextureUpdates();
     TestEditorJoystickDirection();

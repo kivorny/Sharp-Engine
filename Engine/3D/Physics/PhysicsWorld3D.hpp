@@ -22,6 +22,12 @@ public:
     float restitution = 0.0f;
     float friction = 0.5f;
     float linearDamping = 0.0f;
+    // Densidade do corpo em relação à água (1.0 = mesma densidade da
+    // água). O empuxo equilibra a gravidade quando a fração submersa
+    // chega a density / waterDensity: abaixo de 1 o corpo flutua com
+    // parte fora d'água, acima de 1 ele afunda. 1.0 mantém o
+    // comportamento antigo (neutro quando totalmente submerso).
+    float density = 1.0f;
     bool enabled = true;
 
     explicit RigidBody3D(BodyType3D bodyType = BodyType3D::Dynamic) noexcept

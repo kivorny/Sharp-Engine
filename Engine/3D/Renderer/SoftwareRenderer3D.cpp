@@ -240,6 +240,62 @@ void SoftwareRenderer3D::DrawMeshPart(const Geometry::Mesh3D& mesh, const Math::
     }
 }
 
+void SoftwareRenderer3D::AddWaterRipple(const Math::Vector3& position,
+                                        float strength, float time) noexcept {
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
+        !std::isfinite(position.z) || !std::isfinite(strength) ||
+        !std::isfinite(time)) {
+        return;
+    }
+    // Prefere um slot livre/expirado; sem nenhum, reutiliza o mais antigo.
+    int slot = 0;
+    float oldest = m_WaterRipples[0].birthTime;
+    for (int i = 0; i < 8; ++i) {
+        const float age = time - m_WaterRipples[i].birthTime;
+        if (m_WaterRipples[i].strength <= 0.001f || age > 4.5f) {
+            slot = i;
+            break;
+        }
+        if (m_WaterRipples[i].birthTime < oldest) {
+            oldest = m_WaterRipples[i].birthTime;
+            slot = i;
+        }
+    }
+    m_WaterRipples[slot] = {position, std::clamp(strength, 0.0f, 2.0f), time};
+}
+
+void SoftwareRenderer3D::ClearWaterRipples() noexcept {
+    for (auto& ripple : m_WaterRipples) ripple = {};
+}
+
+int SoftwareRenderer3D::GetWaterRippleCount(float time) const noexcept {
+    if (!std::isfinite(time)) return 0;
+    int count = 0;
+    for (const auto& ripple : m_WaterRipples) {
+        const float age = time - ripple.birthTime;
+        if (ripple.strength > 0.001f && age >= 0.0f && age <= 4.5f) ++count;
+    }
+    return count;
+}
+
+float SoftwareRenderer3D::RippleEffect(float worldX, float worldZ, float time) const noexcept {
+    float effect = 0.0f;
+    for (const auto& ripple : m_WaterRipples) {
+        const float age = time - ripple.birthTime;
+        if (ripple.strength <= 0.001f || age < 0.0f || age > 4.5f) continue;
+        const float dx = worldX - ripple.position.x;
+        const float dz = worldZ - ripple.position.z;
+        const float radius = std::sqrt(dx * dx + dz * dz);
+        const float ring = std::sin(radius * 10.0f - age * 7.5f);
+        const float envelope = std::exp(-radius * 0.28f) * std::exp(-age * 0.52f);
+        const float fadeIn = std::clamp(age / 0.12f, 0.0f, 1.0f);
+        const float fadeOut = 1.0f - std::clamp((age - 3.2f) / 1.3f, 0.0f, 1.0f);
+        effect += std::clamp((ring - 0.72f) / 0.28f, 0.0f, 1.0f) *
+                  envelope * ripple.strength * fadeIn * fadeOut;
+    }
+    return effect;
+}
+
 void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
                                    float width,
                                    float length,
@@ -282,7 +338,12 @@ void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
                                  time * waveSpeed * 1.35f;
             const float wave = std::sin(phaseA) + std::cos(phaseB) * 0.45f +
                                std::sin(phaseC) * 0.22f;
-            const float y = position.y + wave * waveHeight;
+            // Anel de impacto: levanta um pouco a superfície e vira
+            // espuma (o `ripple` entra no `light` abaixo). O peso é
+            // maior que na GPU porque aqui o efeito é por vértice
+            // (48x48) e a interpolação dilui o anel fino.
+            const float ripple = RippleEffect(position.x + localX, position.z + localZ, time);
+            const float y = position.y + wave * waveHeight + ripple * 0.18f;
             const float slopeX = std::cos(phaseA) * waveHeight * 0.45f -
                                  std::sin(phaseB) * waveHeight * 0.1395f +
                                  std::cos(phaseC) * waveHeight * 0.1109f;
@@ -297,7 +358,8 @@ void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
             const float foam = foamT * foamT * (3.0f - 2.0f * foamT);
             const float edgeU = std::min(std::min(u, 1.0f - u), std::min(v, 1.0f - v));
             const float shore = 1.0f - std::clamp(edgeU / 0.06f, 0.0f, 1.0f);
-            const float light = std::clamp(0.30f + 0.70f * crest + foam * 0.45f + shore * 0.45f,
+            const float light = std::clamp(0.30f + 0.70f * crest + foam * 0.45f + shore * 0.45f +
+                                           ripple * 0.80f,
                                            0.0f, 1.0f);
             const Color tint(0.30f + 0.70f * light,
                              0.45f + 0.55f * light,

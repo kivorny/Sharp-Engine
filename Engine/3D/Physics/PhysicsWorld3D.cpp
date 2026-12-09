@@ -149,13 +149,23 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
             const float lower = body->position.y - radius;
             const float upper = body->position.y + radius;
             float submergedFraction = 0.0f;
-            if (upper > surface) {
+            if (upper <= surface) {
+                // Totalmente submerso (antes caía aqui em 0: sem empuxo
+                // nem arrasto, o corpo atravessava a água até o chão).
+                submergedFraction = 1.0f;
+            } else if (lower < surface) {
                 const float submergedDepth = std::clamp(surface - lower, 0.0f, radius * 2.0f);
                 submergedFraction = submergedDepth / std::max(radius * 2.0f, 1e-6f);
             }
 
             if (submergedFraction > 0.0f) {
-                acceleration -= gravity * (water.density * submergedFraction);
+                // Empuxo: a água empurra para cima com força proporcional
+                // à fração submersa e à densidade da água em relação à do
+                // corpo. Com density == water.density o corpo fica neutro
+                // quando totalmente submerso; mais leve flutua, mais
+                // pesado afunda.
+                const float bodyDensity = std::max(body->density, 0.05f);
+                acceleration -= gravity * ((water.density / bodyDensity) * submergedFraction);
                 const Math::Vector3 relativeFlow = water.flow - body->velocity;
                 const float drag = std::clamp(
                     water.drag * submergedFraction, 0.0f, 20.0f);

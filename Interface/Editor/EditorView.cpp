@@ -719,6 +719,7 @@ bool EditorView::IsPlaying() const noexcept {
 
 void EditorView::TriggerPlayToggle() {
     if (IsPlaying()) {
+        ClearPlayPhysics(true);
         m_Functions.SetPlayState(Functions::EditorPlayState::Stopped);
         return;
     }
@@ -751,8 +752,256 @@ void EditorView::SelectMainScene(const std::string& sceneRelativePath) {
 }
 
 void EditorView::TriggerRestartPlay() {
+    ClearPlayPhysics(true);
     m_Functions.SetPlayState(Functions::EditorPlayState::Stopped);
     m_Functions.SetPlayState(Functions::EditorPlayState::Playing);
+}
+
+// ════════════════════════════════════════════════════════════════
+//  Física 3D no Play: objetos x água
+// ════════════════════════════════════════════════════════════════
+//
+//  Por que nada acontecia antes: o PhysicsWorld3D já sabia flutuar,
+//  arrastar e avisar a entrada na água — mas ninguém o usava no
+//  editor. O Play era só um estado (Playing/Stopped) e a viewport
+//  desenhava os nós sempre na posição salva na cena.
+//
+//  Agora, ao apertar Play, o mundo físico é montado a partir da
+//  cena: cada MeshInstance3D/Node3D com "Corpo rígido" vira um corpo
+//  (esfera aproximada pelo tamanho do mesh), o primeiro Water3D
+//  visível vira a superfície de água (altura, densidade, correnteza
+//  e ondas do inspetor) e o chão fica 4 m abaixo da água, para o
+//  objeto poder afundar. Ao entrar na água com velocidade, o impacto
+//  vira um ripple (anel + espuma) no renderer; enquanto o objeto
+//  boia, ele balança com as ondas e solta anéis fracos. Ao parar,
+//  as posições originais voltam e nada do Play é salvo.
+
+float EditorView::ComputeNodeCollisionRadius(
+    const std::shared_ptr<Functions::SceneNode>& node) const {
+    if (!node) return 0.5f;
+    const float maxScale = std::max({std::abs(node->scale[0]),
+                                     std::abs(node->scale[1]),
+                                     std::abs(node->scale[2]), 0.01f});
+    // "Objeto 3D" raiz de modelo importado: só agrupa os filhos, sem
+    // geometria própria — o raio cobre as partes dele.
+    if (node->meshPartIndex == Functions::kMeshPartGroupOnly) {
+        float radius = 0.0f;
+        for (const auto& child : node->children) {
+            if (!child || !child->visible) continue;
+            const float childRadius = ComputeNodeCollisionRadius(child);
+            const float offset = std::sqrt(child->position[0] * child->position[0] +
+                                           child->position[1] * child->position[1] +
+                                           child->position[2] * child->position[2]);
+            radius = std::max(radius, childRadius + offset * maxScale);
+        }
+        return std::max(radius, 0.25f);
+    }
+    float largestExtent = 1.0f; // cubo padrão (1 x 1 x 1)
+    if (!node->meshPath.empty()) {
+        const auto it = m_MeshCache.find(node->meshPath);
+        if (it != m_MeshCache.end()) {
+            largestExtent = std::max(it->second.ComputeBounds().largestExtent, 0.01f);
+        }
+    } else if (m_EditorMeshesInitialized) {
+        largestExtent = std::max(m_CubeMesh.ComputeBounds().largestExtent, 0.01f);
+    }
+    return 0.5f * largestExtent * maxScale;
+}
+
+void EditorView::BuildPlayPhysics() {
+    ClearPlayPhysics(false);
+    auto root = m_Functions.GetRootNode();
+    if (!root) return;
+    EnsureEditorMeshes();
+
+    m_PlayPhysics.SetFixedTimeStep(1.0f / 60.0f);
+    m_PlayPhysics.SetMaxSubSteps(8);
+
+    std::shared_ptr<Functions::SceneNode> waterNode;
+    Math::Vector3 waterWorldPos{0.0f, 0.0f, 0.0f};
+
+    // Percorre a cena com o transform do pai (igual ao desenho):
+    // a posição do corpo é a posição no mundo; os filhos de um nó
+    // com corpo andam junto com ele, então não ganham corpo próprio.
+    std::function<void(const std::shared_ptr<Functions::SceneNode>&,
+                       const Math::Matrix4x4&)> visit;
+    visit = [&](const std::shared_ptr<Functions::SceneNode>& node,
+                const Math::Matrix4x4& parentMatrix) {
+        if (!node || !node->visible) return;
+        Math::Matrix4x4 localMatrix = Math::Matrix4x4::Identity();
+        if (node->type == "MeshInstance3D" || node->type == "Node3D") {
+            const Math::Transform3D nodeTransform(
+                Math::Vector3(node->position[0], node->position[1], node->position[2]),
+                Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
+                                            node->rotation[1] * kDegToRad,
+                                            node->rotation[2] * kDegToRad),
+                Math::Vector3(node->scale[0], node->scale[1], node->scale[2]));
+            localMatrix = nodeTransform.GetWorldMatrix();
+        }
+        const Math::Matrix4x4 worldMatrix = parentMatrix * localMatrix;
+
+        if (node->type == Functions::EditorTools::kWater3DType && !waterNode) {
+            waterNode = node;
+            waterWorldPos = worldMatrix.MultiplyPoint(Math::Vector3::Zero);
+        }
+
+        if ((node->type == "MeshInstance3D" || node->type == "Node3D") &&
+            node->isRigidBody) {
+            const Physics::BodyType3D bodyType =
+                node->bodyType == Functions::PhysicsBodyType::Static
+                    ? Physics::BodyType3D::Static
+                    : node->bodyType == Functions::PhysicsBodyType::Kinematic
+                          ? Physics::BodyType3D::Kinematic
+                          : Physics::BodyType3D::Dynamic;
+            auto body = m_PlayPhysics.CreateBody(bodyType);
+            body->position = worldMatrix.MultiplyPoint(Math::Vector3::Zero);
+            body->radius = ComputeNodeCollisionRadius(node);
+            body->SetMass(std::clamp(node->mass, 0.1f, 100.0f));
+            // Na água, a massa do nó vale como densidade relativa:
+            // abaixo de 1 o corpo flutua, acima de 1 ele afunda.
+            body->density = std::clamp(node->mass, 0.1f, 2.0f);
+            body->friction = std::clamp(node->friction, 0.0f, 1.0f);
+            body->restitution = std::clamp(node->bounce, 0.0f, 1.0f);
+            m_PlayBodies[node->id] = PlayBodyInfo{
+                node, body, parentMatrix.Inversed(), -100.0f};
+            m_PlayStartPositions[node->id] = {node->position[0],
+                                              node->position[1],
+                                              node->position[2]};
+            return; // filhos andam junto com o pai
+        }
+        for (const auto& child : node->children) visit(child, worldMatrix);
+    };
+    for (const auto& child : root->children) {
+        visit(child, Math::Matrix4x4::Identity());
+    }
+
+    if (waterNode) {
+        Physics::WaterSurface3D surface;
+        surface.height = waterWorldPos.y;
+        surface.density = std::clamp(waterNode->waterDensity, 0.1f, 2.0f);
+        surface.drag = 2.5f;
+        surface.waveHeight = waterNode->waterWaveHeight;
+        surface.waveSpeed = waterNode->waterWaveSpeed;
+        surface.waveScale = waterNode->waterWaveScale;
+        surface.flow = Math::Vector3(waterNode->waterFlow[0], 0.0f,
+                                     waterNode->waterFlow[2]);
+        m_PlayPhysics.SetWater(surface);
+        // Chão 4 m abaixo da água: o objeto pode afundar de verdade em
+        // vez de parar no plano do chão (y=0) no meio da água.
+        m_PlayPhysics.SetGroundPlane(surface.height - 4.0f);
+    } else {
+        m_PlayPhysics.ClearWater();
+        m_PlayPhysics.SetGroundPlane(0.0f);
+    }
+
+    // Entrada na água com velocidade vira splash: anel + espuma no
+    // ponto do impacto, com força proporcional à velocidade.
+    m_PlayPhysics.onWaterInteraction = [this](Physics::RigidBody3D& body,
+                                              const Physics::WaterInteraction3D& in) {
+        if (!in.entered || in.impactSpeed < 0.5f) return;
+        const float strength = std::clamp(in.impactSpeed / 8.0f, 0.2f, 1.5f);
+        m_PendingRipples.push_back(
+            PendingRipple{body.position.x, body.position.z, strength, m_SkyTime});
+        m_Functions.AddLog("[INFO] Splash! Objeto entrou na água.");
+    };
+
+    m_PlayPhysicsBuilt = true;
+    m_PlayPhysicsRoot = root;
+    if (!m_PlayBodies.empty()) {
+        m_Functions.AddLog("[INFO] Física 3D no Play: " +
+                           std::to_string(m_PlayBodies.size()) +
+                           (m_PlayBodies.size() == 1 ? " corpo." : " corpos."));
+    }
+}
+
+void EditorView::ClearPlayPhysics(bool restorePositions) {
+    if (restorePositions) {
+        for (const auto& [id, pos] : m_PlayStartPositions) {
+            const auto it = m_PlayBodies.find(id);
+            if (it != m_PlayBodies.end() && it->second.node) {
+                it->second.node->position[0] = pos[0];
+                it->second.node->position[1] = pos[1];
+                it->second.node->position[2] = pos[2];
+            }
+        }
+    }
+    m_PlayBodies.clear();
+    m_PlayStartPositions.clear();
+    m_PendingRipples.clear();
+    m_PlayPhysics.onWaterInteraction = nullptr;
+    m_PlayPhysics.Clear();
+    m_PlayPhysics.ClearWater();
+    if (m_GPURenderer3D) m_GPURenderer3D->ClearWaterRipples();
+    if (m_SoftwareRenderer3D) m_SoftwareRenderer3D->ClearWaterRipples();
+    m_PlayPhysicsBuilt = false;
+    m_PlayPhysicsRoot.reset();
+}
+
+void EditorView::StepPlayPhysics(float deltaTime) {
+    if (!m_PlayPhysicsBuilt) return;
+    m_PlayPhysics.Step(deltaTime);
+
+    for (auto& [id, info] : m_PlayBodies) {
+        (void)id;
+        if (!info.node || !info.body) continue;
+        // O corpo guarda a posição no mundo; o nó guarda a local ao pai.
+        const Math::Vector3 local = info.parentInverse.MultiplyPoint(info.body->position);
+        info.node->position[0] = local.x;
+        info.node->position[1] = local.y;
+        info.node->position[2] = local.z;
+    }
+
+    // Boiando na superfície, o objeto balança com as ondas e solta
+    // anéis fracos — a água continua "viva" ao redor dele.
+    if (m_PlayPhysics.HasWater()) {
+        for (auto& [id, info] : m_PlayBodies) {
+            (void)id;
+            if (!info.body || info.body->GetType() != Physics::BodyType3D::Dynamic) continue;
+            const float radius = std::max(info.body->radius, 0.001f);
+            const float surface = m_PlayPhysics.GetWaterSurfaceHeight(
+                info.body->position.x, info.body->position.z);
+            const float submerged = std::clamp(
+                (surface - (info.body->position.y - radius)) / (2.0f * radius), 0.0f, 1.0f);
+            const float speed = info.body->velocity.Length();
+            if (submerged > 0.05f && submerged < 0.95f && speed > 0.3f &&
+                m_SkyTime - info.lastBobRippleTime > 0.7f) {
+                info.lastBobRippleTime = m_SkyTime;
+                m_PendingRipples.push_back(PendingRipple{
+                    info.body->position.x, info.body->position.z, 0.25f, m_SkyTime});
+            }
+        }
+    }
+}
+
+void EditorView::DrainPendingRipples() {
+    if (m_PendingRipples.empty()) return;
+#if SHARP_EDITOR_HAS_GPU_3D
+    if (m_GPURenderer3D) {
+        for (const auto& ripple : m_PendingRipples) {
+            m_GPURenderer3D->AddWaterRipple(
+                Math::Vector3(ripple.x, 0.0f, ripple.z), ripple.strength, ripple.time);
+        }
+    }
+#else
+    if (m_SoftwareRenderer3D) {
+        for (const auto& ripple : m_PendingRipples) {
+            m_SoftwareRenderer3D->AddWaterRipple(
+                Math::Vector3(ripple.x, 0.0f, ripple.z), ripple.strength, ripple.time);
+        }
+    }
+#endif
+    m_PendingRipples.clear();
+}
+
+int EditorView::GetPlayRippleCount() const noexcept {
+    int count = static_cast<int>(m_PendingRipples.size());
+    if (m_GPURenderer3D) {
+        count = std::max(count, m_GPURenderer3D->GetWaterRippleCount(m_SkyTime));
+    }
+    if (m_SoftwareRenderer3D) {
+        count = std::max(count, m_SoftwareRenderer3D->GetWaterRippleCount(m_SkyTime));
+    }
+    return count;
 }
 
 void EditorView::TriggerMenuOption(const std::string& option) {
@@ -783,6 +1032,17 @@ void EditorView::TriggerMenuOption(const std::string& option) {
 
 void EditorView::Update(float deltaTime) {
     m_FrameDeltaTime = std::isfinite(deltaTime) ? std::max(deltaTime, 0.0f) : 0.0f;
+
+    // Física 3D no Play: os corpos rígidos da cena caem, flutuam e
+    // empurram a água; fora do Play nada é simulado e as posições
+    // originais voltam (o que acontece no Play não é salvo na cena).
+    if (IsPlaying()) {
+        auto root = m_Functions.GetRootNode();
+        if (!m_PlayPhysicsBuilt || m_PlayPhysicsRoot != root) BuildPlayPhysics();
+        StepPlayPhysics(deltaTime);
+    } else if (m_PlayPhysicsBuilt) {
+        ClearPlayPhysics(true);
+    }
 }
 
 void EditorView::UpdateAndRender() {
@@ -1280,6 +1540,8 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             drawSceneNode(child, Math::Matrix4x4::Identity());
         }
     }
+    // Impactos da física no Play viram ripple na água desenhada agora.
+    DrainPendingRipples();
     for (const auto& water : waterNodes) {
 #if SHARP_EDITOR_HAS_GPU_3D
         renderer->DrawWater(
@@ -2719,6 +2981,49 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 endInspectorCard();
             } else {
                 compactPosition();
+            }
+            // Física 3D no Play (Objeto 3D / Node3D): sem "Corpo rígido"
+            // o nó é só visual — cai na água sem quebrar onda nenhuma.
+            if (selected->type == "MeshInstance3D" || selected->type == "Node3D") {
+                if (beginInspectorCard("##InspectorPhysics3DCard")) {
+                    ImGui::TextDisabled("Física (no Play)");
+                    bool isBody = selected->isRigidBody;
+                    if (ImGui::Checkbox("Corpo rígido", &isBody)) {
+                        selected->isRigidBody = isBody;
+                        selectedChanged = true;
+                    }
+                    if (selected->isRigidBody) {
+                        const char* bodyLabels[] = {"Dinâmico", "Estático", "Cinemático"};
+                        int bodyIndex = selected->bodyType == Functions::PhysicsBodyType::Static
+                                            ? 1
+                                            : selected->bodyType == Functions::PhysicsBodyType::Kinematic
+                                                  ? 2
+                                                  : 0;
+                        ImGui::TextDisabled("Tipo de corpo");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::Combo("##physBodyType", &bodyIndex, bodyLabels, 3)) {
+                            selected->bodyType =
+                                bodyIndex == 1 ? Functions::PhysicsBodyType::Static
+                                : bodyIndex == 2 ? Functions::PhysicsBodyType::Kinematic
+                                                 : Functions::PhysicsBodyType::Dynamic;
+                            selectedChanged = true;
+                        }
+                        ImGui::TextDisabled("Massa");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        selectedChanged |= ImGui::DragFloat("##physMass", &selected->mass,
+                            0.05f, 0.1f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::TextDisabled("Na água: abaixo de 1 flutua, acima de 1 afunda.");
+                        ImGui::TextDisabled("Atrito");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        selectedChanged |= ImGui::DragFloat("##physFriction", &selected->friction,
+                            0.01f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::TextDisabled("Quique");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        selectedChanged |= ImGui::DragFloat("##physBounce", &selected->bounce,
+                            0.01f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    }
+                }
+                endInspectorCard();
             }
             if (selectedChanged) SetModified(true);
         } else {
