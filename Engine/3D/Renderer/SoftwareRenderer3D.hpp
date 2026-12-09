@@ -115,6 +115,14 @@ public:
                    float waveHeight,
                    float time,
                    const Camera3D& camera);
+    // Ondulações de impacto (mesma ideia do GPURenderer3D): até 8
+    // impactos recentes, cada um com centro, força e instante de
+    // nascimento (no mesmo relógio `time` do DrawWater). O anel
+    // expande, vira espuma e some em ~4.5 s. Sem impactos, a água
+    // é exatamente a de antes.
+    void AddWaterRipple(const Math::Vector3& position, float strength, float time) noexcept;
+    void ClearWaterRipples() noexcept;
+    [[nodiscard]] int GetWaterRippleCount(float time) const noexcept;
     void DrawShadow(const Geometry::Mesh3D& mesh,
                     const Math::Matrix4x4& modelMatrix,
                     const Camera3D& camera,
@@ -166,6 +174,17 @@ private:
     bool m_SkyEnabled = false;
     SkySettings m_SkySettings;
     SkyRenderer m_SkyRenderer;
+
+    // ── Ondulações de impacto na água ─────────────────────────
+    struct WaterRipple {
+        Math::Vector3 position{0.0f, 0.0f, 0.0f};
+        float strength = 0.0f;
+        float birthTime = 0.0f;
+    };
+    WaterRipple m_WaterRipples[8];
+    // Efeito (0..~1) de todos os impactos vivos num ponto da água,
+    // na mesma fórmula do shader da GPU (anel que expande + espuma).
+    [[nodiscard]] float RippleEffect(float worldX, float worldZ, float time) const noexcept;
 };
 
 } // namespace Sharp::Renderer

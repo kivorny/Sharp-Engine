@@ -158,6 +158,8 @@ public:
                    const Camera3D& camera);
     void AddWaterRipple(const Math::Vector3& position, float strength, float time) noexcept;
     void ClearWaterRipples() noexcept;
+    // Quantos impactos ainda estão vivos (idade 0..4.5 s) no relógio `time`.
+    [[nodiscard]] int GetWaterRippleCount(float time) const noexcept;
 
     void DrawGrid(const Camera3D& camera,
                   float spacing = 1.0f,
@@ -284,7 +286,7 @@ private:
     GLint m_wLightColor     = -1;
     GLint m_wFlow           = -1;
     GLint m_wFoam           = -1;
-    GLint m_wRipples[4]     = {-1, -1, -1, -1};
+    GLint m_wRipples[8]     = {-1, -1, -1, -1, -1, -1, -1, -1};
     GLint m_wRippleCount    = -1;
     GLuint m_WaterVAO       = 0;
     GLuint m_WaterVBO       = 0;
@@ -292,10 +294,10 @@ private:
     GLsizei m_WaterIndexCount = 0;
     struct WaterRipple {
         Math::Vector3 position{0.0f, 0.0f, 0.0f};
-        float strength = 1.0f;
+        float strength = 0.0f;
         float birthTime = 0.0f;
     };
-    WaterRipple m_WaterRipples[4];
+    WaterRipple m_WaterRipples[8];
 
     // ── GPU mesh cache ────────────────────────────────────────
     struct MeshGPU {

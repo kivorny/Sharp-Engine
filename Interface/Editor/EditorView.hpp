@@ -8,11 +8,13 @@
 #include "Engine/3D/Math/Vector3.hpp"
 #include "Engine/3D/Renderer/SoftwareRenderer3D.hpp"
 #include "Engine/3D/Renderer/GPURenderer3D.hpp"
+#include "Engine/3D/Physics/PhysicsWorld3D.hpp"
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 
 #include "Engine/3D/Geometry/Mesh3D.hpp"
 #include "Engine/3D/Loaders/OBJLoader.hpp"
+#include <array>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -119,6 +121,12 @@ public:
     void TriggerPlayToggle();
     void TriggerRestartPlay();
     void SelectMainScene(const std::string& sceneRelativePath);
+
+    // Física 3D no Play (test hooks): quantos corpos dinâmicos estão
+    // simulados e quantos impactos na água ainda estão vivos.
+    [[nodiscard]] bool IsPlayPhysicsBuilt() const noexcept { return m_PlayPhysicsBuilt; }
+    [[nodiscard]] size_t GetPlayBodyCount() const noexcept { return m_PlayBodies.size(); }
+    [[nodiscard]] int GetPlayRippleCount() const noexcept;
 
     // Project path
     [[nodiscard]] const std::string& GetCurrentProjectPath() const noexcept { return m_CurrentProjectPath; }
@@ -294,6 +302,41 @@ private:
     bool m_Show3DGrid = true;
     float m_FrameDeltaTime = 0.0f;
     float m_SkyTime = 0.0f;
+
+    // ── Física 3D no Play (água x objetos) ─────────────────────
+    // O mundo físico só existe durante o Play: ao apertar Play ele
+    // é montado a partir dos nós da cena (corpos rígidos + água) e
+    // ao parar ele é desfeito e as posições originais voltam — nada
+    // do que acontece no Play é salvo na cena.
+    Physics::PhysicsWorld3D m_PlayPhysics;
+    bool m_PlayPhysicsBuilt = false;
+    std::shared_ptr<Functions::SceneNode> m_PlayPhysicsRoot;
+    struct PlayBodyInfo {
+        std::shared_ptr<Functions::SceneNode> node;
+        std::shared_ptr<Physics::RigidBody3D> body;
+        // Inversa do transform do pai: o corpo guarda a posição no
+        // mundo e o nó guarda a posição local ao pai.
+        Math::Matrix4x4 parentInverse = Math::Matrix4x4::Identity();
+        float lastBobRippleTime = -100.0f;
+    };
+    std::unordered_map<uint32_t, PlayBodyInfo> m_PlayBodies;
+    std::unordered_map<uint32_t, std::array<float, 3>> m_PlayStartPositions;
+    // Impactos na água esperando para virar ripple no renderer
+    // (a física roda no Update e a água é desenhada depois, na viewport).
+    struct PendingRipple {
+        float x = 0.0f;
+        float z = 0.0f;
+        float strength = 0.0f;
+        float time = 0.0f;
+    };
+    std::vector<PendingRipple> m_PendingRipples;
+    void BuildPlayPhysics();
+    void ClearPlayPhysics(bool restorePositions);
+    void StepPlayPhysics(float deltaTime);
+    void DrainPendingRipples();
+    // Raio da esfera de colisão de um nó (a partir do mesh / escala).
+    [[nodiscard]] float ComputeNodeCollisionRadius(
+        const std::shared_ptr<Functions::SceneNode>& node) const;
     float m_Mobile3DRenderAccumulator = 1.0f / 30.0f;
     int m_LeftTouchId = -1;
     int m_RightTouchId = -1;

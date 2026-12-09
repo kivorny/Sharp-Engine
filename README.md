@@ -122,7 +122,7 @@ Header agregador: `#include "Engine/2D/Engine2D.hpp"`.
 | **Material** | `Material3D` estilo **PBR**: albedo, metallic, roughness, specular, emissive, AO, IOR, subsurface, mapas (albedo, normal, metallic, roughness, AO, emissive) e tiling/offset de UV. `FogSettings` para névoa por distância |
 | **Sky** | `SkyRenderer` / `SkySettings`: espalhamento Rayleigh/Mie, disco solar, estrelas e suporte a nuvens no renderizador geral. O viewport 3D do editor mantém nuvens e cirros desativados; os renderizadores GPU e software exibem o gradiente atmosférico até abaixo do horizonte e usam `groundColor` para a grade |
 | **Colisão** | `Collision3D`: testes esfera-esfera, AABB-AABB e esfera-AABB, além de raycasts contra esferas e AABBs |
-| **Física** | `PhysicsWorld3D` com passo fixo e subpassos, gravidade, corpos esféricos dinâmicos/estáticos/cinemáticos, plano de chão, superfícies de água com flutuação, densidade, arrasto e correnteza, além de eventos de entrada/saída da água |
+| **Física** | `PhysicsWorld3D` com passo fixo e subpassos, gravidade, corpos esféricos dinâmicos/estáticos/cinemáticos, plano de chão, superfícies de água com flutuação, densidade, arrasto e correnteza, além de eventos de entrada/saída da água. No Play do editor, nós `MeshInstance3D`/`Node3D` com "Corpo rígido" (inspetor: tipo, massa, atrito, quique) viram corpos — a massa vale como densidade na água (abaixo de 1 flutua, acima de 1 afunda) —, o `Water3D` da cena vira a superfície de água da física e a entrada na água gera splash: anel de ripple + espuma que expandem e somem (até 8 impactos, na GPU e no software). Ao parar o Play, as posições originais voltam. |
 | **Renderers** | Três caminhos de renderização — veja abaixo |
 
 **Renderizadores 3D:**

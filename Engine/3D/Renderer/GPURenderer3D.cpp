@@ -80,6 +80,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&, 
                               const Math::Vector3&, float, float, const Camera3D&) {}
 void GPURenderer3D::AddWaterRipple(const Math::Vector3&, float, float) noexcept {}
 void GPURenderer3D::ClearWaterRipples() noexcept {}
+int GPURenderer3D::GetWaterRippleCount(float) const noexcept { return 0; }
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
                                const Camera3D&, float, float) {}
 void GPURenderer3D::DrawGrid(const Camera3D&, float, const Color&) {}
@@ -570,7 +571,7 @@ uniform float uWaveScale;
 uniform float uTime;
 uniform vec2 uFlow;
 uniform float uFoamIntensity;
-uniform vec4 uRipples[4];
+uniform vec4 uRipples[8];
 uniform int uRippleCount;
 in vec3 vWorldPos;
 in vec2 vPlaneUv;
@@ -686,7 +687,7 @@ void main() {
 
     // Ondulacoes de impacto
     float rippleEffect = 0.0;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 8; ++i) {
         if (i >= uRippleCount) break;
         vec4 ripple = uRipples[i];
         float age = uTime - ripple.z;
@@ -953,7 +954,7 @@ bool GPURenderer3D::CompileShaders() {
         m_wFlow = glGetUniformLocation(m_WaterProg, "uFlow");
         m_wFoam = glGetUniformLocation(m_WaterProg, "uFoamIntensity");
         m_wRippleCount = glGetUniformLocation(m_WaterProg, "uRippleCount");
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 8; ++i) {
             const std::string name = "uRipples[" + std::to_string(i) + "]";
             m_wRipples[i] = glGetUniformLocation(m_WaterProg, name.c_str());
         }
@@ -1277,9 +1278,15 @@ void GPURenderer3D::AddWaterRipple(const Math::Vector3& position,
         !std::isfinite(time)) {
         return;
     }
+    // Prefere um slot livre/expirado; sem nenhum, reutiliza o mais antigo.
     int slot = 0;
     float oldest = m_WaterRipples[0].birthTime;
-    for (int i = 1; i < 4; ++i) {
+    for (int i = 0; i < 8; ++i) {
+        const float age = time - m_WaterRipples[i].birthTime;
+        if (m_WaterRipples[i].strength <= 0.001f || age > 4.5f) {
+            slot = i;
+            break;
+        }
         if (m_WaterRipples[i].birthTime < oldest) {
             oldest = m_WaterRipples[i].birthTime;
             slot = i;
@@ -1290,6 +1297,16 @@ void GPURenderer3D::AddWaterRipple(const Math::Vector3& position,
 
 void GPURenderer3D::ClearWaterRipples() noexcept {
     for (auto& ripple : m_WaterRipples) ripple = {};
+}
+
+int GPURenderer3D::GetWaterRippleCount(float time) const noexcept {
+    if (!std::isfinite(time)) return 0;
+    int count = 0;
+    for (const auto& ripple : m_WaterRipples) {
+        const float age = time - ripple.birthTime;
+        if (ripple.strength > 0.001f && age >= 0.0f && age <= 4.5f) ++count;
+    }
+    return count;
 }
 
 void GPURenderer3D::DrawWater(const Math::Vector3& position,
@@ -1400,7 +1417,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
                 std::clamp(flow.z, -20.0f, 20.0f));
     glUniform1f(m_wFoam, std::clamp(foamIntensity, 0.0f, 2.0f));
     int rippleCount = 0;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 8; ++i) {
         const auto& ripple = m_WaterRipples[i];
         const float age = time - ripple.birthTime;
         if (!std::isfinite(ripple.birthTime) || age < 0.0f || age > 4.5f ||

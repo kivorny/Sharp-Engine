@@ -1266,6 +1266,143 @@ void TestOBJParts() {
     std::cout << "  ✓ OBJ parts tests passed!" << std::endl;
 }
 
+void TestWaterBuoyancyAndImpact() {
+    std::cout << "[Test] Water buoyancy by density + impact events..." << std::endl;
+
+    auto makeWorld = []() {
+        Physics::PhysicsWorld3D world;
+        world.SetFixedTimeStep(1.0f / 120.0f);
+        world.SetGroundPlane(-10.0f);
+        Physics::WaterSurface3D surface;
+        surface.height = 0.0f;
+        surface.density = 1.0f;
+        surface.drag = 2.5f;
+        surface.waveHeight = 0.0f;
+        surface.waveSpeed = 0.0f;
+        world.SetWater(surface);
+        return world;
+    };
+
+    // Leve (densidade 0.5): cai de 3 m, entra na água com impacto e
+    // para flutuando com o centro perto da superfície (metade fora).
+    {
+        auto world = makeWorld();
+        auto body = world.CreateBody();
+        body->position = {0.0f, 3.0f, 0.0f};
+        body->radius = 0.5f;
+        body->SetMass(0.5f);
+        body->density = 0.5f;
+        int entered = 0;
+        float impact = 0.0f;
+        world.onWaterInteraction = [&](Physics::RigidBody3D&,
+                                       const Physics::WaterInteraction3D& in) {
+            if (in.entered) {
+                ++entered;
+                impact = in.impactSpeed;
+            }
+        };
+        for (int i = 0; i < 600; ++i) world.Step(1.0f / 60.0f);
+        // >= 1: o corpo pode sair da água e entrar de novo enquanto
+        // balança antes de assentar (o impacto é o da primeira entrada).
+        assert(entered >= 1);
+        assert(impact > 1.0f); // de 3 m: ~7.7 m/s na entrada
+        assert(body->position.y > -0.3f && body->position.y < 0.3f);
+        assert(std::abs(body->velocity.y) < 0.5f);
+    }
+
+    // Neutro (densidade 1.0): afunda até parar totalmente submerso
+    // (o arrasto mata o embalo da queda a ~3 m de profundidade) e
+    // fica parado ali — nem volta à superfície, nem vai ao chão.
+    {
+        auto world = makeWorld();
+        auto body = world.CreateBody();
+        body->position = {0.0f, 3.0f, 0.0f};
+        body->radius = 0.5f;
+        body->SetMass(1.0f);
+        body->density = 1.0f;
+        for (int i = 0; i < 600; ++i) world.Step(1.0f / 60.0f);
+        assert(body->position.y <= -0.5f && body->position.y > -9.0f);
+        assert(std::abs(body->velocity.y) < 0.5f);
+    }
+
+    // Pesado (densidade 1.5): afunda até o chão, sem parar na superfície.
+    {
+        auto world = makeWorld();
+        auto body = world.CreateBody();
+        body->position = {0.0f, 3.0f, 0.0f};
+        body->radius = 0.5f;
+        body->SetMass(1.5f);
+        body->density = 1.5f;
+        for (int i = 0; i < 600; ++i) world.Step(1.0f / 60.0f);
+        assert(body->position.y < -1.0f);
+    }
+
+    std::cout << "  ✓ Water buoyancy by density + impact events passed!" << std::endl;
+}
+
+void TestSoftwareWaterRipples() {
+    std::cout << "[Test] Software water impact ripples..." << std::endl;
+
+    constexpr int width = 128;
+    constexpr int height = 128;
+    auto renderBrightness = [width, height](bool withRipple, float time) {
+        auto fb = std::make_shared<Renderer::Framebuffer>(
+            width, height, Renderer::Color::Black);
+        auto db = std::make_shared<Renderer::DepthBuffer>(width, height);
+        Renderer::SoftwareRenderer3D renderer(fb, db);
+        if (withRipple) renderer.AddWaterRipple({0.0f, 0.0f, 0.0f}, 1.5f, 1.0f);
+        Renderer::Camera3D camera;
+        camera.position = {0.0f, 6.0f, 8.0f};
+        camera.target = {0.0f, 0.0f, 0.0f};
+        camera.aspectRatio = 1.0f;
+        camera.fov = 1.04719755f;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 100.0f;
+        renderer.Clear(Renderer::Color::Black, 1.0f);
+        renderer.DrawWater({0.0f, 0.0f, 0.0f}, 10.0f, 10.0f,
+                           Renderer::Color(0.10f, 0.58f, 0.62f, 0.8f),
+                           0.9f, 0.3f, time, camera);
+        double sum = 0.0;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const Renderer::Color px = fb->GetPixelColor(x, y);
+                sum += px.r + px.g + px.b;
+            }
+        }
+        return std::make_pair(sum, renderer.GetWaterRippleCount(time));
+    };
+
+    // Limite de 8 impactos: 10 adicionados, no máximo 8 vivos.
+    {
+        auto fb = std::make_shared<Renderer::Framebuffer>(
+            width, height, Renderer::Color::Black);
+        auto db = std::make_shared<Renderer::DepthBuffer>(width, height);
+        Renderer::SoftwareRenderer3D renderer(fb, db);
+        for (int i = 0; i < 10; ++i) {
+            renderer.AddWaterRipple({static_cast<float>(i), 0.0f, 0.0f},
+                                    1.0f, 1.0f);
+        }
+        assert(renderer.GetWaterRippleCount(1.2f) == 8);
+        assert(renderer.GetWaterRippleCount(6.0f) == 0); // expirou (> 4.5 s)
+        renderer.ClearWaterRipples();
+        assert(renderer.GetWaterRippleCount(1.2f) == 0);
+    }
+
+    // O anel jovem clareia a água (espuma) em relação a sem impacto,
+    // e depois de expirar a água volta a ser a mesma de antes.
+    const auto plain = renderBrightness(false, 1.3f);
+    const auto rippled = renderBrightness(true, 1.3f);
+    assert(rippled.second == 1);
+    assert(rippled.first > plain.first * 1.02);
+    const auto expired = renderBrightness(true, 6.0f);
+    assert(expired.second == 0);
+    // Mesmo instante, sem ripple vivo: a água é idêntica à sem impacto.
+    const auto plain6 = renderBrightness(false, 6.0f);
+    assert(std::abs(expired.first - plain6.first) < plain6.first * 0.001);
+
+    std::cout << "  ✓ Software water impact ripples passed!" << std::endl;
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
@@ -1287,6 +1424,8 @@ void RunEngine3DTests() {
     TestSkyGroundWithoutHaze();
     TestSunDiscReadableOnMobile();
     TestCollision3DAndPhysicsWorld();
+    TestWaterBuoyancyAndImpact();
+    TestSoftwareWaterRipples();
     TestSoftwareRenderer3DShadows();
     std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
 }
