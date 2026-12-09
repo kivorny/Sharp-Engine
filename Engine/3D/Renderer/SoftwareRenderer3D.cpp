@@ -389,37 +389,66 @@ void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
                                    float waveHeight,
                                    float time,
                                    const Camera3D& camera) {
+    // Compatibilidade: cor profunda derivada da rasa, mesma regra do
+    // carregamento de cenas antigas (vermelho some mais, azul menos).
+    const Color deep(color.r * 0.18f, color.g * 0.36f, color.b * 0.72f, color.a);
+    DrawWater(position, width, length, color, deep, waveSpeed, waveHeight,
+              1.0f, 0.5f, 1.0f, Math::Vector3::Zero, 1.0f, time, camera);
+}
+
+void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
+                                   float width,
+                                   float length,
+                                   const Color& shallowColor,
+                                   const Color& deepColor,
+                                   float waveSpeed,
+                                   float waveHeight,
+                                   float waveScale,
+                                   float choppiness,
+                                   float specularIntensity,
+                                   const Math::Vector3& flow,
+                                   float foamIntensity,
+                                   float time,
+                                   const Camera3D& camera) {
     if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
         !std::isfinite(position.z) || !std::isfinite(width) ||
         !std::isfinite(length) || !std::isfinite(waveSpeed) ||
-        !std::isfinite(waveHeight) || !std::isfinite(time) ||
+        !std::isfinite(waveHeight) || !std::isfinite(waveScale) ||
+        !std::isfinite(choppiness) || !std::isfinite(specularIntensity) ||
+        !std::isfinite(flow.x) || !std::isfinite(flow.z) ||
+        !std::isfinite(foamIntensity) || !std::isfinite(time) ||
         width <= 0.0f || length <= 0.0f) {
         return;
     }
 
     // Tres ondas direcionais (antes eram duas senoides) + 48x48
     // segmentos (antes 24x24): a superficie ganha cristas visiveis
-    // em vez de parecer um plano liso. A cor por vertice clareia as
-    // cristas e a borda (espuma rasa), e o material fica bem mais
-    // liso (roughness 0.08) para o brilho do sol aparecer.
+    // em vez de parecer um plano liso. A cor por vertice vem das
+    // cores do inspetor — o corpo e a cor profunda, as cristas e a
+    // borda clareiam para a cor rasa — e o material fica bem mais
+    // liso (roughness 0.08) para o brilho do sol aparecer. Antes o
+    // tom por vertice era um azul fixo (0.30/0.45/0.55), entao a cor
+    // escolhida no inspetor quase nao aparecia neste caminho.
     constexpr int segments = 48;
     Geometry::Mesh3D mesh;
     mesh.vertices.reserve((segments + 1) * (segments + 1));
     mesh.indices.reserve(segments * segments * 6);
-    const Color lightAlbedo(
-        color.r + (1.0f - color.r) * 0.35f,
-        color.g + (1.0f - color.g) * 0.35f,
-        color.b + (1.0f - color.b) * 0.35f,
-        color.a);
+    const float freqScale = std::clamp(waveScale, 0.05f, 8.0f);
+    const float foamEnergy = std::clamp(waveHeight * 2.2f, 0.2f, 1.6f) *
+                             (0.45f + 0.55f * std::clamp(choppiness, 0.0f, 1.0f));
     for (int z = 0; z <= segments; ++z) {
         const float v = static_cast<float>(z) / segments;
         const float localZ = (v - 0.5f) * length;
         for (int x = 0; x <= segments; ++x) {
             const float u = static_cast<float>(x) / segments;
             const float localX = (u - 0.5f) * width;
-            const float phaseA = (localX + localZ) * 0.45f + time * waveSpeed;
-            const float phaseB = (localX - localZ) * 0.31f - time * waveSpeed * 0.72f;
-            const float phaseC = (localX * 0.8f - localZ * 0.6f) * 0.63f +
+            // A correnteza desloca as ondas (como no vertex shader da
+            // GPU); os impactos continuam em coordenadas de mundo.
+            const float sampleX = localX - flow.x * time * 0.025f;
+            const float sampleZ = localZ - flow.z * time * 0.025f;
+            const float phaseA = (sampleX + sampleZ) * 0.45f * freqScale + time * waveSpeed;
+            const float phaseB = (sampleX - sampleZ) * 0.31f * freqScale - time * waveSpeed * 0.72f;
+            const float phaseC = (sampleX * 0.8f - sampleZ * 0.6f) * 0.63f * freqScale +
                                  time * waveSpeed * 1.35f;
             const float wave = std::sin(phaseA) + std::cos(phaseB) * 0.45f +
                                std::sin(phaseC) * 0.22f;
@@ -431,18 +460,25 @@ void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
             const float rippleFoam = RippleFoam(position.x + localX,
                                                 position.z + localZ, time);
             const float y = position.y + wave * waveHeight + rippleDisp;
-            const float slopeX = std::cos(phaseA) * waveHeight * 0.45f -
-                                 std::sin(phaseB) * waveHeight * 0.1395f +
-                                 std::cos(phaseC) * waveHeight * 0.1109f;
-            const float slopeZ = std::cos(phaseA) * waveHeight * 0.45f +
-                                 std::sin(phaseB) * waveHeight * 0.1395f -
-                                 std::cos(phaseC) * waveHeight * 0.0832f;
+            const float slopeX = std::cos(phaseA) * waveHeight * 0.45f * freqScale -
+                                 std::sin(phaseB) * waveHeight * 0.1395f * freqScale +
+                                 std::cos(phaseC) * waveHeight * 0.1109f * freqScale;
+            const float slopeZ = std::cos(phaseA) * waveHeight * 0.45f * freqScale +
+                                 std::sin(phaseB) * waveHeight * 0.1395f * freqScale -
+                                 std::cos(phaseC) * waveHeight * 0.0832f * freqScale;
             const Math::Vector3 normal = Math::Vector3(-slopeX, 1.0f, -slopeZ).Normalized();
             // Crista (0..1) clareia o vertice; a borda do plano vira
             // agua rasa, como na beira de um lago.
             const float crest = std::clamp(wave / 1.67f * 0.5f + 0.5f, 0.0f, 1.0f);
-            const float foamT = std::clamp((crest - 0.80f) / 0.20f, 0.0f, 1.0f);
+            // Espuma da crista: aparece mais cedo (a partir de 0.68,
+            // antes era 0.80), em faixas alongadas (ruido esticado) e
+            // cresce com a altura/choppiness das ondas — mar calmo
+            // quase nao espuma, mar agitado espuma muito.
+            const float foamT = std::clamp((crest - 0.68f) / 0.27f, 0.0f, 1.0f);
             const float foam = foamT * foamT * (3.0f - 2.0f * foamT);
+            const float streak = SoftWaterNoise(sampleX * 0.35f + time * 0.05f,
+                                                sampleZ * 1.4f - time * 0.10f);
+            const float streakFactor = 0.4f + 0.6f * SoftWaterSmoothstep(0.35f, 0.70f, streak);
             const float edgeU = std::min(std::min(u, 1.0f - u), std::min(v, 1.0f - v));
             const float shore = 1.0f - std::clamp(edgeU / 0.06f, 0.0f, 1.0f);
             // Espuma (crista + impacto com ruido) clareia o vertice,
@@ -450,16 +486,31 @@ void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
             // quebra de ruido, nao e um anel uniforme. O peso do
             // impacto e maior aqui que na GPU porque o efeito e por
             // vertice (48x48) e a interpolacao dilui a faixa fina.
-            // (Misturar para um tom fixo de espuma aqui escureceria
-            // as cristas, que ja sao claras: neste caminho a cor e
-            // luz modulada, entao espuma soma luz.)
-            const float foamAmt = std::clamp(foam + rippleFoam * 1.8f, 0.0f, 1.0f);
+            const float foamAmt = std::clamp(
+                (foam * streakFactor + rippleFoam * 1.8f) * foamEnergy *
+                    std::clamp(foamIntensity, 0.0f, 2.0f),
+                0.0f, 1.0f);
             const float light = std::clamp(0.30f + 0.70f * crest + foamAmt * 0.45f +
                                            shore * 0.45f,
                                            0.0f, 1.0f);
-            const Color tint(0.30f + 0.70f * light,
-                             0.45f + 0.55f * light,
-                             0.55f + 0.45f * light, 1.0f);
+            // A cor da agua e a escolhida no inspetor: o corpo e a cor
+            // profunda, as cristas e a beira clareiam para a cor rasa,
+            // e a espuma e branca tingida com a cor rasa — nunca branco
+            // puro chapado nem azul fixo. O albedo fica branco para a
+            // cor nao ser aplicada duas vezes (albedo x vertice).
+            const float bodyMix = std::clamp(crest * 0.55f + shore * 0.6f, 0.0f, 1.0f);
+            const float shade = 0.35f + 0.65f * light;
+            const Color tint(
+                std::clamp((deepColor.r + (shallowColor.r - deepColor.r) * bodyMix) * shade +
+                               (shallowColor.r + (0.92f - shallowColor.r) * 0.35f) * foamAmt * 0.55f,
+                           0.0f, 1.0f),
+                std::clamp((deepColor.g + (shallowColor.g - deepColor.g) * bodyMix) * shade +
+                               (shallowColor.g + (0.95f - shallowColor.g) * 0.35f) * foamAmt * 0.55f,
+                           0.0f, 1.0f),
+                std::clamp((deepColor.b + (shallowColor.b - deepColor.b) * bodyMix) * shade +
+                               (shallowColor.b + (0.97f - shallowColor.b) * 0.35f) * foamAmt * 0.55f,
+                           0.0f, 1.0f),
+                1.0f);
             mesh.vertices.emplace_back(
                 Math::Vector3(position.x + localX, y, position.z + localZ),
                 normal, Math::Vector2(u, v), tint.ToRGBA8());
@@ -479,9 +530,9 @@ void SoftwareRenderer3D::DrawWater(const Math::Vector3& position,
     }
 
     Material3D material;
-    material.albedo = lightAlbedo;
+    material.albedo = Color(1.0f, 1.0f, 1.0f, shallowColor.a);
     material.roughness = 0.08f;
-    material.specular = 1.0f;
+    material.specular = std::clamp(specularIntensity, 0.0f, 8.0f);
     DrawMesh(mesh, Math::Matrix4x4::Identity(), camera, material);
 }
 

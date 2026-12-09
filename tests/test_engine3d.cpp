@@ -1488,6 +1488,140 @@ void TestWaterImpactSplashShape() {
     std::cout << "  ✓ Water impact splash shape passed!" << std::endl;
 }
 
+void TestSoftwareWaterColorFollowsInspector() {
+    std::cout << "[Test] Software water color follows inspector (shallow/deep) + tinted foam..." << std::endl;
+
+    constexpr int width = 128;
+    constexpr int height = 128;
+    struct WaterMean {
+        double r = 0.0, g = 0.0, b = 0.0;
+        double brightR = 0.0, brightG = 0.0, brightB = 0.0;
+        double brightness = 0.0;
+        int count = 0;
+    };
+    // Renderiza a agua com um esquema de cores e devolve a media RGB
+    // dos pixels de agua e a media dos 25% mais claros (onde esta a
+    // espuma). A agua tem que seguir a cor escolhida: verde tem que
+    // ser verde, vermelha tem que ser vermelha — nao azul fixo.
+    auto renderMean = [width, height](const Renderer::Color& shallow,
+                                      const Renderer::Color& deep,
+                                      float foamIntensity, float time) {
+        auto fb = std::make_shared<Renderer::Framebuffer>(
+            width, height, Renderer::Color::Black);
+        auto db = std::make_shared<Renderer::DepthBuffer>(width, height);
+        Renderer::SoftwareRenderer3D renderer(fb, db);
+        Renderer::Camera3D camera;
+        camera.position = {0.0f, 6.0f, 8.0f};
+        camera.target = {0.0f, 0.0f, 0.0f};
+        camera.aspectRatio = 1.0f;
+        camera.fov = 1.04719755f;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 100.0f;
+        renderer.Clear(Renderer::Color::Black, 1.0f);
+        renderer.DrawWater({0.0f, 0.0f, 0.0f}, 10.0f, 10.0f, shallow, deep,
+                           0.9f, 0.3f, 0.8f, 0.55f, 1.6f,
+                           Math::Vector3::Zero, foamIntensity, time, camera);
+        std::vector<std::array<double, 3>> pixels;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const Renderer::Color px = fb->GetPixelColor(x, y);
+                const double sum = px.r + px.g + px.b;
+                if (sum > 0.02) pixels.push_back({px.r, px.g, px.b});
+            }
+        }
+        WaterMean mean;
+        mean.count = static_cast<int>(pixels.size());
+        assert(mean.count > 500);  // a agua cobre boa parte da tela
+        for (const auto& px : pixels) {
+            mean.r += px[0];
+            mean.g += px[1];
+            mean.b += px[2];
+        }
+        mean.r /= pixels.size();
+        mean.g /= pixels.size();
+        mean.b /= pixels.size();
+        mean.brightness = mean.r + mean.g + mean.b;
+        std::sort(pixels.begin(), pixels.end(),
+                  [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+                      return (a[0] + a[1] + a[2]) > (b[0] + b[1] + b[2]);
+                  });
+        const size_t brightCount = std::max<size_t>(1, pixels.size() / 4);
+        for (size_t i = 0; i < brightCount; ++i) {
+            mean.brightR += pixels[i][0];
+            mean.brightG += pixels[i][1];
+            mean.brightB += pixels[i][2];
+        }
+        mean.brightR /= brightCount;
+        mean.brightG /= brightCount;
+        mean.brightB /= brightCount;
+        return mean;
+    };
+
+    const Renderer::Color tealShallow(0.14f, 0.77f, 0.73f, 0.38f);
+    const Renderer::Color tealDeep(0.015f, 0.09f, 0.24f, 0.78f);
+    const Renderer::Color greenShallow(0.10f, 0.85f, 0.25f, 0.38f);
+    const Renderer::Color greenDeep(0.045f, 0.38f, 0.11f, 0.78f);
+    const Renderer::Color redShallow(0.85f, 0.15f, 0.12f, 0.38f);
+    const Renderer::Color redDeep(0.38f, 0.07f, 0.05f, 0.78f);
+
+    const WaterMean teal = renderMean(tealShallow, tealDeep, 1.0f, 2.0f);
+    assert(teal.b > teal.r * 1.2);  // azul domina o vermelho
+    assert(teal.g > teal.r);        // verde-azulado, nao azul puro
+    const WaterMean green = renderMean(greenShallow, greenDeep, 1.0f, 2.0f);
+    assert(green.g > green.b);      // verde domina o azul
+    assert(green.g > green.r);
+    assert(green.g > teal.g);       // a troca de cor aparece de verdade
+    const WaterMean red = renderMean(redShallow, redDeep, 1.0f, 2.0f);
+    assert(red.r > red.g);
+    assert(red.r > red.b);
+
+    // Espuma tingida com a cor da agua: com espuma forte, os pixels
+    // mais claros da agua verde continuam verdes (nao brancos/azuis).
+    const WaterMean greenFoamy = renderMean(greenShallow, greenDeep, 2.0f, 2.0f);
+    assert(greenFoamy.brightG > greenFoamy.brightB);
+    assert(greenFoamy.brightG > greenFoamy.brightR);
+    // E a espuma clareia a agua em vez de some-la.
+    const WaterMean greenCalm = renderMean(greenShallow, greenDeep, 0.0f, 2.0f);
+    assert(greenFoamy.brightness > greenCalm.brightness * 1.02);
+
+    // A sobrecarga antiga (uma cor so) tambem segue a cor escolhida.
+    {
+        auto fb = std::make_shared<Renderer::Framebuffer>(
+            width, height, Renderer::Color::Black);
+        auto db = std::make_shared<Renderer::DepthBuffer>(width, height);
+        Renderer::SoftwareRenderer3D renderer(fb, db);
+        Renderer::Camera3D camera;
+        camera.position = {0.0f, 6.0f, 8.0f};
+        camera.target = {0.0f, 0.0f, 0.0f};
+        camera.aspectRatio = 1.0f;
+        camera.fov = 1.04719755f;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 100.0f;
+        renderer.Clear(Renderer::Color::Black, 1.0f);
+        renderer.DrawWater({0.0f, 0.0f, 0.0f}, 10.0f, 10.0f,
+                           Renderer::Color(0.10f, 0.85f, 0.25f, 0.8f),
+                           0.9f, 0.3f, 2.0f, camera);
+        double r = 0.0, g = 0.0, b = 0.0;
+        int count = 0;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const Renderer::Color px = fb->GetPixelColor(x, y);
+                if (px.r + px.g + px.b > 0.02) {
+                    r += px.r;
+                    g += px.g;
+                    b += px.b;
+                    ++count;
+                }
+            }
+        }
+        assert(count > 500);
+        assert(g / count > b / count);
+        assert(g / count > r / count);
+    }
+
+    std::cout << "  ✓ Software water color follows inspector passed!" << std::endl;
+}
+
 void RunEngine3DTests() {
     std::cout << "Running Sharp Engine 3D Test Suite..." << std::endl;
     TestVector3Math();
@@ -1512,6 +1646,7 @@ void RunEngine3DTests() {
     TestWaterBuoyancyAndImpact();
     TestSoftwareWaterRipples();
     TestWaterImpactSplashShape();
+    TestSoftwareWaterColorFollowsInspector();
     TestSoftwareRenderer3DShadows();
     std::cout << "All Sharp Engine 3D tests completed successfully!" << std::endl;
 }
