@@ -170,7 +170,7 @@ class GPUShaderTests(unittest.TestCase):
                 results = await page.evaluate('''(sources) => {
                     const gl = document.createElement('canvas').getContext('webgl2');
                     if (!gl) throw new Error('WebGL 2 unavailable');
-                    return ['Mesh', 'Grid', 'Sky', 'Water'].map(name => {
+                    return ['Mesh', 'Grid', 'Sky', 'Water', 'Billboard'].map(name => {
                         const compile = (type, source) => {
                             if (!source) throw new Error('Missing shader source');
                             const shader = gl.createShader(type);
@@ -194,7 +194,7 @@ class GPUShaderTests(unittest.TestCase):
                         return result;
                     });
                 }''', shaders)
-                self.assertEqual(len(results), 4)
+                self.assertEqual(len(results), 5)
                 for result in results:
                     with self.subTest(program=result['name']):
                         self.assertTrue(result['linked'], result['log'])

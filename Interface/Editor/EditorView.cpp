@@ -1257,6 +1257,7 @@ bool EditorView::IsGizmoNode(const std::shared_ptr<Functions::SceneNode>& node) 
     if (!node) return false;
     return node->type == "MeshInstance3D" || node->type == "Node3D" ||
            node->type == Functions::EditorTools::kWater3DType ||
+           node->type == Functions::EditorTools::kSun3DType ||
            node->type == "Camera3D" || node->type == "Light3D";
 }
 
@@ -1345,6 +1346,19 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
         m_GizmoDragging = false;
         m_GizmoDragAxis = -1;
         return;
+    }
+
+    // O node do sol nasce na origem (0,0,0), no meio da cena: na
+    // primeira seleção ele vai para o lugar dele — direção do céu *
+    // 10 m — para o gizmo aparecer onde o sol está de verdade.
+    if (selected->type == Functions::EditorTools::kSun3DType) {
+        const float posLength = Math::Vector3(selected->position[0], selected->position[1],
+                                              selected->position[2]).Length();
+        if (posLength < 0.1f) {
+            if (auto skyNode = Functions::EditorTools::FindSky3DParent(selected)) {
+                Functions::EditorTools::ApplySkyToSunNode(*selected, *skyNode);
+            }
+        }
     }
 
     // Câmera igual à da viewport 3D (mesmos parâmetros de RenderEngineScene3D).
@@ -1599,7 +1613,29 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
         // mexe — o ângulo anterior fica valendo até o raio voltar a
         // cruzar o plano.
     }
-    if (changed) SetModified(true);
+    if (changed) {
+        SetModified(true);
+        SyncSunNodeAfterTransform(selected, m_GizmoDragMode);
+    }
+}
+
+// O gizmo mexeu no node do sol: a direção do sol no céu acompanha o
+// que foi arrastado (posição ou rotação), a escala vira o tamanho do
+// disco, e o node volta a concordar com o céu (posição na esfera de
+// 10 m, rotação de frente para a cena, escala uniforme).
+void EditorView::SyncSunNodeAfterTransform(
+    const std::shared_ptr<Functions::SceneNode>& node, int transformMode) {
+    if (!node || node->type != Functions::EditorTools::kSun3DType) return;
+    auto skyNode = Functions::EditorTools::FindSky3DParent(node);
+    if (!skyNode) return;
+    if (transformMode == 0) {
+        Functions::EditorTools::ApplySunNodePositionToSky(*node, *skyNode);
+    } else if (transformMode == 1) {
+        Functions::EditorTools::ApplySunNodeRotationToSky(*node, *skyNode);
+    } else if (transformMode == 2) {
+        Functions::EditorTools::ApplySunNodeScaleToSky(*node, *skyNode);
+    }
+    Functions::EditorTools::ApplySkyToSunNode(*node, *skyNode);
 }
 
 void EditorView::DrawTransformGizmo(ImDrawList* drawList, const ImVec2& viewportPos,
@@ -1798,6 +1834,12 @@ void EditorView::UpdateVirtualJoysticks(const ImVec2& viewportPos,
 }
 
 void EditorView::EnsureEditorMeshes() {
+    // Textura do SVG da lâmpada (ícone 3D do Light3D no viewport).
+    // Sem ela, a luz continua iluminando — só o ícone não aparece.
+    if (!m_LightBulbTexture) {
+        m_LightBulbTexture = LoadSvgTexture(
+            "Functions/Editor/Tools/images nodes/3D/Light.svg");
+    }
     if (m_EditorMeshesInitialized) {
         return;
     }
@@ -1933,7 +1975,77 @@ void EditorView::RenderEngineScene3D(int width, int height) {
 
     // Scene nodes authored in the project.
     auto root = m_Functions.GetRootNode();
-    std::vector<std::shared_ptr<Functions::SceneNode>> waterNodes;
+
+    // ── Luzes Light3D (pré-passo) ─────────────────────────────
+    // Coleta as luzes com o transform do mundo antes de desenhar
+    // qualquer mesh, para a luz valer já neste quadro — nos dois
+    // renderers. O mesmo passeio serve para o ícone/cone do editor.
+    struct CollectedLight3D {
+        std::shared_ptr<Functions::SceneNode> node;
+        Math::Vector3 position{0.0f, 0.0f, 0.0f};
+        Math::Vector3 direction{0.0f, -1.0f, 0.0f};
+        Math::Vector3 scale{1.0f, 1.0f, 1.0f};
+    };
+    std::vector<CollectedLight3D> lightNodes;
+    std::vector<Renderer::PointLight3D> pointLights;
+    if (root) {
+        std::function<void(const std::shared_ptr<Functions::SceneNode>&,
+                           const Math::Matrix4x4&, const Math::Quaternion&)> collectLights;
+        collectLights = [&](const std::shared_ptr<Functions::SceneNode>& node,
+                            const Math::Matrix4x4& parentMatrix,
+                            const Math::Quaternion& parentRotation) {
+            if (!node || !node->visible) return;
+            Math::Matrix4x4 worldMatrix = parentMatrix;
+            Math::Quaternion worldRotation = parentRotation;
+            if (node->type == "MeshInstance3D" || node->type == "Node3D" ||
+                node->type == Functions::EditorTools::kWater3DType ||
+                node->type == "Light3D" || node->type == "Camera3D" ||
+                node->type == Functions::EditorTools::kSun3DType) {
+                const Math::Transform3D local(
+                    Math::Vector3(node->position[0], node->position[1], node->position[2]),
+                    Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
+                                                node->rotation[1] * kDegToRad,
+                                                node->rotation[2] * kDegToRad),
+                    Math::Vector3(node->scale[0], node->scale[1], node->scale[2]));
+                worldMatrix = parentMatrix * local.GetWorldMatrix();
+                worldRotation = (parentRotation *
+                    Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
+                                                node->rotation[1] * kDegToRad,
+                                                node->rotation[2] * kDegToRad)).Normalized();
+            }
+            if (node->type == "Light3D") {
+                CollectedLight3D collected;
+                collected.node = node;
+                collected.position = worldMatrix.MultiplyPoint(Math::Vector3::Zero);
+                collected.direction = (worldRotation * Math::Vector3(0.0f, -1.0f, 0.0f)).Normalized();
+                collected.scale = Math::Vector3(
+                    Math::Vector3(worldMatrix(0, 0), worldMatrix(1, 0), worldMatrix(2, 0)).Length(),
+                    Math::Vector3(worldMatrix(0, 1), worldMatrix(1, 1), worldMatrix(2, 1)).Length(),
+                    Math::Vector3(worldMatrix(0, 2), worldMatrix(1, 2), worldMatrix(2, 2)).Length());
+                lightNodes.push_back(collected);
+                Renderer::PointLight3D pointLight;
+                pointLight.position = collected.position;
+                pointLight.color = Math::Vector3(node->lightColor[0], node->lightColor[1],
+                                                 node->lightColor[2]);
+                pointLight.intensity = node->lightIntensity;
+                pointLight.range = std::max(node->lightRange, 0.5f);
+                pointLight.direction = collected.direction;
+                pointLight.cosConeAngle = node->lightType == 1
+                    ? std::cos(std::clamp(node->lightConeAngle, 5.0f, 90.0f) * kDegToRad)
+                    : Renderer::kPointLightNoCone;
+                pointLights.push_back(pointLight);
+            }
+            for (const auto& child : node->children) {
+                collectLights(child, worldMatrix, worldRotation);
+            }
+        };
+        for (const auto& child : root->children) {
+            collectLights(child, Math::Matrix4x4::Identity(), Math::Quaternion::Identity());
+        }
+    }
+    renderer->SetPointLights(pointLights);
+
+    std::vector<std::pair<std::shared_ptr<Functions::SceneNode>, Math::Matrix4x4>> waterNodes;
     if (root) {
         // O transform do pai compõe com o do filho: mover o nó raiz
         // de um modelo ("Objeto 3D") move o modelo inteiro, e cada
@@ -1943,11 +2055,13 @@ void EditorView::RenderEngineScene3D(int width, int height) {
         drawSceneNode = [&](const std::shared_ptr<Functions::SceneNode>& node,
                             const Math::Matrix4x4& parentMatrix) {
             if (!node || !node->visible) return;
-            if (node->type == Functions::EditorTools::kWater3DType) {
-                waterNodes.push_back(node);
-            }
             Math::Matrix4x4 modelMatrix = parentMatrix;
-            if (node->type == "MeshInstance3D" || node->type == "Node3D") {
+            // Água e luz também compõem o transform do pai: mover o pai
+            // move a água/luz junto, e a escala do node da água passa a
+            // valer no tamanho desenhado (antes era ignorada).
+            if (node->type == "MeshInstance3D" || node->type == "Node3D" ||
+                node->type == Functions::EditorTools::kWater3DType ||
+                node->type == "Light3D") {
                 const Math::Transform3D nodeTransform(
                     Math::Vector3(node->position[0], node->position[1], node->position[2]),
                     // Inspector rotation is edited in degrees; the quaternion expects radians.
@@ -1957,6 +2071,9 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                     Math::Vector3(node->scale[0], node->scale[1], node->scale[2])
                 );
                 modelMatrix = parentMatrix * nodeTransform.GetWorldMatrix();
+                if (node->type == Functions::EditorTools::kWater3DType) {
+                    waterNodes.emplace_back(node, modelMatrix);
+                }
                 if (node->type == "MeshInstance3D" &&
                     node->meshPartIndex != Functions::kMeshPartGroupOnly) {
                     Renderer::Material3D nodeMaterial;
@@ -2012,11 +2129,24 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     }
     // Impactos da física no Play viram ripple na água desenhada agora.
     DrainPendingRipples();
-    for (const auto& water : waterNodes) {
+    for (const auto& [water, waterMatrix] : waterNodes) {
+        // Tamanho efetivo: largura/comprimento do inspetor VEZES a
+        // escala do node no mundo (antes a escala era ignorada — o
+        // gizmo e os campos de escala não faziam nada na água — e a
+        // posição do pai também era ignorada no desenho).
+        const Math::Vector3 waterPos = waterMatrix.MultiplyPoint(Math::Vector3::Zero);
+        const float worldScaleX = Math::Vector3(waterMatrix(0, 0), waterMatrix(1, 0),
+                                                waterMatrix(2, 0)).Length();
+        const float worldScaleZ = Math::Vector3(waterMatrix(0, 2), waterMatrix(1, 2),
+                                                waterMatrix(2, 2)).Length();
+        float effectiveWidth = water->waterWidth;
+        float effectiveLength = water->waterLength;
+        Functions::EditorTools::WaterEffectiveSize(water->waterWidth, water->waterLength,
+                                                   worldScaleX, worldScaleZ,
+                                                   effectiveWidth, effectiveLength);
 #if SHARP_EDITOR_HAS_GPU_3D
         renderer->DrawWater(
-            Math::Vector3(water->position[0], water->position[1], water->position[2]),
-            water->waterWidth, water->waterLength,
+            waterPos, effectiveWidth, effectiveLength,
             Renderer::Color(water->waterShallowColor[0], water->waterShallowColor[1],
                             water->waterShallowColor[2], water->waterShallowColor[3]),
             // Antes a cor profunda era ignorada: passava o raso * 0.45,
@@ -2030,8 +2160,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             water->waterFoamIntensity, m_SkyTime, camera);
 #else
         renderer->DrawWater(
-            Math::Vector3(water->position[0], water->position[1], water->position[2]),
-            water->waterWidth, water->waterLength,
+            waterPos, effectiveWidth, effectiveLength,
             Renderer::Color(water->waterShallowColor[0], water->waterShallowColor[1],
                             water->waterShallowColor[2], water->waterShallowColor[3]),
             Renderer::Color(water->waterDeepColor[0], water->waterDeepColor[1],
@@ -2042,6 +2171,67 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             Math::Vector3(water->waterFlow[0], water->waterFlow[1], water->waterFlow[2]),
             water->waterFoamIntensity, m_SkyTime, camera);
 #endif
+    }
+
+    // ── Visuais do Light3D (só no editor, não no Play) ───────────
+    // A lâmpada aparece como a imagem dela em 3D (billboard com o SVG,
+    // igual dos dois lados), com uma esferinha luminosa na ponta de
+    // vidro; no spot, um cone translúcido mostra para onde a luz vai.
+    // A luz em si já ilumina os meshes (SetPointLights, acima) — no
+    // editor e no Play.
+    if (!IsPlaying()) {
+        for (const auto& light : lightNodes) {
+            const auto& node = light.node;
+            if (!node) continue;
+            const float uniformScale = std::max(
+                (light.scale.x + light.scale.y + light.scale.z) / 3.0f, 0.05f);
+            const Renderer::Color lightColor(node->lightColor[0], node->lightColor[1],
+                                             node->lightColor[2], 1.0f);
+            if (m_LightBulbTexture && m_LightBulbTexture->IsValid()) {
+                renderer->DrawBillboard(*m_LightBulbTexture, light.position,
+                                        0.9f * uniformScale, camera);
+            }
+            // Bulbo luminoso na ponta da lâmpada.
+            {
+                Renderer::Material3D bulbMaterial;
+                bulbMaterial.albedo = lightColor;
+                bulbMaterial.emissive = 1.0f;
+                bulbMaterial.roughness = 0.4f;
+                bulbMaterial.specular = 0.0f;
+                const float bulbRadius = 0.12f * uniformScale;
+                const Math::Transform3D bulbTransform(
+                    light.position, Math::Quaternion::Identity(),
+                    Math::Vector3(bulbRadius / 0.55f, bulbRadius / 0.55f, bulbRadius / 0.55f));
+                renderer->DrawMesh(m_SphereMesh, bulbTransform.GetWorldMatrix(), camera,
+                                   bulbMaterial);
+            }
+            // Cone de luz do spot: ápice na lâmpada, base a `range`
+            // metros na direção da luz, raio = tan(ângulo) * alcance.
+            if (node->lightType == 1) {
+                const float range = std::max(node->lightRange, 0.5f);
+                const float coneRadius = std::tan(
+                    std::clamp(node->lightConeAngle, 5.0f, 90.0f) * kDegToRad) * range;
+                const Math::Vector3 coneY = light.direction * -1.0f;
+                Math::Vector3 coneX = Math::Vector3::Cross(Math::Vector3::Up, coneY);
+                if (coneX.LengthSquared() < 1e-6f) coneX = Math::Vector3(1.0f, 0.0f, 0.0f);
+                coneX = coneX.Normalized();
+                const Math::Vector3 coneZ = Math::Vector3::Cross(coneX, coneY).Normalized();
+                const Math::Vector3 coneCenter = light.position + light.direction * (range * 0.5f);
+                const float radiusScale = std::max(coneRadius / 0.55f, 0.01f);
+                const float heightScale = std::max(range / 1.1f, 0.01f);
+                Math::Matrix4x4 coneMatrix = Math::Matrix4x4::Identity();
+                coneMatrix(0, 0) = coneX.x * radiusScale; coneMatrix(1, 0) = coneX.y * radiusScale; coneMatrix(2, 0) = coneX.z * radiusScale;
+                coneMatrix(0, 1) = coneY.x * heightScale; coneMatrix(1, 1) = coneY.y * heightScale; coneMatrix(2, 1) = coneY.z * heightScale;
+                coneMatrix(0, 2) = coneZ.x * radiusScale; coneMatrix(1, 2) = coneZ.y * radiusScale; coneMatrix(2, 2) = coneZ.z * radiusScale;
+                coneMatrix(0, 3) = coneCenter.x; coneMatrix(1, 3) = coneCenter.y; coneMatrix(2, 3) = coneCenter.z;
+                Renderer::Material3D coneMaterial;
+                coneMaterial.albedo = Renderer::Color(lightColor.r, lightColor.g, lightColor.b, 0.10f);
+                coneMaterial.emissive = 0.6f;
+                coneMaterial.roughness = 1.0f;
+                coneMaterial.specular = 0.0f;
+                renderer->DrawMesh(m_ConeMesh, coneMatrix, camera, coneMaterial);
+            }
+        }
     }
     // Finalise GPU frame — unbinds FBO, restores ImGui GL state.
 #if SHARP_EDITOR_HAS_GPU_3D
@@ -3382,8 +3572,11 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
             // Posição — rotação e escala só existiam no gizmo, então
             // quando o gizmo falhava não havia outro jeito de girar ou
             // escalar o objeto no 3D.
+            // Devolvem true quando algum campo mudou (o sol precisa
+            // saber O QUE mudou para sincronizar com o céu sem briga).
             const auto compactPosition = [&]() {
-                if (!beginInspectorCard("##InspectorPositionCard")) { endInspectorCard(); return; }
+                bool changed = false;
+                if (!beginInspectorCard("##InspectorPositionCard")) { endInspectorCard(); return changed; }
                 ImGui::TextDisabled("Posição");
                 const char* axisLabels[] = {"X", "Y", "Z"};
                 const char* axisIds[] = {"##posX", "##posY", "##posZ"};
@@ -3392,16 +3585,19 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                         ImGui::TableNextColumn();
                         ImGui::TextDisabled("%s", axisLabels[i]);
                         ImGui::SetNextItemWidth(-1.0f);
-                        selectedChanged |= ImGui::DragFloat(axisIds[i], &selected->position[i],
+                        changed |= ImGui::DragFloat(axisIds[i], &selected->position[i],
                             0.05f, 0.0f, 0.0f, "%.1f");
                     }
                     ImGui::EndTable();
                 }
                 endInspectorCard();
+                if (changed) selectedChanged = true;
+                return changed;
             };
 
             const auto compactRotation = [&]() {
-                if (!beginInspectorCard("##InspectorRotationCard")) { endInspectorCard(); return; }
+                bool changed = false;
+                if (!beginInspectorCard("##InspectorRotationCard")) { endInspectorCard(); return changed; }
                 ImGui::TextDisabled("Rotação");
                 const char* axisLabels[] = {"X", "Y", "Z"};
                 const char* axisIds[] = {"##rotX", "##rotY", "##rotZ"};
@@ -3410,16 +3606,19 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                         ImGui::TableNextColumn();
                         ImGui::TextDisabled("%s", axisLabels[i]);
                         ImGui::SetNextItemWidth(-1.0f);
-                        selectedChanged |= ImGui::DragFloat(axisIds[i], &selected->rotation[i],
+                        changed |= ImGui::DragFloat(axisIds[i], &selected->rotation[i],
                             0.5f, 0.0f, 0.0f, "%.1f");
                     }
                     ImGui::EndTable();
                 }
                 endInspectorCard();
+                if (changed) selectedChanged = true;
+                return changed;
             };
 
             const auto compactScale = [&]() {
-                if (!beginInspectorCard("##InspectorScaleCard")) { endInspectorCard(); return; }
+                bool changed = false;
+                if (!beginInspectorCard("##InspectorScaleCard")) { endInspectorCard(); return changed; }
                 ImGui::TextDisabled("Escala");
                 const char* axisLabels[] = {"X", "Y", "Z"};
                 const char* axisIds[] = {"##scaleX", "##scaleY", "##scaleZ"};
@@ -3431,12 +3630,14 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                         if (ImGui::DragFloat(axisIds[i], &selected->scale[i],
                                              0.02f, 0.0f, 0.0f, "%.2f")) {
                             if (selected->scale[i] < 0.01f) selected->scale[i] = 0.01f;
-                            selectedChanged = true;
+                            changed = true;
                         }
                     }
                     ImGui::EndTable();
                 }
                 endInspectorCard();
+                if (changed) selectedChanged = true;
+                return changed;
             };
 
             const auto sunToggle = [&](const auto& sun) {
@@ -3501,6 +3702,12 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                         0.01f, 0.1f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                 }
                 endInspectorCard();
+                // Posição e escala da água: a escala agora muda o
+                // tamanho desenhado (largura × escala X, comprimento ×
+                // escala Z). Rotação não tem campo: a água é um plano
+                // horizontal e o desenho não a inclina.
+                compactPosition();
+                compactScale();
             } else if (selected->type == Functions::EditorTools::kSky3DType) {
                 if (beginInspectorCard("##InspectorSkyCard")) {
                     skyColor(selected);
@@ -3538,6 +3745,9 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                             sunParent->skySunDirection[0] = dir.x;
                             sunParent->skySunDirection[1] = dir.y;
                             sunParent->skySunDirection[2] = dir.z;
+                            // O node do sol acompanha: posição e rotação
+                            // passam a descrever a mesma direção.
+                            Functions::EditorTools::ApplySkyToSunNode(*selected, *sunParent);
                             selectedChanged = true;
                         };
                         ImGui::TextDisabled("Elevação");
@@ -3572,8 +3782,12 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                         selectedChanged |= ImGui::DragFloat("##sunShadowStrength",
                             &sunParent->skyShadowStrength,
                             0.01f, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                        selectedChanged |= ImGui::DragFloat("Tamanho aparente", &sunParent->skySunDiscSize,
-                            0.001f, 0.015f, 0.12f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                        if (ImGui::DragFloat("Tamanho aparente", &sunParent->skySunDiscSize,
+                            0.001f, 0.015f, 0.12f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+                            // A escala do node vira o tamanho do disco.
+                            Functions::EditorTools::ApplySkyToSunNode(*selected, *sunParent);
+                            selectedChanged = true;
+                        }
                         selectedChanged |= ImGui::DragFloat("Intensidade do brilho", &sunParent->skySunGlare,
                             0.01f, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                         selectedChanged |= ImGui::Checkbox("Raios solares", &sunParent->skyEnableGodRays);
@@ -3585,6 +3799,28 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                     }
                 }
                 endInspectorCard();
+                // Posição, rotação e escala do sol (gizmo e barra também
+                // valem): cada um sincroniza com o céu do seu jeito —
+                // posição e rotação mudam a direção do sol, escala muda
+                // o tamanho do disco — e o node volta a concordar com
+                // o céu, sem briga com elevação/azimute.
+                if (auto skyNode = Functions::EditorTools::FindSky3DParent(selected)) {
+                    const bool posChanged = compactPosition();
+                    const bool rotChanged = compactRotation();
+                    const bool scaleChanged = compactScale();
+                    if (posChanged) {
+                        Functions::EditorTools::ApplySunNodePositionToSky(*selected, *skyNode);
+                        Functions::EditorTools::ApplySkyToSunNode(*selected, *skyNode);
+                    }
+                    if (rotChanged) {
+                        Functions::EditorTools::ApplySunNodeRotationToSky(*selected, *skyNode);
+                        Functions::EditorTools::ApplySkyToSunNode(*selected, *skyNode);
+                    }
+                    if (scaleChanged) {
+                        Functions::EditorTools::ApplySunNodeScaleToSky(*selected, *skyNode);
+                        Functions::EditorTools::ApplySkyToSunNode(*selected, *skyNode);
+                    }
+                }
             } else {
                 compactPosition();
                 // Rotação e escala numéricas no inspetor (só para nós
@@ -3595,6 +3831,40 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                     compactRotation();
                     compactScale();
                 }
+            }
+            // Controles da luz (só o que funciona de verdade: sem
+            // sombra — o motor só projeta sombra do sol direcional).
+            if (selected->type == "Light3D") {
+                if (beginInspectorCard("##InspectorLightCard")) {
+                    ImGui::TextDisabled("Tipo de luz");
+                    const char* typeLabels[] = {"Ponto", "Cone"};
+                    int lightTypeIndex = std::clamp(selected->lightType, 0, 1);
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::Combo("##lightType", &lightTypeIndex, typeLabels, 2)) {
+                        selected->lightType = lightTypeIndex;
+                        selectedChanged = true;
+                    }
+                    ImGui::TextDisabled("Força");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    selectedChanged |= ImGui::DragFloat("##lightIntensity", &selected->lightIntensity,
+                        0.05f, 0.0f, 20.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::TextDisabled("Cor da luz");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    selectedChanged |= ImGui::ColorEdit3("##lightColor", selected->lightColor,
+                                                         ImGuiColorEditFlags_NoInputs);
+                    ImGui::TextDisabled("Alcance (m)");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    selectedChanged |= ImGui::DragFloat("##lightRange", &selected->lightRange,
+                        0.1f, 0.5f, 100.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+                    if (selected->lightType == 1) {
+                        ImGui::TextDisabled("Ângulo do cone");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        selectedChanged |= ImGui::DragFloat("##lightConeAngle", &selected->lightConeAngle,
+                            0.5f, 5.0f, 90.0f, "%.0f°", ImGuiSliderFlags_AlwaysClamp);
+                    }
+                    ImGui::TextDisabled("Sem sombra: o motor só projeta sombra do sol.");
+                }
+                endInspectorCard();
             }
             // Física 3D no Play (Objeto 3D / Node3D): sem "Corpo rígido"
             // o nó é só visual — cai na água sem quebrar onda nenhuma.
@@ -3892,6 +4162,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 const bool is3DNode = selectedNode &&
                     (selectedNode->type == "MeshInstance3D" || selectedNode->type == "Node3D" ||
                      selectedNode->type == Functions::EditorTools::kWater3DType ||
+                     selectedNode->type == Functions::EditorTools::kSun3DType ||
                      selectedNode->type == "Camera3D" || selectedNode->type == "Light3D");
                 const ImVec2 infoPos(barPos.x, barPos.y + barH + 6.0f * scale);
                 if (is3DNode) {
@@ -3907,16 +4178,21 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                     ImGui::SetCursorScreenPos(ImVec2(infoPos.x + 8.0f * scale, infoPos.y + 6.0f * scale));
                     ImGui::PushItemWidth(fieldsW - 90.0f * scale);
                     bool changed = false;
+                    bool toolbarPosChanged = false;
+                    bool toolbarRotChanged = false;
+                    bool toolbarScaleChanged = false;
                     ImGui::AlignTextToFramePadding();
                     ImGui::TextUnformatted("Posição");
                     ImGui::SameLine(80.0f * scale + infoPos.x - ImGui::GetWindowPos().x);
-                    changed |= ImGui::DragFloat3("##ToolbarPos", &selectedNode->position[0], 0.05f);
+                    toolbarPosChanged = ImGui::DragFloat3("##ToolbarPos", &selectedNode->position[0], 0.05f);
+                    changed |= toolbarPosChanged;
                     if (!isWater) {
                         ImGui::SetCursorScreenPos(ImVec2(infoPos.x + 8.0f * scale, ImGui::GetCursorScreenPos().y));
                         ImGui::AlignTextToFramePadding();
                         ImGui::TextUnformatted("Rotação");
                         ImGui::SameLine(80.0f * scale + infoPos.x - ImGui::GetWindowPos().x);
-                        changed |= ImGui::DragFloat3("##ToolbarRot", &selectedNode->rotation[0], 0.5f);
+                        toolbarRotChanged = ImGui::DragFloat3("##ToolbarRot", &selectedNode->rotation[0], 0.5f);
+                        changed |= toolbarRotChanged;
                         ImGui::SetCursorScreenPos(ImVec2(infoPos.x + 8.0f * scale, ImGui::GetCursorScreenPos().y));
                         ImGui::AlignTextToFramePadding();
                         ImGui::TextUnformatted("Escala");
@@ -3924,6 +4200,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                         if (ImGui::DragFloat3("##ToolbarScale", &selectedNode->scale[0], 0.02f)) {
                             for (int i = 0; i < 3; ++i)
                                 if (selectedNode->scale[i] < 0.01f) selectedNode->scale[i] = 0.01f;
+                            toolbarScaleChanged = true;
                             changed = true;
                         }
                     }
@@ -3940,7 +4217,25 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                         changed |= ImGui::DragFloat("##ToolbarWaterL", &selectedNode->waterLength, 0.1f, 0.1f, 10000.0f);
                     }
                     ImGui::PopItemWidth();
-                    if (changed) SetModified(true);
+                    if (changed) {
+                        SetModified(true);
+                        // Campos da barra no sol: igual ao inspetor e ao
+                        // gizmo — cada campo sincroniza com o céu.
+                        if (selectedNode->type == Functions::EditorTools::kSun3DType) {
+                            if (auto skyNode = Functions::EditorTools::FindSky3DParent(selectedNode)) {
+                                if (toolbarPosChanged) {
+                                    Functions::EditorTools::ApplySunNodePositionToSky(*selectedNode, *skyNode);
+                                }
+                                if (toolbarRotChanged) {
+                                    Functions::EditorTools::ApplySunNodeRotationToSky(*selectedNode, *skyNode);
+                                }
+                                if (toolbarScaleChanged) {
+                                    Functions::EditorTools::ApplySunNodeScaleToSky(*selectedNode, *skyNode);
+                                }
+                                Functions::EditorTools::ApplySkyToSunNode(*selectedNode, *skyNode);
+                            }
+                        }
+                    }
                 } else {
                     const char* hint = "Selecione um objeto 3D para editar a transformação";
                     const ImVec2 ts = ImGui::CalcTextSize(hint);

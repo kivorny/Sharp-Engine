@@ -46,6 +46,35 @@ Math::Vector3 SunDirectionFromElevationAzimuth(float elevationDeg, float azimuth
 void ElevationAzimuthFromDirection(const Math::Vector3& direction,
                                    float& elevationDeg, float& azimuthDeg);
 
+// ── Sol (Sun3D) <-> direção do céu ────────────────────────────
+// O node do sol e os controles de elevação/azimute do PR #51
+// descrevem a mesma direção de dois jeitos. Para não brigarem:
+//   * posição do node = direção do céu * kSunNodeDistance (10 m);
+//   * rotação do node (Euler ZYX, graus) aponta o eixo +Z do node
+//     para o sol: pitch = -elevação, yaw = 90° - azimute, roll = 0;
+//   * escala.x do node = tamanho do disco / kSunDiscBaseSize.
+// ApplySunNode*ToSky levam o que o usuário mexeu no node (gizmo ou
+// campos) para o céu; ApplySkyToSunNode faz o caminho inverso
+// (controles de elevação/azimute, ou depois de um drag, para deixar
+// os dois lados concordando). A direção é sempre
+// (posição do sol − posição do céu) normalizada.
+inline constexpr float kSunNodeDistance = 10.0f;
+inline constexpr float kSunDiscBaseSize = 0.045f;
+
+// Tamanho efetivo da água desenhada: largura/comprimento do inspetor
+// vezes a escala do node no mundo (X = largura, Z = comprimento).
+// A escala é travada em no mínimo 0.01 para a água nunca sumir.
+void WaterEffectiveSize(float waterWidth, float waterLength,
+                        float worldScaleX, float worldScaleZ,
+                        float& effectiveWidth, float& effectiveLength);
+
+Math::Vector3 SunNodeRotationFromDirection(const Math::Vector3& direction);
+Math::Vector3 SunDirectionFromNodeRotation(const float rotationDeg[3]);
+void ApplySunNodePositionToSky(SceneNode& sunNode, SceneNode& skyNode);
+void ApplySunNodeRotationToSky(SceneNode& sunNode, SceneNode& skyNode);
+void ApplySunNodeScaleToSky(SceneNode& sunNode, SceneNode& skyNode);
+void ApplySkyToSunNode(SceneNode& sunNode, const SceneNode& skyNode);
+
 std::shared_ptr<SceneNode> EnsureSky3DChild(const std::shared_ptr<SceneNode>& cena3D, uint32_t& nextNodeId);
 std::shared_ptr<SceneNode> EnsureSky3DComponents(const std::shared_ptr<SceneNode>& sky3D, uint32_t& nextNodeId);
 std::shared_ptr<SceneNode> FindSky3DParent(const std::shared_ptr<SceneNode>& node);

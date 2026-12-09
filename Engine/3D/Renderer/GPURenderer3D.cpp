@@ -95,6 +95,15 @@ void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
 void GPURenderer3D::DrawGrid(const Camera3D&, float, const Color&) {}
 void GPURenderer3D::DrawLine3D(const Math::Vector3&, const Math::Vector3&,
                                const Camera3D&, const Color&) {}
+void GPURenderer3D::SetPointLights(const std::vector<PointLight3D>& lights) {
+    m_PointLights.clear();
+    for (const auto& light : lights) {
+        if (static_cast<int>(m_PointLights.size()) >= kMaxPointLights) break;
+        m_PointLights.push_back(light);
+    }
+}
+void GPURenderer3D::DrawBillboard(const Texture2D&, const Math::Vector3&, float,
+                                  const Camera3D&, const Color&) {}
 
 #else
 
@@ -161,6 +170,17 @@ uniform float uAmbient;
 uniform float uDiffuse;
 uniform float uSpecStr;
 uniform float uShininess;
+
+// Luzes de ponto/cone dos nodes Light3D (poste, lâmpada): até 8.
+// uPointLightColor já carrega a intensidade (cor * intensidade).
+// uPointLightCosAngle <= -1.5 = ponto (sem cone); senão é o cosseno
+// do meio-ângulo do cone do spot.
+uniform int   uPointLightCount;
+uniform vec3  uPointLightPos[8];
+uniform vec3  uPointLightColor[8];
+uniform float uPointLightRange[8];
+uniform vec3  uPointLightDir[8];
+uniform float uPointLightCosAngle[8];
 
 uniform int   uFogEnabled;
 uniform vec3  uFogColor;
@@ -238,7 +258,33 @@ void main() {
                   nDotL * uDiffuse * uLightColor;
     vec3 rim = base.rgb * pow(1.0 - nDotV, 3.0) *
                hemisphere * uAmbient * 0.18;
-    vec3 lit = ambient + direct + rim + base.rgb * uEmissive;
+    // Luzes de ponto/cone dos Light3D: difusa + brilho de Blinn, com
+    // atenuação por distância (1 na lâmpada, 0 no alcance) e cone
+    // suave no spot. Mesma matemática do SoftwareRenderer3D.
+    vec3 pointLight = vec3(0.0);
+    for (int i = 0; i < 8; ++i) {
+        if (i >= uPointLightCount) break;
+        vec3 toLight = uPointLightPos[i] - vWorldPos;
+        float dist = length(toLight);
+        if (dist < 0.001 || dist >= uPointLightRange[i]) continue;
+        vec3 Lp = toLight / dist;
+        float t = dist / uPointLightRange[i];
+        float atten = 1.0 - t * t * (3.0 - 2.0 * t);
+        atten *= atten;
+        if (uPointLightCosAngle[i] > -1.5) {
+            float cosA = dot(-Lp, uPointLightDir[i]);
+            float cosInner = uPointLightCosAngle[i] +
+                (1.0 - uPointLightCosAngle[i]) * 0.35;
+            atten *= smoothstep(uPointLightCosAngle[i], cosInner, cosA);
+        }
+        float nDotLp = max(dot(N, Lp), 0.0);
+        vec3 Hp = normalize(Lp + V);
+        float nDotHp = max(dot(N, Hp), 0.0);
+        vec3 diffP = (1.0 - fresnel) * (1.0 - metallic) * base.rgb / 3.14159265 * nDotLp;
+        vec3 specP = vec3(pow(nDotHp, uShininess)) * uSpecStr * nDotLp;
+        pointLight += (diffP + specP) * atten * uPointLightColor[i] * uDiffuse;
+    }
+    vec3 lit = ambient + direct + rim + pointLight + base.rgb * uEmissive;
 
     // Fog
     if (uFogEnabled != 0) {
@@ -259,6 +305,35 @@ void main() {
     }
 
     fragColor = vec4(clamp(lit, 0.0, 1.0), base.a);
+}
+)GLSL";
+
+// ── Billboard (ícone 3D da lâmpada no viewport, frente e verso) ──
+// Um quad com a textura do SVG da lâmpada, sempre de frente para a
+// câmera e visível dos dois lados (o desenho desliga o culling).
+// Pixels quase transparentes são descartados, então a lâmpada não
+// fica com um quadrado branco ao redor.
+static const char* kBillboardVert = R"GLSL(#version 300 es
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec2 aTexCoord;
+uniform mat4 uMVP;
+out vec2 vUV;
+void main() {
+    vUV = aTexCoord;
+    gl_Position = uMVP * vec4(aPosition, 1.0);
+}
+)GLSL";
+
+static const char* kBillboardFrag = R"GLSL(#version 300 es
+precision highp float;
+in vec2 vUV;
+uniform sampler2D uTexture;
+uniform vec4 uTint;
+out vec4 fragColor;
+void main() {
+    vec4 tex = texture(uTexture, vUV);
+    if (tex.a < 0.05) discard;
+    fragColor = tex * uTint;
 }
 )GLSL";
 
@@ -1035,6 +1110,12 @@ bool GPURenderer3D::CompileShaders() {
         m_uShadowOpacity = glGetUniformLocation(m_MeshProg, "uShadowOpacity");
         m_uShadowCenter = glGetUniformLocation(m_MeshProg, "uShadowCenter");
         m_uShadowExtent = glGetUniformLocation(m_MeshProg, "uShadowExtent");
+        m_uPointLightCount = glGetUniformLocation(m_MeshProg, "uPointLightCount");
+        m_uPointLightPos = glGetUniformLocation(m_MeshProg, "uPointLightPos[0]");
+        m_uPointLightColor = glGetUniformLocation(m_MeshProg, "uPointLightColor[0]");
+        m_uPointLightRange = glGetUniformLocation(m_MeshProg, "uPointLightRange[0]");
+        m_uPointLightDir = glGetUniformLocation(m_MeshProg, "uPointLightDir[0]");
+        m_uPointLightCosAngle = glGetUniformLocation(m_MeshProg, "uPointLightCosAngle[0]");
     }
 
     // ── Grid program ──────────────────────────────────────────
@@ -1113,6 +1194,20 @@ bool GPURenderer3D::CompileShaders() {
         }
     }
 
+    // ── Billboard program ─────────────────────────────────────
+    {
+        GLuint v = CompileShader(GL_VERTEX_SHADER,   kBillboardVert);
+        GLuint f = CompileShader(GL_FRAGMENT_SHADER, kBillboardFrag);
+        m_BillboardProg = LinkProgram(v, f);
+        if (v) glDeleteShader(v);
+        if (f) glDeleteShader(f);
+        if (!m_BillboardProg) return false;
+
+        m_bMVP     = glGetUniformLocation(m_BillboardProg, "uMVP");
+        m_bTexture = glGetUniformLocation(m_BillboardProg, "uTexture");
+        m_bTint    = glGetUniformLocation(m_BillboardProg, "uTint");
+    }
+
     m_ShadersReady = true;
     return true;
 }
@@ -1122,6 +1217,17 @@ void GPURenderer3D::DestroyShaders() {
     if (m_GridProg) { glDeleteProgram(m_GridProg); m_GridProg = 0; }
     if (m_SkyProg)  { glDeleteProgram(m_SkyProg);  m_SkyProg  = 0; }
     if (m_WaterProg) { glDeleteProgram(m_WaterProg); m_WaterProg = 0; }
+    if (m_BillboardProg) { glDeleteProgram(m_BillboardProg); m_BillboardProg = 0; }
+    for (auto& [key, tex] : m_BillboardTextures) {
+        (void)key;
+        if (tex) glDeleteTextures(1, &tex);
+    }
+    m_BillboardTextures.clear();
+    if (m_BillboardVAO) glDeleteVertexArrays(1, &m_BillboardVAO);
+    if (m_BillboardVBO) glDeleteBuffers(1, &m_BillboardVBO);
+    m_BillboardVAO = 0;
+    m_BillboardVBO = 0;
+    m_BillboardReady = false;
     m_ShadersReady = false;
 }
 
@@ -1712,6 +1818,38 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
 
     glUniform3f(m_uLightDir,   m_LightDirection.x, m_LightDirection.y, m_LightDirection.z);
     glUniform3f(m_uLightColor, m_LightColor.r, m_LightColor.g, m_LightColor.b);
+    // Luzes de ponto/cone (Light3D): cor já com intensidade.
+    glUniform1i(m_uPointLightCount, static_cast<GLint>(m_PointLights.size()));
+    if (!m_PointLights.empty()) {
+        const GLsizei count = static_cast<GLsizei>(m_PointLights.size());
+        float pos[8 * 3] = {};
+        float col[8 * 3] = {};
+        float range[8] = {};
+        float dir[8 * 3] = {};
+        float cosAngle[8] = {};
+        for (GLsizei i = 0; i < count; ++i) {
+            const auto& light = m_PointLights[static_cast<size_t>(i)];
+            pos[i * 3 + 0] = light.position.x;
+            pos[i * 3 + 1] = light.position.y;
+            pos[i * 3 + 2] = light.position.z;
+            col[i * 3 + 0] = light.color.x * light.intensity;
+            col[i * 3 + 1] = light.color.y * light.intensity;
+            col[i * 3 + 2] = light.color.z * light.intensity;
+            range[i] = light.range;
+            const float dirLen = light.direction.Length();
+            const Math::Vector3 d = dirLen > 1e-6f ? light.direction * (1.0f / dirLen)
+                                                   : Math::Vector3(0.0f, -1.0f, 0.0f);
+            dir[i * 3 + 0] = d.x;
+            dir[i * 3 + 1] = d.y;
+            dir[i * 3 + 2] = d.z;
+            cosAngle[i] = light.cosConeAngle;
+        }
+        glUniform3fv(m_uPointLightPos, count, pos);
+        glUniform3fv(m_uPointLightColor, count, col);
+        glUniform1fv(m_uPointLightRange, count, range);
+        glUniform3fv(m_uPointLightDir, count, dir);
+        glUniform1fv(m_uPointLightCosAngle, count, cosAngle);
+    }
     glUniform3f(m_uCameraPos,  camera.position.x, camera.position.y, camera.position.z);
     glUniform1f(m_uAmbient,    m_AmbientIntensity);
     glUniform1f(m_uDiffuse,    m_DiffuseStrength);
@@ -1925,6 +2063,115 @@ void GPURenderer3D::DrawLine3D(const Math::Vector3& start,
     glBindVertexArray(0);
     glDeleteVertexArrays(1, &vao);
     glDeleteBuffers(1, &vbo);
+}
+
+// ============================================================
+//  Point lights (Light3D) + billboard (ícone da lâmpada)
+// ============================================================
+
+void GPURenderer3D::SetPointLights(const std::vector<PointLight3D>& lights) {
+    m_PointLights.clear();
+    for (const auto& light : lights) {
+        if (static_cast<int>(m_PointLights.size()) >= kMaxPointLights) break;
+        if (!std::isfinite(light.position.x) || !std::isfinite(light.position.y) ||
+            !std::isfinite(light.position.z) || !std::isfinite(light.intensity) ||
+            !std::isfinite(light.range)) {
+            continue;
+        }
+        m_PointLights.push_back(light);
+    }
+}
+
+void GPURenderer3D::EnsureBillboard() {
+    if (m_BillboardReady) return;
+    // Quad unitário no plano XY, centrado na origem. O v é invertido
+    // porque o stb carrega a primeira linha da imagem no topo, e no
+    // OpenGL a linha 0 da textura é a de baixo (v = 0).
+    static const float kVerts[] = {
+        // x, y, z, u, v
+        -0.5f, -0.5f, 0.0f, 0.0f, 1.0f,
+         0.5f, -0.5f, 0.0f, 1.0f, 1.0f,
+         0.5f,  0.5f, 0.0f, 1.0f, 0.0f,
+        -0.5f, -0.5f, 0.0f, 0.0f, 1.0f,
+         0.5f,  0.5f, 0.0f, 1.0f, 0.0f,
+        -0.5f,  0.5f, 0.0f, 0.0f, 0.0f,
+    };
+    glGenVertexArrays(1, &m_BillboardVAO);
+    glGenBuffers(1, &m_BillboardVBO);
+    glBindVertexArray(m_BillboardVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, m_BillboardVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(kVerts), kVerts, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float),
+                          reinterpret_cast<void*>(3 * sizeof(float)));
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    m_BillboardReady = true;
+}
+
+GLuint GPURenderer3D::UploadBillboardTexture(const Texture2D& texture) {
+    const auto it = m_BillboardTextures.find(&texture);
+    if (it != m_BillboardTextures.end()) return it->second;
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, texture.GetWidth(), texture.GetHeight(),
+                 0, GL_RGBA, GL_UNSIGNED_BYTE, texture.GetData());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    m_BillboardTextures.emplace(&texture, tex);
+    return tex;
+}
+
+void GPURenderer3D::DrawBillboard(const Texture2D& texture,
+                                  const Math::Vector3& center,
+                                  float size,
+                                  const Camera3D& camera,
+                                  const Color& tint) {
+    if (!m_BillboardProg || !texture.IsValid() || size <= 0.0f ||
+        !std::isfinite(size) || !std::isfinite(center.x) ||
+        !std::isfinite(center.y) || !std::isfinite(center.z)) {
+        return;
+    }
+    const GLuint tex = UploadBillboardTexture(texture);
+    if (!tex) return;
+    EnsureBillboard();
+
+    // Base da câmera: o quad olha para a câmera, com o "cima" do mundo.
+    Math::Vector3 forward = camera.target - camera.position;
+    if (forward.LengthSquared() < 1e-8f) forward = Math::Vector3(0.0f, 0.0f, -1.0f);
+    forward = forward.Normalized();
+    Math::Vector3 right = Math::Vector3::Cross(forward, camera.up);
+    if (right.LengthSquared() < 1e-8f) right = Math::Vector3(1.0f, 0.0f, 0.0f);
+    right = right.Normalized();
+    const Math::Vector3 up = Math::Vector3::Cross(right, forward).Normalized();
+
+    Math::Matrix4x4 model = Math::Matrix4x4::Identity();
+    model(0, 0) = right.x * size; model(1, 0) = right.y * size; model(2, 0) = right.z * size;
+    model(0, 1) = up.x * size;    model(1, 1) = up.y * size;    model(2, 1) = up.z * size;
+    model(0, 2) = forward.x * size; model(1, 2) = forward.y * size; model(2, 2) = forward.z * size;
+    model(0, 3) = center.x;      model(1, 3) = center.y;      model(2, 3) = center.z;
+    const Math::Matrix4x4 mvp = camera.GetViewProjectionMatrix() * model;
+    float mvpF[16];
+    MatToFloat(mvp, mvpF);
+
+    glUseProgram(m_BillboardProg);
+    glUniformMatrix4fv(m_bMVP, 1, GL_FALSE, mvpF);
+    glUniform4f(m_bTint, tint.r, tint.g, tint.b, tint.a);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glUniform1i(m_bTexture, 0);
+    glDisable(GL_CULL_FACE); // visível dos dois lados (frente e verso)
+    glBindVertexArray(m_BillboardVAO);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
+    glEnable(GL_CULL_FACE);
+    glBindTexture(GL_TEXTURE_2D, 0);
 }
 
 #endif

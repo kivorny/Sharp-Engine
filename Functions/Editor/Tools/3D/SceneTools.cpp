@@ -1,4 +1,5 @@
 #include "Functions/Editor/Tools/3D/SceneTools.hpp"
+#include "Engine/3D/Math/Quaternion.hpp"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -30,7 +31,7 @@ std::vector<EditorNodeTemplate3D> GetEditorNodeTemplates3D() {
         {"Node3D", "Node3D", "Agrupa objetos espaciais e transformações."},
         {"MeshInstance3D", "MeshInstance3D", "Exibe uma malha 3D na cena."},
         {"Camera3D", "Camera3D", "Define um ponto de vista para a cena."},
-        {"DirectionalLight", "Light3D", "Ilumina a cena com luz direcional."},
+        {"Light3D", "Light3D", "Luz de poste/lâmpada: ponto ou cone que ilumina a cena."},
         {"Sky3D", kSky3DType, "Controla o céu e a iluminação do ambiente."},
         {"Water3D", kWater3DType, "Cria uma superfície de água."},
         {"Sun3D", kSun3DType, "Representa o sol associado ao céu."},
@@ -111,6 +112,11 @@ std::shared_ptr<SceneNode> CreateEditorNode3D(
             node->color[0] = 1.0f;
             node->color[1] = 0.91f;
             node->color[2] = 0.74f;
+        }
+        if (type == "Light3D") {
+            // Uma lâmpada nasce a 1,5 m do chão, apontando para baixo,
+            // para iluminar alguma coisa logo de cara.
+            node->position[1] = 1.5f;
         }
         return node;
     }
@@ -263,6 +269,81 @@ void ElevationAzimuthFromDirection(const Math::Vector3& direction,
     elevationDeg = std::asin(std::clamp(dir.y, -1.0f, 1.0f)) * kRadToDeg;
     azimuthDeg = std::atan2(dir.z, dir.x) * kRadToDeg;
     if (azimuthDeg < 0.0f) azimuthDeg += 360.0f;
+}
+
+void WaterEffectiveSize(float waterWidth, float waterLength,
+                        float worldScaleX, float worldScaleZ,
+                        float& effectiveWidth, float& effectiveLength) {
+    effectiveWidth = waterWidth * std::max(worldScaleX, 0.01f);
+    effectiveLength = waterLength * std::max(worldScaleZ, 0.01f);
+}
+
+Math::Vector3 SunNodeRotationFromDirection(const Math::Vector3& direction) {
+    float elevationDeg = 45.0f, azimuthDeg = 0.0f;
+    ElevationAzimuthFromDirection(direction, elevationDeg, azimuthDeg);
+    // FromEuler(pitch, yaw, roll) com pitch = -elevação e
+    // yaw = 90° - azimute aponta o +Z do node para a direção do sol.
+    return Math::Vector3(-elevationDeg, 90.0f - azimuthDeg, 0.0f);
+}
+
+Math::Vector3 SunDirectionFromNodeRotation(const float rotationDeg[3]) {
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const Math::Quaternion rotation = Math::Quaternion::FromEuler(
+        rotationDeg[0] * kDegToRad, rotationDeg[1] * kDegToRad,
+        rotationDeg[2] * kDegToRad);
+    return rotation * Math::Vector3(0.0f, 0.0f, 1.0f);
+}
+
+void ApplySunNodePositionToSky(SceneNode& sunNode, SceneNode& skyNode) {
+    const Math::Vector3 sunPos(sunNode.position[0], sunNode.position[1],
+                               sunNode.position[2]);
+    const Math::Vector3 skyPos(skyNode.position[0], skyNode.position[1],
+                               skyNode.position[2]);
+    const Math::Vector3 offset = sunPos - skyPos;
+    if (offset.LengthSquared() < 0.01f * 0.01f) return;
+    const Math::Vector3 direction = offset.Normalized();
+    skyNode.skySunDirection[0] = direction.x;
+    skyNode.skySunDirection[1] = direction.y;
+    skyNode.skySunDirection[2] = direction.z;
+}
+
+void ApplySunNodeRotationToSky(SceneNode& sunNode, SceneNode& skyNode) {
+    const Math::Vector3 direction = SunDirectionFromNodeRotation(sunNode.rotation);
+    if (direction.LengthSquared() < 0.5f) return;
+    const Math::Vector3 normalized = direction.Normalized();
+    skyNode.skySunDirection[0] = normalized.x;
+    skyNode.skySunDirection[1] = normalized.y;
+    skyNode.skySunDirection[2] = normalized.z;
+}
+
+void ApplySunNodeScaleToSky(SceneNode& sunNode, SceneNode& skyNode) {
+    const float scaleX = sunNode.scale[0];
+    if (!std::isfinite(scaleX) || scaleX <= 0.001f) return;
+    skyNode.skySunDiscSize = std::clamp(kSunDiscBaseSize * scaleX, 0.005f, 0.5f);
+}
+
+void ApplySkyToSunNode(SceneNode& sunNode, const SceneNode& skyNode) {
+    const Math::Vector3 direction(skyNode.skySunDirection[0],
+                                  skyNode.skySunDirection[1],
+                                  skyNode.skySunDirection[2]);
+    const Math::Vector3 normalized = direction.LengthSquared() > 1e-8f
+        ? direction.Normalized()
+        : Math::Vector3(0.42f, 0.66f, 0.36f).Normalized();
+    const Math::Vector3 skyPos(skyNode.position[0], skyNode.position[1],
+                               skyNode.position[2]);
+    const Math::Vector3 position = skyPos + normalized * kSunNodeDistance;
+    sunNode.position[0] = position.x;
+    sunNode.position[1] = position.y;
+    sunNode.position[2] = position.z;
+    const Math::Vector3 rotation = SunNodeRotationFromDirection(normalized);
+    sunNode.rotation[0] = rotation.x;
+    sunNode.rotation[1] = rotation.y;
+    sunNode.rotation[2] = rotation.z;
+    const float discScale = std::clamp(
+        skyNode.skySunDiscSize / kSunDiscBaseSize, 0.1f, 11.0f);
+    sunNode.scale[0] = discScale;
+    sunNode.scale[1] = discScale;
+    sunNode.scale[2] = discScale;
 }
 
 std::shared_ptr<SceneNode> FindNodeByType(const std::shared_ptr<SceneNode>& node, const std::string& type) {
