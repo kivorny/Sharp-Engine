@@ -1,5 +1,6 @@
 #include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <vector>
 
@@ -155,6 +156,10 @@ void ApplySkySettingsToNode(SceneNode& node, const Renderer::SkySettings& settin
     node.skyMieDirectionalG = settings.mieDirectionalG;
     node.skyExposure = settings.exposure;
     node.skySunIntensity = settings.sunIntensity;
+    node.skySunColor[0] = settings.sunColor.r;
+    node.skySunColor[1] = settings.sunColor.g;
+    node.skySunColor[2] = settings.sunColor.b;
+    node.skyShadowStrength = settings.shadowStrength;
     node.skySunDiscIntensity = settings.sunDiscIntensity;
     node.skySunDiscSize = settings.sunDiscSize;
     node.skySunGlare = settings.sunGlare;
@@ -197,6 +202,9 @@ Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
     settings.mieDirectionalG = node.skyMieDirectionalG;
     settings.exposure = node.skyExposure;
     settings.sunIntensity = node.skySunIntensity;
+    settings.sunColor = Renderer::Color(node.skySunColor[0], node.skySunColor[1],
+                                        node.skySunColor[2], 1.0f);
+    settings.shadowStrength = node.skyShadowStrength;
     settings.sunDiscIntensity = node.skySunDiscIntensity;
     settings.sunDiscSize = node.skySunDiscSize;
     settings.sunGlare = node.skySunGlare;
@@ -230,6 +238,31 @@ Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
     settings.horizonColor = Renderer::Color(node.skyHorizonColor[0], node.skyHorizonColor[1], node.skyHorizonColor[2], node.skyHorizonColor[3]);
     settings.groundColor = Renderer::Color(node.skyGroundColor[0], node.skyGroundColor[1], node.skyGroundColor[2], node.skyGroundColor[3]);
     return settings;
+}
+
+Math::Vector3 SunDirectionFromElevationAzimuth(float elevationDeg, float azimuthDeg) {
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const float elevation = elevationDeg * kDegToRad;
+    const float azimuth = azimuthDeg * kDegToRad;
+    const float cosElevation = std::cos(elevation);
+    return Math::Vector3(cosElevation * std::cos(azimuth),
+                         std::sin(elevation),
+                         cosElevation * std::sin(azimuth));
+}
+
+void ElevationAzimuthFromDirection(const Math::Vector3& direction,
+                                   float& elevationDeg, float& azimuthDeg) {
+    constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+    const float length = direction.Length();
+    if (length < 1e-6f) {
+        elevationDeg = 45.0f;
+        azimuthDeg = 0.0f;
+        return;
+    }
+    const Math::Vector3 dir = direction * (1.0f / length);
+    elevationDeg = std::asin(std::clamp(dir.y, -1.0f, 1.0f)) * kRadToDeg;
+    azimuthDeg = std::atan2(dir.z, dir.x) * kRadToDeg;
+    if (azimuthDeg < 0.0f) azimuthDeg += 360.0f;
 }
 
 std::shared_ptr<SceneNode> FindNodeByType(const std::shared_ptr<SceneNode>& node, const std::string& type) {

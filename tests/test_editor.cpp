@@ -16,8 +16,10 @@
 
 #if defined(SHARP_TEST_FULL_EDITOR)
 #include "Interface/Editor/EditorView.hpp"
+#include "Interface/Editor/TransformGizmo.hpp"
 #include "Interface/Renderer/ImGuiSoftwareRenderer.hpp"
 #include "Engine/2D/Input/Input.hpp"
+#include "Engine/3D/Camera/Camera3D.hpp"
 #endif
 
 namespace fs = std::filesystem;
@@ -305,6 +307,93 @@ void TestEditorSceneHierarchyAndNodes() {
     assert(pastedBranch->children.front()->children.front()->id != oldGrandchildId);
 
     std::cout << "  ✓ Editor Scene Hierarchy tests passed!" << std::endl;
+}
+
+void TestSunControlsAndTransformGizmoMath() {
+    std::cout << "[Test] Sun controls (elevation/azimuth/color/shadow) and gizmo math..." << std::endl;
+
+    // Elevação/azimute <-> direção do sol: ida e volta.
+    const float sunCases[][2] = {{51.0f, 40.0f}, {10.0f, 0.0f}, {85.0f, 270.0f}, {30.0f, 359.0f}, {2.0f, 180.0f}};
+    for (const auto& c : sunCases) {
+        const auto dir = Functions::EditorTools::SunDirectionFromElevationAzimuth(c[0], c[1]);
+        assert(std::abs(dir.Length() - 1.0f) < 0.001f);
+        float elev = 0.0f, azim = 0.0f;
+        Functions::EditorTools::ElevationAzimuthFromDirection(dir, elev, azim);
+        assert(std::abs(elev - c[0]) < 0.01f);
+        float azimDiff = std::abs(azim - c[1]);
+        if (azimDiff > 180.0f) azimDiff = 360.0f - azimDiff;
+        assert(azimDiff < 0.01f);
+    }
+    // Direção padrão do céu: elevação ~51°, azimute ~40°.
+    {
+        float elev = 0.0f, azim = 0.0f;
+        Functions::EditorTools::ElevationAzimuthFromDirection(
+            Math::Vector3(0.42f, 0.66f, 0.36f), elev, azim);
+        assert(elev > 45.0f && elev < 55.0f);
+        assert(azim > 35.0f && azim < 45.0f);
+    }
+
+    // Cor do sol e força da sombra: nó <-> settings, ida e volta.
+    const auto defaults = Functions::EditorTools::DefaultSkySettings();
+    assert(std::abs(defaults.sunColor.r - 1.0f) < 0.001f);
+    assert(std::abs(defaults.sunColor.g - 1.0f) < 0.001f);
+    assert(std::abs(defaults.sunColor.b - 1.0f) < 0.001f);
+    assert(std::abs(defaults.shadowStrength - 1.0f) < 0.001f);
+    Functions::SceneNode skyNode(1, "sky3D", Functions::EditorTools::kSky3DType);
+    auto custom = defaults;
+    custom.sunColor = Renderer::Color(0.5f, 0.6f, 0.7f, 1.0f);
+    custom.shadowStrength = 1.7f;
+    custom.sunIntensity = 7.5f;
+    Functions::EditorTools::ApplySkySettingsToNode(skyNode, custom);
+    assert(std::abs(skyNode.skySunColor[0] - 0.5f) < 0.001f);
+    assert(std::abs(skyNode.skySunColor[1] - 0.6f) < 0.001f);
+    assert(std::abs(skyNode.skySunColor[2] - 0.7f) < 0.001f);
+    assert(std::abs(skyNode.skyShadowStrength - 1.7f) < 0.001f);
+    const auto back = Functions::EditorTools::SkySettingsFromNode(skyNode);
+    assert(std::abs(back.sunColor.r - 0.5f) < 0.001f);
+    assert(std::abs(back.sunColor.g - 0.6f) < 0.001f);
+    assert(std::abs(back.sunColor.b - 0.7f) < 0.001f);
+    assert(std::abs(back.shadowStrength - 1.7f) < 0.001f);
+    assert(std::abs(back.sunIntensity - 7.5f) < 0.001f);
+    // A cor do sol muda o céu de verdade (amostra na direção do sol).
+    const auto lit = Renderer::SampleSky(Math::Vector3(0.42f, 0.66f, 0.36f), back);
+    const auto unlit = Renderer::SampleSky(Math::Vector3(0.42f, 0.66f, 0.36f), defaults);
+    assert(std::abs(lit.r - unlit.r) > 0.001f || std::abs(lit.g - unlit.g) > 0.001f ||
+           std::abs(lit.b - unlit.b) > 0.001f);
+
+    // Gizmo: projeção mundo -> tela, distância a segmento e Euler.
+    {
+        Camera3D camera;
+        camera.position = Math::Vector3(0.0f, 2.4f, 7.0f);
+        camera.target = Math::Vector3(0.0f, 2.0f, 0.0f);
+        camera.up = Math::Vector3(0.0f, 1.0f, 0.0f);
+        camera.aspectRatio = 960.0f / 540.0f;
+        camera.fov = 1.04719755f;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 1500.0f;
+        const auto vp = camera.GetViewProjectionMatrix();
+        const auto center = Sharp::Interface::ProjectWorldToViewport(
+            Math::Vector3(0.0f, 0.0f, 0.0f), vp, 960.0f, 540.0f);
+        assert(!center.behind);
+        assert(center.x > 400.0f && center.x < 560.0f);
+        assert(center.y > 340.0f && center.y < 470.0f);
+        const auto behind = Sharp::Interface::ProjectWorldToViewport(
+            Math::Vector3(0.0f, 2.4f, 20.0f), vp, 960.0f, 540.0f);
+        assert(behind.behind);
+        assert(std::abs(Sharp::Interface::DistancePointToSegment(5.0f, 3.0f, 0.0f, 0.0f, 10.0f, 0.0f) - 3.0f) < 0.001f);
+        assert(std::abs(Sharp::Interface::DistancePointToSegment(0.0f, 0.0f, 0.0f, 0.0f, 10.0f, 0.0f)) < 0.001f);
+        assert(std::abs(Sharp::Interface::DistancePointToSegment(15.0f, 0.0f, 0.0f, 0.0f, 10.0f, 0.0f) - 5.0f) < 0.001f);
+        const float eulerCases[][3] = {{0.0f, 0.0f, 0.0f}, {30.0f, 45.0f, 60.0f}, {-20.0f, 120.0f, 10.0f}, {80.0f, -30.0f, -45.0f}, {10.0f, 10.0f, 10.0f}};
+        for (const auto& e : eulerCases) {
+            const auto q = Math::Quaternion::FromEuler(
+                e[0] * 0.01745329252f, e[1] * 0.01745329252f, e[2] * 0.01745329252f);
+            const auto backEuler = Sharp::Interface::EulerDegreesFromQuaternion(q);
+            assert(std::abs(backEuler.x - e[0]) < 0.05f);
+            assert(std::abs(backEuler.y - e[1]) < 0.05f);
+            assert(std::abs(backEuler.z - e[2]) < 0.05f);
+        }
+    }
+    std::cout << "  ✓ Sun controls and gizmo math passed!" << std::endl;
 }
 
 void TestAddModelToScene() {
@@ -2026,6 +2115,7 @@ int main() {
     std::cout << "Running Sharp Engine Editor Test Suite..." << std::endl;
     TestEditorProjectLoadingAndAssets();
     TestEditorSceneHierarchyAndNodes();
+    TestSunControlsAndTransformGizmoMath();
     TestAddModelToScene();
     TestEditorScenePersistence();
     TestEditorScriptManagement();

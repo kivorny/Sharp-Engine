@@ -84,6 +84,10 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float skyExposure = 0.70f;
     float skySunIntensity = 4.5f;
     float skySunDiscIntensity = 4.0f;
+    // Cor do sol (tinta multiplicada sobre a cor quente do sol; 1,1,1
+    // = sem mudança) e força das sombras projetadas (1.0 = padrão).
+    float skySunColor[3] = {1.0f, 1.0f, 1.0f};
+    float skyShadowStrength = 1.0f;
     float skySunDiscSize = 0.045f;
     float skySunGlare = 0.60f;
     bool skyEnableGodRays = true;

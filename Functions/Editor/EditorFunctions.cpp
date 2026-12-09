@@ -603,7 +603,9 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << node->skyCirrusAbsorption << " " << node->skyCirrusIntensity << " "
            << node->skyCirrusScale << " " << node->skyCirrusSpeed << " "
            << node->skySunDiscSize << " " << node->skySunGlare << " "
-           << (node->skyEnableGodRays ? 1 : 0) << " " << node->skyGodRaysIntensity
+           << (node->skyEnableGodRays ? 1 : 0) << " " << node->skyGodRaysIntensity << " "
+           << node->skySunColor[0] << " " << node->skySunColor[1] << " " << node->skySunColor[2] << " "
+           << node->skyShadowStrength
            << "\n";
     }
 
@@ -751,6 +753,8 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float skyTurbidity = 2.4f, skyRayleigh = 1.8f, skyMie = 0.0045f, skyMieDirectionalG = 0.82f;
         float skyExposure = 0.70f, skySunIntensity = 4.5f, skySunDiscIntensity = 4.0f, skyAmbientIntensity = 0.12f;
         float skySunDiscSize = 0.045f, skySunGlare = 0.60f, skyGodRaysIntensity = 0.45f;
+        float skySunColor[3]{1.0f, 1.0f, 1.0f};
+        float skyShadowStrength = 1.0f;
         bool skyEnableGodRays = true;
         bool skyEnableSunDisc = true, skyEnableClouds = true, skyEnableStars = true;
         float skyCloudCoverage = 0.44f, skyCloudSharpness = 1.25f, skyCloudAltitude = 1200.0f;
@@ -875,6 +879,10 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             if (!(iss >> godRaysEnabled)) godRaysEnabled = 1;
             nd.skyEnableGodRays = (godRaysEnabled != 0);
             if (!(iss >> nd.skyGodRaysIntensity)) nd.skyGodRaysIntensity = 0.45f;
+            if (!(iss >> nd.skySunColor[0] >> nd.skySunColor[1] >> nd.skySunColor[2])) {
+                nd.skySunColor[0] = nd.skySunColor[1] = nd.skySunColor[2] = 1.0f;
+            }
+            if (!(iss >> nd.skyShadowStrength)) nd.skyShadowStrength = 1.0f;
             nd.hasSky = true;
             nd.skyEnabled = (en != 0);
             nd.skyEnableSunDisc = (sunDisc != 0);
@@ -961,6 +969,8 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             node->skyMieDirectionalG = nd.skyMieDirectionalG;
             node->skyExposure = nd.skyExposure;
             node->skySunIntensity = nd.skySunIntensity;
+            for (int i = 0; i < 3; ++i) node->skySunColor[i] = nd.skySunColor[i];
+            node->skyShadowStrength = nd.skyShadowStrength;
             node->skySunDiscIntensity = nd.skySunDiscIntensity;
             node->skySunDiscSize = nd.skySunDiscSize;
             node->skySunGlare = nd.skySunGlare;
@@ -1358,6 +1368,8 @@ std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
         copy->skyMieDirectionalG = node->skyMieDirectionalG;
         copy->skyExposure = node->skyExposure;
         copy->skySunIntensity = node->skySunIntensity;
+        for (int i = 0; i < 3; ++i) copy->skySunColor[i] = node->skySunColor[i];
+        copy->skyShadowStrength = node->skyShadowStrength;
         copy->skySunDiscIntensity = node->skySunDiscIntensity;
         copy->skySunDiscSize = node->skySunDiscSize;
         copy->skySunGlare = node->skySunGlare;

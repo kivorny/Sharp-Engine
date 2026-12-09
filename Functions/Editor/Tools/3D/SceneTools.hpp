@@ -39,6 +39,13 @@ Renderer::SkySettings DefaultSkySettings();
 void ApplySkySettingsToNode(SceneNode& node, const Renderer::SkySettings& settings);
 Renderer::SkySettings SkySettingsFromNode(const SceneNode& node);
 
+// Posição do sol em elevação (0..90°, acima do horizonte) e azimute
+// (0..360°) <-> direção do sol (vetor que aponta do observador para o
+// sol). Azimute 0 = +X, crescendo em direção a +Z.
+Math::Vector3 SunDirectionFromElevationAzimuth(float elevationDeg, float azimuthDeg);
+void ElevationAzimuthFromDirection(const Math::Vector3& direction,
+                                   float& elevationDeg, float& azimuthDeg);
+
 std::shared_ptr<SceneNode> EnsureSky3DChild(const std::shared_ptr<SceneNode>& cena3D, uint32_t& nextNodeId);
 std::shared_ptr<SceneNode> EnsureSky3DComponents(const std::shared_ptr<SceneNode>& sky3D, uint32_t& nextNodeId);
 std::shared_ptr<SceneNode> FindSky3DParent(const std::shared_ptr<SceneNode>& node);

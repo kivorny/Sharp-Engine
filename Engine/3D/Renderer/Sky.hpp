@@ -34,6 +34,11 @@ struct SkySettings {
     // Exposure / display
     float exposure = 0.75f;
     float sunIntensity = 5.0f;
+    // Tinta da cor do sol: multiplica a cor do sol calculada pelo céu
+    // (1,1,1 = sem mudança, o padrão). Força das sombras projetadas
+    // no editor (1.0 = padrão).
+    Color sunColor{1.0f, 1.0f, 1.0f, 1.0f};
+    float shadowStrength = 1.0f;
     float sunDiscIntensity = 5.0f;
     float sunDiscSize = SunDiscAngularRadius;
     float sunGlare = 0.60f;

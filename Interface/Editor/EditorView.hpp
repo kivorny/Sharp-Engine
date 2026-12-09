@@ -14,6 +14,7 @@
 
 #include "Engine/3D/Geometry/Mesh3D.hpp"
 #include "Engine/3D/Loaders/OBJLoader.hpp"
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <string>
@@ -141,6 +142,35 @@ public:
     // Test hook: altura da linha da árvore de cena no último frame
     // renderizado (0 antes do primeiro frame com cena aberta).
     [[nodiscard]] float GetLastSceneTreeRowHeight() const noexcept { return m_LastSceneTreeRowHeight; }
+
+    // Gizmo de transformar 3D (test hooks): modo atual (0 = mover,
+    // 1 = rotacionar, 2 = escalar), quantas alças o gizmo desenhou no
+    // último frame (0 sem nó selecionado) e onde está o centro dele
+    // na tela do viewport (0,0 antes do primeiro frame com gizmo).
+    [[nodiscard]] int GetTransformMode() const noexcept { return m_3DTransformMode; }
+    void SetTransformModeForTest(int mode) noexcept {
+        m_3DTransformMode = std::clamp(mode, 0, 2);
+    }
+    [[nodiscard]] int GetLastGizmoHandleCount() const noexcept { return m_LastGizmoHandleCount; }
+    [[nodiscard]] ImVec2 GetLastGizmoCenter() const noexcept { return m_LastGizmoCenter; }
+    [[nodiscard]] ImVec2 GetLastGizmoAxisTip(int axis) const noexcept {
+        return (axis >= 0 && axis < 3) ? m_LastGizmoTips[axis] : ImVec2(0.0f, 0.0f);
+    }
+    [[nodiscard]] bool IsGizmoDragging() const noexcept { return m_GizmoDragging; }
+
+    // Modal "Opções do Nó" (test hooks): abre o modal para um nó, diz
+    // se ele está aberto e quanta rolagem vertical ele precisa no
+    // último frame (0 = o conteúdo cabe inteiro no modal).
+    void OpenSceneNodeActionsForTest(uint32_t nodeId) {
+        m_SceneNodeActionsNodeId = nodeId;
+        m_OpenSceneNodeActionsPopupRequested = true;
+    }
+    [[nodiscard]] bool IsSceneNodeActionsPopupOpen() const noexcept {
+        return m_SceneNodeActionsPopupOpen;
+    }
+    [[nodiscard]] float GetLastSceneNodeActionsScrollMaxY() const noexcept {
+        return m_LastSceneNodeActionsScrollMaxY;
+    }
     [[nodiscard]] float GetBottomHubHeight() const noexcept { return m_BottomHubHeight; }
     void SetBottomHubHeight(float height) noexcept { m_BottomHubHeight = height; }
     [[nodiscard]] ImVec2 GetBottomHubPos() const noexcept { return m_BottomHubPos; }
@@ -221,6 +251,14 @@ private:
     void UpdateCamera(float deltaTime);
     void UpdateVirtualJoysticks(const ImVec2& viewportPos, const ImVec2& contentSize, float scale, bool enabled);
     [[nodiscard]] Math::Vector3 ComputeCameraForward() const;
+    // Gizmo de transformar 3D no viewport: entrada do ponteiro/toque e
+    // desenho das alças coloridas sobre o nó selecionado.
+    void UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& contentSize, float scale);
+    void DrawTransformGizmo(ImDrawList* drawList, const ImVec2& viewportPos,
+                            const ImVec2& contentSize, float scale);
+    [[nodiscard]] bool IsGizmoNode(const std::shared_ptr<Functions::SceneNode>& node) const;
+    [[nodiscard]] Math::Matrix4x4 GetSelectedNodeWorldMatrix() const;
+    [[nodiscard]] Math::Quaternion GetSelectedNodeParentWorldRotation() const;
     // Copies the CPU framebuffer into the viewport texture and pushes it to the GPU (glTexSubImage2D on Android)
     void PresentViewportToTexture(int width, int height);
 
@@ -303,6 +341,33 @@ private:
     float m_CameraYaw = 3.14159265f;
     float m_CameraPitch = -0.16f;
     int m_3DTransformMode = 0;
+    // Gizmo de transformar 3D no viewport: estado do arraste de uma
+    // alça (eixo 0=X, 1=Y, 2=Z) e o transform do nó no início do arraste
+    // (o arraste sempre parte desse estado, para não acumular erro).
+    bool m_GizmoDragging = false;
+    int m_GizmoDragAxis = -1;
+    int m_GizmoDragMode = -1;
+    ImVec2 m_GizmoDragStartMouse{0.0f, 0.0f};
+    Math::Vector3 m_GizmoDragStartPosition{0.0f, 0.0f, 0.0f};
+    Math::Vector3 m_GizmoDragStartRotation{0.0f, 0.0f, 0.0f};
+    Math::Vector3 m_GizmoDragStartScale{1.0f, 1.0f, 1.0f};
+    Math::Quaternion m_GizmoDragParentRotation = Math::Quaternion::Identity();
+    float m_GizmoDragStartAngle = 0.0f;
+    int m_LastGizmoHandleCount = 0;
+    ImVec2 m_LastGizmoCenter{0.0f, 0.0f};
+    // Frame do gizmo calculado no Update e usado pelo desenho (e pelos
+    // testes): centro do nó no mundo, matriz view-projeção da câmera,
+    // tamanho do gizmo no mundo e metros por pixel na profundidade do nó.
+    bool m_LastGizmoValid = false;
+    Math::Vector3 m_LastGizmoCenterWorld{0.0f, 0.0f, 0.0f};
+    Math::Matrix4x4 m_LastGizmoViewProjection;
+    float m_LastGizmoLength = 1.0f;
+    float m_LastGizmoWorldPerPixel = 0.001f;
+    ImVec2 m_LastGizmoTips[3] = {};
+    // Modal "Opções do Nó": aberto no último frame e rolagem vertical
+    // necessária (0 = cabe sem rolar).
+    bool m_SceneNodeActionsPopupOpen = false;
+    float m_LastSceneNodeActionsScrollMaxY = 0.0f;
     bool m_Show3DGrid = true;
     float m_FrameDeltaTime = 0.0f;
     float m_SkyTime = 0.0f;
