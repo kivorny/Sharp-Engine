@@ -654,13 +654,20 @@ float rippleDisp(vec2 p, vec4 ripple, inout vec2 horizPush, inout vec2 radialSlo
 
 // Ondas de Gerstner: cristas pontudas e vales largos, como o mar de verdade.
 void gerstner(vec2 dir, float wavelength, float steep, float amp, float speedMul,
-              vec2 p, inout vec3 offset, inout vec3 tangent, inout vec3 binormal) {
+              vec2 p, float cell, inout vec3 offset, inout vec3 tangent, inout vec3 binormal) {
+    // Onda menor que ~4 vertices da malha nao pode ser desenhada pela
+    // malha (vira serrilhado e normais viradas = tracos pretos). Ela some
+    // suavemente aqui e o detalhe fica com as micro-ondas do fragment.
+    float lod = smoothstep(cell * 3.0, cell * 6.0, wavelength);
+    if (lod <= 0.0) return;
     float k = 6.2831853 / wavelength;
     float c = sqrt(9.8 / k) * uWaveSpeed * 0.35 * speedMul;
     vec2 d = normalize(dir);
     float f = k * (dot(d, p) - c * uTime);
     float q = steep / (k * max(amp, 1e-4) * 6.0);
     float s = sin(f), co = cos(f);
+    q *= lod;
+    amp *= lod;
     offset += vec3(d.x * q * amp * co, amp * s, d.y * q * amp * co);
     float wa = k * amp;
     tangent += vec3(-d.x * d.x * q * wa * s, d.x * wa * co, -d.x * d.y * q * wa * s);
@@ -676,12 +683,13 @@ void main() {
     vec3 offset = vec3(0.0);
     vec3 tangent = vec3(1.0, 0.0, 0.0);
     vec3 binormal = vec3(0.0, 0.0, 1.0);
-    gerstner(vec2( 1.00,  0.25), 14.0 / scale, steep, H * 0.42, 1.00, world, offset, tangent, binormal);
-    gerstner(vec2( 0.70,  0.80), 9.0  / scale, steep, H * 0.26, 1.07, world, offset, tangent, binormal);
-    gerstner(vec2(-0.35,  1.00), 6.3  / scale, steep, H * 0.16, 0.93, world, offset, tangent, binormal);
-    gerstner(vec2( 0.95, -0.55), 4.1  / scale, steep, H * 0.10, 1.15, world, offset, tangent, binormal);
-    gerstner(vec2(-0.80,  0.35), 2.7  / scale, steep, H * 0.06, 1.21, world, offset, tangent, binormal);
-    gerstner(vec2( 0.20, -1.00), 1.8  / scale, steep, H * 0.035, 1.33, world, offset, tangent, binormal);
+    float cell = max(uSize.x, uSize.y) / 256.0;
+    gerstner(vec2( 1.00,  0.25), 14.0 / scale, steep, H * 0.42, 1.00, world, cell, offset, tangent, binormal);
+    gerstner(vec2( 0.70,  0.80), 9.0  / scale, steep, H * 0.26, 1.07, world, cell, offset, tangent, binormal);
+    gerstner(vec2(-0.35,  1.00), 6.3  / scale, steep, H * 0.16, 0.93, world, cell, offset, tangent, binormal);
+    gerstner(vec2( 0.95, -0.55), 4.1  / scale, steep, H * 0.10, 1.15, world, cell, offset, tangent, binormal);
+    gerstner(vec2(-0.80,  0.35), 2.7  / scale, steep, H * 0.06, 1.21, world, cell, offset, tangent, binormal);
+    gerstner(vec2( 0.20, -1.00), 1.8  / scale, steep, H * 0.035, 1.33, world, cell, offset, tangent, binormal);
     // Ondulacoes de impacto: deslocam a malha de verdade (a grade tem
     // 160x160 segmentos, densa o bastante para o anel aparecer em 3D).
     vec2 horizPush = vec2(0.0);
@@ -695,7 +703,9 @@ void main() {
     vec3 worldPos = uPosition + vec3(p.x + offset.x, offset.y, p.y + offset.z);
     vWorldPos = worldPos;
     vPlaneUv = aPosition + 0.5;
-    vNormal = normalize(cross(binormal, tangent) + vec3(-radialSlope.x, 0.0, -radialSlope.y));
+    vec3 nrm = cross(binormal, tangent) + vec3(-radialSlope.x, 0.0, -radialSlope.y);
+    nrm.y = max(nrm.y, 0.25);
+    vNormal = normalize(nrm);
     vCrest = clamp((offset.y / max(H, 0.0001)) * 1.4 + 0.15, 0.0, 1.0);
     gl_Position = uVP * vec4(worldPos, 1.0);
 }
@@ -745,6 +755,9 @@ float vnoise(vec2 p) {
 // Micro-ondas (capilares) em varias oitavas; somem com a distancia (sem serrilhado).
 vec2 detailSlope(vec2 p, float t, float detail) {
     vec2 slope = vec2(0.0);
+    // Tamanho do pixel no chao: oitava menor que ~2 pixels some (sem
+    // serrilhado/listras pretas quando a camera chega perto ou longe).
+    float footprint = max(length(fwidth(p)), 1e-4);
     float freq = 1.6 * uWaveScale;
     float amp = 0.20;
     float angle = 0.37;
@@ -753,6 +766,7 @@ vec2 detailSlope(vec2 p, float t, float detail) {
         float ph = dot(d, p) * freq + t * uWaveSpeed * (1.3 + float(i) * 0.31);
         float w = exp(sin(ph) - 1.0);
         float fade = mix(1.0, detail, float(i) / 5.0);
+        fade *= 1.0 - smoothstep(0.25, 0.6, footprint * freq);
         slope += d * (w * cos(ph)) * amp * fade;
         freq *= 1.74;
         amp *= 0.62;
@@ -796,6 +810,12 @@ float fresnelFull(float cosTi, float cosTt) {
     }
     float thetaI = acos(clamp(cosTi, -1.0, 1.0));
     float thetaT = acos(clamp(cosTt, -1.0, 1.0));
+    // Olhando reto para baixo os dois angulos sao 0 e a formula vira
+    // 0/0 (NaN = pixel preto). Usa o valor de incidencia normal.
+    if (thetaI < 0.01) {
+        float at0 = (WATER_IOR - 1.0) / (WATER_IOR + 1.0);
+        return at0 * at0;
+    }
     float t1 = sin(thetaI - thetaT) / sin(thetaI + thetaT);
     float t2 = tan(thetaI - thetaT) / tan(thetaI + thetaT);
     return clamp(0.5 * (t1 * t1 + t2 * t2), 0.0, 1.0);
@@ -843,6 +863,13 @@ void main() {
     vec3 N = normalize(normalize(vNormal) + vec3(-slope.x - rippleSlope.x, 0.0, -slope.y - rippleSlope.y));
     // longe a superficie fica mais lisa (como o mar visto do horizonte)
     N = normalize(mix(vec3(0.0, 1.0, 0.0), N, mix(0.35, 1.0, detail)));
+    // Micro-onda virada de costas para a camera (comum de perto e de
+    // rasante) deixava a agua sem reflexo nem cor = traco preto. A
+    // normal e puxada de volta para ficar sempre de frente.
+    float nv = dot(N, V);
+    if (nv < 0.05) N = normalize(N + V * (0.05 - nv));
+    N.y = max(N.y, 0.15);
+    N = normalize(N);
 
     vec3 L = length(uLightDir) > 0.0001 ? normalize(uLightDir) : vec3(0.35, 0.62, 0.42);
     float day = smoothstep(-0.1, 0.1, L.y);
@@ -886,7 +913,7 @@ void main() {
     float c2 = 1.0 - abs(vnoise(cp * 1.7 - uTime * 0.28 + 7.3) * 2.0 - 1.0);
     float caustic = pow(c1 * c2, 6.0) * 2.2;
     terrain += uShallowColor.rgb * caustic * max(L.y, 0.0) * day * detail;
-    vec3 Lg = terrain * max(dot(vec3(0.0, 1.0, 0.0), -refrDir), 0.0);
+    vec3 Lg = terrain * max(dot(vec3(0.0, 1.0, 0.0), -refrDir), 0.25);
     vec3 Ed0 = 3.14159 * refl;
     vec3 Ldf0 = (0.33 * 0.02 / absorp) * (Ed0 / 3.14159);
     // A luz difusa espalhada dentro da agua tambem carrega a cor da
@@ -899,6 +926,9 @@ void main() {
     vec3 sss = uShallowColor.rgb * vec3(0.55, 1.05, 0.95) * sssMask * 2.1 * day;
     float wrap = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
     vec3 body = Lu + sss;
+    // Vales mais fundos/escuros e cristas mais claras (luz atravessando
+    // a onda fina), em vez de uma cor so chapada.
+    body *= mix(0.8, 1.15, clamp(vCrest, 0.0, 1.0));
     // Perto da borda do plano a agua fica rasa (tom claro), como na beira de um lago.
     body = mix(body, uShallowColor.rgb, shore * 0.55);
     body = body * (0.35 + 0.65 * wrap) * mix(0.25, 1.0, day);
@@ -923,7 +953,9 @@ void main() {
     // Cintilas: pontos minusculos que piscam no caminho do sol, como
     // o mar de verdade em dia ensolarado.
     float glintCell = hash12(floor(currentP * 14.0) + floor(uTime * 6.0));
-    sparkle += smoothstep(0.985, 1.0, glintCell) * 6.0 * detail;
+    // cintilas so onde o pixel e menor que a celula (senao pisca serrilhado)
+    float glintAA = 1.0 - smoothstep(0.03, 0.08, length(fwidth(currentP)));
+    sparkle += smoothstep(0.985, 1.0, glintCell) * 6.0 * detail * glintAA;
     // Ls (kentril0): brilho direto do sol; o peso de Fresnel entra uma
     // unica vez na composicao abaixo, nao aqui dentro.
     float spec = dGGX * nDotL * 0.6 * sparkle;
@@ -973,6 +1005,7 @@ void main() {
 
     // Tonemapping filmico para combinar com o ceu
     color = max(color, vec3(0.0));
+    if (any(isnan(color))) color = uDeepColor.rgb;
     color = clamp((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
 
     float edgeFade = smoothstep(0.0, 0.03, edgeDistance);
@@ -1629,7 +1662,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     }
 
     if (!m_WaterVAO) {
-        constexpr int segments = 160;
+        constexpr int segments = 256;
         std::vector<float> vertices;
         std::vector<uint32_t> indices;
         vertices.reserve((segments + 1) * (segments + 1) * 2);
