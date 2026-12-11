@@ -752,6 +752,22 @@ float vnoise(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// Ruido celular (Worley): espuma de verdade e uma rede de bolhas e
+// filamentos, nao manchas lisas. Devolve a distancia ate a borda da celula.
+float cellEdge(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    float d1 = 8.0, d2 = 8.0;
+    for (int y = -1; y <= 1; ++y)
+    for (int x = -1; x <= 1; ++x) {
+        vec2 g = vec2(float(x), float(y));
+        vec2 o = vec2(hash12(i + g), hash12(i + g + 17.3));
+        vec2 r = g + o - f;
+        float d = dot(r, r);
+        if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+    }
+    return sqrt(d2) - sqrt(d1);
+}
+
 // Micro-ondas (capilares) em varias oitavas; somem com a distancia (sem serrilhado).
 vec2 detailSlope(vec2 p, float t, float detail) {
     vec2 slope = vec2(0.0);
@@ -778,7 +794,7 @@ vec2 detailSlope(vec2 p, float t, float detail) {
 vec3 skyColor(vec3 dir, vec3 L) {
     float h = clamp(dir.y, 0.0, 1.0);
     vec3 c = mix(uSkyHorizonColor.rgb, uSkyZenithColor.rgb, pow(h, 0.42));
-    c += uSkyHorizonColor.rgb * 0.08 * exp(-h * 12.0);
+    c += uSkyHorizonColor.rgb * 0.14 * exp(-h * 10.0);
     float s = max(dot(dir, L), 0.0);
     float day = smoothstep(-0.1, 0.1, L.y);
     c += uLightColor * vec3(1.0, 0.85, 0.65) * (pow(s, 8.0) * 0.30 + pow(s, 64.0) * 0.5) * day;
@@ -929,6 +945,13 @@ void main() {
     // Vales mais fundos/escuros e cristas mais claras (luz atravessando
     // a onda fina), em vez de uma cor so chapada.
     body *= mix(0.8, 1.15, clamp(vCrest, 0.0, 1.0));
+    // Olhando de cima a agua mostra o tom raso (turquesa); de rasante
+    // o caminho na agua e longo e ela puxa para o tom profundo.
+    body = mix(body, mix(body, uShallowColor.rgb * 0.75, 0.35), lookDown * lookDown);
+    // Contraluz: o sol atravessa a parte fina da crista (brilho verde-agua).
+    float backLit = pow(clamp(dot(-V.xz, L.xz) * 0.5 + 0.5, 0.0, 1.0), 4.0) *
+                    smoothstep(0.45, 0.95, vCrest) * max(L.y, 0.0);
+    body += uShallowColor.rgb * vec3(0.6, 1.1, 0.9) * backLit * 0.6 * day;
     // Perto da borda do plano a agua fica rasa (tom claro), como na beira de um lago.
     body = mix(body, uShallowColor.rgb, shore * 0.55);
     body = body * (0.35 + 0.65 * wrap) * mix(0.25, 1.0, day);
@@ -958,7 +981,11 @@ void main() {
     sparkle += smoothstep(0.985, 1.0, glintCell) * 6.0 * detail * glintAA;
     // Ls (kentril0): brilho direto do sol; o peso de Fresnel entra uma
     // unica vez na composicao abaixo, nao aqui dentro.
-    float spec = dGGX * nDotL * 0.6 * sparkle;
+    // Dois lobos: nucleo nitido do sol + brilho largo e suave em volta
+    // (luz espalhada pelas ondas maiores), como o mar de verdade.
+    float aW = 0.22 * 0.22;
+    float dWide = aW / (3.14159 * pow(nDotH * nDotH * (aW - 1.0) + 1.0, 2.0));
+    float spec = (dGGX * sparkle + dWide * 0.35) * nDotL * 0.6;
     float sunAbove = smoothstep(-0.05, 0.08, L.y);
     vec3 sunTint = mix(vec3(1.0, 0.55, 0.28), vec3(1.0, 0.96, 0.9), smoothstep(0.0, 0.4, L.y));
     vec3 sunSpec = uLightColor * sunTint * min(spec, 60.0) * max(uSpecularIntensity, 0.0) * sunAbove;
@@ -994,9 +1021,21 @@ void main() {
     float currentBand = pow(max(0.0, 1.0 - abs(sin(dot(currentP, normalize(uFlow + vec2(0.001))) * 0.42))),
                             18.0) * min(length(uFlow) * 0.08, 0.25) * foamNoise;
     float shoreFoam = shore * smoothstep(0.35, 0.75, foamNoise) * 0.7;
-    float foam = clamp((crestFoam + splashFoam + currentBand + shoreFoam) * uFoamIntensity, 0.0, 0.9);
+    float foamRaw = (crestFoam + splashFoam + currentBand + shoreFoam) * uFoamIntensity;
+    // Textura de bolhas: espuma densa fica solida, a rala vira rede de
+    // filamentos que se desfaz (cellEdge animado em duas escalas).
+    float bub = cellEdge(currentP * 2.3 + vec2(uTime * 0.07, -uTime * 0.05)) * 0.6 +
+                cellEdge(currentP * 5.9 - vec2(uTime * 0.11, uTime * 0.04)) * 0.4;
+    float lace = smoothstep(0.02, 0.22, bub);
+    float bubAA = 1.0 - smoothstep(0.08, 0.25, length(fwidth(currentP)) * 5.9);
+    float foamTex = mix(1.0, mix(0.15, 1.0, 1.0 - lace), bubAA);
+    float foam = clamp(foamRaw * mix(foamTex, 1.0, smoothstep(0.6, 1.2, foamRaw)), 0.0, 0.92);
     // Espuma tingida com a cor da propria agua — nunca branco puro chapado.
-    vec3 foamColor = mix(uShallowColor.rgb, vec3(0.88, 0.93, 0.95), 0.35) * (0.45 + 0.55 * wrap) * mix(0.2, 1.0, day);
+    // Espuma iluminada pelo sol + luz do ceu; a parte fina deixa ver a cor da agua.
+    vec3 foamBase = mix(uShallowColor.rgb, vec3(0.90, 0.95, 0.97), mix(0.35, 0.7, foam));
+    vec3 foamLight = uLightColor * mix(vec3(1.0, 0.6, 0.35), vec3(1.0), smoothstep(0.0, 0.4, L.y)) *
+                     (0.35 + 0.65 * wrap) * day + skyColor(vec3(0.0, 1.0, 0.0), L) * 0.25;
+    vec3 foamColor = foamBase * mix(foamLight, vec3(0.2), 1.0 - mix(0.2, 1.0, day));
     color = mix(color, foamColor, foam);
 
     // Perspectiva aerea: funde suavemente com o horizonte.
