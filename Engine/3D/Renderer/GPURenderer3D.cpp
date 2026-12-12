@@ -613,6 +613,7 @@ out vec3 vWorldPos;
 out vec2 vPlaneUv;
 out float vCrest;
 out vec3 vNormal;
+out float vSide;
 
 float hash12v(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -662,7 +663,7 @@ void gerstner(vec2 dir, float wavelength, float steep, float amp, float speedMul
     float lod = smoothstep(cell * 3.0, cell * 6.0, wavelength);
     if (lod <= 0.0) return;
     float k = 6.2831853 / wavelength;
-    float c = sqrt(9.8 / k) * uWaveSpeed * 0.35 * speedMul;
+    float c = sqrt(9.8 / k) * uWaveSpeed * 0.85 * speedMul;
     vec2 d = normalize(dir);
     float f = k * (dot(d, p) - c * uTime);
     float q = steep / (k * max(amp, 1e-4) * 6.0);
@@ -676,7 +677,10 @@ void gerstner(vec2 dir, float wavelength, float steep, float amp, float speedMul
 }
 
 void main() {
-    vec2 p = aPosition * uSize;
+    bool isBottom = aPosition.x > 2.0;
+    vec2 grid = isBottom ? aPosition - vec2(4.0, 0.0) : aPosition;
+    vec2 p = grid * uSize;
+    float waterDepth = clamp(max(uSize.x, uSize.y) * 0.1, 1.0, 2.5);
     vec2 world = uPosition.xz + p + uFlow * uTime * 0.018;
     float scale = max(uWaveScale, 0.05);
     float H = uWaveHeight;
@@ -691,6 +695,8 @@ void main() {
     gerstner(vec2( 0.95, -0.55), 4.1  / scale, steep, H * 0.10, 1.15, world, cell, offset, tangent, binormal);
     gerstner(vec2(-0.80,  0.35), 2.7  / scale, steep, H * 0.06, 1.21, world, cell, offset, tangent, binormal);
     gerstner(vec2( 0.20, -1.00), 1.8  / scale, steep, H * 0.035, 1.33, world, cell, offset, tangent, binormal);
+    vec2 rim = 0.5 - abs(grid);
+    offset *= smoothstep(0.0, 0.14, min(rim.x, rim.y));
     // Ondulacoes de impacto: deslocam a malha de verdade (a grade tem
     // 160x160 segmentos, densa o bastante para o anel aparecer em 3D).
     vec2 horizPush = vec2(0.0);
@@ -701,9 +707,11 @@ void main() {
         offset.y += rippleDisp(baseXZ, uRipples[i], horizPush, radialSlope);
     }
     offset.xz += horizPush;
+    if (isBottom) offset = vec3(0.0, -waterDepth, 0.0);
+    vSide = isBottom ? 1.0 : 0.0;
     vec3 worldPos = uPosition + vec3(p.x + offset.x, offset.y, p.y + offset.z);
     vWorldPos = worldPos;
-    vPlaneUv = aPosition + 0.5;
+    vPlaneUv = grid + 0.5;
     vec3 nrm = cross(binormal, tangent) + vec3(-radialSlope.x, 0.0, -radialSlope.y);
     nrm.y = max(nrm.y, 0.25);
     vNormal = normalize(nrm);
@@ -740,6 +748,7 @@ in vec3 vWorldPos;
 in vec2 vPlaneUv;
 in float vCrest;
 in vec3 vNormal;
+in float vSide;
 out vec4 fragColor;
 
 float hash12(vec2 p) {
@@ -772,25 +781,37 @@ float cellEdge(vec2 p) {
     return sqrt(d2) - sqrt(d1);
 }
 
-// Micro-ondas (capilares) em varias oitavas; somem com a distancia (sem serrilhado).
+// Ruido com derivada analitica: relevo organico, sem grade nem listras.
+vec3 noiseD(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f);
+    float a = hash12(i), b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0)), d = hash12(i + vec2(1.0, 1.0));
+    float k = a - b - c + d;
+    return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y,
+                du * (vec2(b - a, c - a) + k * u.yx));
+}
+
+// Ondinhas em 4 camadas correndo em direcoes diferentes. Cada camada
+// some quando fica menor que o pixel (sem serrilhado ao longe).
 vec2 detailSlope(vec2 p, float t, float detail) {
     vec2 slope = vec2(0.0);
-    // Tamanho do pixel no chao: oitava menor que ~2 pixels some (sem
-    // serrilhado/listras pretas quando a camera chega perto ou longe).
     float footprint = max(length(fwidth(p)), 1e-4);
-    float freq = 1.6 * uWaveScale;
-    float amp = 0.20;
+    float freq = 0.75 * uWaveScale;
+    float amp = 0.23;
     float angle = 0.37;
+    mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+    mat2 m = mat2(1.0);
     for (int i = 0; i < 4; ++i) {
         vec2 d = vec2(cos(angle), sin(angle));
-        float ph = dot(d, p) * freq + t * uWaveSpeed * (1.3 + float(i) * 0.31);
-        float w = exp(sin(ph) - 1.0);
-        float fade = mix(1.0, detail, float(i) / 3.0);
-        fade *= 1.0 - smoothstep(0.25, 0.6, footprint * freq);
-        slope += d * (w * cos(ph)) * amp * fade;
-        freq *= 1.74;
-        amp *= 0.62;
+        vec3 n = noiseD(m * p * freq + d * t * uWaveSpeed * (1.4 + float(i) * 0.7));
+        float fade = (1.0 - smoothstep(0.25, 0.7, footprint * freq)) * mix(0.55, 1.0, detail);
+        // cristas mais finas que os vales, como agua com vento
+        slope += (n.yz * m) * amp * fade * (0.55 + 0.9 * n.x * n.x);
+        freq *= 2.05;
+        amp *= 0.76;
         angle += 2.399;
+        m = rot * m;
     }
     return slope;
 }
@@ -833,6 +854,22 @@ float fresnelFast(float cosTi) {
 }
 
 void main() {
+    if (vSide > 0.001) {
+        // So as paredes viradas para a camera: as de tras, vistas atraves
+        // da superficie, pareciam um aquario de vidro.
+        vec2 rel = (vWorldPos.xz - uPosition.xz) / (uSize * 0.5);
+        vec2 outward = abs(rel.x) > abs(rel.y) ? vec2(sign(rel.x), 0.0)
+                                               : vec2(0.0, sign(rel.y));
+        if (dot(uCameraPos.xz - vWorldPos.xz, outward) <= 0.0) discard;
+        // Lateral do volume: clara em cima, escura no fundo.
+        float light = mix(0.25, 1.0, smoothstep(-0.1, 0.1, uLightDir.y));
+        float ripple = vnoise(vec2((vWorldPos.x + vWorldPos.z) * 1.5, vWorldPos.y * 3.0 - uTime));
+        vec3 side = mix(uShallowColor.rgb * 0.75, uDeepColor.rgb, sqrt(clamp(vSide, 0.0, 1.0)));
+        side *= (0.85 + 0.3 * ripple) * light;
+        side += uShallowColor.rgb * 0.12 * (1.0 - smoothstep(0.0, 0.05, vSide)) * light;
+        fragColor = vec4(side, mix(0.55, 0.88, clamp(vSide, 0.0, 1.0)));
+        return;
+    }
     vec2 p = vWorldPos.xz;
     vec3 toCam = uCameraPos - vWorldPos;
     float dist = length(toCam);
@@ -903,7 +940,6 @@ void main() {
     // de rasante o caminho na agua e longo e ela fica escura/azul.
     float edgeDistance = min(min(vPlaneUv.x, 1.0 - vPlaneUv.x),
                              min(vPlaneUv.y, 1.0 - vPlaneUv.y));
-    float shore = 1.0 - smoothstep(0.0, 0.05, edgeDistance);
     float lookDown = clamp(V.y, 0.0, 1.0);
     vec3 refl = skyColor(R, L) * mix(0.2, 1.0, day);
     // Reflexo dos objetos (raio refletido x esfera) e anel de espuma
@@ -926,49 +962,20 @@ void main() {
             contactFoam += (1.0 - smoothstep(0.02, 0.35, abs(edge))) * wave * 0.8;
         }
     }
-    float waterDepth = clamp(max(uSize.x, uSize.y) * 0.25, 1.5, 4.0);
-    // O caminho refratado explode em angulos rasantes (o raio quase
-    // nao desce), e a absorcao apagava a cor profunda — a agua virava
-    // so reflexo do ceu, nao importava a cor escolhida no inspetor. O
-    // teto de 12 m mantem a absorcao (o vermelho some primeiro) mas
-    // deixa a cor profunda sobreviver em qualquer angulo de vista.
-    float tG = min(waterDepth / max(-refrDir.y, 0.08), 12.0);
-    vec3 absorp = vec3(0.32, 0.10, 0.045);
-    vec3 atten = exp(-absorp * tG);
-    vec3 terrain = uDeepColor.rgb * (0.55 + 0.45 * vnoise(p * 0.35));
-    // Causticas: a luz do sol focada pelas ondas desenha uma rede
-    // brilhante e tremida no fundo, visivel olhando de cima.
-    vec2 cp = (p + refrDir.xz * 1.5) * 0.9 * max(uWaveScale, 0.05);
-    float c1 = 1.0 - abs(vnoise(cp + uTime * 0.35) * 2.0 - 1.0);
-    float c2 = 1.0 - abs(vnoise(cp * 1.7 - uTime * 0.28 + 7.3) * 2.0 - 1.0);
-    float caustic = pow(c1 * c2, 6.0) * 2.2;
-    terrain += uShallowColor.rgb * caustic * max(L.y, 0.0) * day * detail;
-    vec3 Lg = terrain * max(dot(vec3(0.0, 1.0, 0.0), -refrDir), 0.25);
-    vec3 Ed0 = 3.14159 * refl;
-    vec3 Ldf0 = (0.33 * 0.02 / absorp) * (Ed0 / 3.14159);
-    // A luz difusa espalhada dentro da agua tambem carrega a cor da
-    // agua (45% vem da cor profunda): sem isso, cores quentes como o
-    // vermelho continuavam azuladas, porque a luz difusa era so ceu.
-    Ldf0 = mix(Ldf0, uDeepColor.rgb * 0.6, 0.45);
-    vec3 Lu = atten * Lg + (1.0 - exp(-absorp * waterDepth)) * Ldf0;
-    float sssMask = pow(clamp(dot(V, -L) * 0.5 + 0.5, 0.0, 1.0), 3.0) *
-                    clamp(vCrest, 0.0, 1.0) * (1.0 - lookDown * 0.6);
-    vec3 sss = uShallowColor.rgb * vec3(0.55, 1.05, 0.95) * sssMask * 2.1 * day;
+    // So a propria agua: o fundo e o que a cena tiver embaixo, visto
+    // pela transparencia.
     float wrap = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
-    vec3 body = Lu + sss;
-    // Vales mais fundos/escuros e cristas mais claras (luz atravessando
-    // a onda fina), em vez de uma cor so chapada.
-    body *= mix(0.8, 1.15, clamp(vCrest, 0.0, 1.0));
-    // Olhando de cima a agua mostra o tom raso (turquesa); de rasante
-    // o caminho na agua e longo e ela puxa para o tom profundo.
-    body = mix(body, mix(body, uShallowColor.rgb * 0.75, 0.35), lookDown * lookDown);
-    // Contraluz: o sol atravessa a parte fina da crista (brilho verde-agua).
-    float backLit = pow(clamp(dot(-V.xz, L.xz) * 0.5 + 0.5, 0.0, 1.0), 4.0) *
-                    smoothstep(0.45, 0.95, vCrest) * max(L.y, 0.0);
-    body += uShallowColor.rgb * vec3(0.6, 1.1, 0.9) * backLit * 0.6 * day;
-    // Perto da borda do plano a agua fica rasa (tom claro), como na beira de um lago.
-    body = mix(body, uShallowColor.rgb, shore * 0.55);
-    body = body * (0.35 + 0.65 * wrap) * mix(0.25, 1.0, day);
+    vec3 body = mix(uDeepColor.rgb, uShallowColor.rgb,
+                    0.12 + 0.20 * lookDown + 0.08 * clamp(vCrest, 0.0, 1.0));
+    body *= (0.45 + 0.65 * wrap) * mix(0.25, 1.0, day);
+
+    // Nuvens suaves no reflexo: e o que faz as ondulacoes "aparecerem".
+    vec2 cloudUv = R.xz / (R.y + 0.25);
+    float cloud = vnoise(cloudUv * 2.2 + uTime * 0.01) * 0.65 +
+                  vnoise(cloudUv * 5.3) * 0.35;
+    refl = mix(refl, refl * 0.72, smoothstep(0.55, 0.30, cloud));
+    refl = mix(refl, vec3(0.92, 0.95, 0.98) * mix(0.2, 1.0, day),
+               smoothstep(0.52, 0.80, cloud) * 0.55);
 
     // Brilho do sol (GGX): nucleo forte e rastro cintilante nas ondinhas.
     // Caminho de brilho (glitter path): a rugosidade aparente e menor ao
@@ -999,7 +1006,7 @@ void main() {
     // (luz espalhada pelas ondas maiores), como o mar de verdade.
     float aW = 0.22 * 0.22;
     float dWide = aW / (3.14159 * pow(nDotH * nDotH * (aW - 1.0) + 1.0, 2.0));
-    float spec = (dGGX * sparkle + dWide * 0.35) * nDotL * 0.6;
+    float spec = (dGGX * sparkle + dWide * 0.15) * nDotL * 0.6;
     float sunAbove = smoothstep(-0.05, 0.08, L.y);
     vec3 sunTint = mix(vec3(1.0, 0.55, 0.28), vec3(1.0, 0.96, 0.9), smoothstep(0.0, 0.4, L.y));
     vec3 sunSpec = uLightColor * sunTint * min(spec, 60.0) * max(uSpecularIntensity, 0.0) * sunAbove;
@@ -1010,8 +1017,12 @@ void main() {
     // a agua continua espelhando o ceu, mas com o tom da agua — sem
     // isso, mudar a cor no inspetor quase nao aparecia no angulo baixo
     // da camera do editor, onde o Fresnel domina.
-    vec3 reflTinted = mix(refl, uShallowColor.rgb * mix(0.2, 1.0, day), 0.28);
-    vec3 color = fresnel * (reflTinted + sunSpec) + transmittance * body;
+    vec3 reflTinted = mix(refl, refl * (uShallowColor.rgb * 0.8 + 0.45), 0.35);
+    // Um pouco acima do Fresnel fisico: o ceu precisa ler na tela do celular.
+    // inclinacao virada para o ceu reflete mais: desenha cada ondinha
+    float facet = clamp(0.5 + (slope.x * V.x + slope.y * V.z) * 1.6, 0.0, 1.0);
+    float mirror = clamp(fresnel * 1.6 + 0.02 + facet * facet * 0.16, 0.0, 1.0);
+    vec3 color = mix(body, reflTinted, mirror) + fresnel * sunSpec + sunSpec * 0.025;
 
     // Espuma organica nas cristas (com textura de ruido, nao faixas).
     // Ela aparece nas cristas altas E nas faces ingremes das ondas,
@@ -1031,11 +1042,10 @@ void main() {
     float crestFoam = (smoothstep(0.68, 0.95, vCrest + (foamNoise - 0.5) * 0.30) * 0.7 +
                        smoothstep(0.30, 0.60, tilt) * 0.5) *
                       smoothstep(0.40, 0.75, streakNoise) *
-                      0.75 * foamEnergy * (0.3 + 0.7 * detail);
+                      0.35 * foamEnergy * (0.3 + 0.7 * detail);
     float currentBand = pow(max(0.0, 1.0 - abs(sin(dot(currentP, normalize(uFlow + vec2(0.001))) * 0.42))),
                             18.0) * min(length(uFlow) * 0.08, 0.25) * foamNoise;
-    float shoreFoam = shore * smoothstep(0.35, 0.75, foamNoise) * 0.7;
-    float foamRaw = (crestFoam + splashFoam + currentBand + shoreFoam + contactFoam) * uFoamIntensity;
+    float foamRaw = (crestFoam + splashFoam + currentBand + contactFoam) * uFoamIntensity;
     // Textura de bolhas: espuma densa fica solida, a rala vira rede de
     // filamentos que se desfaz (cellEdge animado em duas escalas).
     // Worley e caro: so roda onde existe espuma, em uma unica escala.
@@ -1065,9 +1075,10 @@ void main() {
     if (any(isnan(color))) color = uDeepColor.rgb;
     color = clamp((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
 
-    float edgeFade = smoothstep(0.0, 0.03, edgeDistance);
-    float baseAlpha = max(uShallowColor.a, uDeepColor.a);
-    float alpha = clamp(mix(baseAlpha, 1.0, fresnel) + foam + min(spec, 1.0), 0.0, 1.0) * edgeFade;
+    float edgeFade = 1.0; // a lateral fecha o volume
+    float baseAlpha = mix(0.55, 0.85, max(uShallowColor.a, uDeepColor.a));
+    baseAlpha = mix(baseAlpha + 0.12, baseAlpha - 0.10, lookDown);
+    float alpha = clamp(mix(baseAlpha, 1.0, fresnel) + foam + min(spec, 1.0) * 0.4, 0.0, 1.0) * edgeFade;
     fragColor = vec4(color, alpha);
 }
 )GLSL";
@@ -1749,6 +1760,27 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
                 });
             }
         }
+        std::vector<uint16_t> sides;
+        const auto addEdge = [&](int start, int step) {
+            for (int i = 0; i < segments; ++i) {
+                const int topA = start + i * step;
+                const int topB = topA + step;
+                const auto base = static_cast<uint16_t>(vertices.size() / 2);
+                for (const int top : {topA, topB}) {
+                    const float x = vertices[top * 2], z = vertices[top * 2 + 1];
+                    vertices.push_back(x + 4.0f);
+                    vertices.push_back(z);
+                }
+                const auto a = static_cast<uint16_t>(topA);
+                const auto b = static_cast<uint16_t>(topB);
+                sides.insert(sides.end(), {a, b, base, b, static_cast<uint16_t>(base + 1), base});
+            }
+        };
+        addEdge(0, 1);
+        addEdge(segments * (segments + 1), 1);
+        addEdge(0, segments + 1);
+        addEdge(segments, segments + 1);
+        indices.insert(indices.begin(), sides.begin(), sides.end());
         m_WaterIndexCount = static_cast<GLsizei>(indices.size());
         glGenVertexArrays(1, &m_WaterVAO);
         glGenBuffers(1, &m_WaterVBO);
