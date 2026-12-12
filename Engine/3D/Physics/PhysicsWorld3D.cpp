@@ -134,7 +134,7 @@ float PhysicsWorld3D::GetWaterSurfaceHeight(float x, float z) const noexcept {
             }
             if (lod <= 0.0f) continue;
             const float k = 6.2831853f / wavelength;
-            const float c = std::sqrt(9.8f / k) * water.waveSpeed * 0.35f * w.speed;
+            const float c = std::sqrt(9.8f / k) * water.waveSpeed * 0.85f * w.speed;
             const float len = std::sqrt(w.dx * w.dx + w.dz * w.dz);
             const float dx = w.dx / len, dz = w.dz / len;
             const float f = k * (dx * px + dz * pz - c * waterElapsedTime);
@@ -144,6 +144,16 @@ float PhysicsWorld3D::GetWaterSurfaceHeight(float x, float z) const noexcept {
             offX += dx * horizontal;
             offZ += dz * horizontal;
             height += amp * lod * std::sin(f);
+        }
+        if (water.halfWidth > 0.0f && water.halfLength > 0.0f) {
+            const float rim = std::min(
+                0.5f - std::abs(x - water.centerX) / (water.halfWidth * 2.0f),
+                0.5f - std::abs(z - water.centerZ) / (water.halfLength * 2.0f));
+            const float t = std::clamp(rim / 0.14f, 0.0f, 1.0f);
+            const float calm = t * t * (3.0f - 2.0f * t);
+            offX *= calm;
+            offZ *= calm;
+            height *= calm;
         }
         px = targetX - offX;
         pz = targetZ - offZ;
