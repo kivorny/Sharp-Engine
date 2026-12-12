@@ -931,9 +931,11 @@ void EditorView::BuildPlayPhysics() {
         surface.halfWidth = areaWidth * 0.5f;
         surface.halfLength = areaLength * 0.5f;
         m_PlayPhysics.SetWater(surface);
-        // Chão 4 m abaixo da água: o objeto pode afundar de verdade em
+        // Chão na base do bloco de água: o objeto pode afundar de verdade em
         // vez de parar no plano do chão (y=0) no meio da água.
-        m_PlayPhysics.SetGroundPlane(surface.height - 4.0f);
+        // Chao da fisica na base do bloco de agua.
+        m_PlayPhysics.SetGroundPlane(
+            surface.height - std::clamp(std::max(areaWidth, areaLength) * 0.1f, 1.0f, 2.5f));
     } else {
         m_PlayPhysics.ClearWater();
         m_PlayPhysics.SetGroundPlane(0.0f);
