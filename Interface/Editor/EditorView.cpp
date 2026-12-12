@@ -919,6 +919,17 @@ void EditorView::BuildPlayPhysics() {
         surface.waveScale = waterNode->waterWaveScale;
         surface.flow = Math::Vector3(waterNode->waterFlow[0], 0.0f,
                                      waterNode->waterFlow[2]);
+        surface.choppiness = waterNode->waterChoppiness;
+        surface.centerX = waterWorldPos.x;
+        surface.centerZ = waterWorldPos.z;
+        // Tamanho com a escala do no (a escala dos pais nao entra aqui).
+        float areaWidth = waterNode->waterWidth;
+        float areaLength = waterNode->waterLength;
+        Functions::EditorTools::WaterEffectiveSize(
+            waterNode->waterWidth, waterNode->waterLength,
+            waterNode->scale[0], waterNode->scale[2], areaWidth, areaLength);
+        surface.halfWidth = areaWidth * 0.5f;
+        surface.halfLength = areaLength * 0.5f;
         m_PlayPhysics.SetWater(surface);
         // Chão 4 m abaixo da água: o objeto pode afundar de verdade em
         // vez de parar no plano do chão (y=0) no meio da água.
@@ -965,7 +976,10 @@ void EditorView::ClearPlayPhysics(bool restorePositions) {
     m_PlayPhysics.onWaterInteraction = nullptr;
     m_PlayPhysics.Clear();
     m_PlayPhysics.ClearWater();
-    if (m_GPURenderer3D) m_GPURenderer3D->ClearWaterRipples();
+    if (m_GPURenderer3D) {
+        m_GPURenderer3D->ClearWaterRipples();
+        m_GPURenderer3D->SetWaterBodies(nullptr, 0);
+    }
     if (m_SoftwareRenderer3D) m_SoftwareRenderer3D->ClearWaterRipples();
     m_PlayPhysicsBuilt = false;
     m_PlayPhysicsRoot.reset();
@@ -973,6 +987,7 @@ void EditorView::ClearPlayPhysics(bool restorePositions) {
 
 void EditorView::StepPlayPhysics(float deltaTime) {
     if (!m_PlayPhysicsBuilt) return;
+    m_PlayPhysics.SetWaterTime(m_SkyTime);
     m_PlayPhysics.Step(deltaTime);
 
     for (auto& [id, info] : m_PlayBodies) {
@@ -996,14 +1011,37 @@ void EditorView::StepPlayPhysics(float deltaTime) {
                 info.body->position.x, info.body->position.z);
             const float submerged = std::clamp(
                 (surface - (info.body->position.y - radius)) / (2.0f * radius), 0.0f, 1.0f);
+            if (!m_PlayPhysics.IsOverWater(info.body->position.x, info.body->position.z)) continue;
             const float speed = info.body->velocity.Length();
+            // Nadando/arrastado rapido deixa um rastro mais denso e forte.
+            const float planar = std::hypot(info.body->velocity.x, info.body->velocity.z);
+            const float interval = planar > 1.2f ? 0.3f : 0.7f;
             if (submerged > 0.05f && submerged < 0.95f && speed > 0.3f &&
-                m_SkyTime - info.lastBobRippleTime > 0.7f) {
+                m_SkyTime - info.lastBobRippleTime > interval) {
                 info.lastBobRippleTime = m_SkyTime;
                 m_PendingRipples.push_back(PendingRipple{
-                    info.body->position.x, info.body->position.z, 0.25f, m_SkyTime});
+                    info.body->position.x, info.body->position.z,
+                    std::clamp(0.2f + planar * 0.1f, 0.2f, 0.8f), m_SkyTime});
             }
         }
+    }
+
+    // Objetos na agua vao para o shader (reflexo + espuma de contato).
+    if (m_GPURenderer3D) {
+        float bodies[16] = {};
+        int count = 0;
+        for (const auto& [id, info] : m_PlayBodies) {
+            (void)id;
+            if (count == 4) break;
+            if (!info.body || !m_PlayPhysics.IsOverWater(info.body->position.x,
+                                                         info.body->position.z)) continue;
+            bodies[count * 4 + 0] = info.body->position.x;
+            bodies[count * 4 + 1] = info.body->position.y;
+            bodies[count * 4 + 2] = info.body->position.z;
+            bodies[count * 4 + 3] = info.body->radius;
+            ++count;
+        }
+        m_GPURenderer3D->SetWaterBodies(bodies, count);
     }
 }
 
