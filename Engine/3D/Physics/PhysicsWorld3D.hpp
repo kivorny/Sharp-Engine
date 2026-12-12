@@ -61,6 +61,12 @@ struct WaterSurface3D {
     float waveSpeed = 0.0f;
     float waveScale = 1.0f;
     Math::Vector3 flow{0.0f, 0.0f, 0.0f};
+    float choppiness = 0.55f;
+    // Area da agua no plano XZ; meia-medida 0 = sem limite.
+    float centerX = 0.0f;
+    float centerZ = 0.0f;
+    float halfWidth = 0.0f;
+    float halfLength = 0.0f;
 };
 
 struct WaterInteraction3D {
@@ -95,6 +101,9 @@ public:
     void ClearGroundPlane() noexcept { groundPlaneEnabled = false; }
     void SetWater(const WaterSurface3D& water) noexcept;
     void ClearWater() noexcept { waterEnabled = false; }
+    // Sincroniza a fase das ondas com o relogio usado para desenhar.
+    void SetWaterTime(float time) noexcept { waterElapsedTime = time; }
+    [[nodiscard]] bool IsOverWater(float x, float z) const noexcept;
     [[nodiscard]] bool HasWater() const noexcept { return waterEnabled; }
     [[nodiscard]] const WaterSurface3D& GetWater() const noexcept { return water; }
     [[nodiscard]] float GetWaterSurfaceHeight(float x, float z) const noexcept;

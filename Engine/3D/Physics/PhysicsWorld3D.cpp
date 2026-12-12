@@ -100,14 +100,55 @@ void PhysicsWorld3D::SetWater(const WaterSurface3D& surface) noexcept {
     waterEnabled = true;
 }
 
+bool PhysicsWorld3D::IsOverWater(float x, float z) const noexcept {
+    if (!waterEnabled) return false;
+    return (water.halfWidth <= 0.0f || std::abs(x - water.centerX) <= water.halfWidth) &&
+           (water.halfLength <= 0.0f || std::abs(z - water.centerZ) <= water.halfLength);
+}
+
+// As MESMAS ondas de Gerstner do kWaterVert (GPURenderer3D.cpp): o objeto
+// boia exatamente na onda que aparece na tela. Mudou la, mude aqui.
 float PhysicsWorld3D::GetWaterSurfaceHeight(float x, float z) const noexcept {
     if (!waterEnabled || !std::isfinite(x) || !std::isfinite(z)) return water.height;
-    const float scale = water.waveScale;
-    const float phaseA = (x * 0.72f + z * 0.23f) * scale + waterElapsedTime * water.waveSpeed;
-    const float phaseB = (z * 0.71f - x * 0.34f) * scale - waterElapsedTime * water.waveSpeed * 0.73f;
-    return water.height +
-        std::sin(phaseA) * water.waveHeight * 0.65f +
-        std::cos(phaseB) * water.waveHeight * 0.35f;
+    struct Wave { float dx, dz, length, amp, speed; };
+    static constexpr Wave kWaves[] = {
+        { 1.00f,  0.25f, 14.0f, 0.42f,  1.00f}, { 0.70f,  0.80f, 9.0f, 0.26f,  1.07f},
+        {-0.35f,  1.00f,  6.3f, 0.16f,  0.93f}, { 0.95f, -0.55f, 4.1f, 0.10f,  1.15f},
+        {-0.80f,  0.35f,  2.7f, 0.06f,  1.21f}, { 0.20f, -1.00f, 1.8f, 0.035f, 1.33f}};
+    const float H = std::min(water.waveHeight, 2.0f);
+    const float steep = std::clamp(water.choppiness, 0.0f, 1.0f) * 0.9f + 0.1f;
+    const float cell = std::max(water.halfWidth, water.halfLength) * 2.0f / 128.0f;
+    const float targetX = x + water.flow.x * waterElapsedTime * 0.018f;
+    const float targetZ = z + water.flow.z * waterElapsedTime * 0.018f;
+    float px = targetX, pz = targetZ, height = 0.0f;
+    // Gerstner desloca tambem na horizontal: 3 iteracoes acham o ponto de origem.
+    for (int iteration = 0; iteration < 3; ++iteration) {
+        float offX = 0.0f, offZ = 0.0f;
+        height = 0.0f;
+        for (const Wave& w : kWaves) {
+            const float wavelength = w.length / water.waveScale;
+            float lod = 1.0f;
+            if (cell > 0.0f) {
+                const float t = std::clamp((wavelength - cell * 3.0f) / (cell * 3.0f), 0.0f, 1.0f);
+                lod = t * t * (3.0f - 2.0f * t);
+            }
+            if (lod <= 0.0f) continue;
+            const float k = 6.2831853f / wavelength;
+            const float c = std::sqrt(9.8f / k) * water.waveSpeed * 0.35f * w.speed;
+            const float len = std::sqrt(w.dx * w.dx + w.dz * w.dz);
+            const float dx = w.dx / len, dz = w.dz / len;
+            const float f = k * (dx * px + dz * pz - c * waterElapsedTime);
+            const float amp = H * w.amp;
+            const float q = steep / (k * std::max(amp, 1e-4f) * 6.0f);
+            const float horizontal = q * lod * amp * lod * std::cos(f);
+            offX += dx * horizontal;
+            offZ += dz * horizontal;
+            height += amp * lod * std::sin(f);
+        }
+        px = targetX - offX;
+        pz = targetZ - offZ;
+    }
+    return water.height + height;
 }
 
 void PhysicsWorld3D::Step(float deltaTime) {
@@ -143,7 +184,7 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
         const float inverseMass = body->GetInverseMass();
         Math::Vector3 acceleration = gravity + body->accumulatedForce * inverseMass;
 
-        if (waterEnabled) {
+        if (IsOverWater(body->position.x, body->position.z)) {
             const float radius = SafeNonNegative(body->radius);
             const float surface = GetWaterSurfaceHeight(body->position.x, body->position.z);
             const float lower = body->position.y - radius;
@@ -170,6 +211,18 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
                 const float drag = std::clamp(
                     water.drag * submergedFraction, 0.0f, 20.0f);
                 acceleration += relativeFlow * drag;
+                // Perto da superficie, o corpo escorrega pela encosta da onda.
+                if (submergedFraction < 1.0f && water.waveHeight > 0.0f) {
+                    constexpr float e = 0.25f;
+                    const float bx = body->position.x, bz = body->position.z;
+                    const float slopeX = (GetWaterSurfaceHeight(bx + e, bz) -
+                                          GetWaterSurfaceHeight(bx - e, bz)) / (2.0f * e);
+                    const float slopeZ = (GetWaterSurfaceHeight(bx, bz + e) -
+                                          GetWaterSurfaceHeight(bx, bz - e)) / (2.0f * e);
+                    const float push = std::abs(gravity.y) * submergedFraction * 0.35f;
+                    acceleration.x -= slopeX * push;
+                    acceleration.z -= slopeZ * push;
+                }
             }
 
             const bool wasInWater = body->inWater;
