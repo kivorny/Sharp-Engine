@@ -89,6 +89,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&, 
                               const Math::Vector3&, float, float, const Camera3D&) {}
 void GPURenderer3D::AddWaterRipple(const Math::Vector3&, float, float) noexcept {}
 void GPURenderer3D::ClearWaterRipples() noexcept {}
+void GPURenderer3D::SetWaterBodies(const float*, int) noexcept {}
 int GPURenderer3D::GetWaterRippleCount(float) const noexcept { return 0; }
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
                                const Camera3D&, float, float) {}
@@ -683,7 +684,7 @@ void main() {
     vec3 offset = vec3(0.0);
     vec3 tangent = vec3(1.0, 0.0, 0.0);
     vec3 binormal = vec3(0.0, 0.0, 1.0);
-    float cell = max(uSize.x, uSize.y) / 256.0;
+    float cell = max(uSize.x, uSize.y) / 128.0;
     gerstner(vec2( 1.00,  0.25), 14.0 / scale, steep, H * 0.42, 1.00, world, cell, offset, tangent, binormal);
     gerstner(vec2( 0.70,  0.80), 9.0  / scale, steep, H * 0.26, 1.07, world, cell, offset, tangent, binormal);
     gerstner(vec2(-0.35,  1.00), 6.3  / scale, steep, H * 0.16, 0.93, world, cell, offset, tangent, binormal);
@@ -732,6 +733,9 @@ uniform vec2 uFlow;
 uniform float uFoamIntensity;
 uniform vec4 uRipples[8];
 uniform highp int uRippleCount;
+// Objetos na agua: xyz = centro, w = raio.
+uniform vec4 uBodies[4];
+uniform highp int uBodyCount;
 in vec3 vWorldPos;
 in vec2 vPlaneUv;
 in float vCrest;
@@ -777,11 +781,11 @@ vec2 detailSlope(vec2 p, float t, float detail) {
     float freq = 1.6 * uWaveScale;
     float amp = 0.20;
     float angle = 0.37;
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 4; ++i) {
         vec2 d = vec2(cos(angle), sin(angle));
         float ph = dot(d, p) * freq + t * uWaveSpeed * (1.3 + float(i) * 0.31);
         float w = exp(sin(ph) - 1.0);
-        float fade = mix(1.0, detail, float(i) / 5.0);
+        float fade = mix(1.0, detail, float(i) / 3.0);
         fade *= 1.0 - smoothstep(0.25, 0.6, footprint * freq);
         slope += d * (w * cos(ph)) * amp * fade;
         freq *= 1.74;
@@ -819,22 +823,13 @@ vec3 skyColor(vec3 dir, vec3 L) {
 // Indice de refracao da agua (kentril0).
 #define WATER_IOR 1.33477
 
-float fresnelFull(float cosTi, float cosTt) {
-    if (cosTi <= 0.00001) {
-        float at0 = (WATER_IOR - 1.0) / (WATER_IOR + 1.0);
-        return at0 * at0;
-    }
-    float thetaI = acos(clamp(cosTi, -1.0, 1.0));
-    float thetaT = acos(clamp(cosTt, -1.0, 1.0));
-    // Olhando reto para baixo os dois angulos sao 0 e a formula vira
-    // 0/0 (NaN = pixel preto). Usa o valor de incidencia normal.
-    if (thetaI < 0.01) {
-        float at0 = (WATER_IOR - 1.0) / (WATER_IOR + 1.0);
-        return at0 * at0;
-    }
-    float t1 = sin(thetaI - thetaT) / sin(thetaI + thetaT);
-    float t2 = tan(thetaI - thetaT) / tan(thetaI + thetaT);
-    return clamp(0.5 * (t1 * t1 + t2 * t2), 0.0, 1.0);
+// Fresnel de Schlick: praticamente igual ao completo, sem acos/tan.
+float fresnelFast(float cosTi) {
+    float f0 = (WATER_IOR - 1.0) / (WATER_IOR + 1.0);
+    f0 *= f0;
+    float m = 1.0 - clamp(cosTi, 0.0, 1.0);
+    float m2 = m * m;
+    return f0 + (1.0 - f0) * m2 * m2 * m;
 }
 
 void main() {
@@ -897,9 +892,8 @@ void main() {
     // (n = 1.33477), nao so da aproximacao de Schlick — de frente a
     // agua mostra o fundo, de rasante vira espelho do ceu.
     vec3 refrDir = refract(-V, N, 1.0 / WATER_IOR);
-    float cosTt = clamp(dot(-N, refrDir), 0.0, 1.0);
-    // Reflexao interna total: nada e transmitido, tudo reflete.
-    float fresnel = length(refrDir) < 1e-4 ? 1.0 : fresnelFull(nDotV, cosTt);
+        // Reflexao interna total: nada e transmitido, tudo reflete.
+    float fresnel = fresnelFast(nDotV);
     float transmittance = 1.0 - fresnel;
 
     // Corpo da agua (kentril0): o raio refratado atinge um plano
@@ -912,6 +906,26 @@ void main() {
     float shore = 1.0 - smoothstep(0.0, 0.05, edgeDistance);
     float lookDown = clamp(V.y, 0.0, 1.0);
     vec3 refl = skyColor(R, L) * mix(0.2, 1.0, day);
+    // Reflexo dos objetos (raio refletido x esfera) e anel de espuma
+    // animado onde cada um corta a superficie.
+    float contactFoam = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        if (i >= uBodyCount) break;
+        vec3 oc = uBodies[i].xyz - vWorldPos;
+        float rad = uBodies[i].w;
+        float along = dot(oc, R);
+        if (along > 0.0) {
+            float miss = sqrt(max(dot(oc, oc) - along * along, 0.0));
+            float hit = 1.0 - smoothstep(rad * 0.75, rad * 1.1, miss);
+            refl = mix(refl, uDeepColor.rgb * 0.35 * mix(0.2, 1.0, day), hit * 0.8);
+        }
+        float cut = rad * rad - oc.y * oc.y;
+        if (cut > 0.0) {
+            float edge = length(oc.xz) - sqrt(cut);
+            float wave = 0.65 + 0.35 * sin(edge * 18.0 - uTime * 5.0);
+            contactFoam += (1.0 - smoothstep(0.02, 0.35, abs(edge))) * wave * 0.8;
+        }
+    }
     float waterDepth = clamp(max(uSize.x, uSize.y) * 0.25, 1.5, 4.0);
     // O caminho refratado explode em angulos rasantes (o raio quase
     // nao desce), e a absorcao apagava a cor profunda — a agua virava
@@ -1021,15 +1035,19 @@ void main() {
     float currentBand = pow(max(0.0, 1.0 - abs(sin(dot(currentP, normalize(uFlow + vec2(0.001))) * 0.42))),
                             18.0) * min(length(uFlow) * 0.08, 0.25) * foamNoise;
     float shoreFoam = shore * smoothstep(0.35, 0.75, foamNoise) * 0.7;
-    float foamRaw = (crestFoam + splashFoam + currentBand + shoreFoam) * uFoamIntensity;
+    float foamRaw = (crestFoam + splashFoam + currentBand + shoreFoam + contactFoam) * uFoamIntensity;
     // Textura de bolhas: espuma densa fica solida, a rala vira rede de
     // filamentos que se desfaz (cellEdge animado em duas escalas).
-    float bub = cellEdge(currentP * 2.3 + vec2(uTime * 0.07, -uTime * 0.05)) * 0.6 +
-                cellEdge(currentP * 5.9 - vec2(uTime * 0.11, uTime * 0.04)) * 0.4;
-    float lace = smoothstep(0.02, 0.22, bub);
-    float bubAA = 1.0 - smoothstep(0.08, 0.25, length(fwidth(currentP)) * 5.9);
-    float foamTex = mix(1.0, mix(0.15, 1.0, 1.0 - lace), bubAA);
-    float foam = clamp(foamRaw * mix(foamTex, 1.0, smoothstep(0.6, 1.2, foamRaw)), 0.0, 0.92);
+    // Worley e caro: so roda onde existe espuma, em uma unica escala.
+    float footprintFoam = length(fwidth(currentP));
+    float foam = 0.0;
+    if (foamRaw > 0.02) {
+        float bub = cellEdge(currentP * 3.1 + vec2(uTime * 0.09, -uTime * 0.06));
+        float lace = smoothstep(0.02, 0.30, bub);
+        float bubAA = 1.0 - smoothstep(0.08, 0.25, footprintFoam * 3.1);
+        float foamTex = mix(1.0, mix(0.15, 1.0, 1.0 - lace), bubAA);
+        foam = clamp(foamRaw * mix(foamTex, 1.0, smoothstep(0.6, 1.2, foamRaw)), 0.0, 0.92);
+    }
     // Espuma tingida com a cor da propria agua — nunca branco puro chapado.
     // Espuma iluminada pelo sol + luz do ceu; a parte fina deixa ver a cor da agua.
     vec3 foamBase = mix(uShallowColor.rgb, vec3(0.90, 0.95, 0.97), mix(0.35, 0.7, foam));
@@ -1288,6 +1306,8 @@ bool GPURenderer3D::CompileShaders() {
         m_wFlow = glGetUniformLocation(m_WaterProg, "uFlow");
         m_wFoam = glGetUniformLocation(m_WaterProg, "uFoamIntensity");
         m_wRippleCount = glGetUniformLocation(m_WaterProg, "uRippleCount");
+        m_wBodies = glGetUniformLocation(m_WaterProg, "uBodies");
+        m_wBodyCount = glGetUniformLocation(m_WaterProg, "uBodyCount");
         for (int i = 0; i < 8; ++i) {
             const std::string name = "uRipples[" + std::to_string(i) + "]";
             m_wRipples[i] = glGetUniformLocation(m_WaterProg, name.c_str());
@@ -1658,6 +1678,11 @@ void GPURenderer3D::AddWaterRipple(const Math::Vector3& position,
     m_WaterRipples[slot] = {position, std::clamp(strength, 0.0f, 2.0f), time};
 }
 
+void GPURenderer3D::SetWaterBodies(const float* xyzr, int count) noexcept {
+    m_WaterBodyCount = xyzr ? std::clamp(count, 0, 4) : 0;
+    for (int i = 0; i < m_WaterBodyCount * 4; ++i) m_WaterBodies[i] = xyzr[i];
+}
+
 void GPURenderer3D::ClearWaterRipples() noexcept {
     for (auto& ripple : m_WaterRipples) ripple = {};
 }
@@ -1701,9 +1726,9 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     }
 
     if (!m_WaterVAO) {
-        constexpr int segments = 256;
+        constexpr int segments = 128; // 33 mil triangulos (antes 131 mil)
         std::vector<float> vertices;
-        std::vector<uint32_t> indices;
+        std::vector<uint16_t> indices;
         vertices.reserve((segments + 1) * (segments + 1) * 2);
         indices.reserve(segments * segments * 6);
         for (int z = 0; z <= segments; ++z) {
@@ -1714,10 +1739,10 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
         }
         for (int z = 0; z < segments; ++z) {
             for (int x = 0; x < segments; ++x) {
-                const uint32_t topLeft = static_cast<uint32_t>(z * (segments + 1) + x);
-                const uint32_t topRight = topLeft + 1;
-                const uint32_t bottomLeft = topLeft + segments + 1;
-                const uint32_t bottomRight = bottomLeft + 1;
+                const uint16_t topLeft = static_cast<uint16_t>(z * (segments + 1) + x);
+                const uint16_t topRight = static_cast<uint16_t>(topLeft + 1);
+                const uint16_t bottomLeft = static_cast<uint16_t>(topLeft + segments + 1);
+                const uint16_t bottomRight = static_cast<uint16_t>(bottomLeft + 1);
                 indices.insert(indices.end(), {
                     topLeft, bottomRight, topRight,
                     topLeft, bottomLeft, bottomRight
@@ -1734,7 +1759,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
                      vertices.data(), GL_STATIC_DRAW);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_WaterEBO);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                     static_cast<GLsizeiptr>(indices.size() * sizeof(uint32_t)),
+                     static_cast<GLsizeiptr>(indices.size() * sizeof(uint16_t)),
                      indices.data(), GL_STATIC_DRAW);
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
@@ -1792,6 +1817,8 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
         ++rippleCount;
     }
     glUniform1i(m_wRippleCount, rippleCount);
+    if (m_WaterBodyCount > 0) glUniform4fv(m_wBodies, m_WaterBodyCount, m_WaterBodies);
+    glUniform1i(m_wBodyCount, m_WaterBodyCount);
 
     const GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
     GLboolean depthMaskWasEnabled = GL_TRUE;
@@ -1813,7 +1840,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
     glBindVertexArray(m_WaterVAO);
-    glDrawElements(GL_TRIANGLES, m_WaterIndexCount, GL_UNSIGNED_INT, nullptr);
+    glDrawElements(GL_TRIANGLES, m_WaterIndexCount, GL_UNSIGNED_SHORT, nullptr);
     glBindVertexArray(0);
     glDepthMask(depthMaskWasEnabled);
     glDepthFunc(static_cast<GLenum>(depthFunc));

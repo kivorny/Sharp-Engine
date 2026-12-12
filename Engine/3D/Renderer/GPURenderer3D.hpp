@@ -176,6 +176,8 @@ public:
                    const Camera3D& camera);
     void AddWaterRipple(const Math::Vector3& position, float strength, float time) noexcept;
     void ClearWaterRipples() noexcept;
+    // Ate 4 objetos (x, y, z, raio) para reflexo e espuma de contato.
+    void SetWaterBodies(const float* xyzr, int count) noexcept;
     // Quantos impactos ainda estão vivos (idade 0..4.5 s) no relógio `time`.
     [[nodiscard]] int GetWaterRippleCount(float time) const noexcept;
 
@@ -335,6 +337,10 @@ private:
         float birthTime = 0.0f;
     };
     WaterRipple m_WaterRipples[8];
+    float m_WaterBodies[16] = {};
+    int m_WaterBodyCount = 0;
+    GLint m_wBodies = -1;
+    GLint m_wBodyCount = -1;
 
     // ── GPU mesh cache ────────────────────────────────────────
     struct MeshGPU {
