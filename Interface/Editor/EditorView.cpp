@@ -853,6 +853,7 @@ void EditorView::BuildPlayPhysics() {
 
     std::shared_ptr<Functions::SceneNode> waterNode;
     Math::Vector3 waterWorldPos{0.0f, 0.0f, 0.0f};
+    Math::Vector3 waterWorldScale{1.0f, 1.0f, 1.0f};
 
     // Percorre a cena com o transform do pai (igual ao desenho):
     // a posição do corpo é a posição no mundo; os filhos de um nó
@@ -863,7 +864,8 @@ void EditorView::BuildPlayPhysics() {
                 const Math::Matrix4x4& parentMatrix) {
         if (!node || !node->visible) return;
         Math::Matrix4x4 localMatrix = Math::Matrix4x4::Identity();
-        if (node->type == "MeshInstance3D" || node->type == "Node3D") {
+        if (node->type == "MeshInstance3D" || node->type == "Node3D" ||
+            node->type == Functions::EditorTools::kWater3DType) {
             const Math::Transform3D nodeTransform(
                 Math::Vector3(node->position[0], node->position[1], node->position[2]),
                 Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
@@ -877,6 +879,11 @@ void EditorView::BuildPlayPhysics() {
         if (node->type == Functions::EditorTools::kWater3DType && !waterNode) {
             waterNode = node;
             waterWorldPos = worldMatrix.MultiplyPoint(Math::Vector3::Zero);
+            const auto axis = [&](int c) {
+                return Math::Vector3(worldMatrix(0, c), worldMatrix(1, c),
+                                     worldMatrix(2, c)).Length();
+            };
+            waterWorldScale = Math::Vector3(axis(0), axis(1), axis(2));
         }
 
         if ((node->type == "MeshInstance3D" || node->type == "Node3D") &&
@@ -927,7 +934,7 @@ void EditorView::BuildPlayPhysics() {
         float areaLength = waterNode->waterLength;
         Functions::EditorTools::WaterEffectiveSize(
             waterNode->waterWidth, waterNode->waterLength,
-            waterNode->scale[0], waterNode->scale[2], areaWidth, areaLength);
+            waterWorldScale.x, waterWorldScale.z, areaWidth, areaLength);
         surface.halfWidth = areaWidth * 0.5f;
         surface.halfLength = areaLength * 0.5f;
         m_PlayPhysics.SetWater(surface);
@@ -935,7 +942,7 @@ void EditorView::BuildPlayPhysics() {
         // vez de parar no plano do chão (y=0) no meio da água.
         // Chao da fisica na base do bloco de agua.
         m_PlayPhysics.SetGroundPlane(
-            surface.height - 2.0f * std::max(waterNode->scale[1], 0.05f));
+            surface.height - 2.0f * std::max(waterWorldScale.y, 0.05f));
     } else {
         m_PlayPhysics.ClearWater();
         m_PlayPhysics.SetGroundPlane(0.0f);
