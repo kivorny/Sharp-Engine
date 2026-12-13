@@ -33,7 +33,6 @@ std::vector<EditorNodeTemplate3D> GetEditorNodeTemplates3D() {
         {"Camera3D", "Camera3D", "Define um ponto de vista para a cena."},
         {"Light3D", "Light3D", "Luz de poste/lâmpada: ponto ou cone que ilumina a cena."},
         {"Sky3D", kSky3DType, "Controla o céu e a iluminação do ambiente."},
-        {"CloudVolume3D", kCloudVolume3DType, "Configura a densidade e a camada de nuvens do céu."},
         {"Water3D", kWater3DType, "Cria uma superfície de água."},
         {"Sun3D", kSun3DType, "Representa o sol associado ao céu."},
     };
@@ -59,12 +58,6 @@ bool CanAddEditorNode3D(
              type == "Camera3D" || isDirectionalLight || type == "Node3D";
     }
     if (parent->type == kSky3DType) {
-        if (type == kCloudVolume3DType) {
-            return std::none_of(parent->children.begin(), parent->children.end(),
-                                [](const auto& child) {
-                                    return child && child->type == kCloudVolume3DType;
-                                });
-        }
         return type == kSun3DType;
     }
     if (parent->type == "Water3D" || parent->type == "MeshInstance3D" ||
@@ -109,14 +102,6 @@ std::shared_ptr<SceneNode> CreateEditorNode3D(
         const std::string nodeName = name.empty() ? kWater3DName : name;
         return std::make_shared<SceneNode>(nextNodeId++, nodeName, kWater3DType);
     }
-    if (type == kCloudVolume3DType) {
-        const std::string nodeName = name.empty() ? "CloudVolume3D" : name;
-        auto cloudVolume =
-            std::make_shared<CloudVolume3D>(nextNodeId++, nodeName);
-        ApplySkySettingsToNode(*cloudVolume, DefaultSkySettings());
-        cloudVolume->skyEnableClouds = true;
-        return cloudVolume;
-    }
     if (type == kSun3DType ||
         type == "Node3D" || type == "MeshInstance3D" ||
         type == "Camera3D" || type == "Light3D" || type == "DirectionalLight") {
@@ -142,22 +127,6 @@ std::shared_ptr<SceneNode> CreateEditorNode3D(
 Renderer::SkySettings DefaultSkySettings() {
     Renderer::SkySettings sky;
     sky.sunDirection = Math::Vector3(0.42f, 0.66f, 0.36f);
-    sky.enableClouds = false;
-    sky.enableCirrus = false;
-    sky.cloudCoverage = 0.54f;
-    sky.cloudSharpness = 1.55f;
-    sky.cloudScale = 0.0005f;
-    sky.cloudOpacity = 0.96f;
-    sky.cloudWindDirection = 0.0f;
-    sky.cloudThickness = 1.0f;
-    sky.cloudAbsorption = 2.0f;
-    sky.cloudIntensity = 1.0f;
-    sky.cirrusCoverage = 0.45f;
-    sky.cirrusThickness = 1.7f;
-    sky.cirrusAbsorption = 2.0f;
-    sky.cirrusIntensity = 1.6f;
-    sky.cirrusScale = 1.2f;
-    sky.cirrusSpeed = 0.2f;
     sky.exposure = 0.75f;
     sky.ambientIntensity = 0.12f;
     sky.zenithColor = Renderer::Color(0.04f, 0.16f, 0.65f, 1.0f);
@@ -189,25 +158,6 @@ void ApplySkySettingsToNode(SceneNode& node, const Renderer::SkySettings& settin
     node.skyGodRaysIntensity = settings.godRaysIntensity;
     node.skyAmbientIntensity = settings.ambientIntensity;
     node.skyEnableSunDisc = settings.enableSunDisc;
-    node.skyEnableClouds = settings.enableClouds;
-    node.skyCloudCoverage = settings.cloudCoverage;
-    node.skyCloudSharpness = settings.cloudSharpness;
-    node.skyCloudAltitude = settings.cloudAltitude;
-    node.skyCloudScale = settings.cloudScale;
-    node.skyCloudSpeed = settings.cloudSpeed;
-    node.skyCloudOpacity = settings.cloudOpacity;
-    node.skyCloudQuality = static_cast<int>(settings.cloudQuality);
-    node.skyCloudWindDirection = settings.cloudWindDirection;
-    node.skyCloudThickness = settings.cloudThickness;
-    node.skyCloudAbsorption = settings.cloudAbsorption;
-    node.skyCloudIntensity = settings.cloudIntensity;
-    node.skyEnableCirrus = settings.enableCirrus;
-    node.skyCirrusCoverage = settings.cirrusCoverage;
-    node.skyCirrusThickness = settings.cirrusThickness;
-    node.skyCirrusAbsorption = settings.cirrusAbsorption;
-    node.skyCirrusIntensity = settings.cirrusIntensity;
-    node.skyCirrusScale = settings.cirrusScale;
-    node.skyCirrusSpeed = settings.cirrusSpeed;
     node.skyEnableStars = settings.enableStars;
     node.skyStarIntensity = settings.starIntensity;
     node.skyZenithColor[0] = settings.zenithColor.r; node.skyZenithColor[1] = settings.zenithColor.g; node.skyZenithColor[2] = settings.zenithColor.b; node.skyZenithColor[3] = settings.zenithColor.a;
@@ -217,13 +167,6 @@ void ApplySkySettingsToNode(SceneNode& node, const Renderer::SkySettings& settin
 
 Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
     Renderer::SkySettings settings = DefaultSkySettings();
-    const SceneNode* cloudSettings = &node;
-    for (const auto& child : node.children) {
-        if (child && child->type == kCloudVolume3DType) {
-            cloudSettings = child.get();
-            break;
-        }
-    }
     settings.sunDirection = Math::Vector3(node.skySunDirection[0], node.skySunDirection[1], node.skySunDirection[2]);
     settings.turbidity = node.skyTurbidity;
     settings.rayleigh = node.skyRayleigh;
@@ -241,26 +184,6 @@ Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
     settings.godRaysIntensity = node.skyGodRaysIntensity;
     settings.ambientIntensity = node.skyAmbientIntensity;
     settings.enableSunDisc = node.skyEnableSunDisc;
-    settings.enableClouds = cloudSettings->skyEnableClouds;
-    settings.cloudCoverage = cloudSettings->skyCloudCoverage;
-    settings.cloudSharpness = cloudSettings->skyCloudSharpness;
-    settings.cloudAltitude = cloudSettings->skyCloudAltitude;
-    settings.cloudScale = cloudSettings->skyCloudScale;
-    settings.cloudSpeed = cloudSettings->skyCloudSpeed;
-    settings.cloudOpacity = cloudSettings->skyCloudOpacity;
-    settings.cloudQuality = static_cast<Renderer::CloudQuality>(
-        std::clamp(cloudSettings->skyCloudQuality, 0, 2));
-    settings.cloudWindDirection = cloudSettings->skyCloudWindDirection;
-    settings.cloudThickness = cloudSettings->skyCloudThickness;
-    settings.cloudAbsorption = cloudSettings->skyCloudAbsorption;
-    settings.cloudIntensity = cloudSettings->skyCloudIntensity;
-    settings.enableCirrus = node.skyEnableCirrus;
-    settings.cirrusCoverage = node.skyCirrusCoverage;
-    settings.cirrusThickness = node.skyCirrusThickness;
-    settings.cirrusAbsorption = node.skyCirrusAbsorption;
-    settings.cirrusIntensity = node.skyCirrusIntensity;
-    settings.cirrusScale = node.skyCirrusScale;
-    settings.cirrusSpeed = node.skyCirrusSpeed;
     settings.enableStars = node.skyEnableStars;
     settings.starIntensity = node.skyStarIntensity;
     settings.zenithColor = Renderer::Color(node.skyZenithColor[0], node.skyZenithColor[1], node.skyZenithColor[2], node.skyZenithColor[3]);

@@ -103,7 +103,7 @@ bool ReadFlag(std::istream& input, bool& value) {
         } else if (tag == "SCRIPT") {
             valid = static_cast<bool>(row >> node.scriptPath);
             if (node.scriptPath == "-") node.scriptPath.clear();
-        } else if (tag == "SKY") {
+        } else if (tag == "SKY2") {
             valid = ReadFlag(row, node.skyEnabled);
             for (float& value : node.skySunDirection) valid = valid && ReadFloat(row, value);
             valid = valid &&
@@ -116,37 +116,57 @@ bool ReadFlag(std::istream& input, bool& value) {
                     ReadFloat(row, node.skySunDiscIntensity) &&
                     ReadFloat(row, node.skyAmbientIntensity) &&
                     ReadFlag(row, node.skyEnableSunDisc) &&
-                    ReadFlag(row, node.skyEnableClouds) &&
-                    ReadFloat(row, node.skyCloudCoverage) &&
-                    ReadFloat(row, node.skyCloudSharpness) &&
-                    ReadFloat(row, node.skyCloudAltitude) &&
-                    ReadFloat(row, node.skyCloudScale) &&
-                    ReadFloat(row, node.skyCloudSpeed) &&
-                    ReadFloat(row, node.skyCloudOpacity) &&
                     ReadFlag(row, node.skyEnableStars) &&
                     ReadFloat(row, node.skyStarIntensity);
             for (float& value : node.skyZenithColor) valid = valid && ReadFloat(row, value);
             for (float& value : node.skyHorizonColor) valid = valid && ReadFloat(row, value);
             for (float& value : node.skyGroundColor) valid = valid && ReadFloat(row, value);
-            if (valid && !(row >> node.skyCloudQuality)) node.skyCloudQuality = 1;
-            node.skyCloudQuality = std::clamp(node.skyCloudQuality, 0, 2);
-
-            // Cloud + cirrus parameters (Sky3D port). Optional so that scene
-            // files written before the port still load.
+            valid = valid &&
+                    ReadFloat(row, node.skySunDiscSize) &&
+                    ReadFloat(row, node.skySunGlare) &&
+                    ReadFlag(row, node.skyEnableGodRays) &&
+                    ReadFloat(row, node.skyGodRaysIntensity);
+            for (float& value : node.skySunColor) valid = valid && ReadFloat(row, value);
+            valid = valid && ReadFloat(row, node.skyShadowStrength);
+            node.hasSky = true;
+        } else if (tag == "SKY") {
+            bool unusedFlag = false;
+            float unusedValues[6]{};
+            valid = ReadFlag(row, node.skyEnabled);
+            for (float& value : node.skySunDirection) valid = valid && ReadFloat(row, value);
+            valid = valid &&
+                    ReadFloat(row, node.skyTurbidity) &&
+                    ReadFloat(row, node.skyRayleigh) &&
+                    ReadFloat(row, node.skyMie) &&
+                    ReadFloat(row, node.skyMieDirectionalG) &&
+                    ReadFloat(row, node.skyExposure) &&
+                    ReadFloat(row, node.skySunIntensity) &&
+                    ReadFloat(row, node.skySunDiscIntensity) &&
+                    ReadFloat(row, node.skyAmbientIntensity) &&
+                    ReadFlag(row, node.skyEnableSunDisc) &&
+                    ReadFlag(row, unusedFlag) &&
+                    ReadFloat(row, unusedValues[0]) &&
+                    ReadFloat(row, unusedValues[1]) &&
+                    ReadFloat(row, unusedValues[2]) &&
+                    ReadFloat(row, unusedValues[3]) &&
+                    ReadFloat(row, unusedValues[4]) &&
+                    ReadFloat(row, unusedValues[5]) &&
+                    ReadFlag(row, node.skyEnableStars) &&
+                    ReadFloat(row, node.skyStarIntensity);
+            for (float& value : node.skyZenithColor) valid = valid && ReadFloat(row, value);
+            for (float& value : node.skyHorizonColor) valid = valid && ReadFloat(row, value);
+            for (float& value : node.skyGroundColor) valid = valid && ReadFloat(row, value);
+            int unusedQuality = 1;
+            float unusedTail[4]{};
+            int unusedLegacyFlag = 1;
+            float unusedLegacyValues[6]{};
             if (valid) {
-                if (!(row >> node.skyCloudWindDirection)) node.skyCloudWindDirection = 0.0f;
-                if (!(row >> node.skyCloudThickness)) node.skyCloudThickness = 1.0f;
-                if (!(row >> node.skyCloudAbsorption)) node.skyCloudAbsorption = 2.0f;
-                if (!(row >> node.skyCloudIntensity)) node.skyCloudIntensity = 1.0f;
-                int cirrusEnabled = 1;
-                if (!(row >> cirrusEnabled)) cirrusEnabled = 1;
-                node.skyEnableCirrus = (cirrusEnabled != 0);
-                if (!(row >> node.skyCirrusCoverage)) node.skyCirrusCoverage = 0.45f;
-                if (!(row >> node.skyCirrusThickness)) node.skyCirrusThickness = 1.7f;
-                if (!(row >> node.skyCirrusAbsorption)) node.skyCirrusAbsorption = 2.0f;
-                if (!(row >> node.skyCirrusIntensity)) node.skyCirrusIntensity = 1.6f;
-                if (!(row >> node.skyCirrusScale)) node.skyCirrusScale = 0.11f;
-                if (!(row >> node.skyCirrusSpeed)) node.skyCirrusSpeed = 0.2f;
+                row >> unusedQuality
+                    >> unusedTail[0] >> unusedTail[1] >> unusedTail[2] >> unusedTail[3]
+                    >> unusedLegacyFlag
+                    >> unusedLegacyValues[0] >> unusedLegacyValues[1]
+                    >> unusedLegacyValues[2] >> unusedLegacyValues[3]
+                    >> unusedLegacyValues[4] >> unusedLegacyValues[5];
             }
             node.hasSky = true;
         } else {
@@ -300,19 +320,8 @@ void EmitScene(std::ostringstream& output, const std::string& functionName,
                 {"skyMie", node.skyMie}, {"skyMieDirectionalG", node.skyMieDirectionalG},
                 {"skyExposure", node.skyExposure}, {"skySunIntensity", node.skySunIntensity},
                 {"skySunDiscIntensity", node.skySunDiscIntensity}, {"skyAmbientIntensity", node.skyAmbientIntensity},
-                {"skyCloudCoverage", node.skyCloudCoverage}, {"skyCloudSharpness", node.skyCloudSharpness},
-                {"skyCloudAltitude", node.skyCloudAltitude}, {"skyCloudScale", node.skyCloudScale},
-                {"skyCloudSpeed", node.skyCloudSpeed}, {"skyCloudOpacity", node.skyCloudOpacity},
-                {"skyCloudWindDirection", node.skyCloudWindDirection},
-                {"skyCloudThickness", node.skyCloudThickness},
-                {"skyCloudAbsorption", node.skyCloudAbsorption},
-                {"skyCloudIntensity", node.skyCloudIntensity},
-                {"skyCirrusCoverage", node.skyCirrusCoverage},
-                {"skyCirrusThickness", node.skyCirrusThickness},
-                {"skyCirrusAbsorption", node.skyCirrusAbsorption},
-                {"skyCirrusIntensity", node.skyCirrusIntensity},
-                {"skyCirrusScale", node.skyCirrusScale},
-                {"skyCirrusSpeed", node.skyCirrusSpeed},
+                {"skySunDiscSize", node.skySunDiscSize}, {"skySunGlare", node.skySunGlare},
+                {"skyGodRaysIntensity", node.skyGodRaysIntensity},
                 {"skyStarIntensity", node.skyStarIntensity}
             };
             for (const auto& property : skyFloats) {
@@ -321,15 +330,13 @@ void EmitScene(std::ostringstream& output, const std::string& functionName,
             }
             const std::pair<const char*, bool> skyBools[] = {
                 {"skyEnableSunDisc", node.skyEnableSunDisc},
-                {"skyEnableClouds", node.skyEnableClouds},
-                {"skyEnableCirrus", node.skyEnableCirrus},
+                {"skyEnableGodRays", node.skyEnableGodRays},
                 {"skyEnableStars", node.skyEnableStars}
             };
             for (const auto& property : skyBools) {
                 output << "        nodes[" << i << "]->" << property.first << " = "
                        << (property.second ? "true" : "false") << ";\n";
             }
-            output << "        nodes[" << i << "]->skyCloudQuality = " << node.skyCloudQuality << ";\n";
             const std::pair<const char*, const float*> skyColors[] = {
                 {"skyZenithColor", node.skyZenithColor},
                 {"skyHorizonColor", node.skyHorizonColor},

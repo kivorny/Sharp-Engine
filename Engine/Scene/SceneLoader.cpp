@@ -5,6 +5,7 @@
 #include <limits>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace Sharp::Engine::Scene {
 namespace {
@@ -89,7 +90,7 @@ bool ParseScene(std::istream& input, SceneData& scene, std::string& error) {
         } else if (tag == "SCRIPT") {
             valid = static_cast<bool>(row >> node.scriptPath);
             if (node.scriptPath == "-") node.scriptPath.clear();
-        } else if (tag == "SKY") {
+        } else if (tag == "SKY2") {
             valid = ReadFlag(row, node.skyEnabled);
             for (float& value : node.skySunDirection) valid = valid && ReadFloat(row, value);
             valid = valid &&
@@ -102,49 +103,66 @@ bool ParseScene(std::istream& input, SceneData& scene, std::string& error) {
                     ReadFloat(row, node.skySunDiscIntensity) &&
                     ReadFloat(row, node.skyAmbientIntensity) &&
                     ReadFlag(row, node.skyEnableSunDisc) &&
-                    ReadFlag(row, node.skyEnableClouds) &&
-                    ReadFloat(row, node.skyCloudCoverage) &&
-                    ReadFloat(row, node.skyCloudSharpness) &&
-                    ReadFloat(row, node.skyCloudAltitude) &&
-                    ReadFloat(row, node.skyCloudScale) &&
-                    ReadFloat(row, node.skyCloudSpeed) &&
-                    ReadFloat(row, node.skyCloudOpacity) &&
                     ReadFlag(row, node.skyEnableStars) &&
                     ReadFloat(row, node.skyStarIntensity);
             for (float& value : node.skyZenithColor) valid = valid && ReadFloat(row, value);
             for (float& value : node.skyHorizonColor) valid = valid && ReadFloat(row, value);
             for (float& value : node.skyGroundColor) valid = valid && ReadFloat(row, value);
-            if (valid && !(row >> node.skyCloudQuality)) node.skyCloudQuality = 1;
-            node.skyCloudQuality = std::clamp(node.skyCloudQuality, 0, 2);
-
-            // Cloud + cirrus parameters (Sky3D port). Optional so that scene
-            // files written before the port still load.
+            valid = valid &&
+                    ReadFloat(row, node.skySunDiscSize) &&
+                    ReadFloat(row, node.skySunGlare) &&
+                    ReadFlag(row, node.skyEnableGodRays) &&
+                    ReadFloat(row, node.skyGodRaysIntensity);
+            for (float& value : node.skySunColor) valid = valid && ReadFloat(row, value);
+            valid = valid && ReadFloat(row, node.skyShadowStrength);
+            node.hasSky = true;
+        } else if (tag == "SKY") {
+            bool unusedFlag = false;
+            float unusedLegacyLayerValues[6]{};
+            valid = ReadFlag(row, node.skyEnabled);
+            for (float& value : node.skySunDirection) valid = valid && ReadFloat(row, value);
+            valid = valid &&
+                    ReadFloat(row, node.skyTurbidity) &&
+                    ReadFloat(row, node.skyRayleigh) &&
+                    ReadFloat(row, node.skyMie) &&
+                    ReadFloat(row, node.skyMieDirectionalG) &&
+                    ReadFloat(row, node.skyExposure) &&
+                    ReadFloat(row, node.skySunIntensity) &&
+                    ReadFloat(row, node.skySunDiscIntensity) &&
+                    ReadFloat(row, node.skyAmbientIntensity) &&
+                    ReadFlag(row, node.skyEnableSunDisc) &&
+                    ReadFlag(row, unusedFlag) &&
+                    ReadFloat(row, unusedLegacyLayerValues[0]) &&
+                    ReadFloat(row, unusedLegacyLayerValues[1]) &&
+                    ReadFloat(row, unusedLegacyLayerValues[2]) &&
+                    ReadFloat(row, unusedLegacyLayerValues[3]) &&
+                    ReadFloat(row, unusedLegacyLayerValues[4]) &&
+                    ReadFloat(row, unusedLegacyLayerValues[5]) &&
+                    ReadFlag(row, node.skyEnableStars) &&
+                    ReadFloat(row, node.skyStarIntensity);
+            for (float& value : node.skyZenithColor) valid = valid && ReadFloat(row, value);
+            for (float& value : node.skyHorizonColor) valid = valid && ReadFloat(row, value);
+            for (float& value : node.skyGroundColor) valid = valid && ReadFloat(row, value);
+            int unusedQuality = 1;
+            float unusedTail[4]{};
+            int unusedLegacyFlag = 1;
+            float unusedLegacyValues[6]{};
             if (valid) {
-                if (!(row >> node.skyCloudWindDirection)) node.skyCloudWindDirection = 0.0f;
-                if (!(row >> node.skyCloudThickness)) node.skyCloudThickness = 1.0f;
-                if (!(row >> node.skyCloudAbsorption)) node.skyCloudAbsorption = 2.0f;
-                if (!(row >> node.skyCloudIntensity)) node.skyCloudIntensity = 1.0f;
-                int cirrusEnabled = 1;
-                if (!(row >> cirrusEnabled)) cirrusEnabled = 1;
-                node.skyEnableCirrus = (cirrusEnabled != 0);
-                if (!(row >> node.skyCirrusCoverage)) node.skyCirrusCoverage = 0.45f;
-                if (!(row >> node.skyCirrusThickness)) node.skyCirrusThickness = 1.7f;
-                if (!(row >> node.skyCirrusAbsorption)) node.skyCirrusAbsorption = 2.0f;
-                if (!(row >> node.skyCirrusIntensity)) node.skyCirrusIntensity = 1.6f;
-                if (!(row >> node.skyCirrusScale)) node.skyCirrusScale = 0.11f;
-                if (!(row >> node.skyCirrusSpeed)) node.skyCirrusSpeed = 0.2f;
+                row >> unusedQuality
+                    >> unusedTail[0] >> unusedTail[1] >> unusedTail[2] >> unusedTail[3]
+                    >> unusedLegacyFlag
+                    >> unusedLegacyValues[0] >> unusedLegacyValues[1]
+                    >> unusedLegacyValues[2] >> unusedLegacyValues[3]
+                    >> unusedLegacyValues[4] >> unusedLegacyValues[5];
                 // Campos finais do SKY do editor (tamanho do disco,
                 // brilho, raios, cor do sol e força da sombra): opcionais,
                 // para cenas salvas antes deles continuarem carregando.
-                float skySunDiscSize = 0.045f, skySunGlare = 0.60f;
-                float skyGodRaysIntensity = 0.45f;
                 int godRaysEnabled = 1;
-                if (!(row >> skySunDiscSize)) skySunDiscSize = 0.045f;
-                if (!(row >> skySunGlare)) skySunGlare = 0.60f;
+                if (!(row >> node.skySunDiscSize)) node.skySunDiscSize = 0.045f;
+                if (!(row >> node.skySunGlare)) node.skySunGlare = 0.60f;
                 if (!(row >> godRaysEnabled)) godRaysEnabled = 1;
-                if (!(row >> skyGodRaysIntensity)) skyGodRaysIntensity = 0.45f;
-                (void)skySunDiscSize; (void)skySunGlare;
-                (void)godRaysEnabled; (void)skyGodRaysIntensity;
+                node.skyEnableGodRays = (godRaysEnabled != 0);
+                if (!(row >> node.skyGodRaysIntensity)) node.skyGodRaysIntensity = 0.45f;
                 if (!(row >> node.skySunColor[0] >> node.skySunColor[1] >> node.skySunColor[2])) {
                     node.skySunColor[0] = node.skySunColor[1] = node.skySunColor[2] = 1.0f;
                 }
@@ -163,6 +181,34 @@ bool ParseScene(std::istream& input, SceneData& scene, std::string& error) {
 
     if (scene.nodes.empty()) {
         error = "A cena não contém nós.";
+        return false;
+    }
+
+    std::unordered_set<uint32_t> removedNodeIds;
+    bool removedAnyNode = true;
+    while (removedAnyNode) {
+        removedAnyNode = false;
+        for (const auto& node : scene.nodes) {
+            if (node.type == "CloudVolume3D" || node.type == "Clouds3D" ||
+                removedNodeIds.count(node.parentId) != 0) {
+                removedAnyNode |= removedNodeIds.insert(node.id).second;
+            }
+        }
+    }
+    if (!removedNodeIds.empty()) {
+        scene.nodes.erase(
+            std::remove_if(scene.nodes.begin(), scene.nodes.end(),
+                           [&removedNodeIds](const SceneNodeData& node) {
+                               return removedNodeIds.count(node.id) != 0;
+                           }),
+            scene.nodes.end());
+        nodeIndices.clear();
+        for (std::size_t i = 0; i < scene.nodes.size(); ++i) {
+            nodeIndices.emplace(scene.nodes[i].id, i);
+        }
+    }
+    if (scene.nodes.empty()) {
+        error = "A cena não contém nós válidos.";
         return false;
     }
 

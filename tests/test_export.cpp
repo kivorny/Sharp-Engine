@@ -2,6 +2,7 @@
 #include "Functions/Export/ZipArchive.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -25,6 +26,7 @@ int main() {
         "SKY 1 0.42 0.66 0.36 2.4 1.8 0.0045 0.82 0.55 3 3.5 0.12 "
         "1 1 0.44 1.25 1200 0.00042 0.0045 0.92 1 0 "
         "0.06 0.22 0.72 1 0.66 0.80 0.94 1 0.10 0.13 0.09 1 1\n"
+        "NODE 3 2 CloudVolume3D LegacyNode\n"
     );
     Sharp::Engine::Scene::SceneData scene;
     std::string error;
@@ -34,7 +36,17 @@ int main() {
     assert(scene.nodes[0].name == "Principal");
     assert(scene.nodes[1].type == "Sky3D");
     assert(scene.nodes[1].hasSky);
-    assert(scene.nodes[1].skyCloudQuality == 1);
+    assert(scene.nodes[1].skyEnableStars);
+
+    std::istringstream modernSky(
+        "NODE 1 0 Sky3D ModernSky\n"
+        "SKY2 1 0.42 0.66 0.36 2.4 1.8 0.0045 0.82 0.55 3 3.5 0.12 "
+        "1 1 0.4 0.06 0.22 0.72 1 0.66 0.80 0.94 1 "
+        "0.36 0.43 0.52 0.55 0.045 1.3 1 0.45 1 1 1 1\n");
+    assert(Sharp::Engine::Scene::ParseScene(modernSky, scene, error));
+    assert(scene.nodes.size() == 1);
+    assert(std::abs(scene.nodes[0].skySunGlare - 1.3f) < 0.001f);
+    assert(std::abs(scene.nodes[0].skyStarIntensity - 0.4f) < 0.001f);
 
     std::istringstream invalid("NODE 1 2 Sprite2D Orphan\n");
     assert(!Sharp::Engine::Scene::ParseScene(invalid, scene, error));

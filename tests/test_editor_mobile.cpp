@@ -29,52 +29,67 @@ int main() {
     using namespace Sharp::Interface;
 
     const auto testProjectPath = std::filesystem::temp_directory_path() /
-        ("sharp-cloud-quality-" + std::to_string(
+        ("sharp-sky-settings-" + std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(testProjectPath);
     {
         std::ofstream projectFile(testProjectPath / "project.sharp");
-        projectFile << "name=CloudQualityTest\n";
+        projectFile << "name=SkySettingsTest\n";
     }
 
     Sharp::Functions::EditorFunctions skySettingsEditor;
     assert(skySettingsEditor.LoadProject(testProjectPath.string()));
-    auto cloudSettings = skySettingsEditor.GetSky3DSettings();
-    cloudSettings.cloudQuality = Sharp::Renderer::CloudQuality::High;
-    skySettingsEditor.UpdateSky3DSettings(cloudSettings);
+    auto skySettings = skySettingsEditor.GetSky3DSettings();
+    skySettings.sunGlare = 1.3f;
+    skySettingsEditor.UpdateSky3DSettings(skySettings);
     assert(skySettingsEditor.SaveProject());
 
     Sharp::Functions::EditorFunctions savedSettingsEditor;
     assert(savedSettingsEditor.LoadProject(testProjectPath.string()));
-    assert(savedSettingsEditor.GetSky3DSettings().cloudQuality ==
-           Sharp::Renderer::CloudQuality::High);
+    assert(std::abs(savedSettingsEditor.GetSky3DSettings().sunGlare - 1.3f) < 0.001f);
 
     const auto scenePath = testProjectPath / "scene.sharp";
     std::ifstream sceneInput(scenePath);
     const std::string sceneText((std::istreambuf_iterator<char>(sceneInput)),
                                 std::istreambuf_iterator<char>());
-    const size_t skyStart = sceneText.rfind("SKY ");
+    const size_t skyStart = sceneText.rfind("SKY2 ");
     const size_t skyEnd = sceneText.find('\n', skyStart);
     assert(skyStart != std::string::npos && skyEnd != std::string::npos);
+    const size_t skyNodeStart = sceneText.rfind("NODE ", skyStart);
+    const size_t skyNodeEnd = sceneText.find('\n', skyNodeStart);
+    assert(skyNodeStart != std::string::npos && skyNodeEnd != std::string::npos);
+    std::istringstream skyNodeHeader(
+        sceneText.substr(skyNodeStart, skyNodeEnd - skyNodeStart));
+    std::string nodeTag, skyType;
+    uint32_t skyNodeId = 0, skyParentId = 0;
+    skyNodeHeader >> nodeTag >> skyNodeId >> skyParentId >> skyType;
+    assert(nodeTag == "NODE" && skyType == "Sky3D");
+    assert(skyParentId != skyNodeId);
     std::istringstream skyLine(sceneText.substr(skyStart, skyEnd - skyStart));
     std::vector<std::string> skyFields;
     skyFields.assign(
         std::istream_iterator<std::string>{skyLine},
         std::istream_iterator<std::string>{});
-    constexpr size_t cloudQualityField = 35;
-    assert(skyFields.size() > cloudQualityField);
+    assert(skyFields.size() == 36);
     std::ostringstream legacySkyLine;
-    for (size_t i = 0; i < cloudQualityField; ++i)
+    legacySkyLine << "SKY ";
+    for (size_t i = 1; i <= 13; ++i) legacySkyLine << skyFields[i] << ' ';
+    legacySkyLine << "1 0.44 1.25 1200 0.00042 0.0045 0.92 ";
+    for (size_t i = 14; i <= 27; ++i) legacySkyLine << skyFields[i] << ' ';
+    legacySkyLine << "1 0 1 2 1 1 0.45 1.7 2 1.6 1.2 0.2 ";
+    for (size_t i = 28; i < skyFields.size(); ++i)
         legacySkyLine << skyFields[i] << ' ';
     {
         std::ofstream legacyScene(scenePath);
         legacyScene << sceneText.substr(0, skyStart) << legacySkyLine.str()
-                    << sceneText.substr(skyEnd);
+                    << sceneText.substr(skyEnd)
+                    << "NODE 999 " << skyNodeId << " CloudVolume3D LegacyNode\n";
     }
     Sharp::Functions::EditorFunctions legacySettingsEditor;
     assert(legacySettingsEditor.LoadProject(testProjectPath.string()));
-    assert(legacySettingsEditor.GetSky3DSettings().cloudQuality ==
-           Sharp::Renderer::CloudQuality::Balanced);
+    assert(std::abs(legacySettingsEditor.GetSky3DSettings().sunGlare - 1.3f) < 0.001f);
+    assert(!Sharp::Functions::EditorTools::FindNodeByType(
+        legacySettingsEditor.GetRootNode(), "CloudVolume3D"));
     std::filesystem::remove_all(testProjectPath);
 
     // Agua criada agora ja nasce com ondas visiveis (altura 0.30,

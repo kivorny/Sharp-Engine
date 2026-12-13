@@ -1,5 +1,4 @@
 #include "Engine/3D/Renderer/GPURenderer3D.hpp"
-#include "Engine/RustCore/rust_core.h"
 
 // Nota de atribuicao (agua): o modelo de sombreamento da agua
 // (L = Fr * (Ls + La) + Ft * Lu, Fresnel completo, luz subaquatica com
@@ -405,17 +404,6 @@ uniform float uExposure;
 uniform int uStarsEnabled;
 uniform float uStarIntensity;
 uniform float uTime;
-uniform highp sampler3D uCloudDensity;
-uniform int uCloudEnabled;
-uniform vec3 uCloudCameraPos;
-uniform float uCloudScale;
-uniform float uCloudSpeed;
-uniform float uCloudTime;
-uniform float uCloudAltitude;
-uniform float uCloudThickness;
-uniform float uCloudOpacity;
-uniform vec2 uCloudWind;
-
 out vec4 fragColor;
 
 const float PI = 3.14159265;
@@ -548,7 +536,7 @@ void main() {
         // O feixe se dispersa devagar ao se afastar do sol.
         float alongFade = exp(-angle / (shaftRadius * 1.4));
         // Raios crepusculares: no fim de tarde os feixes ficam mais longos
-        // e mais quentes, como luz atravessando nuvens baixas.
+        // e mais quentes.
         alongFade = mix(alongFade, exp(-angle / (shaftRadius * 2.2)), sunsetFactor);
 
         // Poeira no ar dentro do feixe: brilho fino, animado devagar,
@@ -594,36 +582,6 @@ void main() {
                       exp(-angle / (sunR * 18.0)) * 0.04;
         sky += uSunColor * sunTint * bloom * (0.35 + uSunGlare * 0.5) * dayFactor;
         sky = mix(sky, discColor, disc * smoothstep(-0.03, 0.01, rayDir.y));
-    }
-
-    if (uCloudEnabled != 0 && rayDir.y > 0.001) {
-        float cloudBottom = max(uCloudAltitude, 50.0);
-        float cloudTop = cloudBottom + 2200.0 * max(uCloudThickness, 0.05);
-        float tStart = max((cloudBottom - uCloudCameraPos.y) / rayDir.y, 0.0);
-        float tEnd = (cloudTop - uCloudCameraPos.y) / rayDir.y;
-        if (tEnd > tStart) {
-            tEnd = min(tEnd, tStart + 80000.0);
-            float stepLength = (tEnd - tStart) / 8.0;
-            float transmittance = 1.0;
-            vec3 cloudRadiance = vec3(0.0);
-            vec2 windOffset = uCloudWind * uCloudTime * uCloudSpeed;
-            for (int step = 0; step < 8; ++step) {
-                float distanceAlongRay = tStart + (float(step) + 0.5) * stepLength;
-                vec3 worldPosition = uCloudCameraPos + rayDir * distanceAlongRay;
-                vec3 cloudUv = fract(worldPosition * max(uCloudScale, 0.00001) +
-                                     vec3(windOffset.x, 0.0, windOffset.y));
-                float density = texture(uCloudDensity, cloudUv).r;
-                float sampleAlpha = 1.0 - exp(-density * max(uCloudOpacity, 0.0) *
-                                              stepLength * 0.00028);
-                float sunLighting = 0.28 + 0.72 * max(sunHeight, 0.0);
-                vec3 sampleColor = mix(vec3(0.24, 0.27, 0.34),
-                                       vec3(0.92, 0.94, 0.98) * sunLighting,
-                                       dayFactor);
-                cloudRadiance += sampleColor * sampleAlpha * transmittance;
-                transmittance *= 1.0 - sampleAlpha;
-            }
-            sky = sky * transmittance + cloudRadiance;
-        }
     }
 
     sky = max(sky * max(uExposure, 0.0), vec3(0.0));
@@ -1210,7 +1168,6 @@ GPURenderer3D::~GPURenderer3D() {
     }
     if (m_QuadVAO) glDeleteVertexArrays(1, &m_QuadVAO);
     if (m_QuadVBO) glDeleteBuffers(1, &m_QuadVBO);
-    if (m_SkyDensityTexture) glDeleteTextures(1, &m_SkyDensityTexture);
     if (m_WaterVAO) glDeleteVertexArrays(1, &m_WaterVAO);
     if (m_WaterVBO) glDeleteBuffers(1, &m_WaterVBO);
     if (m_WaterEBO) glDeleteBuffers(1, &m_WaterEBO);
@@ -1363,16 +1320,6 @@ bool GPURenderer3D::CompileShaders() {
         m_sStarsEnabled = glGetUniformLocation(m_SkyProg, "uStarsEnabled");
         m_sStarIntensity = glGetUniformLocation(m_SkyProg, "uStarIntensity");
         m_sTime = glGetUniformLocation(m_SkyProg, "uTime");
-        m_sCloudDensity = glGetUniformLocation(m_SkyProg, "uCloudDensity");
-        m_sCloudEnabled = glGetUniformLocation(m_SkyProg, "uCloudEnabled");
-        m_sCloudCameraPos = glGetUniformLocation(m_SkyProg, "uCloudCameraPos");
-        m_sCloudScale = glGetUniformLocation(m_SkyProg, "uCloudScale");
-        m_sCloudSpeed = glGetUniformLocation(m_SkyProg, "uCloudSpeed");
-        m_sCloudTime = glGetUniformLocation(m_SkyProg, "uCloudTime");
-        m_sCloudAltitude = glGetUniformLocation(m_SkyProg, "uCloudAltitude");
-        m_sCloudThickness = glGetUniformLocation(m_SkyProg, "uCloudThickness");
-        m_sCloudOpacity = glGetUniformLocation(m_SkyProg, "uCloudOpacity");
-        m_sCloudWind = glGetUniformLocation(m_SkyProg, "uCloudWind");
     }
 
     {
@@ -1604,66 +1551,9 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     glUniform1f(m_sStarIntensity, m_SkySettings.starIntensity);
     glUniform1f(m_sTime, m_Time);
 
-    bool cloudDensityReady = false;
-    const float coverage = std::isfinite(m_SkySettings.cloudCoverage)
-        ? std::clamp(m_SkySettings.cloudCoverage, 0.0f, 1.0f) : 0.0f;
-    const float scale = std::isfinite(m_SkySettings.cloudScale)
-        ? std::clamp(m_SkySettings.cloudScale, 0.00005f, 0.004f) : 0.00042f;
-    if (m_SkySettings.enableClouds && coverage > 0.0f) {
-        if (!m_SkyDensityTexture || coverage != m_SkyDensityCoverage ||
-            scale != m_SkyDensityScale) {
-            constexpr std::uint32_t resolution = 32;
-            std::vector<float> density(resolution * resolution * resolution);
-            std::vector<std::uint8_t> densityBytes(density.size());
-            const int status = generate_volumetric_cloud_density(
-                density.data(), density.size(), resolution, resolution, resolution,
-                coverage, scale);
-            if (status == 0) {
-                std::transform(density.begin(), density.end(), densityBytes.begin(),
-                    [](float value) {
-                        return static_cast<std::uint8_t>(
-                            std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
-                    });
-                if (!m_SkyDensityTexture) glGenTextures(1, &m_SkyDensityTexture);
-                glBindTexture(GL_TEXTURE_3D, m_SkyDensityTexture);
-                glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-                glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-                glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_REPEAT);
-                glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, resolution, resolution,
-                             resolution, 0, GL_RED, GL_UNSIGNED_BYTE,
-                             densityBytes.data());
-                glBindTexture(GL_TEXTURE_3D, 0);
-                m_SkyDensityCoverage = coverage;
-                m_SkyDensityScale = scale;
-            } else {
-                LOGE("Rust cloud density generation failed: %d", status);
-            }
-        }
-        cloudDensityReady = m_SkyDensityTexture != 0 &&
-                            coverage == m_SkyDensityCoverage &&
-                            scale == m_SkyDensityScale;
-    }
-    glUniform1i(m_sCloudEnabled, cloudDensityReady ? 1 : 0);
-    glUniform1f(m_sCloudScale, scale);
-    glUniform1f(m_sCloudSpeed, m_SkySettings.cloudSpeed);
-    glUniform1f(m_sCloudTime, m_SkySettings.cloudTime);
-    glUniform1f(m_sCloudAltitude, m_SkySettings.cloudAltitude);
-    glUniform1f(m_sCloudThickness, m_SkySettings.cloudThickness);
-    glUniform1f(m_sCloudOpacity, m_SkySettings.cloudOpacity);
-    glUniform2f(m_sCloudWind, std::sin(m_SkySettings.cloudWindDirection),
-                -std::cos(m_SkySettings.cloudWindDirection));
-    glUniform3f(m_sCloudCameraPos, camera.position.x, camera.position.y,
-                camera.position.z);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_3D, m_SkyDensityTexture);
-    glUniform1i(m_sCloudDensity, 0);
-
     glBindVertexArray(m_QuadVAO);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
-    glBindTexture(GL_TEXTURE_3D, 0);
 
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);

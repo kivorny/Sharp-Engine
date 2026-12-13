@@ -572,9 +572,8 @@ void TestSkyRenderer() {
 
     Renderer::SkySettings sky;
     sky.sunDirection = Math::Vector3(0.42f, 0.66f, 0.36f);
-    sky.cloudTime = 1.0f;
+    sky.time = 1.0f;
     sky.exposure = 0.62f;
-    sky.enableCirrus = false;
 
     Renderer::SkyRenderer renderer;
     renderer.Render(camera, *framebuffer, sky);
@@ -617,130 +616,7 @@ void TestSkyRenderer() {
         cameraTranslationDifference += std::abs(before.r - after.r) +
             std::abs(before.g - after.g) + std::abs(before.b - after.b);
     }
-    assert(cameraTranslationDifference > 1.0f);
-
-    Renderer::SkySettings clearSky = sky;
-    clearSky.enableClouds = false;
-    clearSky.enableCirrus = false;
-    Renderer::SkyRenderer clearRenderer;
-    Renderer::SkySettings cloudlessCoverage = sky;
-    cloudlessCoverage.cloudCoverage = 0.0f;
-    cloudlessCoverage.enableCirrus = false;
-    constexpr int cloudRows = 24;
-    constexpr int cloudColumns = 64;
-    float cloudSignal[cloudRows][cloudColumns]{};
-    int cloudSamples = 0;
-    float maxCloudSignal = 0.0f;
-    float maxCloudEdge = 0.0f;
-    bool cloudSectors[8]{};
-    for (int row = 0; row < cloudRows; ++row) {
-        const float elevation = 0.08f + 0.84f * static_cast<float>(row) /
-                                             static_cast<float>(cloudRows - 1);
-        const float horizontal = std::sqrt(1.0f - elevation * elevation);
-        for (int column = 0; column < cloudColumns; ++column) {
-            const float longitude = 6.28318530718f * static_cast<float>(column) /
-                                    static_cast<float>(cloudColumns);
-            const Math::Vector3 direction(horizontal * std::sin(longitude), elevation,
-                                          horizontal * std::cos(longitude));
-            const Renderer::Color withClouds = renderer.Sample(direction, sky);
-            const Renderer::Color withoutClouds = clearRenderer.Sample(direction, clearSky);
-            const Renderer::Color zeroCoverage =
-                Renderer::SampleSky(direction, cloudlessCoverage);
-            const Renderer::Color proceduralClear =
-                Renderer::SampleSky(direction, clearSky);
-            assert(std::abs(zeroCoverage.r - proceduralClear.r) < 1e-5f);
-            assert(std::abs(zeroCoverage.g - proceduralClear.g) < 1e-5f);
-            assert(std::abs(zeroCoverage.b - proceduralClear.b) < 1e-5f);
-            const float signal = std::abs(withClouds.r - withoutClouds.r) +
-                                 std::abs(withClouds.g - withoutClouds.g) +
-                                 std::abs(withClouds.b - withoutClouds.b);
-            cloudSignal[row][column] = signal;
-            maxCloudSignal = std::max(maxCloudSignal, signal);
-            if (signal > 0.02f) {
-                ++cloudSamples;
-                cloudSectors[column * 8 / cloudColumns] = true;
-            }
-            if (column > 0) {
-                maxCloudEdge = std::max(maxCloudEdge,
-                    std::abs(signal - cloudSignal[row][column - 1]));
-            }
-            if (row > 0) {
-                maxCloudEdge = std::max(maxCloudEdge,
-                    std::abs(signal - cloudSignal[row - 1][column]));
-            }
-        }
-    }
-    assert(cloudSamples > 8);
-    assert(cloudSamples < cloudRows * cloudColumns * 95 / 100);
-    assert(maxCloudSignal > 0.05f);
-    assert(maxCloudEdge > 0.01f);
-    int populatedCloudSectors = 0;
-    for (const bool populated : cloudSectors) {
-        if (populated) ++populatedCloudSectors;
-    }
-    assert(populatedCloudSectors >= 6);
-
-    float qualityDifference = 0.0f;
-    float motionDifference = 0.0f;
-    Renderer::SkySettings lowQuality = sky;
-    lowQuality.cloudQuality = Renderer::CloudQuality::Low;
-    Renderer::SkySettings highQuality = sky;
-    highQuality.cloudQuality = Renderer::CloudQuality::High;
-    Renderer::SkySettings movedClouds = sky;
-    movedClouds.cloudTime += 120.0f;
-    for (int row = 0; row < 8; ++row) {
-        const float elevation = 0.06f + 0.86f * static_cast<float>(row) / 7.0f;
-        const float horizontal = std::sqrt(1.0f - elevation * elevation);
-        for (int column = 0; column < 16; ++column) {
-            const float longitude = 6.28318530718f * static_cast<float>(column) / 16.0f;
-            const Math::Vector3 direction(horizontal * std::sin(longitude), elevation,
-                                          horizontal * std::cos(longitude));
-            const Renderer::Color low =
-                Renderer::SampleSky(direction, lowQuality);
-            const Renderer::Color high =
-                Renderer::SampleSky(direction, highQuality);
-            const Renderer::Color moved =
-                Renderer::SampleSky(direction, movedClouds);
-            qualityDifference += std::abs(low.r - high.r) +
-                                std::abs(low.g - high.g) +
-                                std::abs(low.b - high.b);
-            const Renderer::Color current =
-                Renderer::SampleSky(direction, sky);
-            motionDifference += std::abs(current.r - moved.r) +
-                               std::abs(current.g - moved.g) +
-                               std::abs(current.b - moved.b);
-        }
-    }
-    assert(qualityDifference > 0.002f);
-    assert(motionDifference > 0.01f);
-
-    Renderer::SkySettings cloudless = sky;
-    cloudless.enableClouds = false;
-    for (const Renderer::CloudQuality quality : {
-             Renderer::CloudQuality::Low,
-             Renderer::CloudQuality::Balanced,
-             Renderer::CloudQuality::High}) {
-        Renderer::SkySettings qualitySky = sky;
-        qualitySky.cloudQuality = quality;
-        float visibleCloudSignal = 0.0f;
-        for (int row = 0; row < 8; ++row) {
-            const float elevation = 0.08f + 0.84f * static_cast<float>(row) / 7.0f;
-            const float horizontal = std::sqrt(1.0f - elevation * elevation);
-            for (int column = 0; column < 16; ++column) {
-                const float longitude = 6.2831853f * static_cast<float>(column) / 16.0f;
-                const Math::Vector3 direction(horizontal * std::sin(longitude), elevation,
-                                              horizontal * std::cos(longitude));
-                const Renderer::Color withClouds =
-                    Renderer::SampleSky(direction, qualitySky);
-                const Renderer::Color withoutClouds =
-                    Renderer::SampleSky(direction, cloudless);
-                visibleCloudSignal += std::abs(withClouds.r - withoutClouds.r) +
-                                      std::abs(withClouds.g - withoutClouds.g) +
-                                      std::abs(withClouds.b - withoutClouds.b);
-            }
-        }
-        assert(visibleCloudSignal > 0.1f);
-    }
+    assert(cameraTranslationDifference < 1e-5f);
 
     // Point the camera straight at the sun: the centre must contain the sun disc.
     camera.position = Math::Vector3(0.0f, 0.0f, 0.0f);
@@ -893,7 +769,6 @@ void TestMeshTangentsAndLOD() {
 
 void TestSkyGroundWithoutHaze() {
     Renderer::SkySettings sky;
-    sky.enableClouds = false;
     const auto below = Renderer::SampleSky(Math::Vector3(0.0f, -1.0f, 0.0f), sky);
     assert(std::abs(below.r - sky.horizonColor.r * 0.70f) < 0.0001f);
     assert(std::abs(below.g - sky.horizonColor.g * 0.70f) < 0.0001f);
@@ -902,7 +777,6 @@ void TestSkyGroundWithoutHaze() {
 
 void TestSunDiscReadableOnMobile() {
     Renderer::SkySettings sky;
-    sky.enableClouds = false;
     sky.sunDirection = Math::Vector3(0.0f, 0.6f, -1.0f);
     Renderer::Camera3D camera;
     camera.position = Math::Vector3::Zero;
@@ -1056,38 +930,6 @@ void TestSoftwareRenderer3DShadows() {
     assert(shadowPixelCount > 0);
 
     std::cout << "  ✓ Directional shadows rasterize on the receiver plane!" << std::endl;
-}
-
-void TestCloudLightingAndTransparency() {
-    Renderer::SkySettings sky;
-    sky.cloudCoverage = 0.7f;
-    sky.enableStars = false;
-    Renderer::SkySettings clear = sky;
-    clear.enableClouds = false;
-    Renderer::SkySettings transparent = sky;
-    transparent.cloudOpacity = 0.0f;
-    Renderer::SkySettings oppositeSun = sky;
-    oppositeSun.sunDirection.x = -sky.sunDirection.x;
-    oppositeSun.sunDirection.z = -sky.sunDirection.z;
-    Renderer::SkySettings clearOpposite = oppositeSun;
-    clearOpposite.enableClouds = false;
-    float lightingResponse = 0.0f;
-    for (int y = 1; y <= 6; ++y) {
-        for (int x = 0; x < 16; ++x) {
-            const float angle = x * 6.2831853f / 16.0f;
-            const Math::Vector3 dir(std::sin(angle), y * 0.16f, std::cos(angle));
-            const auto base = Renderer::SampleSky(dir, clear);
-            const auto invisible = Renderer::SampleSky(dir, transparent);
-            assert(std::abs(base.r - invisible.r) < 0.00001f);
-            assert(std::abs(base.g - invisible.g) < 0.00001f);
-            assert(std::abs(base.b - invisible.b) < 0.00001f);
-            const auto lit = Renderer::SampleSky(dir, sky);
-            const auto opposite = Renderer::SampleSky(dir, oppositeSun);
-            const auto oppositeBase = Renderer::SampleSky(dir, clearOpposite);
-            lightingResponse += std::abs((lit.r - base.r) - (opposite.r - oppositeBase.r));
-        }
-    }
-    assert(lightingResponse > 0.1f);
 }
 
 void TestOBJMaterialsAndBounds() {
@@ -1828,7 +1670,6 @@ void RunEngine3DTests() {
     TestMaterialFogAndTonemap();
     TestMeshTangentsAndLOD();
     TestSkyRenderer();
-    TestCloudLightingAndTransparency();
     TestSkyGroundWithoutHaze();
     TestSunDiscReadableOnMobile();
     TestCollision3DAndPhysicsWorld();

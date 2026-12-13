@@ -11,6 +11,7 @@
 #include <functional>
 #include <algorithm>
 #include <utility>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 
@@ -590,26 +591,16 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << node->lightConeAngle << "\n";
     }
     if (node->hasSkySettings || node->type == EditorTools::kSky3DType) {
-        os << "SKY "
+        os << "SKY2 "
            << (node->skyEnabled ? 1 : 0) << " "
            << node->skySunDirection[0] << " " << node->skySunDirection[1] << " " << node->skySunDirection[2] << " "
            << node->skyTurbidity << " " << node->skyRayleigh << " " << node->skyMie << " " << node->skyMieDirectionalG << " "
            << node->skyExposure << " " << node->skySunIntensity << " " << node->skySunDiscIntensity << " " << node->skyAmbientIntensity << " "
-           << (node->skyEnableSunDisc ? 1 : 0) << " " << (node->skyEnableClouds ? 1 : 0) << " "
-           << node->skyCloudCoverage << " " << node->skyCloudSharpness << " " << node->skyCloudAltitude << " "
-           << node->skyCloudScale << " " << node->skyCloudSpeed << " " << node->skyCloudOpacity << " "
+           << (node->skyEnableSunDisc ? 1 : 0) << " "
            << (node->skyEnableStars ? 1 : 0) << " " << node->skyStarIntensity << " "
            << node->skyZenithColor[0] << " " << node->skyZenithColor[1] << " " << node->skyZenithColor[2] << " " << node->skyZenithColor[3] << " "
            << node->skyHorizonColor[0] << " " << node->skyHorizonColor[1] << " " << node->skyHorizonColor[2] << " " << node->skyHorizonColor[3] << " "
            << node->skyGroundColor[0] << " " << node->skyGroundColor[1] << " " << node->skyGroundColor[2] << " " << node->skyGroundColor[3] << " "
-           << node->skyCloudQuality << " "
-           // Cloud + cirrus parameters (Sky3D port).
-           << node->skyCloudWindDirection << " "
-           << node->skyCloudThickness << " " << node->skyCloudAbsorption << " " << node->skyCloudIntensity << " "
-           << (node->skyEnableCirrus ? 1 : 0) << " "
-           << node->skyCirrusCoverage << " " << node->skyCirrusThickness << " "
-           << node->skyCirrusAbsorption << " " << node->skyCirrusIntensity << " "
-           << node->skyCirrusScale << " " << node->skyCirrusSpeed << " "
            << node->skySunDiscSize << " " << node->skySunGlare << " "
            << (node->skyEnableGodRays ? 1 : 0) << " " << node->skyGodRaysIntensity << " "
            << node->skySunColor[0] << " " << node->skySunColor[1] << " " << node->skySunColor[2] << " "
@@ -764,16 +755,8 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float skySunColor[3]{1.0f, 1.0f, 1.0f};
         float skyShadowStrength = 1.0f;
         bool skyEnableGodRays = true;
-        bool skyEnableSunDisc = true, skyEnableClouds = true, skyEnableStars = true;
-        float skyCloudCoverage = 0.44f, skyCloudSharpness = 1.25f, skyCloudAltitude = 1200.0f;
-        float skyCloudScale = 0.00042f, skyCloudSpeed = 0.0045f, skyCloudOpacity = 0.92f, skyStarIntensity = 0.0f;
-        int skyCloudQuality = 1;
-        float skyCloudWindDirection = 0.0f, skyCloudThickness = 1.0f;
-        float skyCloudAbsorption = 2.0f, skyCloudIntensity = 1.0f;
-        bool skyEnableCirrus = true;
-        float skyCirrusCoverage = 0.45f, skyCirrusThickness = 1.7f;
-        float skyCirrusAbsorption = 2.0f, skyCirrusIntensity = 1.6f;
-        float skyCirrusScale = 0.11f, skyCirrusSpeed = 0.2f;
+        bool skyEnableSunDisc = true, skyEnableStars = true;
+        float skyStarIntensity = 0.0f;
         float skyZenithColor[4]{0.06f, 0.22f, 0.72f, 1.0f};
         float skyHorizonColor[4]{0.66f, 0.80f, 0.94f, 1.0f};
         float skyGroundColor[4]{0.36f, 0.43f, 0.52f, 0.55f};
@@ -853,39 +836,54 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             if (sc != "-") {
                 nd.script = sc;
             }
+        } else if (tag == "SKY2" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            int en = 1, sunDisc = 1, stars = 1, godRays = 1;
+            iss >> en
+                >> nd.skySunDirection[0] >> nd.skySunDirection[1] >> nd.skySunDirection[2]
+                >> nd.skyTurbidity >> nd.skyRayleigh >> nd.skyMie >> nd.skyMieDirectionalG
+                >> nd.skyExposure >> nd.skySunIntensity >> nd.skySunDiscIntensity
+                >> nd.skyAmbientIntensity >> sunDisc >> stars >> nd.skyStarIntensity
+                >> nd.skyZenithColor[0] >> nd.skyZenithColor[1]
+                >> nd.skyZenithColor[2] >> nd.skyZenithColor[3]
+                >> nd.skyHorizonColor[0] >> nd.skyHorizonColor[1]
+                >> nd.skyHorizonColor[2] >> nd.skyHorizonColor[3]
+                >> nd.skyGroundColor[0] >> nd.skyGroundColor[1]
+                >> nd.skyGroundColor[2] >> nd.skyGroundColor[3]
+                >> nd.skySunDiscSize >> nd.skySunGlare >> godRays
+                >> nd.skyGodRaysIntensity
+                >> nd.skySunColor[0] >> nd.skySunColor[1] >> nd.skySunColor[2]
+                >> nd.skyShadowStrength;
+            nd.hasSky = true;
+            nd.skyEnabled = (en != 0);
+            nd.skyEnableSunDisc = (sunDisc != 0);
+            nd.skyEnableStars = (stars != 0);
+            nd.skyEnableGodRays = (godRays != 0);
         } else if (tag == "SKY" && !rawNodes.empty()) {
             auto& nd = rawNodes.back();
-            int en = 1, sunDisc = 1, clouds = 1, stars = 1;
+            int en = 1, sunDisc = 1, unusedFlag = 1, stars = 1;
+            float unusedLegacyValues[6]{};
             iss >> en
                 >> nd.skySunDirection[0] >> nd.skySunDirection[1] >> nd.skySunDirection[2]
                 >> nd.skyTurbidity >> nd.skyRayleigh >> nd.skyMie >> nd.skyMieDirectionalG
                 >> nd.skyExposure >> nd.skySunIntensity >> nd.skySunDiscIntensity >> nd.skyAmbientIntensity
-                >> sunDisc >> clouds
-                >> nd.skyCloudCoverage >> nd.skyCloudSharpness >> nd.skyCloudAltitude
-                >> nd.skyCloudScale >> nd.skyCloudSpeed >> nd.skyCloudOpacity
+                >> sunDisc >> unusedFlag
+                >> unusedLegacyValues[0] >> unusedLegacyValues[1] >> unusedLegacyValues[2]
+                >> unusedLegacyValues[3] >> unusedLegacyValues[4] >> unusedLegacyValues[5]
                 >> stars >> nd.skyStarIntensity
                 >> nd.skyZenithColor[0] >> nd.skyZenithColor[1] >> nd.skyZenithColor[2] >> nd.skyZenithColor[3]
                 >> nd.skyHorizonColor[0] >> nd.skyHorizonColor[1] >> nd.skyHorizonColor[2] >> nd.skyHorizonColor[3]
                 >> nd.skyGroundColor[0] >> nd.skyGroundColor[1] >> nd.skyGroundColor[2] >> nd.skyGroundColor[3];
-            if (!(iss >> nd.skyCloudQuality)) {
-                nd.skyCloudQuality = 1;
-            }
-            nd.skyCloudQuality = std::clamp(nd.skyCloudQuality, 0, 2);
-            // Cloud + cirrus parameters: optional, so scenes saved before the
-            // Sky3D port still load with the defaults.
-            if (!(iss >> nd.skyCloudWindDirection)) nd.skyCloudWindDirection = 0.0f;
-            if (!(iss >> nd.skyCloudThickness)) nd.skyCloudThickness = 1.0f;
-            if (!(iss >> nd.skyCloudAbsorption)) nd.skyCloudAbsorption = 2.0f;
-            if (!(iss >> nd.skyCloudIntensity)) nd.skyCloudIntensity = 1.0f;
-            int cirrusEnabled = 1;
-            if (!(iss >> cirrusEnabled)) cirrusEnabled = 1;
-            nd.skyEnableCirrus = (cirrusEnabled != 0);
-            if (!(iss >> nd.skyCirrusCoverage)) nd.skyCirrusCoverage = 0.45f;
-            if (!(iss >> nd.skyCirrusThickness)) nd.skyCirrusThickness = 1.7f;
-            if (!(iss >> nd.skyCirrusAbsorption)) nd.skyCirrusAbsorption = 2.0f;
-            if (!(iss >> nd.skyCirrusIntensity)) nd.skyCirrusIntensity = 1.6f;
-            if (!(iss >> nd.skyCirrusScale)) nd.skyCirrusScale = 0.11f;
-            if (!(iss >> nd.skyCirrusSpeed)) nd.skyCirrusSpeed = 0.2f;
+            int unusedQuality = 1;
+            iss >> unusedQuality;
+            float unusedTail[4]{};
+            int unusedLegacyFlag = 1;
+            iss >> unusedTail[0] >> unusedTail[1] >> unusedTail[2] >> unusedTail[3]
+                >> unusedLegacyFlag;
+            float unusedLegacyTail[6]{};
+            iss >> unusedLegacyTail[0] >> unusedLegacyTail[1]
+                >> unusedLegacyTail[2] >> unusedLegacyTail[3]
+                >> unusedLegacyTail[4] >> unusedLegacyTail[5];
             if (!(iss >> nd.skySunDiscSize)) nd.skySunDiscSize = 0.045f;
             if (!(iss >> nd.skySunGlare)) nd.skySunGlare = 0.60f;
             int godRaysEnabled = 1;
@@ -899,7 +897,6 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             nd.hasSky = true;
             nd.skyEnabled = (en != 0);
             nd.skyEnableSunDisc = (sunDisc != 0);
-            nd.skyEnableClouds = (clouds != 0);
             nd.skyEnableStars = (stars != 0);
         } else if (tag == "WATER" && !rawNodes.empty()) {
             auto& nd = rawNodes.back();
@@ -946,6 +943,26 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
     }
 
     if (rawNodes.empty()) return false;
+
+    std::unordered_set<uint32_t> removedNodeIds;
+    bool removedAnyNode = true;
+    while (removedAnyNode) {
+        removedAnyNode = false;
+        for (const auto& node : rawNodes) {
+            if (node.type == "CloudVolume3D" || node.type == "Clouds3D" ||
+                removedNodeIds.count(node.parentId) != 0) {
+                removedAnyNode |= removedNodeIds.insert(node.id).second;
+            }
+        }
+    }
+    if (!removedNodeIds.empty()) {
+        rawNodes.erase(
+            std::remove_if(rawNodes.begin(), rawNodes.end(),
+                           [&removedNodeIds](const NodeData& node) {
+                               return removedNodeIds.count(node.id) != 0;
+                           }),
+            rawNodes.end());
+    }
 
     std::unordered_map<uint32_t, std::shared_ptr<SceneNode>> nodeMap;
     std::shared_ptr<SceneNode> newRoot = nullptr;
@@ -1007,25 +1024,6 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             node->skyGodRaysIntensity = nd.skyGodRaysIntensity;
             node->skyAmbientIntensity = nd.skyAmbientIntensity;
             node->skyEnableSunDisc = nd.skyEnableSunDisc;
-            node->skyEnableClouds = nd.skyEnableClouds;
-            node->skyCloudCoverage = nd.skyCloudCoverage;
-            node->skyCloudSharpness = nd.skyCloudSharpness;
-            node->skyCloudAltitude = nd.skyCloudAltitude;
-            node->skyCloudScale = nd.skyCloudScale;
-            node->skyCloudSpeed = nd.skyCloudSpeed;
-            node->skyCloudOpacity = nd.skyCloudOpacity;
-            node->skyCloudQuality = nd.skyCloudQuality;
-            node->skyCloudWindDirection = nd.skyCloudWindDirection;
-            node->skyCloudThickness = nd.skyCloudThickness;
-            node->skyCloudAbsorption = nd.skyCloudAbsorption;
-            node->skyCloudIntensity = nd.skyCloudIntensity;
-            node->skyEnableCirrus = nd.skyEnableCirrus;
-            node->skyCirrusCoverage = nd.skyCirrusCoverage;
-            node->skyCirrusThickness = nd.skyCirrusThickness;
-            node->skyCirrusAbsorption = nd.skyCirrusAbsorption;
-            node->skyCirrusIntensity = nd.skyCirrusIntensity;
-            node->skyCirrusScale = nd.skyCirrusScale;
-            node->skyCirrusSpeed = nd.skyCirrusSpeed;
             node->skyEnableStars = nd.skyEnableStars;
             node->skyStarIntensity = nd.skyStarIntensity;
             for (int i = 0; i < 4; ++i) {
@@ -1182,16 +1180,15 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
         parent->type == EditorTools::kSky3DType || parent->type == EditorTools::kWater3DType ||
         parent->type == "Node3D" || parent->type == "MeshInstance3D" ||
         parent->type == "Camera3D" || parent->type == "Light3D" ||
-        parent->type == EditorTools::kSun3DType ||
-        parent->type == EditorTools::kCloudVolume3DType;
+        parent->type == EditorTools::kSun3DType;
     if (isManaged3DParent &&
         !EditorTools::CanAddEditorNode3D(parent, type)) {
         AddLog("[WARN] Tipo de nó incompatível com o pai selecionado.");
         return nullptr;
     }
 
-    if (type == "Clouds3D") {
-        AddLog("[WARN] Clouds3D não está disponível no editor.");
+    if (type == "Clouds3D" || type == "CloudVolume3D") {
+        AddLog("[WARN] Tipos de nuvem não estão mais disponíveis na Engine.");
         return nullptr;
     }
     if (type == EditorTools::kSky3DType && parent->type != EditorTools::kCena3DType) {
@@ -1209,12 +1206,6 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
         AddLog("[WARN] Sun3D só pode ser filho de Sky3D.");
         return nullptr;
     }
-    if (type == EditorTools::kCloudVolume3DType &&
-        parent->type != EditorTools::kSky3DType) {
-        AddLog("[WARN] CloudVolume3D só pode ser filho de Sky3D.");
-        return nullptr;
-    }
-
     auto newNode = EditorTools::CreateEditorNode2D(m_NextNodeId, name, type);
     if (!newNode) {
         newNode = EditorTools::CreateEditorNode3D(m_NextNodeId, name, type);
@@ -1229,11 +1220,6 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
             parent->type != EditorTools::kSky3DType) {
             AddLog("[WARN] Sun3D só pode ser filho de Sky3D.");
             return nullptr;
-        }
-        if (type == EditorTools::kCloudVolume3DType) {
-            EditorTools::ApplySkySettingsToNode(
-                *newNode, EditorTools::SkySettingsFromNode(*parent));
-            newNode->skyEnableClouds = true;
         }
         parent->AddChild(newNode);
         SelectNode(newNode->id);
@@ -1303,8 +1289,8 @@ std::shared_ptr<SceneNode> EditorFunctions::PasteNode(
         AddLog("[WARN] O nó precisa ser recortado antes de ser colado.");
         return nullptr;
     }
-    if (node->type == "Clouds3D") {
-        AddLog("[WARN] Clouds3D não está disponível no editor.");
+    if (node->type == "Clouds3D" || node->type == "CloudVolume3D") {
+        AddLog("[WARN] Tipos de nuvem não estão mais disponíveis na Engine.");
         return nullptr;
     }
     if (node->type == EditorTools::kSky3DType &&
@@ -1317,13 +1303,6 @@ std::shared_ptr<SceneNode> EditorFunctions::PasteNode(
         AddLog("[WARN] Sun3D só pode ser filho de Sky3D.");
         return nullptr;
     }
-    if (node->type == EditorTools::kCloudVolume3DType &&
-        (parent->type != EditorTools::kSky3DType ||
-         !EditorTools::CanAddEditorNode3D(parent, node->type))) {
-        AddLog("[WARN] CloudVolume3D só pode ser filho único de Sky3D.");
-        return nullptr;
-    }
-
     std::function<bool(const std::shared_ptr<SceneNode>&)> containsParent;
     containsParent = [&](const std::shared_ptr<SceneNode>& current) {
         if (current == parent) return true;
@@ -1663,10 +1642,6 @@ void EditorFunctions::UpdateSky3DSettings(const Renderer::SkySettings& settings)
     auto sky = EnsureCena3DSkyNode();
     if (sky) {
         EditorTools::ApplySkySettingsToNode(*sky, settings);
-        if (auto cloudVolume =
-                EditorTools::FindNodeByType(sky, EditorTools::kCloudVolume3DType)) {
-            EditorTools::ApplySkySettingsToNode(*cloudVolume, settings);
-        }
     }
 }
 

@@ -57,13 +57,13 @@ fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Fill a contiguous x-major 3D density volume. Returns zero on success.
+/// Fill a contiguous x-major 3D procedural density volume. Returns zero on success.
 ///
 /// # Safety
 /// `output` must point to `output_len` writable floats whenever the dimensions
 /// are valid and their product does not exceed `output_len`.
 #[no_mangle]
-pub unsafe extern "C" fn generate_volumetric_cloud_density(
+pub unsafe extern "C" fn generate_procedural_density_volume(
     output: *mut f32,
     output_len: usize,
     width: u32,
@@ -120,19 +120,19 @@ pub unsafe extern "C" fn generate_volumetric_cloud_density(
 
 #[cfg(test)]
 mod tests {
-    use super::generate_volumetric_cloud_density;
+    use super::generate_procedural_density_volume;
 
     #[test]
     fn generates_finite_deterministic_density_and_respects_coverage() {
         let mut first = vec![0.0; 8 * 8 * 8];
         let mut second = vec![0.0; first.len()];
         let status = unsafe {
-            generate_volumetric_cloud_density(first.as_mut_ptr(), first.len(), 8, 8, 8, 0.7, 0.0005)
+            generate_procedural_density_volume(first.as_mut_ptr(), first.len(), 8, 8, 8, 0.7, 0.0005)
         };
         assert_eq!(status, 0);
         unsafe {
             assert_eq!(
-                generate_volumetric_cloud_density(
+                generate_procedural_density_volume(
                     second.as_mut_ptr(),
                     second.len(),
                     8,
@@ -152,7 +152,7 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                generate_volumetric_cloud_density(
+                generate_procedural_density_volume(
                     first.as_mut_ptr(),
                     first.len(),
                     8,
@@ -172,7 +172,7 @@ mod tests {
         let mut fine_scale = vec![0.0; sparse.len()];
         unsafe {
             assert_eq!(
-                generate_volumetric_cloud_density(
+                generate_procedural_density_volume(
                     sparse.as_mut_ptr(),
                     sparse.len(),
                     8,
@@ -184,7 +184,7 @@ mod tests {
                 0
             );
             assert_eq!(
-                generate_volumetric_cloud_density(
+                generate_procedural_density_volume(
                     dense.as_mut_ptr(),
                     dense.len(),
                     8,
@@ -196,7 +196,7 @@ mod tests {
                 0
             );
             assert_eq!(
-                generate_volumetric_cloud_density(
+                generate_procedural_density_volume(
                     broad_scale.as_mut_ptr(),
                     broad_scale.len(),
                     8,
@@ -208,7 +208,7 @@ mod tests {
                 0
             );
             assert_eq!(
-                generate_volumetric_cloud_density(
+                generate_procedural_density_volume(
                     fine_scale.as_mut_ptr(),
                     fine_scale.len(),
                     8,
@@ -229,7 +229,7 @@ mod tests {
         let mut buffer = [0.0; 8];
         unsafe {
             assert_eq!(
-                generate_volumetric_cloud_density(
+                generate_procedural_density_volume(
                     buffer.as_mut_ptr(),
                     buffer.len(),
                     2,
@@ -241,11 +241,11 @@ mod tests {
                 0
             );
             assert_eq!(
-                generate_volumetric_cloud_density(buffer.as_mut_ptr(), 3, 2, 2, 2, 0.5, 0.001),
+                generate_procedural_density_volume(buffer.as_mut_ptr(), 3, 2, 2, 2, 0.5, 0.001),
                 1
             );
             assert_eq!(
-                generate_volumetric_cloud_density(
+                generate_procedural_density_volume(
                     buffer.as_mut_ptr(),
                     buffer.len(),
                     0,
