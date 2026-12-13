@@ -1,8 +1,12 @@
 #include "Engine/3D/Renderer/Sky.hpp"
+#include "Engine/RustCore/rust_core.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
 
 namespace Sharp::Renderer {
 
@@ -12,6 +16,68 @@ constexpr float Pi = 3.14159265358979323846f;
 constexpr float TwoPi = 6.28318530717958647692f;
 constexpr float HalfPi = 1.57079632679489661923f;
 constexpr float CloudLutCameraMoveThreshold = 8.0f;
+constexpr uint32_t CloudDensityResolution = 32;
+
+float Mix(float a, float b, float t);
+
+std::shared_ptr<const std::vector<float>> GetCloudDensityVolume(
+    const SkySettings& settings) {
+    static std::mutex cacheMutex;
+    static std::shared_ptr<const std::vector<float>> cachedVolume;
+    static float cachedCoverage = -1.0f;
+    static float cachedScale = -1.0f;
+
+    const float coverage = std::isfinite(settings.cloudCoverage)
+        ? std::clamp(settings.cloudCoverage, 0.0f, 1.0f) : 0.0f;
+    const float scale = std::isfinite(settings.cloudScale)
+        ? std::clamp(settings.cloudScale, 0.00005f, 0.004f) : 0.00042f;
+
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    if (!cachedVolume || cachedCoverage != coverage || cachedScale != scale) {
+        const size_t count = static_cast<size_t>(CloudDensityResolution) *
+                             CloudDensityResolution * CloudDensityResolution;
+        auto volume = std::make_shared<std::vector<float>>(count);
+        const int status = generate_volumetric_cloud_density(
+            volume->data(), volume->size(), CloudDensityResolution,
+            CloudDensityResolution, CloudDensityResolution, coverage, scale);
+        if (status != 0) {
+            throw std::runtime_error("Rust cloud density generation failed");
+        }
+        cachedVolume = std::move(volume);
+        cachedCoverage = coverage;
+        cachedScale = scale;
+    }
+    return cachedVolume;
+}
+
+float SampleCloudDensityVolume(const Math::Vector3& point,
+                               const std::vector<float>& volume) {
+    const auto coordinate = [](float value) {
+        return value - std::floor(value);
+    };
+    const float fx = coordinate(point.x) * CloudDensityResolution;
+    const float fy = coordinate(point.y) * CloudDensityResolution;
+    const float fz = coordinate(point.z) * CloudDensityResolution;
+    const uint32_t x0 = static_cast<uint32_t>(fx) % CloudDensityResolution;
+    const uint32_t y0 = static_cast<uint32_t>(fy) % CloudDensityResolution;
+    const uint32_t z0 = static_cast<uint32_t>(fz) % CloudDensityResolution;
+    const uint32_t x1 = (x0 + 1) % CloudDensityResolution;
+    const uint32_t y1 = (y0 + 1) % CloudDensityResolution;
+    const uint32_t z1 = (z0 + 1) % CloudDensityResolution;
+    const float tx = fx - std::floor(fx);
+    const float ty = fy - std::floor(fy);
+    const float tz = fz - std::floor(fz);
+    const auto at = [&volume](uint32_t x, uint32_t y, uint32_t z) {
+        return volume[(static_cast<size_t>(z) * CloudDensityResolution + y) *
+                      CloudDensityResolution + x];
+    };
+    const float z0Value = Mix(
+        Mix(Mix(at(x0, y0, z0), at(x1, y0, z0), tx),
+            Mix(at(x0, y1, z0), at(x1, y1, z0), tx), ty),
+        Mix(Mix(at(x0, y0, z1), at(x1, y0, z1), tx),
+            Mix(at(x0, y1, z1), at(x1, y1, z1), tx), ty), tz);
+    return z0Value;
+}
 
 float Clamp01(float value) {
     return std::clamp(value, 0.0f, 1.0f);
@@ -208,7 +274,8 @@ CloudWeather SampleWeather(float x, float z, float userCoverage) {
 // skygl SampleDensity.  `p` is in base-noise units, `h` the height fraction
 // inside the layer (0 = base, 1 = top).
 float CloudDensity(const Math::Vector3& p, float h, const CloudWeather& weather,
-                   float detailStrength, bool withDetail) {
+                   float detailStrength, bool withDetail,
+                   const std::vector<float>& rustDensity) {
     if (h <= 0.0f || h >= 1.0f || weather.coverage <= 0.01f) return 0.0f;
     const float gradient = HeightGradient(h, weather.cloudType);
     if (gradient <= 1e-3f) return 0.0f;
@@ -236,7 +303,7 @@ float CloudDensity(const Math::Vector3& p, float h, const CloudWeather& weather,
         density = Remap(baseCloud, erosion, 1.0f, 0.0f, 1.0f);
     }
     density = std::pow(Clamp01(density), Mix(1.0f, 0.5f, weather.precipitation));
-    return Clamp01(density);
+    return Clamp01(density * SampleCloudDensityVolume(p, rustDensity));
 }
 
 float HenyeyGreenstein(float g, float cosTheta) {
@@ -358,6 +425,7 @@ Color CloudLayer(const Math::Vector3& direction,
     }
 
     const CloudQualityParams quality = CloudQualityFor(settings.cloudQuality);
+    const auto rustDensity = GetCloudDensityVolume(settings);
     const float layerBottom = std::max(settings.cloudAltitude, 50.0f);
     const float layerThickness = 2200.0f * std::max(settings.cloudThickness, 0.05f);
     const float layerTop = layerBottom + layerThickness;
@@ -444,7 +512,8 @@ Color CloudLayer(const Math::Vector3& direction,
         const Math::Vector3 p(bx, altitude * baseFreq * 1.6f, bz);
         const float detailFade = 1.0f - Smoothstep(8000.0f, 30000.0f, t);
         const float density = CloudDensity(p, h, weather, quality.detail * detailFade,
-                                           quality.detail > 0.0f && detailFade > 0.05f);
+                                           quality.detail > 0.0f && detailFade > 0.05f,
+                                           *rustDensity);
         if (density <= 1e-4f) continue;
         if (firstHit < 0.0f) firstHit = t;
 
@@ -464,7 +533,7 @@ Color CloudLayer(const Math::Vector3& direction,
                 const float lz = (pz + sunDirection.z * lt) * baseFreq + windZ;
                 const CloudWeather lw = SampleWeather(lx, lz, userCoverage);
                 lightDepth += CloudDensity(Math::Vector3(lx, lAlt * baseFreq * 1.6f, lz),
-                                           lh, lw, 0.0f, false);
+                                           lh, lw, 0.0f, false, *rustDensity);
             }
             lightDepth *= lightStepLength;
             directTransmittance = std::exp(-lightDepth * lightAbsorption);

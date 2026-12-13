@@ -9,6 +9,7 @@ bin/
 .idea/
 .gradle/
 **/build/
+Engine/RustCore/target/
 .cxx/
 local.properties
 Saves/projects.cfg

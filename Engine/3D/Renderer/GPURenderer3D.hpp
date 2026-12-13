@@ -307,6 +307,19 @@ private:
     GLint m_sStarsEnabled   = -1;
     GLint m_sStarIntensity  = -1;
     GLint m_sTime           = -1;
+    GLint m_sCloudDensity   = -1;
+    GLint m_sCloudEnabled   = -1;
+    GLint m_sCloudCameraPos = -1;
+    GLint m_sCloudScale     = -1;
+    GLint m_sCloudSpeed     = -1;
+    GLint m_sCloudTime      = -1;
+    GLint m_sCloudAltitude  = -1;
+    GLint m_sCloudThickness = -1;
+    GLint m_sCloudOpacity   = -1;
+    GLint m_sCloudWind      = -1;
+    GLuint m_SkyDensityTexture = 0;
+    float m_SkyDensityCoverage = -1.0f;
+    float m_SkyDensityScale = -1.0f;
 
     // ── Water uniforms / geometry ────────────────────────────
     GLint m_wVP             = -1;

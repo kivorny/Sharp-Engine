@@ -3764,6 +3764,30 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
             } else if (selected->type == Functions::EditorTools::kSky3DType) {
                 if (beginInspectorCard("##InspectorSkyCard")) {
                     skyColor(selected);
+                    ImGui::Separator();
+                    ImGui::TextDisabled("Nuvens volumétricas");
+                    selectedChanged |= ImGui::Checkbox("Ativar nuvens",
+                                                        &selected->skyEnableClouds);
+                    ImGui::TextDisabled("Cobertura");
+                    selectedChanged |= ImGui::DragFloat("##skyCloudCoverage",
+                        &selected->skyCloudCoverage, 0.005f, 0.0f, 1.0f, "%.2f",
+                        ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::TextDisabled("Escala");
+                    selectedChanged |= ImGui::DragFloat("##skyCloudScale",
+                        &selected->skyCloudScale, 0.00001f, 0.00005f, 0.004f,
+                        "%.5f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::TextDisabled("Altitude");
+                    selectedChanged |= ImGui::DragFloat("##skyCloudAltitude",
+                        &selected->skyCloudAltitude, 10.0f, 50.0f, 10000.0f,
+                        "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::TextDisabled("Espessura");
+                    selectedChanged |= ImGui::DragFloat("##skyCloudThickness",
+                        &selected->skyCloudThickness, 0.01f, 0.05f, 4.0f,
+                        "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::TextDisabled("Opacidade");
+                    selectedChanged |= ImGui::DragFloat("##skyCloudOpacity",
+                        &selected->skyCloudOpacity, 0.01f, 0.0f, 1.0f,
+                        "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     auto sun = Functions::EditorTools::FindNodeByType(
                         selected, Functions::EditorTools::kSun3DType);
                     if (sun) {

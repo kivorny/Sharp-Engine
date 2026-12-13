@@ -5,6 +5,63 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+find_program(CARGO_EXECUTABLE cargo)
+if(NOT CARGO_EXECUTABLE)
+    message(FATAL_ERROR "Rust Cargo is required to build Sharp Engine's Rust core.")
+endif()
+
+set(RUST_TARGET_DIR "${CMAKE_BINARY_DIR}/cargo")
+set(RUST_BUILD_ARGS build --manifest-path
+    "${CMAKE_CURRENT_SOURCE_DIR}/Engine/RustCore/Cargo.toml" --release
+    --target-dir "${RUST_TARGET_DIR}")
+set(RUST_BUILD_ENV)
+if(ANDROID)
+    if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
+        message(FATAL_ERROR "The Rust core currently supports Android arm64-v8a only.")
+    endif()
+    set(RUST_ANDROID_NDK "${CMAKE_ANDROID_NDK}")
+    if(NOT RUST_ANDROID_NDK)
+        set(RUST_ANDROID_NDK "${ANDROID_NDK}")
+    endif()
+    if(NOT RUST_ANDROID_NDK)
+        message(FATAL_ERROR "CMAKE_ANDROID_NDK is required to cross-compile the Rust core.")
+    endif()
+    set(RUST_TARGET "aarch64-linux-android")
+    set(RUST_LINKER
+        "${RUST_ANDROID_NDK}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${CMAKE_SYSTEM_VERSION}-clang")
+    list(APPEND RUST_BUILD_ARGS --target "${RUST_TARGET}")
+    list(APPEND RUST_BUILD_ENV
+        "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${RUST_LINKER}")
+else()
+    set(RUST_TARGET "${CMAKE_HOST_SYSTEM_PROCESSOR}-unknown-linux-gnu")
+endif()
+
+if(MSVC)
+    set(RUST_LIBRARY "${RUST_TARGET_DIR}/release/sharp_rust_core.lib")
+else()
+    if(ANDROID)
+        set(RUST_LIBRARY "${RUST_TARGET_DIR}/${RUST_TARGET}/release/libsharp_rust_core.a")
+    else()
+        set(RUST_LIBRARY "${RUST_TARGET_DIR}/release/libsharp_rust_core.a")
+    endif()
+endif()
+
+add_custom_command(
+    OUTPUT "${RUST_LIBRARY}"
+    COMMAND ${CMAKE_COMMAND} -E env ${RUST_BUILD_ENV}
+        "${CARGO_EXECUTABLE}" ${RUST_BUILD_ARGS}
+    DEPENDS
+        Engine/RustCore/Cargo.toml
+        Engine/RustCore/Cargo.lock
+        Engine/RustCore/src/lib.rs
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMENT "Building Sharp Engine Rust core"
+    VERBATIM
+)
+add_custom_target(sharp_rust_core_build DEPENDS "${RUST_LIBRARY}")
+add_library(SharpRustCore STATIC IMPORTED GLOBAL)
+set_target_properties(SharpRustCore PROPERTIES IMPORTED_LOCATION "${RUST_LIBRARY}")
+
 # Enable compiler warnings
 if(MSVC)
     add_compile_options(/W4)
@@ -83,7 +140,13 @@ add_library(Engine3D STATIC ${ENGINE_3D_SOURCES} ${ENGINE_3D_HEADERS})
 target_include_directories(Engine3D PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
-target_link_libraries(Engine3D PUBLIC Engine2D)
+add_dependencies(Engine3D sharp_rust_core_build)
+target_link_libraries(Engine3D PUBLIC Engine2D SharpRustCore)
+if(ANDROID)
+    target_link_libraries(Engine3D PUBLIC log dl m)
+elseif(UNIX AND NOT APPLE)
+    target_link_libraries(Engine3D PUBLIC dl pthread m)
+endif()
 
 add_library(Functions STATIC ${FUNCTIONS_SOURCES} ${FUNCTIONS_HEADERS})
 target_include_directories(Functions PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
