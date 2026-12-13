@@ -897,6 +897,7 @@ void EditorView::BuildPlayPhysics() {
             auto body = m_PlayPhysics.CreateBody(bodyType);
             body->position = worldMatrix.MultiplyPoint(Math::Vector3::Zero);
             body->radius = ComputeNodeCollisionRadius(node);
+            body->buoyancyHalfHeight = body->radius * 0.577f; // cubo: meia aresta
             body->SetMass(std::clamp(node->mass, 0.1f, 100.0f));
             // Na água, a massa do nó vale como densidade relativa:
             // abaixo de 1 o corpo flutua, acima de 1 ele afunda.
@@ -953,7 +954,7 @@ void EditorView::BuildPlayPhysics() {
     m_PlayPhysics.onWaterInteraction = [this](Physics::RigidBody3D& body,
                                               const Physics::WaterInteraction3D& in) {
         if (!in.entered || in.impactSpeed < 0.5f) return;
-        const float strength = std::clamp(in.impactSpeed / 8.0f, 0.2f, 1.5f);
+        const float strength = std::clamp(in.impactSpeed / 12.0f, 0.15f, 1.0f);
         m_PendingRipples.push_back(
             PendingRipple{body.position.x, body.position.z, strength, m_SkyTime});
         m_Functions.AddLog("[INFO] Splash! Objeto entrou na água.");
@@ -1015,7 +1016,7 @@ void EditorView::StepPlayPhysics(float deltaTime) {
         for (auto& [id, info] : m_PlayBodies) {
             (void)id;
             if (!info.body || info.body->GetType() != Physics::BodyType3D::Dynamic) continue;
-            const float radius = std::max(info.body->radius, 0.001f);
+            const float radius = std::max(info.body->buoyancyHalfHeight, 0.001f);
             const float surface = m_PlayPhysics.GetWaterSurfaceHeight(
                 info.body->position.x, info.body->position.z);
             const float submerged = std::clamp(
