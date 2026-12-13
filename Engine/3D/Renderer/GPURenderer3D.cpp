@@ -791,11 +791,11 @@ vec2 detailSlope(vec2 p, float t, float detail) {
     vec2 slope = vec2(0.0);
     float footprint = max(length(fwidth(p)), 1e-4);
     float freq = 0.75 * uWaveScale;
-    float amp = 0.12;
+    float amp = 0.25;
     float angle = 0.37;
     mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
     mat2 m = mat2(1.0);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         vec2 d = vec2(cos(angle), sin(angle));
         vec3 n = noiseD(m * p * freq + d * t * uWaveSpeed * (1.4 + float(i) * 0.7));
         float fade = (1.0 - smoothstep(0.25, 0.7, footprint * freq)) * mix(0.55, 1.0, detail);
@@ -861,15 +861,24 @@ void main() {
     float dayLight = mix(0.25, 1.0, smoothstep(-0.1, 0.1, uLightDir.y));
     vec3 volume = mix(uShallowColor.rgb, uDeepColor.rgb, 0.35 + 0.4 * fill) * dayLight;
     if (inside) {
-        // Debaixo d'agua: a superficie vista por baixo e clara e ondulada.
-        vec3 under = volume;
-        if (vSide < 0.001) {
-            float w = vnoise(vWorldPos.xz * 1.4 + uTime * 0.6) * 0.5 +
-                      vnoise(vWorldPos.xz * 2.9 - uTime * 0.8) * 0.5;
-            under = mix(volume, uShallowColor.rgb * 1.15 * dayLight,
-                        0.35 + 0.5 * smoothstep(0.35, 0.75, w));
+        if (vSide > 0.001) {
+            // paredes e fundo vistos por dentro: azul que fecha com a distancia
+            fragColor = vec4(volume, clamp(0.35 + 0.55 * fill, 0.0, 0.9));
+            return;
         }
-        fragColor = vec4(under, clamp(0.35 + 0.55 * fill, 0.0, 0.9));
+        // Olhando para cima: o ceu aparece atraves da superficie, tingido de
+        // azul (janela de Snell); de lado a superficie vira um espelho azul.
+        vec2 p2 = vWorldPos.xz;
+        vec2 ripple = detailSlope(p2, uTime, 1.0) * 0.55 - vNormal.xz / max(vNormal.y, 0.2) * 0.6;
+        float up = clamp(rd.y + dot(ripple, normalize(rd.xz + vec2(1e-4))) * 0.45, 0.0, 1.0);
+        float window = smoothstep(0.30, 0.78, up);
+        vec3 blue = mix(uDeepColor.rgb, uShallowColor.rgb, 0.45) * dayLight;
+        vec3 sky = mix(blue, vec3(0.45, 0.72, 0.92) * dayLight, 0.55);
+        vec3 look = normalize(rd + vec3(ripple.x, 0.0, ripple.y) * 0.35);
+        float sun = pow(max(dot(look, normalize(uLightDir)), 0.0), 90.0);
+        vec3 under = mix(blue * (0.85 + 0.5 * ripple.x), sky, window) + uLightColor * sun * 0.8 * dayLight;
+        float a = mix(0.82, 0.38, window) + 0.12 * fill;
+        fragColor = vec4(under, clamp(a, 0.0, 0.92));
         return;
     }
     if (vSide > 1.5) {
@@ -985,6 +994,15 @@ void main() {
                     0.12 + 0.20 * lookDown + 0.08 * clamp(vCrest, 0.0, 1.0));
     body *= (0.45 + 0.65 * wrap) * mix(0.25, 1.0, day);
 
+    // Sombreado da ondulacao: e o que mostra o relevo mesmo sem reflexo.
+    vec2 sunXZ = normalize(L.xz + vec2(1e-4));
+    float relief = clamp(dot(N.xz, sunXZ) * 1.8 + dot(N.xz, normalize(V.xz + vec2(1e-4))) * 1.2,
+                         -1.0, 1.0);
+    body *= 1.0 + relief * 0.55;
+    body += uShallowColor.rgb * max(relief, 0.0) * 0.26 * day;
+    // Reflexo mais contrastado entre o horizonte claro e o alto escuro.
+    refl *= mix(1.12, 0.78, smoothstep(0.08, 0.55, R.y));
+
     // Brilho do sol (GGX): nucleo forte e rastro cintilante nas ondinhas.
     // Caminho de brilho (glitter path): a rugosidade aparente e menor ao
     // longo do azimute do sol, entao o reflexo se alonga na direcao do
@@ -1029,7 +1047,7 @@ void main() {
     // Um pouco acima do Fresnel fisico: o ceu precisa ler na tela do celular.
     // inclinacao virada para o ceu reflete mais: desenha cada ondinha
     float facet = clamp(0.5 + (slope.x * V.x + slope.y * V.z) * 1.6, 0.0, 1.0);
-    float mirror = clamp(fresnel * 0.75 + facet * 0.03, 0.0, 0.6);
+    float mirror = clamp(fresnel * 1.2 + facet * facet * 0.09, 0.0, 0.7);
     vec3 color = mix(body, reflTinted, mirror) + fresnel * sunSpec + sunSpec * 0.025;
 
     // Espuma organica nas cristas (com textura de ruido, nao faixas).
@@ -1087,7 +1105,10 @@ void main() {
     float baseAlpha = mix(0.55, 0.85, max(uShallowColor.a, uDeepColor.a));
     baseAlpha = mix(baseAlpha + 0.12, baseAlpha - 0.10, lookDown);
     float alpha = clamp(mix(baseAlpha, 1.0, fresnel) + foam + min(spec, 1.0) * 0.4, 0.0, 1.0) * edgeFade;
-    color = mix(color, volume, fill * 0.35 * (1.0 - clamp(foam, 0.0, 1.0)));
+    float spark = vnoise(currentP * 9.0 + uTime * 1.3) * vnoise(currentP * 13.0 - uTime * 1.1);
+    float facing = pow(max(dot(N, normalize(L + V)), 0.0), 60.0);
+    color += uLightColor * smoothstep(0.45, 0.75, spark) * facing * 0.9 * day * detail;
+    color = mix(color, volume, fill * 0.12 * (1.0 - clamp(foam, 0.0, 1.0)));
     alpha = max(alpha, mix(0.45, 0.9, fill));
     fragColor = vec4(color, alpha);
 }
