@@ -90,6 +90,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&, 
 void GPURenderer3D::AddWaterRipple(const Math::Vector3&, float, float) noexcept {}
 void GPURenderer3D::ClearWaterRipples() noexcept {}
 void GPURenderer3D::SetWaterBodies(const float*, int) noexcept {}
+void GPURenderer3D::SetWaterDepth(float) noexcept {}
 int GPURenderer3D::GetWaterRippleCount(float) const noexcept { return 0; }
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
                                const Camera3D&, float, float) {}
@@ -599,6 +600,7 @@ layout(location = 0) in vec2 aPosition;
 uniform mat4 uVP;
 uniform vec3 uPosition;
 uniform vec2 uSize;
+uniform float uDepth;
 uniform float uWaveSpeed;
 uniform float uWaveHeight;
 uniform float uWaveScale;
@@ -680,7 +682,7 @@ void main() {
     bool isBottom = aPosition.x > 2.0;
     vec2 grid = isBottom ? aPosition - vec2(4.0, 0.0) : aPosition;
     vec2 p = grid * uSize;
-    float waterDepth = clamp(max(uSize.x, uSize.y) * 0.1, 1.0, 2.5);
+    float waterDepth = uDepth > 0.0 ? uDepth : 2.0;
     vec2 world = uPosition.xz + p + uFlow * uTime * 0.018;
     float scale = max(uWaveScale, 0.05);
     float H = uWaveHeight;
@@ -1301,6 +1303,7 @@ bool GPURenderer3D::CompileShaders() {
         m_wVP = glGetUniformLocation(m_WaterProg, "uVP");
         m_wPosition = glGetUniformLocation(m_WaterProg, "uPosition");
         m_wSize = glGetUniformLocation(m_WaterProg, "uSize");
+        m_wDepth = glGetUniformLocation(m_WaterProg, "uDepth");
         m_wShallowColor = glGetUniformLocation(m_WaterProg, "uShallowColor");
         m_wDeepColor = glGetUniformLocation(m_WaterProg, "uDeepColor");
         m_wSkyHorizonColor = glGetUniformLocation(m_WaterProg, "uSkyHorizonColor");
@@ -1694,6 +1697,10 @@ void GPURenderer3D::SetWaterBodies(const float* xyzr, int count) noexcept {
     for (int i = 0; i < m_WaterBodyCount * 4; ++i) m_WaterBodies[i] = xyzr[i];
 }
 
+void GPURenderer3D::SetWaterDepth(float depth) noexcept {
+    m_WaterDepth = std::isfinite(depth) ? std::clamp(depth, 0.0f, 500.0f) : 0.0f;
+}
+
 void GPURenderer3D::ClearWaterRipples() noexcept {
     for (auto& ripple : m_WaterRipples) ripple = {};
 }
@@ -1761,7 +1768,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
             }
         }
         std::vector<uint16_t> sides;
-        const auto addEdge = [&](int start, int step) {
+        const auto addEdge = [&](int start, int step, bool flip) {
             for (int i = 0; i < segments; ++i) {
                 const int topA = start + i * step;
                 const int topB = topA + step;
@@ -1773,13 +1780,15 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
                 }
                 const auto a = static_cast<uint16_t>(topA);
                 const auto b = static_cast<uint16_t>(topB);
-                sides.insert(sides.end(), {a, b, base, b, static_cast<uint16_t>(base + 1), base});
+                const auto next = static_cast<uint16_t>(base + 1);
+                if (flip) sides.insert(sides.end(), {a, base, b, b, base, next});
+                else sides.insert(sides.end(), {a, b, base, b, next, base});
             }
         };
-        addEdge(0, 1);
-        addEdge(segments * (segments + 1), 1);
-        addEdge(0, segments + 1);
-        addEdge(segments, segments + 1);
+        addEdge(0, 1, false);
+        addEdge(segments * (segments + 1), 1, true);
+        addEdge(0, segments + 1, true);
+        addEdge(segments, segments + 1, false);
         indices.insert(indices.begin(), sides.begin(), sides.end());
         m_WaterIndexCount = static_cast<GLsizei>(indices.size());
         glGenVertexArrays(1, &m_WaterVAO);
@@ -1806,6 +1815,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     glUniformMatrix4fv(m_wVP, 1, GL_FALSE, vpF);
     glUniform3f(m_wPosition, position.x, position.y, position.z);
     glUniform2f(m_wSize, width, length);
+    glUniform1f(m_wDepth, m_WaterDepth);
     glUniform4f(m_wShallowColor, shallowColor.r, shallowColor.g,
                 shallowColor.b, shallowColor.a);
     glUniform4f(m_wDeepColor, deepColor.r, deepColor.g,

@@ -178,6 +178,8 @@ public:
     void ClearWaterRipples() noexcept;
     // Ate 4 objetos (x, y, z, raio) para reflexo e espuma de contato.
     void SetWaterBodies(const float* xyzr, int count) noexcept;
+    // Profundidade do bloco de agua em metros (0 = padrao de 2 m).
+    void SetWaterDepth(float depth) noexcept;
     // Quantos impactos ainda estão vivos (idade 0..4.5 s) no relógio `time`.
     [[nodiscard]] int GetWaterRippleCount(float time) const noexcept;
 
@@ -339,6 +341,8 @@ private:
     WaterRipple m_WaterRipples[8];
     float m_WaterBodies[16] = {};
     int m_WaterBodyCount = 0;
+    float m_WaterDepth = 0.0f;
+    GLint m_wDepth = -1;
     GLint m_wBodies = -1;
     GLint m_wBodyCount = -1;
 
