@@ -935,7 +935,7 @@ void EditorView::BuildPlayPhysics() {
         // vez de parar no plano do chão (y=0) no meio da água.
         // Chao da fisica na base do bloco de agua.
         m_PlayPhysics.SetGroundPlane(
-            surface.height - std::clamp(std::max(areaWidth, areaLength) * 0.1f, 1.0f, 2.5f));
+            surface.height - 2.0f * std::max(waterNode->scale[1], 0.05f));
     } else {
         m_PlayPhysics.ClearWater();
         m_PlayPhysics.SetGroundPlane(0.0f);
@@ -2184,6 +2184,11 @@ void EditorView::RenderEngineScene3D(int width, int height) {
         Functions::EditorTools::WaterEffectiveSize(water->waterWidth, water->waterLength,
                                                    worldScaleX, worldScaleZ,
                                                    effectiveWidth, effectiveLength);
+        if (m_GPURenderer3D) {
+            // Escala Y = profundidade do bloco (1.0 = 2 m).
+            m_GPURenderer3D->SetWaterDepth(2.0f * std::max(Math::Vector3(
+                waterMatrix(0, 1), waterMatrix(1, 1), waterMatrix(2, 1)).Length(), 0.05f));
+        }
 #if SHARP_EDITOR_HAS_GPU_3D
         renderer->DrawWater(
             waterPos, effectiveWidth, effectiveLength,
