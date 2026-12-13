@@ -10,6 +10,7 @@
 // Gerstner analitico multi-escala, e a espuma e propria da engine.
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -680,7 +681,8 @@ void gerstner(vec2 dir, float wavelength, float steep, float amp, float speedMul
 
 void main() {
     bool isBottom = aPosition.x > 2.0;
-    vec2 grid = isBottom ? aPosition - vec2(4.0, 0.0) : aPosition;
+    bool isFloor = aPosition.x > 6.0;
+    vec2 grid = isBottom ? aPosition - vec2(isFloor ? 8.0 : 4.0, 0.0) : aPosition;
     vec2 p = grid * uSize;
     float waterDepth = uDepth > 0.0 ? uDepth : 2.0;
     vec2 world = uPosition.xz + p + uFlow * uTime * 0.018;
@@ -710,7 +712,7 @@ void main() {
     }
     offset.xz += horizPush;
     if (isBottom) offset = vec3(0.0, -waterDepth, 0.0);
-    vSide = isBottom ? 1.0 : 0.0;
+    vSide = isFloor ? 2.0 : (isBottom ? 1.0 : 0.0);
     vec3 worldPos = uPosition + vec3(p.x + offset.x, offset.y, p.y + offset.z);
     vWorldPos = worldPos;
     vPlaneUv = grid + 0.5;
@@ -752,6 +754,7 @@ in float vCrest;
 in vec3 vNormal;
 in float vSide;
 out vec4 fragColor;
+uniform float uDepth;
 
 float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -800,7 +803,7 @@ vec2 detailSlope(vec2 p, float t, float detail) {
     vec2 slope = vec2(0.0);
     float footprint = max(length(fwidth(p)), 1e-4);
     float freq = 0.75 * uWaveScale;
-    float amp = 0.23;
+    float amp = 0.12;
     float angle = 0.37;
     mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
     mat2 m = mat2(1.0);
@@ -856,20 +859,43 @@ float fresnelFast(float cosTi) {
 }
 
 void main() {
+    // Quanto de agua o olhar atravessa dentro do bloco: e isso que faz o
+    // bloco parecer cheio, e nao uma casca.
+    vec3 boxMin = uPosition + vec3(-uSize.x * 0.5, -(uDepth > 0.0 ? uDepth : 2.0), -uSize.y * 0.5);
+    vec3 boxMax = uPosition + vec3(uSize.x * 0.5, 0.0, uSize.y * 0.5);
+    vec3 rd = normalize(vWorldPos - uCameraPos);
+    bool inside = all(greaterThan(uCameraPos, boxMin)) && all(lessThan(uCameraPos, boxMax));
+    vec3 inv = 1.0 / (sign(rd) * max(abs(rd), vec3(1e-4)));
+    vec3 exits = max((boxMin - vWorldPos) * inv, (boxMax - vWorldPos) * inv);
+    float thickness = inside ? length(vWorldPos - uCameraPos)
+                             : max(min(exits.x, min(exits.y, exits.z)), 0.0);
+    float fill = 1.0 - exp(-thickness * 0.3);
+    float dayLight = mix(0.25, 1.0, smoothstep(-0.1, 0.1, uLightDir.y));
+    vec3 volume = mix(uShallowColor.rgb, uDeepColor.rgb, 0.35 + 0.4 * fill) * dayLight;
+    if (inside) {
+        // Debaixo d'agua: a superficie vista por baixo e clara e ondulada.
+        vec3 under = volume;
+        if (vSide < 0.001) {
+            float w = vnoise(vWorldPos.xz * 1.4 + uTime * 0.6) * 0.5 +
+                      vnoise(vWorldPos.xz * 2.9 - uTime * 0.8) * 0.5;
+            under = mix(volume, uShallowColor.rgb * 1.15 * dayLight,
+                        0.35 + 0.5 * smoothstep(0.35, 0.75, w));
+        }
+        fragColor = vec4(under, clamp(0.35 + 0.55 * fill, 0.0, 0.9));
+        return;
+    }
+    if (vSide > 1.5) {
+        fragColor = vec4(volume, mix(0.6, 0.9, fill));
+        return;
+    }
     if (vSide > 0.001) {
-        // So as paredes viradas para a camera: as de tras, vistas atraves
-        // da superficie, pareciam um aquario de vidro.
-        vec2 rel = (vWorldPos.xz - uPosition.xz) / (uSize * 0.5);
-        vec2 outward = abs(rel.x) > abs(rel.y) ? vec2(sign(rel.x), 0.0)
-                                               : vec2(0.0, sign(rel.y));
-        if (dot(uCameraPos.xz - vWorldPos.xz, outward) <= 0.0) discard;
         // Lateral do volume: clara em cima, escura no fundo.
         float light = mix(0.25, 1.0, smoothstep(-0.1, 0.1, uLightDir.y));
         float ripple = vnoise(vec2((vWorldPos.x + vWorldPos.z) * 1.5, vWorldPos.y * 3.0 - uTime));
         vec3 side = mix(uShallowColor.rgb * 0.75, uDeepColor.rgb, sqrt(clamp(vSide, 0.0, 1.0)));
         side *= (0.85 + 0.3 * ripple) * light;
         side += uShallowColor.rgb * 0.12 * (1.0 - smoothstep(0.0, 0.05, vSide)) * light;
-        fragColor = vec4(side, mix(0.55, 0.88, clamp(vSide, 0.0, 1.0)));
+        fragColor = vec4(mix(side, volume, 0.5), mix(0.5, 0.92, fill));
         return;
     }
     vec2 p = vWorldPos.xz;
@@ -971,14 +997,6 @@ void main() {
                     0.12 + 0.20 * lookDown + 0.08 * clamp(vCrest, 0.0, 1.0));
     body *= (0.45 + 0.65 * wrap) * mix(0.25, 1.0, day);
 
-    // Nuvens suaves no reflexo: e o que faz as ondulacoes "aparecerem".
-    vec2 cloudUv = R.xz / (R.y + 0.25);
-    float cloud = vnoise(cloudUv * 2.2 + uTime * 0.01) * 0.65 +
-                  vnoise(cloudUv * 5.3) * 0.35;
-    refl = mix(refl, refl * 0.72, smoothstep(0.55, 0.30, cloud));
-    refl = mix(refl, vec3(0.92, 0.95, 0.98) * mix(0.2, 1.0, day),
-               smoothstep(0.52, 0.80, cloud) * 0.55);
-
     // Brilho do sol (GGX): nucleo forte e rastro cintilante nas ondinhas.
     // Caminho de brilho (glitter path): a rugosidade aparente e menor ao
     // longo do azimute do sol, entao o reflexo se alonga na direcao do
@@ -1023,7 +1041,7 @@ void main() {
     // Um pouco acima do Fresnel fisico: o ceu precisa ler na tela do celular.
     // inclinacao virada para o ceu reflete mais: desenha cada ondinha
     float facet = clamp(0.5 + (slope.x * V.x + slope.y * V.z) * 1.6, 0.0, 1.0);
-    float mirror = clamp(fresnel * 1.6 + 0.02 + facet * facet * 0.16, 0.0, 1.0);
+    float mirror = clamp(fresnel * 0.75 + facet * 0.03, 0.0, 0.6);
     vec3 color = mix(body, reflTinted, mirror) + fresnel * sunSpec + sunSpec * 0.025;
 
     // Espuma organica nas cristas (com textura de ruido, nao faixas).
@@ -1081,6 +1099,8 @@ void main() {
     float baseAlpha = mix(0.55, 0.85, max(uShallowColor.a, uDeepColor.a));
     baseAlpha = mix(baseAlpha + 0.12, baseAlpha - 0.10, lookDown);
     float alpha = clamp(mix(baseAlpha, 1.0, fresnel) + foam + min(spec, 1.0) * 0.4, 0.0, 1.0) * edgeFade;
+    color = mix(color, volume, fill * 0.35 * (1.0 - clamp(foam, 0.0, 1.0)));
+    alpha = max(alpha, mix(0.45, 0.9, fill));
     fragColor = vec4(color, alpha);
 }
 )GLSL";
@@ -1789,6 +1809,15 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
         addEdge(segments * (segments + 1), 1, true);
         addEdge(0, segments + 1, true);
         addEdge(segments, segments + 1, false);
+        const auto floorBase = static_cast<uint16_t>(vertices.size() / 2);
+        for (const auto& [x, z] : {std::pair{-0.5f, -0.5f}, std::pair{0.5f, -0.5f},
+                                   std::pair{0.5f, 0.5f}, std::pair{-0.5f, 0.5f}}) {
+            vertices.push_back(x + 8.0f);
+            vertices.push_back(z);
+        }
+        const auto corner = [floorBase](int c) { return static_cast<uint16_t>(floorBase + c); };
+        sides.insert(sides.begin(), {corner(0), corner(1), corner(2),
+                                     corner(0), corner(2), corner(3)});
         indices.insert(indices.begin(), sides.begin(), sides.end());
         m_WaterIndexCount = static_cast<GLsizei>(indices.size());
         glGenVertexArrays(1, &m_WaterVAO);
@@ -1882,7 +1911,14 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
     glBindVertexArray(m_WaterVAO);
+    const float blockDepth = m_WaterDepth > 0.0f ? m_WaterDepth : 2.0f;
+    const bool cameraInside =
+        std::abs(camera.position.x - position.x) < width * 0.5f &&
+        std::abs(camera.position.z - position.z) < length * 0.5f &&
+        camera.position.y < position.y && camera.position.y > position.y - blockDepth;
+    if (cameraInside) glCullFace(GL_FRONT);
     glDrawElements(GL_TRIANGLES, m_WaterIndexCount, GL_UNSIGNED_SHORT, nullptr);
+    if (cameraInside) glCullFace(GL_BACK);
     glBindVertexArray(0);
     glDepthMask(depthMaskWasEnabled);
     glDepthFunc(static_cast<GLenum>(depthFunc));
