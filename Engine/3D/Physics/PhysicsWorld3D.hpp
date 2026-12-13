@@ -19,6 +19,8 @@ public:
     Math::Vector3 position{0.0f, 0.0f, 0.0f};
     Math::Vector3 velocity{0.0f, 0.0f, 0.0f};
     float radius = 0.5f;
+    // Meia altura usada na flutuacao (0 = usa o raio de colisao).
+    float buoyancyHalfHeight = 0.0f;
     float restitution = 0.0f;
     float friction = 0.5f;
     float linearDamping = 0.0f;

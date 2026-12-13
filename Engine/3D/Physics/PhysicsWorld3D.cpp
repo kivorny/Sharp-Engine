@@ -195,7 +195,8 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
         Math::Vector3 acceleration = gravity + body->accumulatedForce * inverseMass;
 
         if (IsOverWater(body->position.x, body->position.z)) {
-            const float radius = SafeNonNegative(body->radius);
+            const float radius = SafeNonNegative(
+                body->buoyancyHalfHeight > 0.0f ? body->buoyancyHalfHeight : body->radius);
             const float surface = GetWaterSurfaceHeight(body->position.x, body->position.z);
             const float lower = body->position.y - radius;
             const float upper = body->position.y + radius;
@@ -216,7 +217,8 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
                 // quando totalmente submerso; mais leve flutua, mais
                 // pesado afunda.
                 const float bodyDensity = std::max(body->density, 0.05f);
-                acceleration -= gravity * ((water.density / bodyDensity) * submergedFraction);
+                // Limite no empuxo: corpo muito leve nao e catapultado.
+                acceleration -= gravity * (std::min(water.density / bodyDensity, 2.0f) * submergedFraction);
                 const Math::Vector3 relativeFlow = water.flow - body->velocity;
                 const float drag = std::clamp(
                     water.drag * submergedFraction, 0.0f, 20.0f);
@@ -258,6 +260,10 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
         }
 
         body->velocity += acceleration * deltaTime;
+        if (body->inWater) {
+            // Agua segura o sobe-e-desce (implicito: estavel com qualquer passo).
+            body->velocity.y /= 1.0f + (2.5f + 1.2f * std::abs(body->velocity.y)) * deltaTime;
+        }
         const float damping = std::exp(-SafeNonNegative(body->linearDamping) * deltaTime);
         body->velocity *= damping;
         body->position += body->velocity * deltaTime;
