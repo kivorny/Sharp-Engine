@@ -645,8 +645,8 @@ float rippleDisp(vec2 p, vec4 ripple, inout vec2 horizPush, inout vec2 radialSlo
     float ang = atan(d.y, d.x);
     float n = 0.55 + 0.9 * vnoisev(vec2(ang * 1.6 + ripple.x * 0.31, age * 0.9));
     float fade = smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(3.0, 4.5, age));
-    float r0 = age * 2.4;
-    float wdt = 0.25 + age * 0.35;
+    float r0 = age * 1.8;
+    float wdt = 0.20 + age * 0.22;
     float front = exp(-pow((r - r0) / wdt, 2.0));
     float trail = sin((r - r0) * 9.0) * exp(-max(r0 - r, 0.0) * 0.9) * step(r, r0);
     float trail2 = sin((r - r0 * 0.8) * 16.0) * exp(-max(r0 * 0.8 - r, 0.0) * 1.4) * step(r, r0 * 0.8);
@@ -654,7 +654,7 @@ float rippleDisp(vec2 p, vec4 ripple, inout vec2 horizPush, inout vec2 radialSlo
     vec2 radial = r > 1e-4 ? d / r : vec2(0.0);
     horizPush += radial * ripple.w * front * 0.10 * n * fade;
     radialSlope += radial * ripple.w * (front * 0.9 + trail * 0.4) * n * fade;
-    return ripple.w * (front * 1.1 + trail * 0.4 + trail2 * 0.18 + crown * 0.9) * n * fade * 0.22;
+    return ripple.w * (front * 0.55 + trail * 0.35 + trail2 * 0.12 + crown * 0.9) * n * fade * 0.11 * exp(-age * 0.45);
 }
 
 // Ondas de Gerstner: cristas pontudas e vales largos, como o mar de verdade.
@@ -772,19 +772,7 @@ float vnoise(vec2 p) {
 
 // Ruido celular (Worley): espuma de verdade e uma rede de bolhas e
 // filamentos, nao manchas lisas. Devolve a distancia ate a borda da celula.
-float cellEdge(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    float d1 = 8.0, d2 = 8.0;
-    for (int y = -1; y <= 1; ++y)
-    for (int x = -1; x <= 1; ++x) {
-        vec2 g = vec2(float(x), float(y));
-        vec2 o = vec2(hash12(i + g), hash12(i + g + 17.3));
-        vec2 r = g + o - f;
-        float d = dot(r, r);
-        if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
-    }
-    return sqrt(d2) - sqrt(d1);
-}
+
 
 // Ruido com derivada analitica: relevo organico, sem grade nem listras.
 vec3 noiseD(vec2 p) {
@@ -923,13 +911,13 @@ void main() {
         float ang = atan(d.y, d.x);
         float n = vnoise(vec2(ang * 1.6 + ripple.x * 0.31, age * 0.9));
         float decay = smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(2.6, 4.5, age));
-        float r0 = age * 2.4;
-        float wdt = 0.25 + age * 0.35;
+        float r0 = age * 1.8;
+        float wdt = 0.20 + age * 0.22;
         float front = exp(-pow((r - r0) / wdt, 2.0));
         float trail = max(sin((r - r0) * 9.0), 0.0) * exp(-max(r0 - r, 0.0) * 0.9) * step(r, r0);
         float crown = exp(-r * r * 1.8) * exp(-age * 2.0);
         float breakup = smoothstep(0.30, 0.75, n + (1.0 - age / 4.5) * 0.75);
-        splashFoam += (front * 0.9 + trail * 0.45 + crown * 0.8) *
+        splashFoam += (front * 0.22 * exp(-age * 1.4) + trail * 0.08 * exp(-age * 2.0) + crown * 0.8) *
                       (0.35 + 0.9 * n) * breakup * decay * ripple.w * 0.5;
         vec2 radial = r > 1e-4 ? d / r : vec2(0.0);
         rippleSlope += radial * (front * 0.9 + trail * 0.4) * (0.35 + 0.9 * n) * decay * ripple.w;
@@ -1072,11 +1060,11 @@ void main() {
     float footprintFoam = length(fwidth(currentP));
     float foam = 0.0;
     if (foamRaw > 0.02) {
-        float bub = cellEdge(currentP * 3.1 + vec2(uTime * 0.09, -uTime * 0.06));
-        float lace = smoothstep(0.02, 0.30, bub);
-        float bubAA = 1.0 - smoothstep(0.08, 0.25, footprintFoam * 3.1);
-        float foamTex = mix(1.0, mix(0.15, 1.0, 1.0 - lace), bubAA);
-        foam = clamp(foamRaw * mix(foamTex, 1.0, smoothstep(0.6, 1.2, foamRaw)), 0.0, 0.92);
+        float speck = vnoise(currentP * 7.0 + vec2(uTime * 0.3, -uTime * 0.2)) * 0.6 +
+                      vnoise(currentP * 17.0 - uTime * 0.25) * 0.4;
+        float speckAA = 1.0 - smoothstep(0.05, 0.16, footprintFoam);
+        float foamTex = mix(0.7, smoothstep(0.25, 0.75, speck) * 1.3, speckAA);
+        foam = clamp(foamRaw * foamTex, 0.0, 0.85);
     }
     // Espuma tingida com a cor da propria agua — nunca branco puro chapado.
     // Espuma iluminada pelo sol + luz do ceu; a parte fina deixa ver a cor da agua.
