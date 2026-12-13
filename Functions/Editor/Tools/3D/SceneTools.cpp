@@ -33,6 +33,7 @@ std::vector<EditorNodeTemplate3D> GetEditorNodeTemplates3D() {
         {"Camera3D", "Camera3D", "Define um ponto de vista para a cena."},
         {"Light3D", "Light3D", "Luz de poste/lâmpada: ponto ou cone que ilumina a cena."},
         {"Sky3D", kSky3DType, "Controla o céu e a iluminação do ambiente."},
+        {"CloudVolume3D", kCloudVolume3DType, "Configura a densidade e a camada de nuvens do céu."},
         {"Water3D", kWater3DType, "Cria uma superfície de água."},
         {"Sun3D", kSun3DType, "Representa o sol associado ao céu."},
     };
@@ -57,8 +58,15 @@ bool CanAddEditorNode3D(
         return type == kWater3DType || type == "MeshInstance3D" ||
              type == "Camera3D" || isDirectionalLight || type == "Node3D";
     }
-    if (parent->type == kSky3DType)
+    if (parent->type == kSky3DType) {
+        if (type == kCloudVolume3DType) {
+            return std::none_of(parent->children.begin(), parent->children.end(),
+                                [](const auto& child) {
+                                    return child && child->type == kCloudVolume3DType;
+                                });
+        }
         return type == kSun3DType;
+    }
     if (parent->type == "Water3D" || parent->type == "MeshInstance3D" ||
         parent->type == "Camera3D" || parent->type == "Light3D") {
         return type == "Node3D" || type == "MeshInstance3D";
@@ -100,6 +108,14 @@ std::shared_ptr<SceneNode> CreateEditorNode3D(
     if (type == kWater3DType) {
         const std::string nodeName = name.empty() ? kWater3DName : name;
         return std::make_shared<SceneNode>(nextNodeId++, nodeName, kWater3DType);
+    }
+    if (type == kCloudVolume3DType) {
+        const std::string nodeName = name.empty() ? "CloudVolume3D" : name;
+        auto cloudVolume =
+            std::make_shared<CloudVolume3D>(nextNodeId++, nodeName);
+        ApplySkySettingsToNode(*cloudVolume, DefaultSkySettings());
+        cloudVolume->skyEnableClouds = true;
+        return cloudVolume;
     }
     if (type == kSun3DType ||
         type == "Node3D" || type == "MeshInstance3D" ||
@@ -201,6 +217,13 @@ void ApplySkySettingsToNode(SceneNode& node, const Renderer::SkySettings& settin
 
 Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
     Renderer::SkySettings settings = DefaultSkySettings();
+    const SceneNode* cloudSettings = &node;
+    for (const auto& child : node.children) {
+        if (child && child->type == kCloudVolume3DType) {
+            cloudSettings = child.get();
+            break;
+        }
+    }
     settings.sunDirection = Math::Vector3(node.skySunDirection[0], node.skySunDirection[1], node.skySunDirection[2]);
     settings.turbidity = node.skyTurbidity;
     settings.rayleigh = node.skyRayleigh;
@@ -218,19 +241,19 @@ Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
     settings.godRaysIntensity = node.skyGodRaysIntensity;
     settings.ambientIntensity = node.skyAmbientIntensity;
     settings.enableSunDisc = node.skyEnableSunDisc;
-    settings.enableClouds = node.skyEnableClouds;
-    settings.cloudCoverage = node.skyCloudCoverage;
-    settings.cloudSharpness = node.skyCloudSharpness;
-    settings.cloudAltitude = node.skyCloudAltitude;
-    settings.cloudScale = node.skyCloudScale;
-    settings.cloudSpeed = node.skyCloudSpeed;
-    settings.cloudOpacity = node.skyCloudOpacity;
+    settings.enableClouds = cloudSettings->skyEnableClouds;
+    settings.cloudCoverage = cloudSettings->skyCloudCoverage;
+    settings.cloudSharpness = cloudSettings->skyCloudSharpness;
+    settings.cloudAltitude = cloudSettings->skyCloudAltitude;
+    settings.cloudScale = cloudSettings->skyCloudScale;
+    settings.cloudSpeed = cloudSettings->skyCloudSpeed;
+    settings.cloudOpacity = cloudSettings->skyCloudOpacity;
     settings.cloudQuality = static_cast<Renderer::CloudQuality>(
-        std::clamp(node.skyCloudQuality, 0, 2));
-    settings.cloudWindDirection = node.skyCloudWindDirection;
-    settings.cloudThickness = node.skyCloudThickness;
-    settings.cloudAbsorption = node.skyCloudAbsorption;
-    settings.cloudIntensity = node.skyCloudIntensity;
+        std::clamp(cloudSettings->skyCloudQuality, 0, 2));
+    settings.cloudWindDirection = cloudSettings->skyCloudWindDirection;
+    settings.cloudThickness = cloudSettings->skyCloudThickness;
+    settings.cloudAbsorption = cloudSettings->skyCloudAbsorption;
+    settings.cloudIntensity = cloudSettings->skyCloudIntensity;
     settings.enableCirrus = node.skyEnableCirrus;
     settings.cirrusCoverage = node.skyCirrusCoverage;
     settings.cirrusThickness = node.skyCirrusThickness;

@@ -1182,7 +1182,8 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
         parent->type == EditorTools::kSky3DType || parent->type == EditorTools::kWater3DType ||
         parent->type == "Node3D" || parent->type == "MeshInstance3D" ||
         parent->type == "Camera3D" || parent->type == "Light3D" ||
-        parent->type == EditorTools::kSun3DType;
+        parent->type == EditorTools::kSun3DType ||
+        parent->type == EditorTools::kCloudVolume3DType;
     if (isManaged3DParent &&
         !EditorTools::CanAddEditorNode3D(parent, type)) {
         AddLog("[WARN] Tipo de nó incompatível com o pai selecionado.");
@@ -1208,6 +1209,11 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
         AddLog("[WARN] Sun3D só pode ser filho de Sky3D.");
         return nullptr;
     }
+    if (type == EditorTools::kCloudVolume3DType &&
+        parent->type != EditorTools::kSky3DType) {
+        AddLog("[WARN] CloudVolume3D só pode ser filho de Sky3D.");
+        return nullptr;
+    }
 
     auto newNode = EditorTools::CreateEditorNode2D(m_NextNodeId, name, type);
     if (!newNode) {
@@ -1223,6 +1229,11 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
             parent->type != EditorTools::kSky3DType) {
             AddLog("[WARN] Sun3D só pode ser filho de Sky3D.");
             return nullptr;
+        }
+        if (type == EditorTools::kCloudVolume3DType) {
+            EditorTools::ApplySkySettingsToNode(
+                *newNode, EditorTools::SkySettingsFromNode(*parent));
+            newNode->skyEnableClouds = true;
         }
         parent->AddChild(newNode);
         SelectNode(newNode->id);
@@ -1304,6 +1315,12 @@ std::shared_ptr<SceneNode> EditorFunctions::PasteNode(
     if (node->type == EditorTools::kSun3DType &&
         parent->type != EditorTools::kSky3DType) {
         AddLog("[WARN] Sun3D só pode ser filho de Sky3D.");
+        return nullptr;
+    }
+    if (node->type == EditorTools::kCloudVolume3DType &&
+        (parent->type != EditorTools::kSky3DType ||
+         !EditorTools::CanAddEditorNode3D(parent, node->type))) {
+        AddLog("[WARN] CloudVolume3D só pode ser filho único de Sky3D.");
         return nullptr;
     }
 
@@ -1646,6 +1663,10 @@ void EditorFunctions::UpdateSky3DSettings(const Renderer::SkySettings& settings)
     auto sky = EnsureCena3DSkyNode();
     if (sky) {
         EditorTools::ApplySkySettingsToNode(*sky, settings);
+        if (auto cloudVolume =
+                EditorTools::FindNodeByType(sky, EditorTools::kCloudVolume3DType)) {
+            EditorTools::ApplySkySettingsToNode(*cloudVolume, settings);
+        }
     }
 }
 

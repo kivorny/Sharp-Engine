@@ -175,6 +175,9 @@ void TestEditorSceneHierarchyAndNodes() {
     assert(std::any_of(nodes3D.begin(), nodes3D.end(), [](const auto& node) {
         return std::string(node.type) == Functions::EditorTools::kWater3DType;
     }));
+    assert(std::any_of(nodes3D.begin(), nodes3D.end(), [](const auto& node) {
+        return std::string(node.type) == Functions::EditorTools::kCloudVolume3DType;
+    }));
     uint32_t nextNodeId = 100;
     auto factorySprite = Functions::EditorTools::CreateEditorNode2D(nextNodeId, "Sprite", "Sprite2D");
     assert(factorySprite && factorySprite->type == "Sprite2D");
@@ -186,6 +189,51 @@ void TestEditorSceneHierarchyAndNodes() {
     assert(factoryWater->waterWaveHeight > 0.0f);
     assert(factoryWater->waterWaveSpeed > 0.0f);
     assert(factoryWater->waterSpecularIntensity > 1.0f);
+
+    const std::string cloudTestDir = "tests/temp_cloud_volume_persist";
+    CleanTestDir(cloudTestDir);
+    std::string cloudProjectError;
+    assert(Functions::MainFunctions::CreateNewProject(
+        "CloudVolumeGame", cloudTestDir, &cloudProjectError));
+
+    Functions::EditorFunctions cloudEditor;
+    const fs::path cloudProjectPath = fs::path(cloudTestDir) / "CloudVolumeGame";
+    assert(cloudEditor.LoadProject(cloudProjectPath.string()));
+    cloudEditor.CreateNewScene3D("CloudVolume.shcn");
+    auto cloudSky = cloudEditor.GetSky3DNode();
+    assert(cloudSky != nullptr);
+    auto cloudVolume = cloudEditor.AddNode(
+        cloudSky, "Nuvens", Functions::EditorTools::kCloudVolume3DType);
+    assert(cloudVolume != nullptr);
+    assert(cloudVolume->hasSkySettings);
+    assert(cloudVolume->skyEnableClouds);
+    assert(!Functions::EditorTools::CanAddEditorNode3D(
+        cloudSky, Functions::EditorTools::kCloudVolume3DType));
+    assert(cloudEditor.AddNode(
+        cloudSky, "Nuvens duplicadas",
+        Functions::EditorTools::kCloudVolume3DType) == nullptr);
+    assert(cloudEditor.AddNode(
+        cloudEditor.GetRootNode(), "Nuvens fora do céu",
+        Functions::EditorTools::kCloudVolume3DType) == nullptr);
+    cloudVolume->skyCloudCoverage = 0.73f;
+    cloudVolume->skyCloudScale = 0.0012f;
+    const auto volumeSettings = cloudEditor.GetSky3DSettings();
+    assert(volumeSettings.enableClouds);
+    assert(std::abs(volumeSettings.cloudCoverage - 0.73f) < 0.001f);
+    assert(std::abs(volumeSettings.cloudScale - 0.0012f) < 0.00001f);
+    cloudEditor.StageCurrentScene();
+    cloudEditor.CreateNewScene2D("OtherScene.shcn");
+    assert(cloudEditor.LoadScene("Scenes/CloudVolume.shcn"));
+    const auto loadedCloud = Functions::EditorTools::FindNodeByType(
+        cloudEditor.GetSky3DNode(), Functions::EditorTools::kCloudVolume3DType);
+    assert(loadedCloud != nullptr);
+    assert(loadedCloud->hasSkySettings);
+    assert(loadedCloud->skyEnableClouds);
+    assert(std::abs(loadedCloud->skyCloudCoverage - 0.73f) < 0.001f);
+    assert(std::abs(loadedCloud->skyCloudScale - 0.0012f) < 0.00001f);
+    cloudEditor.CloseProject();
+    CleanTestDir(cloudTestDir);
+
     assert(editor.AddNode(root, "SkyInválido", Functions::EditorTools::kSky3DType) == nullptr);
     assert(editor.AddNode(defaultScene3D, "SolInválido", Functions::EditorTools::kSun3DType) == nullptr);
 
@@ -913,8 +961,13 @@ void TestEditorScenePersistence() {
         assert(sky->type == Functions::EditorTools::kSky3DType);
         const auto compatibleSkyNodes = Functions::EditorTools::GetCompatibleEditorNodeTemplates3D(
             sky);
-        assert(compatibleSkyNodes.size() == 1);
-        assert(std::string(compatibleSkyNodes.front().type) == Functions::EditorTools::kSun3DType);
+        assert(compatibleSkyNodes.size() == 2);
+        assert(std::any_of(compatibleSkyNodes.begin(), compatibleSkyNodes.end(), [](const auto& node) {
+            return std::string(node.type) == Functions::EditorTools::kSun3DType;
+        }));
+        assert(std::any_of(compatibleSkyNodes.begin(), compatibleSkyNodes.end(), [](const auto& node) {
+            return std::string(node.type) == Functions::EditorTools::kCloudVolume3DType;
+        }));
         assert(editor.AddNode(sky->children.front(), "Filho inválido", "Node2D") == nullptr);
         auto waterNodeParent = editor.AddNode(scene3D, "WaterNode", "Node3D");
         auto childWater = editor.AddNode(waterNodeParent, Functions::EditorTools::kWater3DName,

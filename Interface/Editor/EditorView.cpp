@@ -87,6 +87,7 @@ std::string GetFriendlyNodeTypeName(const std::string& type) {
     if (type == "Camera3D") return "Câmera 3D";
     if (type == "Light3D" || type == "DirectionalLight") return "Luz";
     if (type == "Sky3D") return "Céu";
+    if (type == Functions::EditorTools::kCloudVolume3DType) return "Nuvens volumétricas";
     if (type == "Water3D") return "Água";
     if (type == "Sun3D") return "Sol";
     if (type == "Node2D") return "Nó 2D";
@@ -1929,9 +1930,11 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     UpdateCamera(deltaTime);
 
     Renderer::SkySettings sky = m_Functions.GetSky3DSettings();
-    sky.enableClouds = false;
     sky.enableCirrus = false;
     sky.cloudTime = m_SkyTime;
+#if !SHARP_EDITOR_HAS_GPU_3D
+    if (sky.enableClouds) sky.cloudQuality = Renderer::CloudQuality::Low;
+#endif
 
 #if SHARP_EDITOR_HAS_GPU_3D
     Renderer::GPURenderer3D* renderer = m_GPURenderer3D.get();
@@ -3591,7 +3594,8 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                        selected->type == Functions::EditorTools::kScene3DType ||
                        selected->type == "Node3D") {
                 iconKey = "scene3D";
-            } else if (selected->type == Functions::EditorTools::kSky3DType) {
+            } else if (selected->type == Functions::EditorTools::kSky3DType ||
+                       selected->type == Functions::EditorTools::kCloudVolume3DType) {
                 iconKey = "sky";
             } else if (selected->type == Functions::EditorTools::kWater3DType) {
                 iconKey = "water";
@@ -3712,6 +3716,32 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                     selectedChanged = true;
                 }
             };
+            const auto cloudControls = [&](Functions::SceneNode* settingsNode) {
+                if (!settingsNode) return;
+                ImGui::TextDisabled("Nuvens volumétricas");
+                selectedChanged |= ImGui::Checkbox("Ativar nuvens",
+                                                    &settingsNode->skyEnableClouds);
+                ImGui::TextDisabled("Cobertura");
+                selectedChanged |= ImGui::DragFloat("##skyCloudCoverage",
+                    &settingsNode->skyCloudCoverage, 0.005f, 0.0f, 1.0f, "%.2f",
+                    ImGuiSliderFlags_AlwaysClamp);
+                ImGui::TextDisabled("Escala");
+                selectedChanged |= ImGui::DragFloat("##skyCloudScale",
+                    &settingsNode->skyCloudScale, 0.00001f, 0.00005f, 0.004f,
+                    "%.5f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::TextDisabled("Altitude");
+                selectedChanged |= ImGui::DragFloat("##skyCloudAltitude",
+                    &settingsNode->skyCloudAltitude, 10.0f, 50.0f, 10000.0f,
+                    "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::TextDisabled("Espessura");
+                selectedChanged |= ImGui::DragFloat("##skyCloudThickness",
+                    &settingsNode->skyCloudThickness, 0.01f, 0.05f, 4.0f,
+                    "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::TextDisabled("Opacidade");
+                selectedChanged |= ImGui::DragFloat("##skyCloudOpacity",
+                    &settingsNode->skyCloudOpacity, 0.01f, 0.0f, 1.0f,
+                    "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            };
 
             if (selected->type == Functions::EditorTools::kWater3DType) {
                 if (beginInspectorCard("##InspectorWaterCard")) {
@@ -3765,29 +3795,9 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 if (beginInspectorCard("##InspectorSkyCard")) {
                     skyColor(selected);
                     ImGui::Separator();
-                    ImGui::TextDisabled("Nuvens volumétricas");
-                    selectedChanged |= ImGui::Checkbox("Ativar nuvens",
-                                                        &selected->skyEnableClouds);
-                    ImGui::TextDisabled("Cobertura");
-                    selectedChanged |= ImGui::DragFloat("##skyCloudCoverage",
-                        &selected->skyCloudCoverage, 0.005f, 0.0f, 1.0f, "%.2f",
-                        ImGuiSliderFlags_AlwaysClamp);
-                    ImGui::TextDisabled("Escala");
-                    selectedChanged |= ImGui::DragFloat("##skyCloudScale",
-                        &selected->skyCloudScale, 0.00001f, 0.00005f, 0.004f,
-                        "%.5f", ImGuiSliderFlags_AlwaysClamp);
-                    ImGui::TextDisabled("Altitude");
-                    selectedChanged |= ImGui::DragFloat("##skyCloudAltitude",
-                        &selected->skyCloudAltitude, 10.0f, 50.0f, 10000.0f,
-                        "%.0f m", ImGuiSliderFlags_AlwaysClamp);
-                    ImGui::TextDisabled("Espessura");
-                    selectedChanged |= ImGui::DragFloat("##skyCloudThickness",
-                        &selected->skyCloudThickness, 0.01f, 0.05f, 4.0f,
-                        "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                    ImGui::TextDisabled("Opacidade");
-                    selectedChanged |= ImGui::DragFloat("##skyCloudOpacity",
-                        &selected->skyCloudOpacity, 0.01f, 0.0f, 1.0f,
-                        "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    auto cloudVolume = Functions::EditorTools::FindNodeByType(
+                        selected, Functions::EditorTools::kCloudVolume3DType);
+                    cloudControls(cloudVolume ? cloudVolume.get() : selected.get());
                     auto sun = Functions::EditorTools::FindNodeByType(
                         selected, Functions::EditorTools::kSun3DType);
                     if (sun) {
@@ -3799,6 +3809,11 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                                 selectedChanged = true;
                         }
                     }
+                }
+                endInspectorCard();
+            } else if (selected->type == Functions::EditorTools::kCloudVolume3DType) {
+                if (beginInspectorCard("##InspectorCloudVolumeCard")) {
+                    cloudControls(selected.get());
                 }
                 endInspectorCard();
             } else if (selected->type == Functions::EditorTools::kSun3DType) {

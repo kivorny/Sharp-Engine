@@ -52,7 +52,8 @@ configuração e navegação desnecessárias sem esconder como o projeto funcion
 Os catálogos e fábricas de nodes ficam em
 [`Functions/Editor/Tools`](Functions/Editor/Tools), separados por 2D e 3D.
 `EditorView` apresenta as opções e o inspetor edita propriedades específicas
-como transformações, água, iluminação e nuvens do `Sky3D`.
+como transformações, água, iluminação e nuvens. O `CloudVolume3D` é um
+componente filho opcional de `Sky3D` para ajustar e salvar a camada volumétrica.
 
 ## 🧩 Visão Geral da Arquitetura
 
