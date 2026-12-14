@@ -40,6 +40,7 @@ GPURenderer3D::GPURenderer3D() = default;
 GPURenderer3D::~GPURenderer3D() = default;
 bool GPURenderer3D::Begin(int, int) { return false; }
 void GPURenderer3D::End() {}
+void GPURenderer3D::QueueMeshRelease(const Geometry::Mesh3D&) {}
 void GPURenderer3D::Clear(const Color&) {}
 void GPURenderer3D::SetLightDirection(const Math::Vector3& direction) noexcept {
     const float length = direction.Length();
@@ -1427,6 +1428,7 @@ bool GPURenderer3D::Begin(int width, int height) {
 
     if (!CompileShaders())     return false;
     if (!EnsureFBO(width, height)) return false;
+    ReleaseQueuedMeshes();
 
     glBindFramebuffer(GL_FRAMEBUFFER, m_FBO);
     glViewport(0, 0, width, height);
@@ -1445,6 +1447,22 @@ bool GPURenderer3D::Begin(int width, int height) {
     glCullFace(GL_BACK);
 
     return true;
+}
+
+void GPURenderer3D::QueueMeshRelease(const Geometry::Mesh3D& mesh) {
+    m_PendingMeshReleases.insert(&mesh);
+}
+
+void GPURenderer3D::ReleaseQueuedMeshes() {
+    for (const void* key : m_PendingMeshReleases) {
+        const auto mesh = m_MeshCache.find(key);
+        if (mesh == m_MeshCache.end()) continue;
+        if (mesh->second.vao) glDeleteVertexArrays(1, &mesh->second.vao);
+        if (mesh->second.vbo) glDeleteBuffers(1, &mesh->second.vbo);
+        if (mesh->second.ebo) glDeleteBuffers(1, &mesh->second.ebo);
+        m_MeshCache.erase(mesh);
+    }
+    m_PendingMeshReleases.clear();
 }
 
 void GPURenderer3D::End() {

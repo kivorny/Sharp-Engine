@@ -112,6 +112,9 @@ file(GLOB_RECURSE SHSCRIPTS_HEADERS CONFIGURE_DEPENDS
 file(GLOB INTERFACE_MAIN_SOURCES CONFIGURE_DEPENDS "Interface/Main/*.cpp")
 file(GLOB INTERFACE_SPLASH_SOURCES CONFIGURE_DEPENDS "Interface/Splash/*.cpp")
 file(GLOB INTERFACE_EDITOR_SOURCES CONFIGURE_DEPENDS "Interface/Editor/*.cpp")
+list(REMOVE_ITEM INTERFACE_EDITOR_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/Interface/Editor/WorldStreaming.cpp"
+)
 file(GLOB INTERFACE_RENDERER_SOURCES CONFIGURE_DEPENDS "Interface/Renderer/*.cpp")
 file(GLOB INTERFACE_FONTS_SOURCES CONFIGURE_DEPENDS "Interface/Fonts/*.cpp")
 file(GLOB INTERFACE_ICONS_SOURCES CONFIGURE_DEPENDS "Interface/Icons/*.cpp")
@@ -158,6 +161,10 @@ target_link_libraries(Functions PUBLIC ShScripts Engine2D)
 # Quando os Bindings forem implementados, descomentar:
 # target_link_libraries(ShScripts PUBLIC Engine2D Engine3D)
 
+add_library(SharpWorldStreaming STATIC EXCLUDE_FROM_ALL Interface/Editor/WorldStreaming.cpp)
+target_include_directories(SharpWorldStreaming PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(SharpWorldStreaming PUBLIC Engine3D)
+
 add_library(Interface STATIC ${INTERFACE_SOURCES} ${INTERFACE_HEADERS})
 target_include_directories(Interface PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -166,7 +173,7 @@ target_include_directories(Interface PUBLIC
     PRIVATE ${NANOSVG_INCLUDE_DIR}
 )
 target_compile_definitions(Interface PRIVATE SHARP_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(Interface PUBLIC Engine2D Engine3D Functions)
+target_link_libraries(Interface PUBLIC Engine2D Engine3D Functions SharpWorldStreaming)
 
 if(X11_FOUND)
     target_compile_definitions(Engine2D PUBLIC SHARP_HAS_X11=1)

@@ -16,6 +16,10 @@ removida; o projeto continua usando Rust e mantém o Rust Core no build.
   software e OpenGL ES 3.
 - **Editor:** Project Hub, hierarquia de cenas, inspetor, viewports, console e
   gerenciador de arquivos com Dear ImGui.
+- **World Streaming:** o editor carrega meshes em segundo plano, compartilha
+  recursos entre viewport e prévia e descarta meshes sem uso. O sistema pertence
+  a uma biblioteca separada do editor; jogos exportados não a vinculam por padrão,
+  deixando a ativação para uma futura opção explícita de exportação.
 - **Céu e água:** atmosfera, sol, estrelas, iluminação e água configurável.
 - **ShScripts:** runtime C++ para scripts `.shscripts` e exportação C++.
 - **Arquivos:** projetos `project.sharp`, cenas `.shcn`, scripts `.shscripts` e

@@ -1124,6 +1124,9 @@ void TestCppProjectExport() {
         (std::istreambuf_iterator<char>(generatedCMake)),
         std::istreambuf_iterator<char>());
     assert(cmakeConfiguration.find("set(CMAKE_CXX_STANDARD 20)") != std::string::npos);
+    assert(cmakeConfiguration.find("WorldStreaming") == std::string::npos);
+    assert(cmakeConfiguration.find("target_link_libraries(SharpGeneratedGame PRIVATE Engine2D Engine3D Functions ShScripts)") !=
+           std::string::npos);
 
     std::string applicationPath;
     const fs::path fakePlayers = fs::path(testDir) / "players";

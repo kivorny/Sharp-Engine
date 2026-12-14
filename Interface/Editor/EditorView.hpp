@@ -11,6 +11,7 @@
 #include "Engine/3D/Physics/PhysicsWorld3D.hpp"
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
+#include "Interface/Editor/WorldStreaming.hpp"
 
 #include "Engine/3D/Geometry/Mesh3D.hpp"
 #include "Engine/3D/Loaders/OBJLoader.hpp"
@@ -19,7 +20,9 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
+#include <cstdint>
 
 namespace Sharp::Interface {
 
@@ -112,6 +115,7 @@ public:
     // Test / automation hook: abre a prévia de um modelo 3D (o mesmo que
     // tocar no cartão do arquivo no gerenciador de arquivos).
     void OpenMeshPreviewForTest(const std::string& relativePath) { OpenMeshPreview(relativePath); }
+    [[nodiscard]] bool IsMeshPreviewLoadedForTest() const noexcept { return m_PreviewMeshLoaded; }
     [[nodiscard]] bool HasActiveScene() const noexcept { return !m_Functions.GetCurrentScenePath().empty(); }
 
     // Menu Actions
@@ -268,6 +272,7 @@ private:
     void PresentViewportToTexture(int width, int height);
 
     Functions::EditorFunctions m_Functions;
+    WorldStreaming m_WorldStreaming;
     std::string m_CurrentProjectPath;
     bool m_ShouldReturnToHub = false;
     WorkspaceMode m_WorkspaceMode = WorkspaceMode::Mode2D;
@@ -340,8 +345,12 @@ private:
     bool m_EditorMeshesInitialized = false;
     // Textura do SVG da lâmpada (ícone 3D do Light3D no viewport).
     std::shared_ptr<Renderer::Texture2D> m_LightBulbTexture;
-    // Cache de meshes OBJ carregados do disco: path → Mesh3D
-    std::unordered_map<std::string, Geometry::Mesh3D> m_MeshCache;
+    // Recursos do projeto permanecem compartilhados entre viewport e prévia.
+    std::unordered_map<std::string, std::shared_ptr<Loaders::OBJResult>> m_MeshCache;
+    std::unordered_map<std::string, std::uint64_t> m_MeshLastUseFrame;
+    std::unordered_map<std::string, std::uint64_t> m_MeshLoadFailures;
+    std::unordered_set<std::string> m_ActiveStreamingAssets;
+    std::uint64_t m_EditorFrame = 0;
     Math::Vector2 m_LeftStick{0.0f, 0.0f};
     Math::Vector2 m_RightStick{0.0f, 0.0f};
     Math::Vector3 m_CameraPos{0.0f, 2.4f, 7.0f};
@@ -483,7 +492,7 @@ private:
     bool m_OpenMeshPreviewPopupRequested = false; // OpenPopup("MeshPreview") no próximo frame
     bool m_CloseMeshPreviewRequested = false;     // fechar a prévia no próximo frame (botão Voltar)
     std::string m_PreviewMeshPath;              // caminho relativo do .obj
-    Geometry::Mesh3D m_PreviewMesh;             // mesh carregado para preview
+    std::shared_ptr<Loaders::OBJResult> m_PreviewMeshResource;
     bool m_PreviewMeshLoaded  = false;
     bool m_PreviewMeshError   = false;
     std::string m_PreviewErrorMessage;          // detalhe do erro de leitura
@@ -517,6 +526,10 @@ private:
     void CloseMeshPreview();
     void RenderMeshPreviewModal(float scale);
     void RenderMeshPreview(int width, int height);
+    void ProcessWorldStreaming();
+    void ApplyPreviewMeshResult(const std::shared_ptr<Loaders::OBJResult>& result);
+    void PruneStreamedMeshes();
+    void ClearStreamedMeshes();
     // Adiciona o modelo da prévia à cena. Retorna false se a prévia não
     // carregou ou se AddModelToScene falhou (o motivo vai para o Console).
     bool AddPreviewMeshToScene(const std::string& displayName);

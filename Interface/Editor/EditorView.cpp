@@ -31,6 +31,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -496,6 +497,154 @@ EditorView::EditorView() {
     m_AIChatMessages.push_back({"Sharp AI", "Olá! Sou o Assistente AI do Sharp Engine. Como posso ajudar com sua cena, nós ou scripts hoje?"});
 }
 
+void EditorView::ClearStreamedMeshes() {
+    for (const auto& [assetKey, result] : m_MeshCache) {
+        (void)assetKey;
+        if (result && m_GPURenderer3D) {
+            m_GPURenderer3D->QueueMeshRelease(result->mesh);
+        }
+    }
+    m_MeshCache.clear();
+    m_MeshLastUseFrame.clear();
+    m_MeshLoadFailures.clear();
+    m_PreviewMeshResource.reset();
+}
+
+void EditorView::ProcessWorldStreaming() {
+    ++m_EditorFrame;
+    m_ActiveStreamingAssets.clear();
+
+    if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
+        std::function<void(const std::shared_ptr<Functions::SceneNode>&)> collectAssets;
+        collectAssets = [&](const std::shared_ptr<Functions::SceneNode>& node) {
+            if (!node || !node->visible) return;
+            if (node->type == "MeshInstance3D" && !node->meshPath.empty() &&
+                node->meshPartIndex != Functions::kMeshPartGroupOnly) {
+                m_ActiveStreamingAssets.insert(node->meshPath);
+            }
+            for (const auto& child : node->children) collectAssets(child);
+        };
+        collectAssets(m_Functions.GetRootNode());
+    }
+    if (m_ShowMeshPreview && !m_PreviewMeshPath.empty()) {
+        m_ActiveStreamingAssets.insert(m_PreviewMeshPath);
+        if (m_PreviewMeshLoaded) {
+            m_MeshLastUseFrame[m_PreviewMeshPath] = m_EditorFrame;
+        }
+    }
+
+    for (auto& completed : m_WorldStreaming.TakeCompleted()) {
+        if (!completed.result.success) {
+            m_MeshLoadFailures[completed.assetKey] = m_EditorFrame;
+            const std::string message = completed.result.errorMessage.empty()
+                ? "Falha ao carregar o recurso 3D: " + completed.assetKey
+                : completed.assetKey + ": " + completed.result.errorMessage;
+            m_Functions.AddLog("[ERROR] Streaming: " + message);
+            if (m_ShowMeshPreview && completed.assetKey == m_PreviewMeshPath) {
+                m_PreviewMeshError = true;
+                m_PreviewErrorMessage = completed.result.errorMessage.empty()
+                    ? "Erro ao ler o arquivo 3D."
+                    : completed.result.errorMessage;
+            }
+            continue;
+        }
+
+        auto result = std::make_shared<Loaders::OBJResult>(std::move(completed.result));
+        m_MeshCache.insert_or_assign(completed.assetKey, result);
+        m_MeshLastUseFrame[completed.assetKey] = m_EditorFrame;
+        if (m_ShowMeshPreview && completed.assetKey == m_PreviewMeshPath) {
+            ApplyPreviewMeshResult(result);
+        }
+    }
+
+    PruneStreamedMeshes();
+}
+
+void EditorView::ApplyPreviewMeshResult(
+    const std::shared_ptr<Loaders::OBJResult>& result) {
+    if (!result || !result->success) return;
+    m_PreviewMeshResource = result;
+    m_PreviewMeshLoaded = true;
+    m_PreviewPartNames.clear();
+    for (const auto& part : result->parts) {
+        m_PreviewPartNames.push_back(part.name);
+    }
+    m_PreviewMaterialWarning = result->materialWarning;
+    m_PreviewMaterialCount = result->materials.size();
+    m_PreviewHasMaterials = !result->materials.empty();
+    m_PreviewDiffuseTexture.clear();
+    m_PreviewDiffuseTextureExists = false;
+    if (!result->diffuseTexturePath.empty()) {
+        const size_t slash = result->diffuseTexturePath.find_last_of("/\\");
+        m_PreviewDiffuseTexture = slash == std::string::npos
+            ? result->diffuseTexturePath
+            : result->diffuseTexturePath.substr(slash + 1);
+        m_PreviewDiffuseTextureExists = result->diffuseTextureExists;
+    }
+    m_PreviewBounds = result->mesh.ComputeBounds();
+    m_MeshLastUseFrame[m_PreviewMeshPath] = m_EditorFrame;
+}
+
+void EditorView::PruneStreamedMeshes() {
+    constexpr std::size_t kMeshCacheBudget = 128u * 1024u * 1024u;
+    constexpr std::uint64_t kUnusedFrameLimit = 120;
+    const auto meshSize = [](const Loaders::OBJResult& result) {
+        std::size_t bytes = result.mesh.vertices.size() * sizeof(Geometry::Vertex3D) +
+                            result.mesh.indices.size() * sizeof(uint32_t);
+        for (const auto& lod : result.mesh.lodLevels) {
+            bytes += lod.indices.size() * sizeof(uint32_t);
+        }
+        return bytes;
+    };
+
+    std::size_t residentBytes = 0;
+    for (const auto& [assetKey, result] : m_MeshCache) {
+        (void)assetKey;
+        if (result) residentBytes += meshSize(*result);
+    }
+
+    for (auto it = m_MeshCache.begin(); it != m_MeshCache.end();) {
+        const auto lastUse = m_MeshLastUseFrame.find(it->first);
+        const bool unused = m_ActiveStreamingAssets.count(it->first) == 0;
+        const bool expired = lastUse == m_MeshLastUseFrame.end() ||
+            (m_EditorFrame > lastUse->second &&
+             m_EditorFrame - lastUse->second > kUnusedFrameLimit);
+        if (unused && expired) {
+            if (it->second && m_GPURenderer3D) {
+                m_GPURenderer3D->QueueMeshRelease(it->second->mesh);
+            }
+            if (it->second) residentBytes -= meshSize(*it->second);
+            m_MeshLastUseFrame.erase(it->first);
+            it = m_MeshCache.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    while (residentBytes > kMeshCacheBudget) {
+        auto victim = m_MeshCache.end();
+        std::uint64_t oldestUse = std::numeric_limits<std::uint64_t>::max();
+        for (auto it = m_MeshCache.begin(); it != m_MeshCache.end(); ++it) {
+            if (m_ActiveStreamingAssets.count(it->first) != 0) continue;
+            const auto lastUse = m_MeshLastUseFrame.find(it->first);
+            const std::uint64_t used = lastUse == m_MeshLastUseFrame.end()
+                ? 0
+                : lastUse->second;
+            if (used < oldestUse) {
+                oldestUse = used;
+                victim = it;
+            }
+        }
+        if (victim == m_MeshCache.end()) break;
+        if (victim->second && m_GPURenderer3D) {
+            m_GPURenderer3D->QueueMeshRelease(victim->second->mesh);
+        }
+        if (victim->second) residentBytes -= meshSize(*victim->second);
+        m_MeshLastUseFrame.erase(victim->first);
+        m_MeshCache.erase(victim);
+    }
+}
+
 EditorView::~EditorView() {
     if (m_ViewportTextureID != 0) {
         ImGuiSoftwareRenderer::UnregisterTexture(m_ViewportTextureID);
@@ -611,6 +760,8 @@ void EditorView::SetWorkspaceMode(WorkspaceMode mode) {
 
 bool EditorView::OpenProject(const std::string& projectPath) {
     CloseMeshPreview();
+    m_WorldStreaming.Reset();
+    ClearStreamedMeshes();
     m_ShouldReturnToHub = false;
     m_CurrentProjectPath = projectPath;
     m_IsModified = false;
@@ -660,6 +811,8 @@ void EditorView::CloseProject(bool saveModifications) {
     }
     m_SaveError.clear();
     CloseMeshPreview();
+    m_WorldStreaming.Reset();
+    ClearStreamedMeshes();
     m_Functions.CloseProject();
     m_ShouldReturnToHub = true;
     m_CurrentProjectPath.clear();
@@ -834,7 +987,7 @@ float EditorView::ComputeNodeCollisionRadius(
     if (!node->meshPath.empty()) {
         const auto it = m_MeshCache.find(node->meshPath);
         if (it != m_MeshCache.end()) {
-            largestExtent = std::max(it->second.ComputeBounds().largestExtent, 0.01f);
+            largestExtent = std::max(it->second->mesh.ComputeBounds().largestExtent, 0.01f);
         }
     } else if (m_EditorMeshesInitialized) {
         largestExtent = std::max(m_CubeMesh.ComputeBounds().largestExtent, 0.01f);
@@ -2133,18 +2286,20 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                     if (!node->meshPath.empty()) {
                         auto it = m_MeshCache.find(node->meshPath);
                         if (it != m_MeshCache.end()) {
-                            meshToUse = &it->second;
+                            meshToUse = &it->second->mesh;
+                            m_MeshLastUseFrame[node->meshPath] = m_EditorFrame;
                         } else {
-                            // Carrega do disco (puro C++, sem libs externas)
                             std::string meshFilePath = m_Functions.GetProjectPath();
                             if (!meshFilePath.empty() && meshFilePath.back() != '/') meshFilePath += '/';
                             meshFilePath += node->meshPath;
-                            OBJResult res = Load3DModel(meshFilePath);
-                            if (res.success) {
-                                auto [ins, _ok] = m_MeshCache.emplace(node->meshPath, std::move(res.mesh));
-                                meshToUse = &ins->second;
+                            const auto failed = m_MeshLoadFailures.find(node->meshPath);
+                            const bool retryFailedLoad = failed != m_MeshLoadFailures.end() &&
+                                m_EditorFrame > failed->second &&
+                                m_EditorFrame - failed->second > 120;
+                            if (failed == m_MeshLoadFailures.end() || retryFailedLoad) {
+                                m_MeshLoadFailures.erase(node->meshPath);
+                                m_WorldStreaming.RequestMesh(node->meshPath, std::move(meshFilePath));
                             }
-                            // Se falhar, mantém cubo — erros não crasham o editor
                         }
                     }
                     if (nodeTransform.position.y > 0.05f) {
@@ -2317,6 +2472,7 @@ void EditorView::UpdateAndRender(float deltaTime) {
         m_CloseMeshPreviewRequested = false;
         CloseMeshPreview();
     }
+    ProcessWorldStreaming();
 
     ImGuiIO& io = ImGui::GetIO();
     float scale = (io.FontGlobalScale > 0.0f) ? io.FontGlobalScale : 1.0f;
@@ -4778,7 +4934,7 @@ void EditorView::OpenMeshPreview(const std::string& relativePath) {
     m_PreviewFramebuffer.reset();
     m_PreviewDepthBuffer.reset();
     m_PreviewTexture.reset();
-    m_PreviewMesh.Clear();
+    m_PreviewMeshResource.reset();
     m_PreviewMeshPath   = relativePath;
     m_PreviewPartNames.clear();
     m_ShowMeshPreview   = true;
@@ -4791,12 +4947,16 @@ void EditorView::OpenMeshPreview(const std::string& relativePath) {
     m_PreviewMaterialCount = 0;
     m_PreviewHasMaterials = false;
     m_PreviewFileSize = 0;
+    m_MeshLoadFailures.erase(relativePath);
     m_PreviewBounds = Geometry::Mesh3D::Bounds{};
     m_PreviewFrameWidth = 0;
     m_PreviewFrameHeight = 0;
     m_PreviewMeshScale = 1.0f;
     m_PreviewRotation = 0.0f;
     ResetPreviewView();
+    if (const auto cached = m_MeshCache.find(relativePath); cached != m_MeshCache.end()) {
+        ApplyPreviewMeshResult(cached->second);
+    }
     m_OpenMeshPreviewPopupRequested = true;
     m_Functions.AddLog("[INFO] Pré-visualização do modelo: " + relativePath);
     // Mesh carregada de forma lazy no primeiro frame de RenderMeshPreviewModal
@@ -4808,6 +4968,7 @@ void EditorView::CloseMeshPreview() {
     m_ShowMeshPreview   = false;
     m_OpenMeshPreviewPopupRequested = false;
     m_PreviewMeshLoaded = false;
+    m_PreviewMeshResource.reset();
     m_PreviewMeshPath.clear();
     m_PreviewPartNames.clear();
     m_PreviewMeshError = false;
@@ -4867,7 +5028,7 @@ void EditorView::RenderMeshPreview(int width, int height) {
 
         // Enquadramento a partir da bbox: o modelo é normalizado para
         // ~2.4 unidades na maior dimensão e apoiado no chão.
-        m_PreviewBounds = m_PreviewMesh.ComputeBounds();
+        m_PreviewBounds = m_PreviewMeshResource->mesh.ComputeBounds();
         m_PreviewMeshCenter = m_PreviewBounds.center;
         m_PreviewMeshScale = 2.4f / m_PreviewBounds.largestExtent;
     }
@@ -4923,7 +5084,7 @@ void EditorView::RenderMeshPreview(int width, int height) {
     material.albedo = Renderer::Color(1.0f, 1.0f, 1.0f, 1.0f);
     material.roughness = 0.6f;
     material.specular = 0.3f;
-    m_PreviewRenderer->DrawMesh(m_PreviewMesh, model, camera, material);
+    m_PreviewRenderer->DrawMesh(m_PreviewMeshResource->mesh, model, camera, material);
 
     std::memcpy(m_PreviewTexture->GetData(), m_PreviewFramebuffer->GetData(),
                 m_PreviewFramebuffer->GetByteSize());
@@ -5027,32 +5188,11 @@ void EditorView::RenderMeshPreviewModal(float scale) {
                     std::filesystem::file_size(fullPath, ec));
                 if (ec) m_PreviewFileSize = 0;
             }
-            OBJResult res = Load3DModel(fullPath);
-            if (res.success) {
-                m_PreviewMesh       = std::move(res.mesh);
-                m_PreviewMeshLoaded = true;
-                // Nomes das partes do modelo (objetos/grupos do .obj):
-                // viram os filhos do "Objeto 3D" ao adicionar à cena.
-                m_PreviewPartNames.clear();
-                for (const auto& part : res.parts) {
-                    m_PreviewPartNames.push_back(part.name);
-                }
-                m_PreviewMaterialWarning = res.materialWarning;
-                m_PreviewMaterialCount = res.materials.size();
-                m_PreviewHasMaterials = !res.materials.empty();
-                if (!res.diffuseTexturePath.empty()) {
-                    const size_t slash = res.diffuseTexturePath.find_last_of("/\\");
-                    m_PreviewDiffuseTexture = slash == std::string::npos
-                        ? res.diffuseTexturePath
-                        : res.diffuseTexturePath.substr(slash + 1);
-                    m_PreviewDiffuseTextureExists = res.diffuseTextureExists;
-                }
-                m_PreviewBounds = m_PreviewMesh.ComputeBounds();
+            if (const auto cached = m_MeshCache.find(m_PreviewMeshPath);
+                cached != m_MeshCache.end()) {
+                ApplyPreviewMeshResult(cached->second);
             } else {
-                m_PreviewMeshError = true;
-                m_PreviewErrorMessage = res.errorMessage.empty()
-                    ? "Erro ao ler o arquivo 3D."
-                    : res.errorMessage;
+                m_WorldStreaming.RequestMesh(m_PreviewMeshPath, std::move(fullPath));
             }
         } else {
             m_PreviewMeshError = true;
@@ -5246,8 +5386,8 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         };
         char v1[32], v2[32];
         if (m_PreviewMeshLoaded) {
-            std::snprintf(v1, sizeof(v1), "%zu", m_PreviewMesh.GetVertexCount());
-            std::snprintf(v2, sizeof(v2), "%zu", m_PreviewMesh.GetTriangleCount());
+            std::snprintf(v1, sizeof(v1), "%zu", m_PreviewMeshResource->mesh.GetVertexCount());
+            std::snprintf(v2, sizeof(v2), "%zu", m_PreviewMeshResource->mesh.GetTriangleCount());
         } else {
             std::snprintf(v1, sizeof(v1), "-");
             std::snprintf(v2, sizeof(v2), "-");

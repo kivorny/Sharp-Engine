@@ -13,6 +13,7 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -105,6 +106,35 @@ int main() {
     assert(water->waterSpecularIntensity == 1.6f);
 
     ImGuiSoftwareRenderer::Init(1024, 720);
+    {
+        const auto streamingProject = std::filesystem::temp_directory_path() /
+            ("sharp-world-streaming-" + std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(streamingProject / "Assets" / "3D");
+        {
+            std::ofstream projectFile(streamingProject / "project.sharp");
+            projectFile << "name=WorldStreamingTest\n";
+            std::ofstream meshFile(streamingProject / "Assets" / "3D" / "triangle.obj");
+            meshFile << "o Triangle\n"
+                        "v 0 0 0\n"
+                        "v 1 0 0\n"
+                        "v 0 1 0\n"
+                        "f 1 2 3\n";
+        }
+
+        EditorView streamingEditor;
+        assert(streamingEditor.OpenProject(streamingProject.string()));
+        streamingEditor.OpenMeshPreviewForTest("Assets/3D/triangle.obj");
+        for (int attempt = 0; attempt < 100 &&
+             !streamingEditor.IsMeshPreviewLoadedForTest(); ++attempt) {
+            RenderFrame(streamingEditor, 640, 480);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        assert(streamingEditor.IsMeshPreviewLoadedForTest());
+        streamingEditor.CloseProject();
+        std::filesystem::remove_all(streamingProject);
+    }
+
     {
         EditorView editor;
         RenderFrame(editor, 390, 844);

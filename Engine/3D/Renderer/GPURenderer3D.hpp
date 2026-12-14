@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Sharp::Renderer {
@@ -116,6 +117,7 @@ public:
                   const Math::Matrix4x4& modelMatrix,
                   const Camera3D& camera,
                   const Material3D& material);
+    void QueueMeshRelease(const Geometry::Mesh3D& mesh);
 
     // Desenha só um trecho do buffer de índices — uma parte do modelo
     // (Mesh3D::Part: indexStart/indexCount). O editor usa isso para
@@ -204,6 +206,7 @@ private:
     static GLuint LinkProgram(GLuint vert, GLuint frag);
 
     void UploadMeshIfNeeded(const Geometry::Mesh3D& mesh);
+    void ReleaseQueuedMeshes();
     void BindMeshBuffers(const Geometry::Mesh3D& mesh);
     void UnbindMeshBuffers();
     void DrawMeshInternal(const Geometry::Mesh3D& mesh,
@@ -354,6 +357,7 @@ private:
     };
     // keyed by address of Mesh3D (simple cache; invalidated on resize)
     std::unordered_map<const void*, MeshGPU> m_MeshCache;
+    std::unordered_set<const void*> m_PendingMeshReleases;
 
     // ── Fullscreen quad (for sky) ─────────────────────────────
     GLuint m_QuadVBO = 0;
