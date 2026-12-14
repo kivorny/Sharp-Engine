@@ -17,8 +17,8 @@ removida; o projeto continua usando Rust e mantém o Rust Core no build.
 - **Editor:** Project Hub, hierarquia de cenas, inspetor, viewports, console e
   gerenciador de arquivos com Dear ImGui.
 - **Céu e água:** atmosfera, sol, estrelas, iluminação e água configurável.
-- **ShScripts:** runtime C++ para scripts `.sharp` e exportação C++.
-- **Arquivos:** projetos `project.sharp`, cenas `.shcn`, scripts `.sharp` e
+- **ShScripts:** runtime C++ para scripts `.shscripts` e exportação C++.
+- **Arquivos:** projetos `project.sharp`, cenas `.shcn`, scripts `.shscripts` e
   assets em `Assets/`.
 - **Rust Core:** compilado via Cargo como biblioteca estática; Rayon mantém o
   suporte a computação paralela que continuará sendo usado pela Engine.
