@@ -1128,6 +1128,38 @@ float EditorView::ComputeNodeCollisionRadius(
     return 0.5f * largestExtent * maxScale;
 }
 
+// Antes, flutuação e chão usavam ComputeNodeCollisionRadius (que usa a
+// MAIOR escala entre X/Y/Z) como meia-altura vertical. Isso misturava os
+// eixos: só mudar a largura (X) de um cubo já inflava o "raio" usado como
+// meia-altura em Y, fazendo o objeto boiar/descansar bem mais alto do que
+// deveria — sem nunca encostar de verdade na água (e, no shader, o corpo
+// enviado para o reflexo/espuma ficava com um raio enorme, aparecendo como
+// aquela bolinha branca extra sobre a água). Aqui usamos só a escala em Y.
+float EditorView::ComputeNodeVerticalHalfHeight(
+    const std::shared_ptr<Functions::SceneNode>& node) const {
+    if (!node) return 0.5f;
+    const float scaleY = std::max(std::abs(node->scale[1]), 0.01f);
+    if (node->meshPartIndex == Functions::kMeshPartGroupOnly) {
+        float halfHeight = 0.0f;
+        for (const auto& child : node->children) {
+            if (!child || !child->visible) continue;
+            const float childHalfHeight = ComputeNodeVerticalHalfHeight(child);
+            halfHeight = std::max(halfHeight, childHalfHeight + std::abs(child->position[1]) * scaleY);
+        }
+        return std::max(halfHeight, 0.25f);
+    }
+    float extentY = 1.0f; // cubo padrão (1 x 1 x 1)
+    if (!node->meshPath.empty()) {
+        const auto it = m_MeshCache.find(node->meshPath);
+        if (it != m_MeshCache.end()) {
+            extentY = std::max(it->second->mesh.ComputeBounds().extent.y, 0.01f);
+        }
+    } else if (m_EditorMeshesInitialized) {
+        extentY = std::max(m_CubeMesh.ComputeBounds().extent.y, 0.01f);
+    }
+    return 0.5f * extentY * scaleY;
+}
+
 void EditorView::BuildPlayPhysics() {
     ClearPlayPhysics(false);
     auto root = m_Functions.GetRootNode();
@@ -1183,7 +1215,9 @@ void EditorView::BuildPlayPhysics() {
             auto body = m_PlayPhysics.CreateBody(bodyType);
             body->position = worldMatrix.MultiplyPoint(Math::Vector3::Zero);
             body->radius = ComputeNodeCollisionRadius(node);
-            body->buoyancyHalfHeight = body->radius * 0.577f; // cubo: meia aresta
+            // Meia-altura vertical de verdade (só escala em Y) — não o raio
+            // da esfera de colisão, que cresce junto com largura/profundidade.
+            body->buoyancyHalfHeight = ComputeNodeVerticalHalfHeight(node);
             body->SetMass(std::clamp(node->mass, 0.1f, 100.0f));
             // Na água, a massa do nó vale como densidade relativa:
             // abaixo de 1 o corpo flutua, acima de 1 ele afunda.

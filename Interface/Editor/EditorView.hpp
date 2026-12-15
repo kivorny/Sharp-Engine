@@ -450,6 +450,12 @@ private:
     // Raio da esfera de colisão de um nó (a partir do mesh / escala).
     [[nodiscard]] float ComputeNodeCollisionRadius(
         const std::shared_ptr<Functions::SceneNode>& node) const;
+    // Meia-altura vertical real do nó (usa só a escala em Y, não a maior
+    // escala entre X/Y/Z) — é o que decide o quanto ele afunda na água
+    // ou onde encosta no chão, então largura/profundidade não podem
+    // influenciar esse valor.
+    [[nodiscard]] float ComputeNodeVerticalHalfHeight(
+        const std::shared_ptr<Functions::SceneNode>& node) const;
     float m_Mobile3DRenderAccumulator = 1.0f / 30.0f;
     int m_LeftTouchId = -1;
     int m_RightTouchId = -1;
