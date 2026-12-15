@@ -336,7 +336,11 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
     if (!groundPlaneEnabled) return;
     for (const auto& body : bodies) {
         if (!body || !body->enabled || body->type != BodyType3D::Dynamic) continue;
-        const float radius = SafeNonNegative(body->radius);
+        // Mesma meia-altura vertical usada na água (ComputeNodeVerticalHalfHeight):
+        // body->radius é o raio da esfera de colisão (cresce com largura/
+        // profundidade) e não deve decidir a altura de descanso no chão.
+        const float radius = SafeNonNegative(
+            body->buoyancyHalfHeight > 0.0f ? body->buoyancyHalfHeight : body->radius);
         const float penetration = groundHeight + radius - body->position.y;
         if (penetration <= 0.0f) continue;
 
