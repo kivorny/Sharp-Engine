@@ -32,15 +32,39 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+#if defined(__linux__) || defined(__ANDROID__)
+#include <unistd.h>
+#endif
 
 namespace Sharp::Interface {
 
 namespace {
 
 constexpr float kDegToRad = 0.01745329252f;
+
+std::size_t EstimateStreamedMeshBytes(const Loaders::OBJResult& result) {
+    std::size_t bytes =
+        result.mesh.vertices.capacity() * sizeof(Geometry::Vertex3D) +
+        result.mesh.indices.capacity() * sizeof(std::uint32_t) +
+        result.mesh.parts.capacity() * sizeof(Geometry::Mesh3D::Part) +
+        result.parts.capacity() * sizeof(Loaders::OBJPart) +
+        result.materials.capacity() * sizeof(Loaders::OBJMaterial);
+    for (const auto& lod : result.mesh.lodLevels) {
+        bytes += lod.indices.capacity() * sizeof(std::uint32_t);
+    }
+    for (const auto& part : result.mesh.parts) bytes += part.name.capacity();
+    for (const auto& part : result.parts) bytes += part.name.capacity();
+    for (const auto& material : result.materials) {
+        bytes += material.name.capacity() + material.diffuseTextureFile.capacity();
+    }
+    bytes += result.diffuseTexturePath.capacity() +
+             result.materialWarning.capacity() + result.errorMessage.capacity();
+    return bytes;
+}
 
 // Gizmo de transformar: eixos do mundo e cores padrão (X vermelho,
 // Y verde, Z azul).
@@ -507,25 +531,128 @@ void EditorView::ClearStreamedMeshes() {
     m_MeshCache.clear();
     m_MeshLastUseFrame.clear();
     m_MeshLoadFailures.clear();
+    m_ActiveStreamingRegions.clear();
+    m_PrefetchStreamingRegions.clear();
     m_PreviewMeshResource.reset();
+}
+
+bool EditorView::IsStreamingPositionActiveForTest(
+    const Math::Vector3& position) const {
+    return m_ActiveStreamingRegions.contains(
+        WorldStreamingRegionForPosition(position, m_WorldStreamingSettings.regionSize));
+}
+
+std::size_t EditorView::GetStreamedMeshBytesForTest() const noexcept {
+    std::size_t bytes = 0;
+    for (const auto& [assetKey, result] : m_MeshCache) {
+        (void)assetKey;
+        if (result) bytes += EstimateStreamedMeshBytes(*result);
+    }
+    return bytes;
 }
 
 void EditorView::ProcessWorldStreaming() {
     ++m_EditorFrame;
     m_ActiveStreamingAssets.clear();
+    m_ActiveStreamingRegions.clear();
+    m_PrefetchStreamingRegions.clear();
 
+    struct StreamableMesh {
+        std::string assetKey;
+        Math::Vector3 position;
+    };
+    std::vector<StreamableMesh> sceneMeshes;
+    std::optional<Math::Vector3> selectedPosition;
     if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
-        std::function<void(const std::shared_ptr<Functions::SceneNode>&)> collectAssets;
-        collectAssets = [&](const std::shared_ptr<Functions::SceneNode>& node) {
+        const auto root = m_Functions.GetRootNode();
+        std::function<void(const std::shared_ptr<Functions::SceneNode>&,
+                           const Math::Matrix4x4&)> collectAssets;
+        collectAssets = [&](const std::shared_ptr<Functions::SceneNode>& node,
+                            const Math::Matrix4x4& parentMatrix) {
             if (!node || !node->visible) return;
+            Math::Matrix4x4 worldMatrix = parentMatrix;
+            if (node->type == "MeshInstance3D" || node->type == "Node3D" ||
+                node->type == Functions::EditorTools::kWater3DType ||
+                node->type == "Light3D" || node->type == "Camera3D" ||
+                node->type == Functions::EditorTools::kSun3DType) {
+                const Math::Transform3D transform(
+                    Math::Vector3(node->position[0], node->position[1], node->position[2]),
+                    Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
+                                                node->rotation[1] * kDegToRad,
+                                                node->rotation[2] * kDegToRad),
+                    Math::Vector3(node->scale[0], node->scale[1], node->scale[2]));
+                worldMatrix = parentMatrix * transform.GetWorldMatrix();
+            }
+            const Math::Vector3 worldPosition = worldMatrix.MultiplyPoint(Math::Vector3::Zero);
+            if (node->id == m_Functions.GetSelectedNodeId()) {
+                selectedPosition = worldPosition;
+            }
             if (node->type == "MeshInstance3D" && !node->meshPath.empty() &&
                 node->meshPartIndex != Functions::kMeshPartGroupOnly) {
-                m_ActiveStreamingAssets.insert(node->meshPath);
+                sceneMeshes.push_back({node->meshPath, worldPosition});
             }
-            for (const auto& child : node->children) collectAssets(child);
+            for (const auto& child : node->children) collectAssets(child, worldMatrix);
         };
-        collectAssets(m_Functions.GetRootNode());
+        if (root) {
+            for (const auto& child : root->children) {
+                collectAssets(child, Math::Matrix4x4::Identity());
+            }
+        }
+
+        const WorldStreamingRegionPlan plan = PlanWorldStreamingRegions(
+            m_CameraPos, ComputeCameraForward(), m_WorldStreamingSettings);
+        m_ActiveStreamingRegions = plan.active;
+        m_PrefetchStreamingRegions = plan.prefetch;
+        if (selectedPosition) {
+            const auto selectedRegion = WorldStreamingRegionForPosition(
+                *selectedPosition, m_WorldStreamingSettings.regionSize);
+            m_ActiveStreamingRegions.insert(selectedRegion);
+            m_PrefetchStreamingRegions.erase(selectedRegion);
+        }
     }
+
+    std::unordered_map<std::string, float> prioritizedAssets;
+    for (const auto& mesh : sceneMeshes) {
+        const WorldStreamingRegion region = WorldStreamingRegionForPosition(
+            mesh.position, m_WorldStreamingSettings.regionSize);
+        const bool active = m_ActiveStreamingRegions.contains(region);
+        const bool prefetch = m_PrefetchStreamingRegions.contains(region);
+        if (!active && !prefetch) continue;
+
+        const Math::Vector3 offset = mesh.position - m_CameraPos;
+        const float distanceSquared = offset.LengthSquared();
+        const float priority = distanceSquared + (active ? 0.0f : 1'000'000.0f);
+        const auto existing = prioritizedAssets.find(mesh.assetKey);
+        if (existing == prioritizedAssets.end() || priority < existing->second) {
+            prioritizedAssets.insert_or_assign(mesh.assetKey, priority);
+        }
+        if (active) {
+            m_ActiveStreamingAssets.insert(mesh.assetKey);
+            m_MeshLastUseFrame[mesh.assetKey] = m_EditorFrame;
+        }
+    }
+
+    std::vector<std::pair<std::string, float>> requests;
+    requests.reserve(prioritizedAssets.size());
+    for (const auto& [assetKey, priority] : prioritizedAssets) {
+        if (m_MeshCache.contains(assetKey)) continue;
+        const auto failed = m_MeshLoadFailures.find(assetKey);
+        const bool retryFailedLoad = failed != m_MeshLoadFailures.end() &&
+            m_EditorFrame > failed->second && m_EditorFrame - failed->second > 120;
+        if (failed != m_MeshLoadFailures.end() && !retryFailedLoad) continue;
+        if (retryFailedLoad) m_MeshLoadFailures.erase(failed);
+        requests.emplace_back(assetKey, priority);
+    }
+    std::sort(requests.begin(), requests.end(),
+              [](const auto& left, const auto& right) { return left.second < right.second; });
+    for (const auto& [assetKey, priority] : requests) {
+        std::string meshFilePath = m_Functions.GetProjectPath();
+        if (!meshFilePath.empty() && meshFilePath.back() != '/') meshFilePath += '/';
+        meshFilePath += assetKey;
+        m_WorldStreaming.RequestMesh(
+            assetKey, std::move(meshFilePath), priority);
+    }
+
     if (m_ShowMeshPreview && !m_PreviewMeshPath.empty()) {
         m_ActiveStreamingAssets.insert(m_PreviewMeshPath);
         if (m_PreviewMeshLoaded) {
@@ -586,21 +713,27 @@ void EditorView::ApplyPreviewMeshResult(
 }
 
 void EditorView::PruneStreamedMeshes() {
-    constexpr std::size_t kMeshCacheBudget = 128u * 1024u * 1024u;
+    constexpr std::size_t kMinimumMeshCacheBudget = 16u * 1024u * 1024u;
+    constexpr std::size_t kMaximumMeshCacheBudget = 128u * 1024u * 1024u;
     constexpr std::uint64_t kUnusedFrameLimit = 120;
-    const auto meshSize = [](const Loaders::OBJResult& result) {
-        std::size_t bytes = result.mesh.vertices.size() * sizeof(Geometry::Vertex3D) +
-                            result.mesh.indices.size() * sizeof(uint32_t);
-        for (const auto& lod : result.mesh.lodLevels) {
-            bytes += lod.indices.size() * sizeof(uint32_t);
-        }
-        return bytes;
-    };
-
+    std::size_t meshCacheBudget = 64u * 1024u * 1024u;
+#if defined(__linux__) || defined(__ANDROID__)
+    const long physicalPages = sysconf(_SC_PHYS_PAGES);
+    const long pageSize = sysconf(_SC_PAGESIZE);
+    if (physicalPages > 0 && pageSize > 0) {
+        const auto physicalMemory = static_cast<std::uint64_t>(physicalPages) *
+                                    static_cast<std::uint64_t>(pageSize);
+        const auto adaptiveBudget = physicalMemory / 16u;
+        meshCacheBudget = static_cast<std::size_t>(std::clamp<std::uint64_t>(
+            adaptiveBudget, kMinimumMeshCacheBudget, kMaximumMeshCacheBudget));
+    }
+#else
+    meshCacheBudget = kMaximumMeshCacheBudget;
+#endif
     std::size_t residentBytes = 0;
     for (const auto& [assetKey, result] : m_MeshCache) {
         (void)assetKey;
-        if (result) residentBytes += meshSize(*result);
+        if (result) residentBytes += EstimateStreamedMeshBytes(*result);
     }
 
     for (auto it = m_MeshCache.begin(); it != m_MeshCache.end();) {
@@ -613,7 +746,7 @@ void EditorView::PruneStreamedMeshes() {
             if (it->second && m_GPURenderer3D) {
                 m_GPURenderer3D->QueueMeshRelease(it->second->mesh);
             }
-            if (it->second) residentBytes -= meshSize(*it->second);
+            if (it->second) residentBytes -= EstimateStreamedMeshBytes(*it->second);
             m_MeshLastUseFrame.erase(it->first);
             it = m_MeshCache.erase(it);
         } else {
@@ -621,7 +754,7 @@ void EditorView::PruneStreamedMeshes() {
         }
     }
 
-    while (residentBytes > kMeshCacheBudget) {
+    while (residentBytes > meshCacheBudget) {
         auto victim = m_MeshCache.end();
         std::uint64_t oldestUse = std::numeric_limits<std::uint64_t>::max();
         for (auto it = m_MeshCache.begin(); it != m_MeshCache.end(); ++it) {
@@ -639,7 +772,7 @@ void EditorView::PruneStreamedMeshes() {
         if (victim->second && m_GPURenderer3D) {
             m_GPURenderer3D->QueueMeshRelease(victim->second->mesh);
         }
-        if (victim->second) residentBytes -= meshSize(*victim->second);
+        if (victim->second) residentBytes -= EstimateStreamedMeshBytes(*victim->second);
         m_MeshLastUseFrame.erase(victim->first);
         m_MeshCache.erase(victim);
     }
@@ -2273,7 +2406,11 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                 if (node->type == Functions::EditorTools::kWater3DType) {
                     waterNodes.emplace_back(node, modelMatrix);
                 }
-                if (node->type == "MeshInstance3D" &&
+                const Math::Vector3 worldPosition = modelMatrix.MultiplyPoint(Math::Vector3::Zero);
+                const bool regionActive = m_ActiveStreamingRegions.contains(
+                    WorldStreamingRegionForPosition(
+                        worldPosition, m_WorldStreamingSettings.regionSize));
+                if (node->type == "MeshInstance3D" && regionActive &&
                     node->meshPartIndex != Functions::kMeshPartGroupOnly) {
                     Renderer::Material3D nodeMaterial;
                     nodeMaterial.albedo = Renderer::Color(node->color[0], node->color[1],
@@ -2288,18 +2425,6 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                         if (it != m_MeshCache.end()) {
                             meshToUse = &it->second->mesh;
                             m_MeshLastUseFrame[node->meshPath] = m_EditorFrame;
-                        } else {
-                            std::string meshFilePath = m_Functions.GetProjectPath();
-                            if (!meshFilePath.empty() && meshFilePath.back() != '/') meshFilePath += '/';
-                            meshFilePath += node->meshPath;
-                            const auto failed = m_MeshLoadFailures.find(node->meshPath);
-                            const bool retryFailedLoad = failed != m_MeshLoadFailures.end() &&
-                                m_EditorFrame > failed->second &&
-                                m_EditorFrame - failed->second > 120;
-                            if (failed == m_MeshLoadFailures.end() || retryFailedLoad) {
-                                m_MeshLoadFailures.erase(node->meshPath);
-                                m_WorldStreaming.RequestMesh(node->meshPath, std::move(meshFilePath));
-                            }
                         }
                     }
                     if (nodeTransform.position.y > 0.05f) {

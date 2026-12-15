@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/3D/Loaders/OBJLoader.hpp"
+#include "Engine/3D/Math/Vector3.hpp"
 
 #include <condition_variable>
 #include <cstdint>
@@ -12,6 +13,35 @@
 #include <vector>
 
 namespace Sharp::Interface {
+
+struct WorldStreamingRegion {
+    std::int32_t x = 0;
+    std::int32_t z = 0;
+
+    [[nodiscard]] bool operator==(const WorldStreamingRegion&) const noexcept = default;
+};
+
+struct WorldStreamingRegionHash {
+    [[nodiscard]] std::size_t operator()(const WorldStreamingRegion& region) const noexcept;
+};
+
+struct WorldStreamingRegionPlan {
+    std::unordered_set<WorldStreamingRegion, WorldStreamingRegionHash> active;
+    std::unordered_set<WorldStreamingRegion, WorldStreamingRegionHash> prefetch;
+};
+
+struct WorldStreamingSettings {
+    float regionSize = 128.0f;
+    float loadRadius = 320.0f;
+    float prefetchDistance = 512.0f;
+    float prefetchForwardThreshold = 0.35f;
+};
+
+[[nodiscard]] WorldStreamingRegion WorldStreamingRegionForPosition(
+    const Math::Vector3& position, float regionSize);
+[[nodiscard]] WorldStreamingRegionPlan PlanWorldStreamingRegions(
+    const Math::Vector3& cameraPosition, const Math::Vector3& cameraForward,
+    const WorldStreamingSettings& settings);
 
 struct WorldStreamingMeshResult {
     std::string assetKey;
@@ -26,7 +56,7 @@ public:
     WorldStreaming(const WorldStreaming&) = delete;
     WorldStreaming& operator=(const WorldStreaming&) = delete;
 
-    void RequestMesh(std::string assetKey, std::string filePath);
+    void RequestMesh(std::string assetKey, std::string filePath, float priority = 0.0f);
     [[nodiscard]] std::vector<WorldStreamingMeshResult> TakeCompleted();
     void Reset();
 
@@ -34,6 +64,7 @@ private:
     struct Job {
         std::string assetKey;
         std::string filePath;
+        float priority = 0.0f;
         std::uint64_t generation = 0;
     };
 

@@ -117,6 +117,16 @@ public:
     void OpenMeshPreviewForTest(const std::string& relativePath) { OpenMeshPreview(relativePath); }
     [[nodiscard]] bool IsMeshPreviewLoadedForTest() const noexcept { return m_PreviewMeshLoaded; }
     [[nodiscard]] bool HasActiveScene() const noexcept { return !m_Functions.GetCurrentScenePath().empty(); }
+    void SetCameraPositionForTest(const Math::Vector3& position) noexcept { m_CameraPos = position; }
+    [[nodiscard]] bool IsStreamingPositionActiveForTest(
+        const Math::Vector3& position) const;
+    [[nodiscard]] bool IsStreamedMeshCachedForTest(const std::string& assetKey) const {
+        return m_MeshCache.contains(assetKey);
+    }
+    [[nodiscard]] std::size_t GetStreamedMeshCountForTest() const noexcept {
+        return m_MeshCache.size();
+    }
+    [[nodiscard]] std::size_t GetStreamedMeshBytesForTest() const noexcept;
 
     // Menu Actions
     void TriggerMenuOption(const std::string& option);
@@ -273,6 +283,9 @@ private:
 
     Functions::EditorFunctions m_Functions;
     WorldStreaming m_WorldStreaming;
+    WorldStreamingSettings m_WorldStreamingSettings;
+    std::unordered_set<WorldStreamingRegion, WorldStreamingRegionHash> m_ActiveStreamingRegions;
+    std::unordered_set<WorldStreamingRegion, WorldStreamingRegionHash> m_PrefetchStreamingRegions;
     std::string m_CurrentProjectPath;
     bool m_ShouldReturnToHub = false;
     WorkspaceMode m_WorkspaceMode = WorkspaceMode::Mode2D;

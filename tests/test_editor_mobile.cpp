@@ -107,6 +107,25 @@ int main() {
 
     ImGuiSoftwareRenderer::Init(1024, 720);
     {
+        const WorldStreamingSettings settings;
+        const auto initialPlan = PlanWorldStreamingRegions(
+            Sharp::Math::Vector3{0.0f, 0.0f, 0.0f},
+            Sharp::Math::Vector3{0.0f, 0.0f, 1.0f}, settings);
+        assert(initialPlan.active.contains(WorldStreamingRegion{0, 0}));
+        assert(initialPlan.prefetch.contains(WorldStreamingRegion{0, 3}));
+        assert(!initialPlan.prefetch.contains(WorldStreamingRegion{0, -3}));
+        assert(WorldStreamingRegionForPosition(
+                   Sharp::Math::Vector3{-0.1f, 0.0f, -128.1f}, settings.regionSize) ==
+               (WorldStreamingRegion{-1, -2}));
+
+        const auto movedPlan = PlanWorldStreamingRegions(
+            Sharp::Math::Vector3{640.0f, 0.0f, 0.0f},
+            Sharp::Math::Vector3{1.0f, 0.0f, 0.0f}, settings);
+        assert(movedPlan.active.contains(WorldStreamingRegion{5, 0}));
+        assert(movedPlan.active != initialPlan.active);
+    }
+
+    {
         const auto streamingProject = std::filesystem::temp_directory_path() /
             ("sharp-world-streaming-" + std::to_string(
                 std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -120,6 +139,12 @@ int main() {
                         "v 1 0 0\n"
                         "v 0 1 0\n"
                         "f 1 2 3\n";
+            std::ofstream streamedMesh(streamingProject / "Assets" / "3D" / "streamed.obj");
+            streamedMesh << "o StreamedTriangle\n"
+                            "v 0 0 0\n"
+                            "v 1 0 0\n"
+                            "v 0 1 0\n"
+                            "f 1 2 3\n";
         }
 
         EditorView streamingEditor;
@@ -131,6 +156,55 @@ int main() {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         assert(streamingEditor.IsMeshPreviewLoadedForTest());
+
+        streamingEditor.RequestCloseMeshPreview();
+        RenderFrame(streamingEditor, 320, 240);
+        streamingEditor.GetFunctions().CreateNewScene3D();
+        auto streamedModel = streamingEditor.GetFunctions().AddModelToScene(
+            "Assets/3D/streamed.obj", {"StreamedTriangle"}, "StreamedModel");
+        assert(streamedModel);
+        streamingEditor.SetWorkspaceMode(WorkspaceMode::Mode3D);
+        for (int attempt = 0; attempt < 120 &&
+            !streamingEditor.IsStreamedMeshCachedForTest("Assets/3D/streamed.obj"); ++attempt) {
+            RenderFrame(streamingEditor, 320, 240);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        assert(streamingEditor.IsStreamedMeshCachedForTest("Assets/3D/streamed.obj"));
+        assert(streamingEditor.GetStreamedMeshBytesForTest() > 0);
+        assert(streamingEditor.IsStreamingPositionActiveForTest(
+            Sharp::Math::Vector3{0.0f, 0.0f, 0.0f}));
+        assert(!streamingEditor.IsStreamingPositionActiveForTest(
+            Sharp::Math::Vector3{1024.0f, 0.0f, 0.0f}));
+
+        const auto sceneRoot = streamingEditor.GetFunctions().GetRootNode();
+        auto distantNode = std::make_shared<Sharp::Functions::SceneNode>(
+            100000, "DistantFocus", "Node3D");
+        distantNode->position[0] = 1024.0f;
+        sceneRoot->AddChild(distantNode);
+        streamingEditor.GetFunctions().SelectNode(distantNode->id);
+        streamingEditor.SetCameraPositionForTest(
+            Sharp::Math::Vector3{1024.0f, 2.4f, 7.0f});
+        RenderFrame(streamingEditor, 320, 240);
+        assert(!streamingEditor.IsStreamingPositionActiveForTest(
+            Sharp::Math::Vector3{0.0f, 0.0f, 0.0f}));
+        for (int frame = 0; frame < 130; ++frame) {
+            RenderFrame(streamingEditor, 320, 240);
+        }
+        assert(!streamingEditor.IsStreamedMeshCachedForTest("Assets/3D/streamed.obj"));
+        assert(streamingEditor.GetStreamedMeshBytesForTest() == 0);
+        assert(sceneRoot->FindById(streamedModel->id) == streamedModel);
+        assert(streamedModel->meshPath == "Assets/3D/streamed.obj");
+
+        streamingEditor.SetCameraPositionForTest(
+            Sharp::Math::Vector3{0.0f, 2.4f, 7.0f});
+        streamingEditor.GetFunctions().SelectNode(sceneRoot->id);
+        for (int attempt = 0; attempt < 120 &&
+            !streamingEditor.IsStreamedMeshCachedForTest("Assets/3D/streamed.obj"); ++attempt) {
+            RenderFrame(streamingEditor, 320, 240);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        assert(streamingEditor.IsStreamedMeshCachedForTest("Assets/3D/streamed.obj"));
+        assert(streamingEditor.GetStreamedMeshBytesForTest() > 0);
         streamingEditor.CloseProject();
         std::filesystem::remove_all(streamingProject);
     }
