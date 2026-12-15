@@ -6,76 +6,150 @@
 
 <p align="center"><em>Precisão. Velocidade. Simplicidade.</em></p>
 
-Sharp Engine é uma engine de jogos C++20 com editor integrado, suporte a 2D e
-3D e núcleo Rust para computação paralela. A renderização de nuvens foi
-removida; o projeto continua usando Rust e mantém o Rust Core no build.
+<p align="center">
+  <a href="https://github.com/kivorny/Sharp-Engine/actions/workflows/desktop.yml">
+    <img src="https://github.com/kivorny/Sharp-Engine/actions/workflows/desktop.yml/badge.svg" alt="Desktop Build and Tests">
+  </a>
+  <a href="https://github.com/kivorny/Sharp-Engine/actions/workflows/android.yml">
+    <img src="https://github.com/kivorny/Sharp-Engine/actions/workflows/android.yml/badge.svg" alt="Android APK Build">
+  </a>
+</p>
+
+Sharp Engine é uma engine de jogos C++20 com editor integrado, suporte a jogos
+2D e 3D e um núcleo Rust dedicado a operações paralelas. O projeto oferece
+renderização por software e OpenGL ES 3, scripting e ferramentas de exportação
+para desenvolver, testar e publicar projetos.
+
+## Índice
+
+- [Recursos](#recursos)
+- [Plataformas](#plataformas)
+- [Pré-requisitos](#pré-requisitos)
+- [Compilação no Linux](#compilação-no-linux)
+- [Compilação no Android](#compilação-no-android)
+- [Executáveis](#executáveis)
+- [Testes](#testes)
+- [Estrutura do projeto](#estrutura-do-projeto)
+- [Status](#status)
 
 ## Recursos
 
-- **2D e 3D:** matemática, física, colisão, cenas, materiais e renderers por
-  software e OpenGL ES 3.
-- **Editor:** Project Hub, hierarquia de cenas, inspetor, viewports, console e
-  gerenciador de arquivos com Dear ImGui.
-- **World Streaming:** o viewport 3D do editor divide o espaço em regiões de
-  128 unidades, carrega meshes da região da câmera em segundo plano, antecipa regiões à
-  frente da visão e descarrega meshes CPU/GPU distantes após um período de cache.
-  A hierarquia e os dados da cena permanecem intactos. O limite do cache de meshes
-  se adapta à RAM física (1/16, limitado a 16–128 MiB). O sistema pertence ao
-  editor e jogos exportados não o vinculam por padrão; uma futura opção explícita
-  poderá incluir streaming no jogo.
-- **Céu e água:** atmosfera, sol, estrelas, iluminação e água configurável.
-- **ShScripts:** runtime C++ para scripts `.shscripts` e exportação C++.
-- **Arquivos:** projetos `project.sharp`, cenas `.shcn`, scripts `.shscripts` e
-  assets em `Assets/`.
-- **Rust Core:** compilado via Cargo como biblioteca estática; Rayon mantém o
-  suporte a computação paralela que continuará sendo usado pela Engine.
+- **Jogos 2D e 3D:** matemática, transformações, física, colisão, cenas,
+  materiais, iluminação e modelos OBJ.
+- **Renderização:** renderizador por software e renderizador OpenGL ES 3,
+  framebuffer, texturas, profundidade e câmeras 2D/3D.
+- **Editor integrado:** Project Hub, hierarquia de cenas, inspetor, viewports,
+  console, gerenciamento de arquivos e Dear ImGui.
+- **World Streaming:** o viewport 3D divide o mundo em regiões de 128 unidades,
+  antecipa regiões à frente da câmera e descarrega conteúdo distante depois de
+  um período de cache. A hierarquia da cena permanece intacta. O limite do cache
+  é adaptado à RAM física e fica entre 16–128 MiB. O streaming é usado pelo editor
+  e não é vinculado automaticamente aos projetos exportados.
+- **Ambiente 3D:** céu, sol, estrelas, luzes pontuais e água configurável.
+- **ShScripts:** linguagem de scripts com lexer, parser, AST, runtime C++ e
+  transpilação/exportação para C++.
+- **Projetos e assets:** projetos `project.sharp`, cenas `.shcn`, scripts
+  `.shscripts` e recursos em `Assets/`.
+- **Rust Core:** biblioteca estática construída pelo Cargo com suporte paralelo
+  baseado em Rayon.
 
 ## Plataformas
 
-- **Linux:** desktop e modo headless; X11 é opcional.
+- **Linux:** desktop e modo headless; X11 é detectado opcionalmente pelo CMake.
 - **Android:** NativeActivity, EGL, OpenGL ES 3 e ABI `arm64-v8a`.
-- **Windows:** planejado.
+- **Windows:** planejado; a infraestrutura atual é voltada principalmente a Linux
+  e Android.
 
-## Compilação
+## Pré-requisitos
 
-Requisitos: CMake 3.16+, compilador C++20, Rust/Cargo e acesso ao crates.io.
-Para Android, também são necessários JDK 17, Android SDK, NDK 25.2.9519653 e
-CMake 3.22.1.
+### Desktop
+
+- CMake 3.16 ou superior
+- Compilador C++20
+- Rust e Cargo
+- Acesso ao crates.io
 
 ### Linux
 
+Dependências típicas em distribuições baseadas em Debian/Ubuntu:
+
 ```bash
-cmake -S . -B build
-cmake --build build -j
-ctest --test-dir build --output-on-failure
+sudo apt-get update
+sudo apt-get install cmake build-essential rustc cargo libx11-dev
 ```
 
-Executáveis: `build/SharpEngineApp`, `build/SharpEngineProjectHub` e
-`build/SharpEngineSandbox2D`.
+X11 é opcional. O binário pode ser compilado sem `libx11-dev`, quando disponível.
 
 ### Android
 
+- JDK 17
+- Android SDK
+- Android NDK 25.2.9519653
+- CMake 3.22.1
+- Rust com o target `aarch64-linux-android`
+
+## Compilação no Linux
+
 ```bash
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Para gerar apenas um executável:
+
+```bash
+cmake --build build --target SharpEngineApp
+```
+
+O Rust Core é compilado automaticamente pelo CMake antes dos targets que dependem
+dele.
+
+## Compilação no Android
+
+```bash
+export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/25.2.9519653"
 ./gradlew assembleRelease
 ```
 
 O APK fica em `Platform/Android/build/outputs/apk/release/`.
 
-## Estrutura
+## Executáveis
 
-```text
-Engine/       Engine 2D/3D, cenas, ShScripts e Rust Core
-Functions/    Projetos, editor e exportação
-Interface/    Editor, Project Hub e Dear ImGui
-Platform/     Integração Android
-tests/        Testes C++ e auxiliares
+Após a compilação no Linux:
+
+- `build/SharpEngineApp` - aplicação principal da engine/editor.
+- `build/SharpEngineProjectHub` - gerenciador de projetos.
+- `build/SharpEngineSandbox2D` - sandbox para testes 2D.
+
+## Testes
+
+Os testes desktop são registrados no CTest:
+
+```bash
+ctest --test-dir build --output-on-failure
 ```
 
-Os testes desktop são executados com CTest. Para testar o núcleo Rust:
+O núcleo Rust pode ser testado separadamente:
 
 ```bash
 cargo test --manifest-path Engine/RustCore/Cargo.toml
 ```
 
-**Status:** Alpha (`0.1.0-alpha`). O núcleo principal permanece em C++20 e
-Rust continua integrado para computação paralela.
+## Estrutura do projeto
+
+```text
+.github/      Workflows de desktop e Android
+Engine/       Núcleo 2D/3D, cenas, scripting e Rust Core
+examples/     Aplicações e sandboxes de exemplo
+Functions/    Projetos, ferramentas do editor e exportação
+Interface/    Editor, Project Hub, renderização ImGui e Dear ImGui
+Platform/     Integração Android
+tests/        Testes C++ e auxiliares
+Logo/         Identidade visual do projeto
+```
+
+## Status
+
+**Alpha** (`0.1.0-alpha`). O núcleo principal permanece em C++20, com Rust
+integrado para computação paralela e novas interfaces e ferramentas em evolução.
