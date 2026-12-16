@@ -13,6 +13,7 @@
 #include <utility>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -128,6 +129,8 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aTexCoord;
 layout(location = 3) in vec4 aColor;
+layout(location = 4) in vec3 aTangent;
+layout(location = 5) in vec3 aBitangent;
 
 uniform mat4 uMVP;
 uniform mat4 uVP;
@@ -136,15 +139,21 @@ uniform mat4 uNormalMat;
 uniform vec3 uLightDir;
 uniform highp int uShadowPass;
 uniform float uShadowPlane;
+uniform vec2 uShadowCenter;
+uniform float uShadowScale;
 
 out vec3 vWorldPos;
 out vec3 vNormal;
+out vec3 vTangent;
+out vec3 vBitangent;
 out vec4 vColor;
 out vec2 vUV;
 
 void main() {
     vec4 worldPos = uModel * vec4(aPosition, 1.0);
     vNormal   = normalize(mat3(uNormalMat) * aNormal);
+    vTangent  = normalize(mat3(uModel) * aTangent);
+    vBitangent = normalize(mat3(uModel) * aBitangent);
     vColor    = aColor;
     vUV       = aTexCoord;
     if (uShadowPass != 0 && abs(uLightDir.y) > 0.0001) {
@@ -152,7 +161,10 @@ void main() {
         if (distanceToPlane > 0.0) {
             worldPos.xyz += uLightDir * distanceToPlane;
         }
-        worldPos.y = uShadowPlane + 0.003;
+        float bias = 0.0015 + 0.003 * (1.0 - abs(uLightDir.y));
+        worldPos.xz = uShadowCenter +
+            (worldPos.xz - uShadowCenter) * uShadowScale;
+        worldPos.y = uShadowPlane + bias;
         vWorldPos = worldPos.xyz;
         gl_Position = uVP * worldPos;
     } else {
@@ -168,6 +180,8 @@ precision highp float;
 
 in vec3 vWorldPos;
 in vec3 vNormal;
+in vec3 vTangent;
+in vec3 vBitangent;
 in vec4 vColor;
 in vec2 vUV;
 
@@ -179,11 +193,19 @@ uniform float uEmissive;
 uniform sampler2D uAlbedoMap;
 uniform sampler2D uMetallicMap;
 uniform sampler2D uRoughnessMap;
+uniform sampler2D uNormalMap;
+uniform sampler2D uAOMap;
+uniform sampler2D uEmissiveMap;
 uniform int uHasAlbedoMap;
 uniform int uHasMetallicMap;
 uniform int uHasRoughnessMap;
+uniform int uHasNormalMap;
+uniform int uHasAOMap;
+uniform int uHasEmissiveMap;
 uniform vec2 uUVTiling;
 uniform vec2 uUVOffset;
+uniform float uNormalScale;
+uniform float uAO;
 
 uniform vec3  uLightDir;
 uniform vec3  uLightColor;
@@ -243,11 +265,26 @@ void main() {
     vec3 N = normalize(vNormal);
     vec3 L = normalize(-uLightDir);
     vec3 V = normalize(uCameraPos - vWorldPos);
-    vec3 H = normalize(L + V);
+    vec3 H = normalize(L + V + vec3(0.00001));
 
     vec2 texUV = vUV * uUVTiling + uUVOffset;
     vec4 base = vColor * uAlbedo;
     if (uHasAlbedoMap != 0) base *= texture(uAlbedoMap, texUV);
+    if (uHasNormalMap != 0) {
+        vec3 T = vTangent - N * dot(N, vTangent);
+        if (dot(T, T) < 0.000001) {
+            T = abs(N.y) < 0.999
+                ? cross(vec3(0.0, 1.0, 0.0), N)
+                : cross(vec3(1.0, 0.0, 0.0), N);
+        }
+        T = normalize(T);
+        float handedness = sign(dot(cross(N, T), vBitangent));
+        if (abs(handedness) < 0.5) handedness = 1.0;
+        vec3 B = normalize(cross(N, T)) * handedness;
+        vec3 tangentNormal = texture(uNormalMap, texUV).xyz * 2.0 - 1.0;
+        tangentNormal.xy *= uNormalScale;
+        N = normalize(mat3(T, B, N) * tangentNormal);
+    }
 
     float nDotL = max(dot(N, L), 0.0);
     float nDotV = max(dot(N, V), 0.001);
@@ -259,6 +296,8 @@ void main() {
         ? texture(uMetallicMap, texUV).r : 1.0;
     float roughness = clamp(uRoughness * roughnessSample, 0.04, 1.0);
     float metallic = clamp(uMetallic * metallicSample, 0.0, 1.0);
+    float aoSample = uHasAOMap != 0 ? texture(uAOMap, texUV).r : 1.0;
+    float ao = mix(1.0, aoSample, clamp(uAO, 0.0, 1.0));
 
     // GGX normal distribution with Schlick-Smith visibility.
     float alpha = roughness * roughness;
@@ -281,7 +320,7 @@ void main() {
     vec3 skyAmbient = vec3(0.72, 0.82, 1.0);
     vec3 groundAmbient = vec3(0.10, 0.09, 0.07);
     vec3 hemisphere = mix(groundAmbient, skyAmbient, hemiWeight);
-    vec3 ambient = base.rgb * uAmbient * hemisphere * 1.22;
+    vec3 ambient = base.rgb * uAmbient * hemisphere * 1.22 * ao;
     vec3 direct = (diffuse + specular * uSpecStr) *
                   nDotL * uDiffuse * uLightColor;
     vec3 rim = base.rgb * pow(1.0 - nDotV, 3.0) *
@@ -312,7 +351,11 @@ void main() {
         vec3 specP = vec3(pow(nDotHp, uShininess)) * uSpecStr * nDotLp;
         pointLight += (diffP + specP) * atten * uPointLightColor[i] * uDiffuse;
     }
-    vec3 lit = ambient + direct + rim + pointLight + base.rgb * uEmissive;
+    vec3 emissive = base.rgb * uEmissive;
+    if (uHasEmissiveMap != 0) {
+        emissive += texture(uEmissiveMap, texUV).rgb * uEmissive;
+    }
+    vec3 lit = ambient + direct + rim + pointLight + emissive;
 
     // Fog
     if (uFogEnabled != 0) {
@@ -1279,9 +1322,17 @@ bool GPURenderer3D::CompileShaders() {
         m_uAlbedoMap    = glGetUniformLocation(m_MeshProg, "uAlbedoMap");
         m_uMetallicMap  = glGetUniformLocation(m_MeshProg, "uMetallicMap");
         m_uRoughnessMap = glGetUniformLocation(m_MeshProg, "uRoughnessMap");
+        m_uNormalMap    = glGetUniformLocation(m_MeshProg, "uNormalMap");
+        m_uAOMap        = glGetUniformLocation(m_MeshProg, "uAOMap");
+        m_uEmissiveMap  = glGetUniformLocation(m_MeshProg, "uEmissiveMap");
+        m_uNormalScale  = glGetUniformLocation(m_MeshProg, "uNormalScale");
+        m_uAO           = glGetUniformLocation(m_MeshProg, "uAO");
         m_uHasAlbedoMap = glGetUniformLocation(m_MeshProg, "uHasAlbedoMap");
         m_uHasMetallicMap = glGetUniformLocation(m_MeshProg, "uHasMetallicMap");
         m_uHasRoughnessMap = glGetUniformLocation(m_MeshProg, "uHasRoughnessMap");
+        m_uHasNormalMap = glGetUniformLocation(m_MeshProg, "uHasNormalMap");
+        m_uHasAOMap     = glGetUniformLocation(m_MeshProg, "uHasAOMap");
+        m_uHasEmissiveMap = glGetUniformLocation(m_MeshProg, "uHasEmissiveMap");
         m_uUVTiling     = glGetUniformLocation(m_MeshProg, "uUVTiling");
         m_uUVOffset     = glGetUniformLocation(m_MeshProg, "uUVOffset");
         m_uSpecular     = glGetUniformLocation(m_MeshProg, "uSpecular");
@@ -1307,6 +1358,7 @@ bool GPURenderer3D::CompileShaders() {
         m_uShadowOpacity = glGetUniformLocation(m_MeshProg, "uShadowOpacity");
         m_uShadowCenter = glGetUniformLocation(m_MeshProg, "uShadowCenter");
         m_uShadowExtent = glGetUniformLocation(m_MeshProg, "uShadowExtent");
+        m_uShadowScale  = glGetUniformLocation(m_MeshProg, "uShadowScale");
         m_uPointLightCount = glGetUniformLocation(m_MeshProg, "uPointLightCount");
         m_uPointLightPos = glGetUniformLocation(m_MeshProg, "uPointLightPos[0]");
         m_uPointLightColor = glGetUniformLocation(m_MeshProg, "uPointLightColor[0]");
@@ -1677,6 +1729,13 @@ void GPURenderer3D::UploadMeshIfNeeded(const Geometry::Mesh3D& mesh) {
     glEnableVertexAttribArray(3);
     glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Geometry::Vertex3D),
                           reinterpret_cast<void*>(offsetof(Geometry::Vertex3D, color)));
+    // Tangent frame used by the normal-map path in the PBR shader.
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 3, GL_FLOAT, GL_FALSE, sizeof(Geometry::Vertex3D),
+                          reinterpret_cast<void*>(offsetof(Geometry::Vertex3D, tangent)));
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 3, GL_FLOAT, GL_FALSE, sizeof(Geometry::Vertex3D),
+                          reinterpret_cast<void*>(offsetof(Geometry::Vertex3D, bitangent)));
 
     // Index buffer
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ebo);
@@ -1740,7 +1799,7 @@ void GPURenderer3D::DrawMeshPart(const Geometry::Mesh3D& mesh,
                                  size_t indexStart,
                                  size_t indexCount) {
     DrawMeshInternal(mesh, modelMatrix, camera, material, false, 0.0f, 0.0f,
-                     indexStart, indexCount);
+                     1.0f, indexStart, indexCount);
 }
 
 void GPURenderer3D::DrawWater(const Math::Vector3& position,
@@ -2037,8 +2096,14 @@ void GPURenderer3D::DrawShadow(const Geometry::Mesh3D& mesh,
     }
 
     Material3D shadowMaterial;
-    DrawMeshInternal(mesh, modelMatrix, camera, shadowMaterial, true,
-                     receiverHeight, std::clamp(opacity, 0.0f, 1.0f));
+    constexpr float passScale[] = {1.00f, 1.10f, 1.22f};
+    constexpr float passWeight[] = {0.58f, 0.28f, 0.14f};
+    const float shadowOpacity = std::clamp(opacity, 0.0f, 1.0f);
+    for (size_t pass = 0; pass < std::size(passScale); ++pass) {
+        DrawMeshInternal(mesh, modelMatrix, camera, shadowMaterial, true,
+                         receiverHeight, shadowOpacity * passWeight[pass],
+                         passScale[pass]);
+    }
 }
 
 void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
@@ -2048,6 +2113,7 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
                                       bool shadowPass,
                                       float receiverHeight,
                                       float shadowOpacity,
+                                      float shadowScale,
                                       size_t indexStart,
                                       size_t indexCount) {
     if (!m_MeshProg || mesh.vertices.empty() || mesh.indices.empty()) return;
@@ -2080,6 +2146,7 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniform1i(m_uShadowPass, shadowPass ? 1 : 0);
     glUniform1f(m_uShadowPlane, receiverHeight);
     glUniform1f(m_uShadowOpacity, shadowOpacity);
+    glUniform1f(m_uShadowScale, shadowScale);
     if (shadowPass) {
         Math::Vector3 center{0.0f, 0.0f, 0.0f};
         for (const auto& vertex : mesh.vertices) {
@@ -2123,15 +2190,18 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniform2f(m_uUVOffset, material.uvOffset.x, material.uvOffset.y);
 
     const std::shared_ptr<Texture2D> materialMaps[] = {
-        material.albedoMap, material.metallicMap, material.roughnessMap
+        material.albedoMap, material.metallicMap, material.roughnessMap,
+        material.normalMap, material.aoMap, material.emissiveMap
     };
     const GLint samplerLocations[] = {
-        m_uAlbedoMap, m_uMetallicMap, m_uRoughnessMap
+        m_uAlbedoMap, m_uMetallicMap, m_uRoughnessMap,
+        m_uNormalMap, m_uAOMap, m_uEmissiveMap
     };
     const GLint enabledLocations[] = {
-        m_uHasAlbedoMap, m_uHasMetallicMap, m_uHasRoughnessMap
+        m_uHasAlbedoMap, m_uHasMetallicMap, m_uHasRoughnessMap,
+        m_uHasNormalMap, m_uHasAOMap, m_uHasEmissiveMap
     };
-    for (GLuint unit = 0; unit < 3; ++unit) {
+    for (GLuint unit = 0; unit < std::size(materialMaps); ++unit) {
         const auto& texture = materialMaps[unit];
         const bool valid = texture && texture->IsValid();
         glActiveTexture(GL_TEXTURE0 + unit);
@@ -2141,6 +2211,8 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
         glUniform1i(enabledLocations[unit], valid ? 1 : 0);
     }
     glActiveTexture(GL_TEXTURE0);
+    glUniform1f(m_uNormalScale, material.normalScale);
+    glUniform1f(m_uAO, material.ao);
 
     glUniform3f(m_uLightDir,   m_LightDirection.x, m_LightDirection.y, m_LightDirection.z);
     glUniform3f(m_uLightColor, m_LightColor.r, m_LightColor.g, m_LightColor.b);
@@ -2199,14 +2271,17 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     GLint blendDstRgb = GL_ZERO;
     GLint blendSrcAlpha = GL_ONE;
     GLint blendDstAlpha = GL_ZERO;
+    GLboolean cullWasEnabled = GL_FALSE;
     if (shadowPass) {
         blendWasEnabled = glIsEnabled(GL_BLEND);
+        cullWasEnabled = glIsEnabled(GL_CULL_FACE);
         glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMaskWasEnabled);
         glGetIntegerv(GL_BLEND_SRC_RGB, &blendSrcRgb);
         glGetIntegerv(GL_BLEND_DST_RGB, &blendDstRgb);
         glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendSrcAlpha);
         glGetIntegerv(GL_BLEND_DST_ALPHA, &blendDstAlpha);
         glEnable(GL_BLEND);
+        glDisable(GL_CULL_FACE);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
     }
@@ -2225,6 +2300,7 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
         glDepthMask(depthMaskWasEnabled);
         glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
         if (blendWasEnabled == GL_FALSE) glDisable(GL_BLEND);
+        if (cullWasEnabled == GL_TRUE) glEnable(GL_CULL_FACE);
         glUniform1i(m_uShadowPass, 0);
     }
 }

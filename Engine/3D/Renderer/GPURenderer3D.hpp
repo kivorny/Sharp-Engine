@@ -223,6 +223,7 @@ private:
                           bool shadowPass,
                           float receiverHeight,
                           float shadowOpacity,
+                          float shadowScale = 1.0f,
                           size_t indexStart = 0,
                           size_t indexCount = 0);  // 0 = buffer inteiro
 
@@ -253,9 +254,17 @@ private:
     GLint m_uAlbedoMap      = -1;
     GLint m_uMetallicMap    = -1;
     GLint m_uRoughnessMap   = -1;
+    GLint m_uNormalMap      = -1;
+    GLint m_uAOMap          = -1;
+    GLint m_uEmissiveMap    = -1;
+    GLint m_uNormalScale    = -1;
+    GLint m_uAO             = -1;
     GLint m_uHasAlbedoMap   = -1;
     GLint m_uHasMetallicMap = -1;
     GLint m_uHasRoughnessMap = -1;
+    GLint m_uHasNormalMap   = -1;
+    GLint m_uHasAOMap       = -1;
+    GLint m_uHasEmissiveMap = -1;
     GLint m_uUVTiling       = -1;
     GLint m_uUVOffset       = -1;
     GLint m_uSpecular       = -1;
@@ -281,6 +290,7 @@ private:
     GLint m_uShadowOpacity  = -1;
     GLint m_uShadowCenter   = -1;
     GLint m_uShadowExtent   = -1;
+    GLint m_uShadowScale    = -1;
     GLint m_uPointLightCount    = -1;
     GLint m_uPointLightPos      = -1;
     GLint m_uPointLightColor    = -1;
