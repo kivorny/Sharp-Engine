@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <vector>
+#include <cstdint>
 
 using namespace Sharp;
 
@@ -1108,6 +1109,101 @@ void TestOBJParts() {
     std::cout << "  ✓ OBJ parts tests passed!" << std::endl;
 }
 
+void TestGLTFAndGLBLoading() {
+    std::cout << "[Test] glTF JSON and GLB model loading..." << std::endl;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "sharp_gltf_loader_test";
+    fs::create_directories(dir);
+
+    std::vector<std::uint8_t> binary;
+    const auto appendFloat = [&binary](float value) {
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(&value);
+        binary.insert(binary.end(), bytes, bytes + sizeof(value));
+    };
+    for (float value : {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f}) {
+        appendFloat(value);
+    }
+    for (std::uint16_t value : {0, 1, 2}) {
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(&value);
+        binary.insert(binary.end(), bytes, bytes + sizeof(value));
+    }
+    {
+        std::ofstream file(dir / "triangle.bin", std::ios::binary);
+        file.write(reinterpret_cast<const char*>(binary.data()),
+                   static_cast<std::streamsize>(binary.size()));
+    }
+
+    const auto makeJson = [](bool includeUri) {
+        std::string json =
+            R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+            R"("nodes":[{"mesh":0,"translation":[2,0,0]}],)"
+            R"("meshes":[{"name":"Triangle","primitives":[{"attributes":{"POSITION":0},)"
+            R"("indices":1,"material":0}]}],)"
+            R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.5,0.25,1,1]}}],)"
+            R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)"
+            R"({"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],)"
+            R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+            R"({"buffer":0,"byteOffset":36,"byteLength":6}],)";
+        json += includeUri
+            ? R"("buffers":[{"uri":"triangle.bin","byteLength":42}]})"
+            : R"("buffers":[{"byteLength":42}]})";
+        return json;
+    };
+    {
+        std::ofstream file(dir / "triangle.gltf");
+        file << makeJson(true);
+    }
+    const Loaders::OBJResult gltf = Loaders::Load3DModel((dir / "triangle.gltf").string());
+    assert(gltf.success);
+    assert(gltf.mesh.vertices.size() == 3);
+    assert(gltf.mesh.indices == std::vector<std::uint32_t>({0, 1, 2}));
+    assert(gltf.parts.size() == 1 && gltf.parts[0].name == "Triangle");
+    assert(std::abs(gltf.mesh.vertices[0].position.x - 2.0f) < 1e-5f);
+    const auto tint = Renderer::Color::FromRGBA8(gltf.mesh.vertices[0].color);
+    assert(std::abs(tint.r - 0.5f) < 0.01f);
+    assert(std::abs(tint.g - 0.25f) < 0.01f);
+
+    std::string json = makeJson(false);
+    while (json.size() % 4 != 0) json.push_back(' ');
+    std::vector<std::uint8_t> glb;
+    const auto appendU32 = [&glb](std::uint32_t value) {
+        glb.push_back(static_cast<std::uint8_t>(value & 0xff));
+        glb.push_back(static_cast<std::uint8_t>((value >> 8) & 0xff));
+        glb.push_back(static_cast<std::uint8_t>((value >> 16) & 0xff));
+        glb.push_back(static_cast<std::uint8_t>((value >> 24) & 0xff));
+    };
+    const std::size_t paddedBinarySize = (binary.size() + 3) & ~std::size_t(3);
+    appendU32(0x46546c67);
+    appendU32(2);
+    appendU32(static_cast<std::uint32_t>(12 + 8 + json.size() +
+                                         8 + paddedBinarySize));
+    appendU32(static_cast<std::uint32_t>(json.size()));
+    appendU32(0x4e4f534a);
+    glb.insert(glb.end(), json.begin(), json.end());
+    appendU32(static_cast<std::uint32_t>(paddedBinarySize));
+    appendU32(0x004e4942);
+    glb.insert(glb.end(), binary.begin(), binary.end());
+    glb.resize(glb.size() + paddedBinarySize - binary.size(), 0);
+    {
+        std::ofstream file(dir / "triangle.glb", std::ios::binary);
+        file.write(reinterpret_cast<const char*>(glb.data()),
+                   static_cast<std::streamsize>(glb.size()));
+    }
+    const Loaders::OBJResult binaryGltf = Loaders::Load3DModel((dir / "triangle.glb").string());
+    assert(binaryGltf.success);
+    assert(binaryGltf.mesh.vertices.size() == 3);
+    assert(std::abs(binaryGltf.mesh.vertices[1].position.x - 3.0f) < 1e-5f);
+    assert(binaryGltf.mesh.parts.size() == 1);
+
+    {
+        std::ofstream invalid(dir / "invalid.glb", std::ios::binary);
+        invalid << "not a glb";
+    }
+    assert(!Loaders::Load3DModel((dir / "invalid.glb").string()).success);
+    fs::remove_all(dir);
+    std::cout << "  ✓ glTF and GLB loading tests passed!" << std::endl;
+}
+
 void TestWaterBuoyancyAndImpact() {
     std::cout << "[Test] Water buoyancy by density + impact events..." << std::endl;
 
@@ -1661,6 +1757,7 @@ void RunEngine3DTests() {
     TestMesh3D();
     TestOBJMaterialsAndBounds();
     TestOBJParts();
+    TestGLTFAndGLBLoading();
     TestMeshPrimitives();
     TestDepthBuffer();
     TestSoftwareRenderer3D();

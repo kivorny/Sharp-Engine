@@ -1,7 +1,7 @@
 #pragma once
 
 // ============================================================
-//  OBJLoader — carrega arquivos .obj em Mesh3D
+//  Loaders 3D — carrega arquivos OBJ, STL, PLY e glTF em Mesh3D.
 //  Pure C++ / STL — zero dependências externas.
 //
 //  Suporte:
@@ -16,9 +16,8 @@
 //             material, há uma única parte com o nome do arquivo.
 //             O .obj NÃO tem ossos/armature: se um grupo se chamar
 //             "armature", "bone", "esqueleto" etc., o editor mostra o
-//             filho como "Esqueleto", mas é só o nome — esqueleto de
-//             verdade (com animação) só virá com um loader de formato
-//             que tenha ossos (FBX/GLTF, fora deste escopo).
+//             filho como "Esqueleto", mas é só o nome; animação e rig
+//             não são importados pelos loaders atuais.
 //    mtllib / usemtl  → materiais .mtl (cor difusa Kd, ambiente Ka,
 //                       especular Ks, brilho Ns, opacidade d e map_Kd)
 //    # comentários
@@ -98,6 +97,7 @@ Geometry::Mesh3D LoadOBJOrThrow(const std::string& filePath);
 
 OBJResult LoadSTL(const std::string& filePath);
 OBJResult LoadPLY(const std::string& filePath);
+OBJResult LoadGLTF(const std::string& filePath);
 OBJResult Load3DModel(const std::string& filePath);
 
 } // namespace Sharp::Loaders

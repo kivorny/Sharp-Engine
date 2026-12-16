@@ -867,15 +867,7 @@ bool EditorView::IsModel3DFile(const std::string& fileName) {
     std::string lowerName = fileName;
     std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const std::string exts[] = {
-        ".obj", ".fbx", ".gltf", ".glb", ".mesh3d", ".sharp3d",
-        ".3ds", ".dae", ".stl", ".ply", ".x", ".3mf", ".blend",
-        ".usd", ".usda", ".usdc", ".usdz", ".vrm", ".bvh", ".skp",
-        ".c4d", ".max", ".ma", ".mb", ".lwo", ".lws", ".wrl",
-        ".x3d", ".x3db", ".off", ".pmx", ".pmd", ".abc", ".vox",
-        ".mqo", ".ase", ".b3d", ".nif", ".md2", ".md3", ".md5",
-        ".smd", ".iqm", ".gltf2", ".bin"
-    };
+    const std::string exts[] = {".obj", ".gltf", ".glb", ".stl", ".ply"};
     for (const auto& ext : exts) {
 
         if (lowerName.size() >= ext.size() &&
@@ -5269,9 +5261,8 @@ void EditorView::RenderMeshPreview(int width, int height) {
 }
 
 bool EditorView::AddPreviewMeshToScene(const std::string& displayName) {
-    // Só adiciona o que foi carregado de verdade. Antes, formatos sem
-    // loader (.fbx, .gltf...) também adicionavam — e a viewport mostrava
-    // um cubo no lugar do modelo, sem nenhum aviso.
+    // Só adiciona o que foi carregado de verdade para evitar substituir
+    // formatos sem loader por um cubo na viewport.
     if (!m_PreviewMeshLoaded) {
         m_Functions.AddLog("[ERROR] Não foi possível adicionar o modelo: a prévia não carregou.");
         return false;
@@ -5351,7 +5342,8 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         if (dot != std::string::npos) ext = m_PreviewMeshPath.substr(dot);
         for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
-    const bool hasNativePreview = ext == ".obj" || ext == ".stl" || ext == ".ply";
+    const bool hasNativePreview = ext == ".obj" || ext == ".stl" || ext == ".ply" ||
+                                  ext == ".gltf" || ext == ".glb";
 
     // ── Carrega o mesh (lazy) ─────────────────────────────────
     if (!m_PreviewMeshLoaded && !m_PreviewMeshError) {
@@ -5374,7 +5366,7 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         } else {
             m_PreviewMeshError = true;
             m_PreviewErrorMessage = "Formato sem loader: " + ext +
-                " não é suportado ainda (só .obj, .stl e .ply).";
+                " não é suportado ainda (formatos aceitos: .obj, .stl, .ply, .gltf e .glb).";
         }
     }
 
@@ -5647,9 +5639,7 @@ void EditorView::RenderMeshPreviewModal(float scale) {
 
         ImGui::SameLine(0.0f, btnGap);
 
-        // Só adiciona o que carregou de verdade: formatos sem loader
-        // (.fbx, .gltf...) antes adicionavam e a viewport mostrava um
-        // cubo no lugar do modelo, sem nenhum aviso.
+        // Só permite adicionar o modelo depois que o carregamento terminou.
         const bool canAdd = m_PreviewMeshLoaded;
         if (!canAdd) ImGui::BeginDisabled();
         ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.0f, 0.62f, 0.76f, 1.0f));

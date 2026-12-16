@@ -4,6 +4,7 @@
 // ============================================================
 
 #include "Engine/3D/Loaders/OBJLoader.hpp"
+#include "Engine/3D/Loaders/GLTFLoader.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -685,6 +686,7 @@ OBJResult Load3DModel(const std::string& filePath) {
     if (extension == ".obj") return LoadOBJ(filePath);
     if (extension == ".stl") return LoadSTL(filePath);
     if (extension == ".ply") return LoadPLY(filePath);
+    if (extension == ".gltf" || extension == ".glb") return LoadGLTF(filePath);
     return MakeLoadError("Formato 3D nao possui um loader integrado: " + extension);
 }
 
