@@ -41,6 +41,9 @@ GPURenderer3D::~GPURenderer3D() = default;
 bool GPURenderer3D::Begin(int, int) { return false; }
 void GPURenderer3D::End() {}
 void GPURenderer3D::QueueMeshRelease(const Geometry::Mesh3D&) {}
+std::size_t GPURenderer3D::GetMeshMemoryUsage(const Geometry::Mesh3D&) const noexcept {
+    return 0;
+}
 void GPURenderer3D::Clear(const Color&) {}
 void GPURenderer3D::SetLightDirection(const Math::Vector3& direction) noexcept {
     const float length = direction.Length();
@@ -1458,6 +1461,13 @@ bool GPURenderer3D::Begin(int width, int height) {
 
 void GPURenderer3D::QueueMeshRelease(const Geometry::Mesh3D& mesh) {
     m_PendingMeshReleases.insert(&mesh);
+}
+
+std::size_t GPURenderer3D::GetMeshMemoryUsage(
+    const Geometry::Mesh3D& mesh) const noexcept {
+    if (!m_MeshCache.contains(&mesh)) return 0;
+    return mesh.vertices.size() * sizeof(Geometry::Vertex3D) +
+           mesh.indices.size() * sizeof(std::uint32_t);
 }
 
 void GPURenderer3D::ReleaseQueuedMeshes() {

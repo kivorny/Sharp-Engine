@@ -46,7 +46,9 @@ namespace {
 
 constexpr float kDegToRad = 0.01745329252f;
 
-std::size_t EstimateStreamedMeshBytes(const Loaders::OBJResult& result) {
+std::size_t EstimateStreamedMeshBytes(
+    const Loaders::OBJResult& result,
+    const Renderer::GPURenderer3D* gpuRenderer) {
     std::size_t bytes =
         result.mesh.vertices.capacity() * sizeof(Geometry::Vertex3D) +
         result.mesh.indices.capacity() * sizeof(std::uint32_t) +
@@ -63,6 +65,7 @@ std::size_t EstimateStreamedMeshBytes(const Loaders::OBJResult& result) {
     }
     bytes += result.diffuseTexturePath.capacity() +
              result.materialWarning.capacity() + result.errorMessage.capacity();
+    if (gpuRenderer) bytes += gpuRenderer->GetMeshMemoryUsage(result.mesh);
     return bytes;
 }
 
@@ -546,7 +549,7 @@ std::size_t EditorView::GetStreamedMeshBytesForTest() const noexcept {
     std::size_t bytes = 0;
     for (const auto& [assetKey, result] : m_MeshCache) {
         (void)assetKey;
-        if (result) bytes += EstimateStreamedMeshBytes(*result);
+        if (result) bytes += EstimateStreamedMeshBytes(*result, m_GPURenderer3D.get());
     }
     return bytes;
 }
@@ -733,7 +736,9 @@ void EditorView::PruneStreamedMeshes() {
     std::size_t residentBytes = 0;
     for (const auto& [assetKey, result] : m_MeshCache) {
         (void)assetKey;
-        if (result) residentBytes += EstimateStreamedMeshBytes(*result);
+        if (result) {
+            residentBytes += EstimateStreamedMeshBytes(*result, m_GPURenderer3D.get());
+        }
     }
 
     for (auto it = m_MeshCache.begin(); it != m_MeshCache.end();) {
@@ -746,7 +751,10 @@ void EditorView::PruneStreamedMeshes() {
             if (it->second && m_GPURenderer3D) {
                 m_GPURenderer3D->QueueMeshRelease(it->second->mesh);
             }
-            if (it->second) residentBytes -= EstimateStreamedMeshBytes(*it->second);
+            if (it->second) {
+                residentBytes -= EstimateStreamedMeshBytes(
+                    *it->second, m_GPURenderer3D.get());
+            }
             m_MeshLastUseFrame.erase(it->first);
             it = m_MeshCache.erase(it);
         } else {
@@ -772,7 +780,10 @@ void EditorView::PruneStreamedMeshes() {
         if (victim->second && m_GPURenderer3D) {
             m_GPURenderer3D->QueueMeshRelease(victim->second->mesh);
         }
-        if (victim->second) residentBytes -= EstimateStreamedMeshBytes(*victim->second);
+        if (victim->second) {
+            residentBytes -= EstimateStreamedMeshBytes(
+                *victim->second, m_GPURenderer3D.get());
+        }
         m_MeshLastUseFrame.erase(victim->first);
         m_MeshCache.erase(victim);
     }

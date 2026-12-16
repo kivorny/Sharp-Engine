@@ -41,9 +41,10 @@ para desenvolver, testar e publicar projetos.
 - **Editor integrado:** Project Hub, hierarquia de cenas, inspetor, viewports,
   console, gerenciamento de arquivos e Dear ImGui.
 - **World Streaming:** o viewport 3D divide o mundo em regiões de 128 unidades,
-  antecipa regiões à frente da câmera e descarrega conteúdo distante depois de
-  um período de cache. A hierarquia da cena permanece intacta. O limite do cache
-  é adaptado à RAM física e fica entre 16–128 MiB. O streaming é usado pelo editor
+  mantém uma área próxima e um cone à frente da câmera carregados, pré-carrega
+  regiões adiante e descarrega meshes CPU/GPU distantes depois de um período de
+  cache. A hierarquia da cena permanece intacta; o orçamento de 16–128 MiB
+  considera também os buffers GPU residentes. O streaming é usado pelo editor
   e não é vinculado automaticamente aos projetos exportados.
 - **Ambiente 3D:** céu, sol, estrelas, luzes pontuais e água configurável.
 - **ShScripts:** linguagem de scripts com lexer, parser, AST, runtime C++ e

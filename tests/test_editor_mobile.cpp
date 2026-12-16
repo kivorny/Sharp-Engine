@@ -112,8 +112,12 @@ int main() {
             Sharp::Math::Vector3{0.0f, 0.0f, 0.0f},
             Sharp::Math::Vector3{0.0f, 0.0f, 1.0f}, settings);
         assert(initialPlan.active.contains(WorldStreamingRegion{0, 0}));
+        assert(initialPlan.active.contains(WorldStreamingRegion{0, 2}));
+        assert(!initialPlan.active.contains(WorldStreamingRegion{2, 0}));
+        assert(initialPlan.prefetch.contains(WorldStreamingRegion{2, 1}));
         assert(initialPlan.prefetch.contains(WorldStreamingRegion{0, 3}));
         assert(!initialPlan.prefetch.contains(WorldStreamingRegion{0, -3}));
+        assert(!initialPlan.active.contains(WorldStreamingRegion{0, -3}));
         assert(WorldStreamingRegionForPosition(
                    Sharp::Math::Vector3{-0.1f, 0.0f, -128.1f}, settings.regionSize) ==
                (WorldStreamingRegion{-1, -2}));

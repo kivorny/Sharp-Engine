@@ -32,7 +32,9 @@ struct WorldStreamingRegionPlan {
 
 struct WorldStreamingSettings {
     float regionSize = 128.0f;
+    float nearbyRadius = 192.0f;
     float loadRadius = 320.0f;
+    float activeForwardThreshold = 0.70f;
     float prefetchDistance = 512.0f;
     float prefetchForwardThreshold = 0.35f;
 };

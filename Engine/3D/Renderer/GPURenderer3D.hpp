@@ -118,6 +118,8 @@ public:
                   const Camera3D& camera,
                   const Material3D& material);
     void QueueMeshRelease(const Geometry::Mesh3D& mesh);
+    [[nodiscard]] std::size_t GetMeshMemoryUsage(
+        const Geometry::Mesh3D& mesh) const noexcept;
 
     // Desenha só um trecho do buffer de índices — uma parte do modelo
     // (Mesh3D::Part: indexStart/indexCount). O editor usa isso para

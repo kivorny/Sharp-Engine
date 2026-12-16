@@ -41,7 +41,11 @@ WorldStreamingRegionPlan PlanWorldStreamingRegions(
     const WorldStreamingSettings& settings) {
     WorldStreamingRegionPlan plan;
     if (!std::isfinite(settings.regionSize) || settings.regionSize <= 0.0f ||
+        !std::isfinite(settings.nearbyRadius) || settings.nearbyRadius < 0.0f ||
         !std::isfinite(settings.loadRadius) || settings.loadRadius < 0.0f ||
+        !std::isfinite(settings.activeForwardThreshold) ||
+        settings.activeForwardThreshold < -1.0f ||
+        settings.activeForwardThreshold > 1.0f ||
         !std::isfinite(settings.prefetchDistance) ||
         settings.prefetchDistance < settings.loadRadius ||
         !std::isfinite(settings.prefetchForwardThreshold) ||
@@ -86,11 +90,6 @@ WorldStreamingRegionPlan PlanWorldStreamingRegions(
             const WorldStreamingRegion region{
                 static_cast<std::int32_t>(x), static_cast<std::int32_t>(z)};
 
-            if (distanceToRegion <= settings.loadRadius) {
-                plan.active.insert(region);
-                continue;
-            }
-
             const double centerX = minX + settings.regionSize * 0.5;
             const double centerZ = minZ + settings.regionSize * 0.5;
             const double deltaX = centerX - cameraPosition.x;
@@ -99,6 +98,12 @@ WorldStreamingRegionPlan PlanWorldStreamingRegions(
             const double forwardAlignment = distanceToCenter > 1e-6
                 ? (deltaX * forwardX + deltaZ * forwardZ) / distanceToCenter
                 : 0.0;
+            if (distanceToRegion <= settings.nearbyRadius ||
+                (distanceToRegion <= settings.loadRadius &&
+                 forwardAlignment >= settings.activeForwardThreshold)) {
+                plan.active.insert(region);
+                continue;
+            }
             if (distanceToCenter <= settings.prefetchDistance &&
                 forwardAlignment >= settings.prefetchForwardThreshold) {
                 plan.prefetch.insert(region);
