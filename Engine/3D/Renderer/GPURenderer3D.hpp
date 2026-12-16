@@ -180,6 +180,10 @@ public:
     void ClearWaterRipples() noexcept;
     // Ate 4 objetos (x, y, z, raio) para reflexo e espuma de contato.
     void SetWaterBodies(const float* xyzr, int count) noexcept;
+    // Opcional: intensidade do anel de espuma por corpo (0..1), na mesma
+    // ordem passada a SetWaterBodies. Sem chamar isso o anel fica sempre
+    // no maximo, o que fazia a espuma parecer "grudada" em objetos parados.
+    void SetWaterBodyFoam(const float* foam, int count) noexcept;
     // Profundidade do bloco de agua em metros (0 = padrao de 2 m).
     void SetWaterDepth(float depth) noexcept;
     // Quantos impactos ainda estão vivos (idade 0..4.5 s) no relógio `time`.
@@ -343,10 +347,15 @@ private:
     WaterRipple m_WaterRipples[8];
     float m_WaterBodies[16] = {};
     int m_WaterBodyCount = 0;
+    // Intensidade do anel de espuma de contato por corpo (0 = parado,
+    // 1 = em movimento rapido). Sem isso o anel ficava fixo/permanente
+    // ao redor de objetos boiando parados.
+    float m_WaterBodyFoam[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     float m_WaterDepth = 0.0f;
     GLint m_wDepth = -1;
     GLint m_wBodies = -1;
     GLint m_wBodyCount = -1;
+    GLint m_wBodyFoam = -1;
 
     // ── GPU mesh cache ────────────────────────────────────────
     struct MeshGPU {

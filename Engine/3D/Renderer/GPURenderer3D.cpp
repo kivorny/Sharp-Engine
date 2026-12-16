@@ -93,6 +93,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&, 
 void GPURenderer3D::AddWaterRipple(const Math::Vector3&, float, float) noexcept {}
 void GPURenderer3D::ClearWaterRipples() noexcept {}
 void GPURenderer3D::SetWaterBodies(const float*, int) noexcept {}
+void GPURenderer3D::SetWaterBodyFoam(const float*, int) noexcept {}
 void GPURenderer3D::SetWaterDepth(float) noexcept {}
 int GPURenderer3D::GetWaterRippleCount(float) const noexcept { return 0; }
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
@@ -749,6 +750,7 @@ uniform highp int uRippleCount;
 // Objetos na agua: xyz = centro, w = raio.
 uniform vec4 uBodies[4];
 uniform highp int uBodyCount;
+uniform float uBodyFoam[4];
 in vec3 vWorldPos;
 in vec2 vPlaneUv;
 in float vCrest;
@@ -985,7 +987,11 @@ void main() {
         if (cut > 0.0) {
             float edge = length(oc.xz) - sqrt(cut);
             float wave = 0.65 + 0.35 * sin(edge * 18.0 - uTime * 5.0);
-            contactFoam += (1.0 - smoothstep(0.02, 0.35, abs(edge))) * wave * 0.8;
+            // uBodyFoam fica perto de 0 quando o corpo esta parado, entao
+            // o anel nao fica preso/permanente — so aparece cheio quando
+            // o objeto se move ou entra na agua.
+            float activity = clamp(uBodyFoam[i], 0.0, 1.0);
+            contactFoam += (1.0 - smoothstep(0.02, 0.35, abs(edge))) * wave * mix(0.08, 0.8, activity);
         }
     }
     // So a propria agua: o fundo e o que a cena tiver embaixo, visto
@@ -1352,6 +1358,7 @@ bool GPURenderer3D::CompileShaders() {
         m_wRippleCount = glGetUniformLocation(m_WaterProg, "uRippleCount");
         m_wBodies = glGetUniformLocation(m_WaterProg, "uBodies");
         m_wBodyCount = glGetUniformLocation(m_WaterProg, "uBodyCount");
+        m_wBodyFoam = glGetUniformLocation(m_WaterProg, "uBodyFoam");
         for (int i = 0; i < 8; ++i) {
             const std::string name = "uRipples[" + std::to_string(i) + "]";
             m_wRipples[i] = glGetUniformLocation(m_WaterProg, name.c_str());
@@ -1742,6 +1749,16 @@ void GPURenderer3D::AddWaterRipple(const Math::Vector3& position,
 void GPURenderer3D::SetWaterBodies(const float* xyzr, int count) noexcept {
     m_WaterBodyCount = xyzr ? std::clamp(count, 0, 4) : 0;
     for (int i = 0; i < m_WaterBodyCount * 4; ++i) m_WaterBodies[i] = xyzr[i];
+    // Reseta a atividade: quem nao mandar SetWaterBodyFoam continua
+    // vendo o anel cheio (comportamento antigo), mas quem mandar
+    // zero para um corpo parado nao fica com a espuma grudada nele.
+    for (int i = m_WaterBodyCount; i < 4; ++i) m_WaterBodyFoam[i] = 1.0f;
+}
+
+void GPURenderer3D::SetWaterBodyFoam(const float* foam, int count) noexcept {
+    const int n = foam ? std::clamp(count, 0, 4) : 0;
+    for (int i = 0; i < n; ++i) m_WaterBodyFoam[i] = std::clamp(foam[i], 0.0f, 1.0f);
+    for (int i = n; i < 4; ++i) m_WaterBodyFoam[i] = 1.0f;
 }
 
 void GPURenderer3D::SetWaterDepth(float depth) noexcept {
@@ -1917,6 +1934,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     glUniform1i(m_wRippleCount, rippleCount);
     if (m_WaterBodyCount > 0) glUniform4fv(m_wBodies, m_WaterBodyCount, m_WaterBodies);
     glUniform1i(m_wBodyCount, m_WaterBodyCount);
+    if (m_wBodyFoam >= 0) glUniform1fv(m_wBodyFoam, 4, m_WaterBodyFoam);
 
     const GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
     GLboolean depthMaskWasEnabled = GL_TRUE;
