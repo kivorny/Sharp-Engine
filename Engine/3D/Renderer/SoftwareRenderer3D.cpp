@@ -91,6 +91,7 @@ struct ClipVertex {
     Math::Vector4 clipPosition;
     Math::Vector3 worldPosition;
     Math::Vector3 worldNormal;
+    Math::Vector2 uv;
     Color color;
 };
 
@@ -112,6 +113,7 @@ ClipVertex Interpolate(const ClipVertex& a, const ClipVertex& b, float t) {
         a.clipPosition + (b.clipPosition - a.clipPosition) * t,
         a.worldPosition + (b.worldPosition - a.worldPosition) * t,
         a.worldNormal + (b.worldNormal - a.worldNormal) * t,
+        a.uv + (b.uv - a.uv) * t,
         Color(
             a.color.r + (b.color.r - a.color.r) * t,
             a.color.g + (b.color.g - a.color.g) * t,
@@ -875,6 +877,7 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                           worldPosition.y * inverseWorldW,
                           worldPosition.z * inverseWorldW),
             normal,
+            vertex.uv,
             Color(sourceColor.r * material.albedo.r, sourceColor.g * material.albedo.g,
                   sourceColor.b * material.albedo.b, sourceColor.a * material.albedo.a)
         };
@@ -978,20 +981,38 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                         normal = normalMatrix.MultiplyDirection(geometricNormal).Normalized();
                     }
 
-                    const Color baseColor(
+                    Color baseColor(
                         vertex0.color.r * p0 + vertex1.color.r * p1 + vertex2.color.r * p2,
                         vertex0.color.g * p0 + vertex1.color.g * p1 + vertex2.color.g * p2,
                         vertex0.color.b * p0 + vertex1.color.b * p1 + vertex2.color.b * p2,
                         vertex0.color.a * p0 + vertex1.color.a * p1 + vertex2.color.a * p2
                     );
+                    const Math::Vector2 uv(
+                        (vertex0.uv.x * p0 + vertex1.uv.x * p1 + vertex2.uv.x * p2) *
+                            material.uvTiling.x + material.uvOffset.x,
+                        (vertex0.uv.y * p0 + vertex1.uv.y * p1 + vertex2.uv.y * p2) *
+                            material.uvTiling.y + material.uvOffset.y);
+                    if (material.albedoMap && material.albedoMap->IsValid()) {
+                        const Color texel = material.albedoMap->SampleBilinear(uv.x, uv.y);
+                        baseColor = Color(baseColor.r * texel.r, baseColor.g * texel.g,
+                                          baseColor.b * texel.b, baseColor.a * texel.a);
+                    }
                     const float diffuse = std::max(0.0f, Math::Vector3::Dot(normal, lightDirection));
                     const Math::Vector3 viewDirection = (camera.position - worldPosition).Normalized();
                     const Math::Vector3 halfDirection = (lightDirection + viewDirection).Normalized();
                     const float nDotV = std::max(0.001f, Math::Vector3::Dot(normal, viewDirection));
                     const float nDotH = std::max(0.0f, Math::Vector3::Dot(normal, halfDirection));
                     const float vDotH = std::max(0.0f, Math::Vector3::Dot(viewDirection, halfDirection));
-                    const float roughness = std::clamp(material.roughness, 0.04f, 1.0f);
-                    const float metallic = std::clamp(material.metallic, 0.0f, 1.0f);
+                    const float metallicSample = material.metallicMap &&
+                        material.metallicMap->IsValid()
+                        ? material.metallicMap->SampleBilinear(uv.x, uv.y).r : 1.0f;
+                    const float roughnessSample = material.roughnessMap &&
+                        material.roughnessMap->IsValid()
+                        ? material.roughnessMap->SampleBilinear(uv.x, uv.y).r : 1.0f;
+                    const float roughness = std::clamp(
+                        material.roughness * roughnessSample, 0.04f, 1.0f);
+                    const float metallic = std::clamp(
+                        material.metallic * metallicSample, 0.0f, 1.0f);
                     const float alpha = roughness * roughness;
                     const float alphaSquared = alpha * alpha;
                     const float distributionDenominator =

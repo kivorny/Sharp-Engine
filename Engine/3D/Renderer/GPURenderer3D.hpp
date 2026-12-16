@@ -118,6 +118,7 @@ public:
                   const Camera3D& camera,
                   const Material3D& material);
     void QueueMeshRelease(const Geometry::Mesh3D& mesh);
+    void QueueMaterialTextureRelease(const std::shared_ptr<Texture2D>& texture);
     [[nodiscard]] std::size_t GetMeshMemoryUsage(
         const Geometry::Mesh3D& mesh) const noexcept;
 
@@ -249,6 +250,14 @@ private:
     GLint m_uAlbedo         = -1;
     GLint m_uMetallic       = -1;
     GLint m_uRoughness      = -1;
+    GLint m_uAlbedoMap      = -1;
+    GLint m_uMetallicMap    = -1;
+    GLint m_uRoughnessMap   = -1;
+    GLint m_uHasAlbedoMap   = -1;
+    GLint m_uHasMetallicMap = -1;
+    GLint m_uHasRoughnessMap = -1;
+    GLint m_uUVTiling       = -1;
+    GLint m_uUVOffset       = -1;
     GLint m_uSpecular       = -1;
     GLint m_uEmissive       = -1;
     GLint m_uLightDir       = -1;
@@ -290,6 +299,8 @@ private:
     // Texturas do editor subidas para a GPU (chave: o Texture2D da CPU).
     std::unordered_map<const Texture2D*, GLuint> m_BillboardTextures;
     GLuint UploadBillboardTexture(const Texture2D& texture);
+    std::unordered_map<const Texture2D*, GLuint> m_MaterialTextures;
+    GLuint UploadMaterialTexture(const Texture2D& texture);
 
     // ── Grid/Line uniform locations ───────────────────────────
     GLint m_gVP             = -1;
@@ -369,6 +380,7 @@ private:
     // keyed by address of Mesh3D (simple cache; invalidated on resize)
     std::unordered_map<const void*, MeshGPU> m_MeshCache;
     std::unordered_set<const void*> m_PendingMeshReleases;
+    std::unordered_set<const Texture2D*> m_PendingMaterialTextureReleases;
 
     // ── Fullscreen quad (for sky) ─────────────────────────────
     GLuint m_QuadVBO = 0;

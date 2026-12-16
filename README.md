@@ -35,7 +35,8 @@ para desenvolver, testar e publicar projetos.
 ## Recursos
 
 - **Jogos 2D e 3D:** matemática, transformações, física, colisão, cenas,
-  materiais, iluminação e modelos OBJ, STL, PLY e glTF 2.0 (.gltf/.glb).
+  materiais, iluminação e modelos OBJ com MTL (`map_Kd`, `map_Pm`, `map_Pr`),
+  STL, PLY e glTF 2.0 (.gltf/.glb).
 - **Renderização:** renderizador por software e renderizador OpenGL ES 3,
   framebuffer, texturas, profundidade e câmeras 2D/3D.
 - **Editor integrado:** Project Hub, hierarquia de cenas, inspetor, viewports,

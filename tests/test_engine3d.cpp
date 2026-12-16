@@ -5,10 +5,41 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <vector>
 #include <cstdint>
 
+#ifndef SHARP_COMBINED_TESTS
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#endif
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
+#include "Engine/Vendor/stb_image_write.h"
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
 using namespace Sharp;
+
+namespace {
+
+bool WriteTestPNG(const std::filesystem::path& path,
+                  const std::vector<std::uint8_t>& pixels,
+                  int width, int height, int channels = 4) {
+    return stbi_write_png(path.string().c_str(), width, height, channels,
+                          pixels.data(), width * channels) != 0;
+}
+
+bool WriteTestJPG(const std::filesystem::path& path,
+                  const std::vector<std::uint8_t>& pixels,
+                  int width, int height, int channels = 3) {
+    return stbi_write_jpg(path.string().c_str(), width, height, channels,
+                          pixels.data(), 100) != 0;
+}
+
+} // namespace
 
 void TestVector3Math() {
     std::cout << "[Test] 3D Vector3 Math..." << std::endl;
@@ -939,14 +970,16 @@ void TestOBJMaterialsAndBounds() {
     const fs::path dir = fs::temp_directory_path() / "sharp_obj_mtl_test";
     fs::create_directories(dir);
 
-    // .mtl com duas cores e uma textura (arquivo vazio, só para existir).
+    // .mtl com duas cores e uma textura PNG válida.
     {
         std::ofstream mtl(dir / "test.mtl");
         mtl << "newmtl Vermelho\nKd 1.0 0.0 0.0\nKa 0.2 0.0 0.0\n"
             << "map_Kd tex.png\n"
             << "newmtl Azul\nKd 0.0 0.0 1.0\n";
     }
-    { std::ofstream tex(dir / "tex.png"); tex << "x"; }
+    if (!WriteTestPNG(dir / "tex.png", {255, 255, 255, 255}, 1, 1)) {
+        throw std::runtime_error("Could not write OBJ material test PNG.");
+    }
     {
         std::ofstream obj(dir / "test.obj");
         obj << "mtllib test.mtl\n"
@@ -1014,6 +1047,107 @@ void TestOBJMaterialsAndBounds() {
 
     fs::remove_all(dir);
     std::cout << "  ✓ OBJ materials and bounds tests passed!" << std::endl;
+}
+
+void TestOBJPBRTextures() {
+    std::cout << "[Test] OBJ MTL PBR maps, relative paths and UV coordinates..." << std::endl;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "sharp_obj_pbr_textures_test";
+    fs::create_directories(dir / "materials");
+    fs::create_directories(dir / "textures");
+
+    if (!WriteTestPNG(dir / "textures" / "albedo map.png",
+                      {255, 0, 0, 255, 0, 255, 0, 255,
+                       0, 0, 255, 255, 255, 255, 255, 255}, 2, 2) ||
+        !WriteTestJPG(dir / "textures" / "metallic.jpg",
+                      {64, 64, 64}, 1, 1) ||
+        !WriteTestPNG(dir / "textures" / "roughness.png",
+                      {204, 204, 204, 255}, 1, 1)) {
+        throw std::runtime_error("Could not write OBJ PBR map test images.");
+    }
+
+    {
+        std::ofstream mtl(dir / "materials" / "surface library.mtl");
+        mtl << "newmtl PaintedSurface\n"
+            << "Kd 0.8 0.7 0.6\nPm 0.75\nPr 0.4\n"
+            << "map_Kd -s 1 1 1 \"../textures/albedo map.png\"\n"
+            << "map_Pm \"../textures/metallic.jpg\"\n"
+            << "map_Pr \"../textures/roughness.png\"\n"
+            << "newmtl PlainSurface\nKd 0.2 0.3 0.4\n";
+    }
+    {
+        std::ofstream obj(dir / "textured.obj");
+        obj << "mtllib \"materials/surface library.mtl\"\n"
+            << "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+            << "v 2 0 0\nv 3 0 0\nv 2 1 0\n"
+            << "vt 0 0\nvt 1 0\nvt 0 1\n"
+            << "vt 0.25 0.25\nvt 0.75 0.25\nvt 0.25 0.75\n"
+            << "g combined\nusemtl PaintedSurface\nf 1/1 2/2 3/3\n"
+            << "usemtl PlainSurface\nf 4/4 5/5 6/6\n";
+    }
+
+    const Loaders::OBJResult result = Loaders::LoadOBJ((dir / "textured.obj").string());
+    assert(result.success);
+    assert(result.materials.size() == 2);
+    const auto& painted = result.materials[0];
+    assert(painted.hasDiffuseTexture && painted.diffuseTexture &&
+           painted.diffuseTexture->IsValid());
+    assert(painted.hasMetallicTexture && painted.metallicTexture &&
+           painted.metallicTexture->IsValid());
+    assert(painted.hasRoughnessTexture && painted.roughnessTexture &&
+           painted.roughnessTexture->IsValid());
+    assert(painted.diffuseTexture->GetWidth() == 2);
+    assert(std::abs(painted.metallicTexture->GetPixelColor(0, 0).r - 64.0f / 255.0f) < 0.08f);
+    assert(std::abs(painted.roughnessTexture->GetPixelColor(0, 0).r - 0.8f) < 0.01f);
+    assert(std::abs(painted.metallic - 0.75f) < 1e-5f);
+    assert(std::abs(painted.roughness - 0.4f) < 1e-5f);
+    assert(result.diffuseTextureExists);
+    assert(result.diffuseTexturePath.find("textures/albedo map.png") != std::string::npos);
+    assert(result.parts.size() == 1);
+    assert(result.materialRanges.size() == 2);
+    assert(result.materialRanges[0].materialIndex == 0);
+    assert(result.materialRanges[1].materialIndex == 1);
+    assert(result.materialRanges[0].indexCount == 3);
+    assert(result.materialRanges[1].indexCount == 3);
+    assert(result.mesh.vertices.size() == 6);
+    assert(result.mesh.vertices[1].uv == Math::Vector2(1.0f, 0.0f));
+    assert(result.mesh.vertices[3].uv == Math::Vector2(0.25f, 0.25f));
+
+    auto framebuffer = std::make_shared<Renderer::Framebuffer>(
+        64, 64, Renderer::Color::Black);
+    auto depthBuffer = std::make_shared<Renderer::DepthBuffer>(64, 64);
+    Renderer::SoftwareRenderer3D renderer(framebuffer, depthBuffer);
+    renderer.SetCullMode(Renderer::CullMode::None);
+    renderer.SetAmbientIntensity(1.0f);
+    renderer.SetDiffuseStrength(0.0f);
+    renderer.SetToneMappingEnabled(false);
+    renderer.SetGammaCorrectionEnabled(false);
+    Renderer::Camera3D camera;
+    camera.position = {0.0f, 0.0f, 3.0f};
+    camera.target = Math::Vector3::Zero;
+    camera.aspectRatio = 1.0f;
+    camera.farPlane = 10.0f;
+    Geometry::Mesh3D triangle(
+        {Geometry::Vertex3D({-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f},
+                            {0.0f, 0.0f}),
+         Geometry::Vertex3D({1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f},
+                            {0.0f, 0.0f}),
+         Geometry::Vertex3D({0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f},
+                            {0.0f, 0.0f})},
+        {0, 1, 2});
+    Renderer::Material3D renderMaterial;
+    renderMaterial.albedoMap = painted.diffuseTexture;
+    renderMaterial.metallic = painted.metallic;
+    renderMaterial.metallicMap = painted.metallicTexture;
+    renderMaterial.roughness = painted.roughness;
+    renderMaterial.roughnessMap = painted.roughnessTexture;
+    renderer.Clear(Renderer::Color::Black, 1.0f);
+    renderer.DrawMesh(triangle, Math::Matrix4x4::Identity(), camera, renderMaterial);
+    const Renderer::Color renderedCenter = framebuffer->GetPixelColor(32, 32);
+    assert(renderedCenter.b > renderedCenter.r + 0.1f);
+
+    fs::remove_all(dir);
+    std::cout << "  ✓ OBJ PBR map tests passed!" << std::endl;
 }
 
 void TestOBJParts() {
@@ -1756,6 +1890,7 @@ void RunEngine3DTests() {
     TestTransform3D();
     TestMesh3D();
     TestOBJMaterialsAndBounds();
+    TestOBJPBRTextures();
     TestOBJParts();
     TestGLTFAndGLBLoading();
     TestMeshPrimitives();

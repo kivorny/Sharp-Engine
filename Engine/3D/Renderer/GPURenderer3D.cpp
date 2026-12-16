@@ -41,6 +41,8 @@ GPURenderer3D::~GPURenderer3D() = default;
 bool GPURenderer3D::Begin(int, int) { return false; }
 void GPURenderer3D::End() {}
 void GPURenderer3D::QueueMeshRelease(const Geometry::Mesh3D&) {}
+void GPURenderer3D::QueueMaterialTextureRelease(
+    const std::shared_ptr<Texture2D>&) {}
 std::size_t GPURenderer3D::GetMeshMemoryUsage(const Geometry::Mesh3D&) const noexcept {
     return 0;
 }
@@ -138,11 +140,13 @@ uniform float uShadowPlane;
 out vec3 vWorldPos;
 out vec3 vNormal;
 out vec4 vColor;
+out vec2 vUV;
 
 void main() {
     vec4 worldPos = uModel * vec4(aPosition, 1.0);
     vNormal   = normalize(mat3(uNormalMat) * aNormal);
     vColor    = aColor;
+    vUV       = aTexCoord;
     if (uShadowPass != 0 && abs(uLightDir.y) > 0.0001) {
         float distanceToPlane = (uShadowPlane - worldPos.y) / uLightDir.y;
         if (distanceToPlane > 0.0) {
@@ -165,12 +169,21 @@ precision highp float;
 in vec3 vWorldPos;
 in vec3 vNormal;
 in vec4 vColor;
+in vec2 vUV;
 
 uniform vec4  uAlbedo;
 uniform float uMetallic;
 uniform float uRoughness;
 uniform float uSpecular;
 uniform float uEmissive;
+uniform sampler2D uAlbedoMap;
+uniform sampler2D uMetallicMap;
+uniform sampler2D uRoughnessMap;
+uniform int uHasAlbedoMap;
+uniform int uHasMetallicMap;
+uniform int uHasRoughnessMap;
+uniform vec2 uUVTiling;
+uniform vec2 uUVOffset;
 
 uniform vec3  uLightDir;
 uniform vec3  uLightColor;
@@ -232,14 +245,20 @@ void main() {
     vec3 V = normalize(uCameraPos - vWorldPos);
     vec3 H = normalize(L + V);
 
+    vec2 texUV = vUV * uUVTiling + uUVOffset;
     vec4 base = vColor * uAlbedo;
+    if (uHasAlbedoMap != 0) base *= texture(uAlbedoMap, texUV);
 
     float nDotL = max(dot(N, L), 0.0);
     float nDotV = max(dot(N, V), 0.001);
     float nDotH = max(dot(N, H), 0.0);
     float vDotH = max(dot(V, H), 0.0);
-    float roughness = clamp(uRoughness, 0.04, 1.0);
-    float metallic = clamp(uMetallic, 0.0, 1.0);
+    float roughnessSample = uHasRoughnessMap != 0
+        ? texture(uRoughnessMap, texUV).r : 1.0;
+    float metallicSample = uHasMetallicMap != 0
+        ? texture(uMetallicMap, texUV).r : 1.0;
+    float roughness = clamp(uRoughness * roughnessSample, 0.04, 1.0);
+    float metallic = clamp(uMetallic * metallicSample, 0.0, 1.0);
 
     // GGX normal distribution with Schlick-Smith visibility.
     float alpha = roughness * roughness;
@@ -1257,6 +1276,14 @@ bool GPURenderer3D::CompileShaders() {
         m_uAlbedo       = glGetUniformLocation(m_MeshProg, "uAlbedo");
         m_uMetallic     = glGetUniformLocation(m_MeshProg, "uMetallic");
         m_uRoughness    = glGetUniformLocation(m_MeshProg, "uRoughness");
+        m_uAlbedoMap    = glGetUniformLocation(m_MeshProg, "uAlbedoMap");
+        m_uMetallicMap  = glGetUniformLocation(m_MeshProg, "uMetallicMap");
+        m_uRoughnessMap = glGetUniformLocation(m_MeshProg, "uRoughnessMap");
+        m_uHasAlbedoMap = glGetUniformLocation(m_MeshProg, "uHasAlbedoMap");
+        m_uHasMetallicMap = glGetUniformLocation(m_MeshProg, "uHasMetallicMap");
+        m_uHasRoughnessMap = glGetUniformLocation(m_MeshProg, "uHasRoughnessMap");
+        m_uUVTiling     = glGetUniformLocation(m_MeshProg, "uUVTiling");
+        m_uUVOffset     = glGetUniformLocation(m_MeshProg, "uUVOffset");
         m_uSpecular     = glGetUniformLocation(m_MeshProg, "uSpecular");
         m_uEmissive     = glGetUniformLocation(m_MeshProg, "uEmissive");
         m_uLightDir     = glGetUniformLocation(m_MeshProg, "uLightDir");
@@ -1397,6 +1424,11 @@ void GPURenderer3D::DestroyShaders() {
         if (tex) glDeleteTextures(1, &tex);
     }
     m_BillboardTextures.clear();
+    for (auto& [key, tex] : m_MaterialTextures) {
+        (void)key;
+        if (tex) glDeleteTextures(1, &tex);
+    }
+    m_MaterialTextures.clear();
     if (m_BillboardVAO) glDeleteVertexArrays(1, &m_BillboardVAO);
     if (m_BillboardVBO) glDeleteBuffers(1, &m_BillboardVBO);
     m_BillboardVAO = 0;
@@ -1463,6 +1495,11 @@ void GPURenderer3D::QueueMeshRelease(const Geometry::Mesh3D& mesh) {
     m_PendingMeshReleases.insert(&mesh);
 }
 
+void GPURenderer3D::QueueMaterialTextureRelease(
+    const std::shared_ptr<Texture2D>& texture) {
+    if (texture) m_PendingMaterialTextureReleases.insert(texture.get());
+}
+
 std::size_t GPURenderer3D::GetMeshMemoryUsage(
     const Geometry::Mesh3D& mesh) const noexcept {
     if (!m_MeshCache.contains(&mesh)) return 0;
@@ -1480,6 +1517,13 @@ void GPURenderer3D::ReleaseQueuedMeshes() {
         m_MeshCache.erase(mesh);
     }
     m_PendingMeshReleases.clear();
+    for (const Texture2D* key : m_PendingMaterialTextureReleases) {
+        const auto texture = m_MaterialTextures.find(key);
+        if (texture == m_MaterialTextures.end()) continue;
+        if (texture->second) glDeleteTextures(1, &texture->second);
+        m_MaterialTextures.erase(texture);
+    }
+    m_PendingMaterialTextureReleases.clear();
 }
 
 void GPURenderer3D::End() {
@@ -2075,6 +2119,28 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniform1f(m_uRoughness, material.roughness);
     glUniform1f(m_uSpecular,  material.specular);
     glUniform1f(m_uEmissive,  material.emissive);
+    glUniform2f(m_uUVTiling, material.uvTiling.x, material.uvTiling.y);
+    glUniform2f(m_uUVOffset, material.uvOffset.x, material.uvOffset.y);
+
+    const std::shared_ptr<Texture2D> materialMaps[] = {
+        material.albedoMap, material.metallicMap, material.roughnessMap
+    };
+    const GLint samplerLocations[] = {
+        m_uAlbedoMap, m_uMetallicMap, m_uRoughnessMap
+    };
+    const GLint enabledLocations[] = {
+        m_uHasAlbedoMap, m_uHasMetallicMap, m_uHasRoughnessMap
+    };
+    for (GLuint unit = 0; unit < 3; ++unit) {
+        const auto& texture = materialMaps[unit];
+        const bool valid = texture && texture->IsValid();
+        glActiveTexture(GL_TEXTURE0 + unit);
+        glBindTexture(GL_TEXTURE_2D,
+                      valid ? UploadMaterialTexture(*texture) : 0);
+        glUniform1i(samplerLocations[unit], static_cast<GLint>(unit));
+        glUniform1i(enabledLocations[unit], valid ? 1 : 0);
+    }
+    glActiveTexture(GL_TEXTURE0);
 
     glUniform3f(m_uLightDir,   m_LightDirection.x, m_LightDirection.y, m_LightDirection.z);
     glUniform3f(m_uLightColor, m_LightColor.r, m_LightColor.g, m_LightColor.b);
@@ -2385,6 +2451,23 @@ GLuint GPURenderer3D::UploadBillboardTexture(const Texture2D& texture) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
     m_BillboardTextures.emplace(&texture, tex);
+    return tex;
+}
+
+GLuint GPURenderer3D::UploadMaterialTexture(const Texture2D& texture) {
+    const auto it = m_MaterialTextures.find(&texture);
+    if (it != m_MaterialTextures.end()) return it->second;
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, texture.GetWidth(), texture.GetHeight(),
+                 0, GL_RGBA, GL_UNSIGNED_BYTE, texture.GetData());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    m_MaterialTextures.emplace(&texture, tex);
     return tex;
 }
 

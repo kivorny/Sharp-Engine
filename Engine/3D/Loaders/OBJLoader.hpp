@@ -18,19 +18,12 @@
 //             "armature", "bone", "esqueleto" etc., o editor mostra o
 //             filho como "Esqueleto", mas é só o nome; animação e rig
 //             não são importados pelos loaders atuais.
-//    mtllib / usemtl  → materiais .mtl (cor difusa Kd, ambiente Ka,
-//                       especular Ks, brilho Ns, opacidade d e map_Kd)
+//    mtllib / usemtl  → materiais .mtl (cores, opacidade e mapas PBR)
 //    # comentários
 //
-//  Cor de material: a cor difusa (Kd) de cada material é aplicada
-//  na cor por vértice da malha, então ela aparece tanto na prévia
-//  quanto na viewport — os renderizadores multiplicam a cor do
-//  vértice pelo albedo do material e não amostram texturas.
-//  A textura difusa (map_Kd) é apenas localizada e validada:
-//  o caminho resolvido vai em OBJResult::diffuseTexturePath e a
-//  prévia avisa quando ela existe ou quando o arquivo não foi
-//  encontrado. Amostragem de textura por pixel ainda não existe
-//  nos renderizadores e fica como trabalho futuro.
+//  Kd continua sendo aplicada na cor por vértice. map_Kd, map_Pm e
+//  map_Pr são carregados para os canais PBR correspondentes; os caminhos
+//  dos mapas são resolvidos em relação ao arquivo .mtl.
 //
 //  Se o arquivo não tiver normais (vn) elas são calculadas
 //  automaticamente por face (flat shading).
@@ -39,8 +32,10 @@
 // ============================================================
 
 #include "Engine/3D/Geometry/Mesh3D.hpp"
+#include "Engine/2D/Renderer/Texture2D.hpp"
 #include <string>
 #include <vector>
+#include <memory>
 
 namespace Sharp::Loaders {
 
@@ -52,10 +47,21 @@ struct OBJMaterial {
     float specular[3] = {0.0f, 0.0f, 0.0f};  // Ks
     float shininess   = 0.0f;                 // Ns
     float opacity     = 1.0f;                 // d (ou 1 - Tr)
-    // Arquivo da textura difusa (map_Kd) como escrito no .mtl,
-    // relativo à pasta do .mtl. "" quando não há textura.
+    float metallic    = 0.0f;                 // Pm
+    float roughness   = 0.85f;                // Pr
+    // Arquivos dos mapas como escritos no .mtl e caminhos resolvidos.
     std::string diffuseTextureFile;
+    std::string metallicTextureFile;
+    std::string roughnessTextureFile;
+    std::string diffuseTexturePath;
+    std::string metallicTexturePath;
+    std::string roughnessTexturePath;
     bool hasDiffuseTexture = false;
+    bool hasMetallicTexture = false;
+    bool hasRoughnessTexture = false;
+    std::shared_ptr<Renderer::Texture2D> diffuseTexture;
+    std::shared_ptr<Renderer::Texture2D> metallicTexture;
+    std::shared_ptr<Renderer::Texture2D> roughnessTexture;
 };
 
 // Uma parte do modelo: trecho contíguo de `mesh.indices` com o nome
@@ -68,6 +74,12 @@ struct OBJPart {
     size_t indexCount = 0;
 };
 
+struct OBJMaterialRange {
+    size_t indexStart = 0;
+    size_t indexCount = 0;
+    int materialIndex = -1;
+};
+
 struct OBJResult {
     Geometry::Mesh3D mesh;
     bool  success = false;
@@ -76,6 +88,9 @@ struct OBJResult {
     // `mesh.parts` carrega a mesma lista, para a viewport desenhar
     // cada parte separadamente sem precisar recarregar o arquivo.
     std::vector<OBJPart> parts;
+    // Intervalos contíguos por material, permitindo desenhar grupos que
+    // contenham mais de um usemtl sem perder a hierarquia de partes.
+    std::vector<OBJMaterialRange> materialRanges;
     // Materiais do .mtl, na ordem em que foram definidos (vazio
     // quando o .obj não referencia nenhum mtllib).
     std::vector<OBJMaterial> materials;

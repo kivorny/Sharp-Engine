@@ -54,6 +54,7 @@ std::size_t EstimateStreamedMeshBytes(
         result.mesh.indices.capacity() * sizeof(std::uint32_t) +
         result.mesh.parts.capacity() * sizeof(Geometry::Mesh3D::Part) +
         result.parts.capacity() * sizeof(Loaders::OBJPart) +
+        result.materialRanges.capacity() * sizeof(Loaders::OBJMaterialRange) +
         result.materials.capacity() * sizeof(Loaders::OBJMaterial);
     for (const auto& lod : result.mesh.lodLevels) {
         bytes += lod.indices.capacity() * sizeof(std::uint32_t);
@@ -61,12 +62,44 @@ std::size_t EstimateStreamedMeshBytes(
     for (const auto& part : result.mesh.parts) bytes += part.name.capacity();
     for (const auto& part : result.parts) bytes += part.name.capacity();
     for (const auto& material : result.materials) {
-        bytes += material.name.capacity() + material.diffuseTextureFile.capacity();
+        bytes += material.name.capacity() + material.diffuseTextureFile.capacity() +
+                 material.metallicTextureFile.capacity() +
+                 material.roughnessTextureFile.capacity() +
+                 material.diffuseTexturePath.capacity() +
+                 material.metallicTexturePath.capacity() +
+                 material.roughnessTexturePath.capacity();
+        if (material.diffuseTexture) bytes += material.diffuseTexture->GetByteSize();
+        if (material.metallicTexture) bytes += material.metallicTexture->GetByteSize();
+        if (material.roughnessTexture) bytes += material.roughnessTexture->GetByteSize();
     }
     bytes += result.diffuseTexturePath.capacity() +
              result.materialWarning.capacity() + result.errorMessage.capacity();
     if (gpuRenderer) bytes += gpuRenderer->GetMeshMemoryUsage(result.mesh);
     return bytes;
+}
+
+Renderer::Material3D CreateOBJRenderMaterial(
+    const Loaders::OBJMaterial& source, const Renderer::Color& albedo,
+    float specular) {
+    Renderer::Material3D material;
+    material.albedo = albedo;
+    material.metallic = source.metallic;
+    material.roughness = source.roughness;
+    material.specular = specular;
+    material.albedoMap = source.diffuseTexture;
+    material.metallicMap = source.metallicTexture;
+    material.roughnessMap = source.roughnessTexture;
+    return material;
+}
+
+void QueueOBJTextureReleases(Renderer::GPURenderer3D* renderer,
+                             const Loaders::OBJResult& result) {
+    if (!renderer) return;
+    for (const auto& material : result.materials) {
+        renderer->QueueMaterialTextureRelease(material.diffuseTexture);
+        renderer->QueueMaterialTextureRelease(material.metallicTexture);
+        renderer->QueueMaterialTextureRelease(material.roughnessTexture);
+    }
 }
 
 // Gizmo de transformar: eixos do mundo e cores padrão (X vermelho,
@@ -529,6 +562,7 @@ void EditorView::ClearStreamedMeshes() {
         (void)assetKey;
         if (result && m_GPURenderer3D) {
             m_GPURenderer3D->QueueMeshRelease(result->mesh);
+            QueueOBJTextureReleases(m_GPURenderer3D.get(), *result);
         }
     }
     m_MeshCache.clear();
@@ -750,6 +784,7 @@ void EditorView::PruneStreamedMeshes() {
         if (unused && expired) {
             if (it->second && m_GPURenderer3D) {
                 m_GPURenderer3D->QueueMeshRelease(it->second->mesh);
+                QueueOBJTextureReleases(m_GPURenderer3D.get(), *it->second);
             }
             if (it->second) {
                 residentBytes -= EstimateStreamedMeshBytes(
@@ -779,6 +814,7 @@ void EditorView::PruneStreamedMeshes() {
         if (victim == m_MeshCache.end()) break;
         if (victim->second && m_GPURenderer3D) {
             m_GPURenderer3D->QueueMeshRelease(victim->second->mesh);
+            QueueOBJTextureReleases(m_GPURenderer3D.get(), *victim->second);
         }
         if (victim->second) {
             residentBytes -= EstimateStreamedMeshBytes(
@@ -2464,10 +2500,12 @@ void EditorView::RenderEngineScene3D(int width, int height) {
 
                     // ── Escolhe mesh: .obj do disco ou cubo padrão ──────────────
                     const Geometry::Mesh3D* meshToUse = &m_CubeMesh;
+                    const Loaders::OBJResult* objResult = nullptr;
                     if (!node->meshPath.empty()) {
                         auto it = m_MeshCache.find(node->meshPath);
                         if (it != m_MeshCache.end()) {
-                            meshToUse = &it->second->mesh;
+                            objResult = it->second.get();
+                            meshToUse = &objResult->mesh;
                             m_MeshLastUseFrame[node->meshPath] = m_EditorFrame;
                         }
                     }
@@ -2479,11 +2517,38 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                     // só o trecho dela; o raiz (-1) desenha o mesh todo.
                     // Parte inválida (arquivo mudou depois de salvo)
                     // cai no mesh inteiro, para o modelo não sumir.
+                    size_t drawStart = 0;
+                    size_t drawCount = meshToUse->indices.size();
                     if (node->meshPartIndex >= 0 &&
                         node->meshPartIndex < static_cast<int>(meshToUse->parts.size())) {
                         const auto& part = meshToUse->parts[static_cast<size_t>(node->meshPartIndex)];
+                        drawStart = part.indexStart;
+                        drawCount = part.indexCount;
+                    }
+                    if (objResult && !objResult->materialRanges.empty()) {
+                        const size_t drawEnd = drawStart + drawCount;
+                        for (const auto& range : objResult->materialRanges) {
+                            const size_t start = std::max(drawStart, range.indexStart);
+                            const size_t end = std::min(
+                                drawEnd, range.indexStart + range.indexCount);
+                            if (start >= end) continue;
+                            Renderer::Material3D material = nodeMaterial;
+                            if (range.materialIndex >= 0 &&
+                                range.materialIndex <
+                                    static_cast<int>(objResult->materials.size())) {
+                                material = CreateOBJRenderMaterial(
+                                    objResult->materials[
+                                        static_cast<size_t>(range.materialIndex)],
+                                    nodeMaterial.albedo, nodeMaterial.specular);
+                            }
+                            renderer->DrawMeshPart(*meshToUse, modelMatrix, camera,
+                                                   material, start, end - start);
+                        }
+                    } else if (node->meshPartIndex >= 0 &&
+                               node->meshPartIndex <
+                                   static_cast<int>(meshToUse->parts.size())) {
                         renderer->DrawMeshPart(*meshToUse, modelMatrix, camera, nodeMaterial,
-                                               part.indexStart, part.indexCount);
+                                               drawStart, drawCount);
                     } else {
                         renderer->DrawMesh(*meshToUse, modelMatrix, camera, nodeMaterial);
                     }
@@ -5253,7 +5318,24 @@ void EditorView::RenderMeshPreview(int width, int height) {
     material.albedo = Renderer::Color(1.0f, 1.0f, 1.0f, 1.0f);
     material.roughness = 0.6f;
     material.specular = 0.3f;
-    m_PreviewRenderer->DrawMesh(m_PreviewMeshResource->mesh, model, camera, material);
+    if (m_PreviewMeshResource->materialRanges.empty()) {
+        m_PreviewRenderer->DrawMesh(m_PreviewMeshResource->mesh, model, camera, material);
+    } else {
+        for (const auto& range : m_PreviewMeshResource->materialRanges) {
+            Renderer::Material3D rangeMaterial = material;
+            if (range.materialIndex >= 0 &&
+                range.materialIndex <
+                    static_cast<int>(m_PreviewMeshResource->materials.size())) {
+                rangeMaterial = CreateOBJRenderMaterial(
+                    m_PreviewMeshResource->materials[
+                        static_cast<size_t>(range.materialIndex)],
+                    material.albedo, material.specular);
+            }
+            m_PreviewRenderer->DrawMeshPart(
+                m_PreviewMeshResource->mesh, model, camera, rangeMaterial,
+                range.indexStart, range.indexCount);
+        }
+    }
 
     std::memcpy(m_PreviewTexture->GetData(), m_PreviewFramebuffer->GetData(),
                 m_PreviewFramebuffer->GetByteSize());
@@ -5594,7 +5676,7 @@ void EditorView::RenderMeshPreviewModal(float scale) {
                     (m_PreviewMaterialCount == 1 ? " cor (MTL)" : " cores (MTL)");
                 if (!m_PreviewDiffuseTexture.empty()) {
                     mat += "  -  Textura: " + m_PreviewDiffuseTexture +
-                        (m_PreviewDiffuseTextureExists ? " (nao aplicada)"
+                        (m_PreviewDiffuseTextureExists ? " (aplicada)"
                                                        : " (arquivo nao encontrado)");
                 }
                 ImGui::TextDisabled("%s", mat.c_str());

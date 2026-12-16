@@ -18,6 +18,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <iomanip>
 
 namespace Sharp::Loaders {
 
@@ -104,6 +105,15 @@ static std::string TrimCopy(const std::string& s) {
     return s.substr(first, last - first + 1);
 }
 
+static std::string WithoutInlineComment(const std::string& line) {
+    bool quoted = false;
+    for (size_t i = 0; i < line.size(); ++i) {
+        if (line[i] == '"') quoted = !quoted;
+        else if (line[i] == '#' && !quoted) return line.substr(0, i);
+    }
+    return line;
+}
+
 // Pasta de um caminho ("Assets/3D/modelo.obj" → "Assets/3D/"), "" sem pasta.
 static std::string DirectoryOf(const std::string& path) {
     const size_t slash = path.find_last_of("/\\");
@@ -120,6 +130,68 @@ static std::string FileStem(const std::string& path) {
     return base;
 }
 
+static std::string ResolveRelativePath(const std::string& directory,
+                                       const std::string& path) {
+    std::filesystem::path resolved(path);
+    if (resolved.is_relative()) resolved = std::filesystem::path(directory) / resolved;
+    return resolved.lexically_normal().string();
+}
+
+static std::string ParseMapFilename(const std::string& value) {
+    std::istringstream stream(value);
+    stream >> std::ws;
+    if (stream.peek() == '"') {
+        std::string filename;
+        stream >> std::quoted(filename);
+        return filename;
+    }
+
+    std::string option;
+    while (true) {
+        stream >> std::ws;
+        const auto optionPosition = stream.tellg();
+        if (!(stream >> option)) break;
+        if (option.empty() || option.front() != '-') {
+            stream.clear();
+            stream.seekg(optionPosition);
+            std::string filename;
+            std::getline(stream, filename);
+            filename = TrimCopy(filename);
+            if (filename.size() >= 2 && filename.front() == '"' &&
+                filename.back() == '"') {
+                filename = filename.substr(1, filename.size() - 2);
+            }
+            return filename;
+        }
+
+        int argumentCount = 1;
+        bool numericArguments = false;
+        if (option == "-s" || option == "-o" || option == "-t") {
+            argumentCount = 3;
+            numericArguments = true;
+        } else if (option == "-mm") {
+            argumentCount = 2;
+            numericArguments = true;
+        }
+
+        for (int i = 0; i < argumentCount; ++i) {
+            const auto position = stream.tellg();
+            std::string argument;
+            if (!(stream >> argument)) break;
+            if (numericArguments) {
+                char* end = nullptr;
+                std::strtof(argument.c_str(), &end);
+                if (end == argument.c_str() || *end != '\0') {
+                    stream.clear();
+                    stream.seekg(position);
+                    break;
+                }
+            }
+        }
+    }
+    return {};
+}
+
 struct MTLData {
     std::vector<OBJMaterial> list;                 // na ordem definida no .mtl
     std::unordered_map<std::string, size_t> byName;
@@ -133,7 +205,50 @@ static bool ParseFloats(std::istringstream& stream, float* out, int count) {
     return true;
 }
 
-// Lê um .mtl. Nunca lança: arquivo ausente só marca found=false.
+static std::shared_ptr<Renderer::Texture2D> LoadMTLTexture(
+    const std::string& path) {
+    auto texture = Renderer::Texture2D::LoadFromFile(path);
+    if (!texture || !texture->IsValid()) return texture;
+
+    const int32_t width = texture->GetWidth();
+    const int32_t height = texture->GetHeight();
+    const size_t rowSize = static_cast<size_t>(width) * 4;
+    std::vector<uint8_t> pixels = texture->GetPixelBuffer();
+    for (int32_t y = 0; y < height / 2; ++y) {
+        const size_t top = static_cast<size_t>(y) * rowSize;
+        const size_t bottom = static_cast<size_t>(height - 1 - y) * rowSize;
+        for (size_t x = 0; x < rowSize; ++x) {
+            std::swap(pixels[top + x], pixels[bottom + x]);
+        }
+    }
+    return std::make_shared<Renderer::Texture2D>(
+        width, height, std::move(pixels));
+}
+
+static void SetMap(OBJMaterial& material, const std::string& keyword,
+                  const std::string& filename, const std::string& mtlDirectory) {
+    if (filename.empty()) return;
+    const std::string resolved = ResolveRelativePath(mtlDirectory, filename);
+    auto texture = LoadMTLTexture(resolved);
+    if (keyword == "map_Kd") {
+        material.diffuseTextureFile = filename;
+        material.diffuseTexturePath = resolved;
+        material.hasDiffuseTexture = true;
+        material.diffuseTexture = std::move(texture);
+    } else if (keyword == "map_Pm") {
+        material.metallicTextureFile = filename;
+        material.metallicTexturePath = resolved;
+        material.hasMetallicTexture = true;
+        material.metallicTexture = std::move(texture);
+    } else {
+        material.roughnessTextureFile = filename;
+        material.roughnessTexturePath = resolved;
+        material.hasRoughnessTexture = true;
+        material.roughnessTexture = std::move(texture);
+    }
+}
+
+// Lê um .mtl. Arquivo ausente só marca found=false.
 static MTLData LoadMTLFile(const std::string& path) {
     MTLData data;
     std::ifstream file(path);
@@ -144,6 +259,7 @@ static MTLData LoadMTLFile(const std::string& path) {
     OBJMaterial* current = nullptr;
     while (std::getline(file, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        line = WithoutInlineComment(line);
         std::istringstream stream(line);
         std::string keyword;
         if (!(stream >> keyword)) continue;
@@ -179,19 +295,53 @@ static MTLData LoadMTLFile(const std::string& path) {
         } else if (keyword == "Tr") {
             float tr = 0.0f;
             if (stream >> tr) current->opacity = 1.0f - tr;
-        } else if (keyword == "map_Kd") {
-            // Opções ("-s 1 1 1 ...") vêm antes; o arquivo é o último token.
-            std::string token, last;
-            while (stream >> token) last = token;
-            if (!last.empty()) {
-                if (last.size() >= 2 && last.front() == '"' && last.back() == '"')
-                    last = last.substr(1, last.size() - 2);
-                current->diffuseTextureFile = last;
-                current->hasDiffuseTexture = true;
-            }
+        } else if (keyword == "Pm") {
+            stream >> current->metallic;
+        } else if (keyword == "Pr") {
+            stream >> current->roughness;
+        } else if (keyword == "map_Kd" || keyword == "map_Pm" || keyword == "map_Pr") {
+            std::string optionsAndFilename;
+            std::getline(stream, optionsAndFilename);
+            SetMap(*current, keyword, ParseMapFilename(optionsAndFilename),
+                   DirectoryOf(path));
         }
     }
     return data;
+}
+
+static std::vector<std::string> ParseMaterialLibraries(const std::string& value) {
+    std::vector<std::string> libraries;
+    std::istringstream stream(value);
+    std::string library;
+    while (stream >> std::quoted(library)) {
+        if (!library.empty()) libraries.push_back(library);
+    }
+    return libraries;
+}
+
+static void MergeMaterials(MTLData& destination, MTLData&& source) {
+    destination.found = destination.found || source.found;
+    for (auto& material : source.list) {
+        const auto existing = destination.byName.find(material.name);
+        if (existing == destination.byName.end()) {
+            destination.byName.emplace(material.name, destination.list.size());
+            destination.list.push_back(std::move(material));
+        } else {
+            destination.list[existing->second] = std::move(material);
+        }
+    }
+}
+
+static void AppendTextureWarning(std::string& warning, const char* channel,
+                                 const std::string& path,
+                                 const std::shared_ptr<Renderer::Texture2D>& texture) {
+    if (path.empty() || (texture && texture->IsValid())) return;
+    if (!warning.empty()) warning += " ";
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(path, ec);
+    warning += exists
+        ? "Textura '" + path + "' invalida no canal " + channel + "."
+        : "Textura '" + path + "' nao encontrada no canal " + channel + ".";
 }
 
 static uint32_t ColorFromRGB(float r, float g, float b, float a) {
@@ -262,7 +412,7 @@ OBJResult LoadOBJ(const std::string& filePath) {
         std::string partKey;
     };
     std::vector<ObjFace> faces;
-    std::string mtlLibFile;        // mtllib (primeiro encontrado)
+    std::vector<std::string> mtlLibFiles;
     std::string currentMaterial;   // usemtl ativo
     std::string currentObject;     // `o` ativo ("" = nenhum)
     std::string currentGroup;      // `g` ativo ("" = nenhum)
@@ -279,6 +429,7 @@ OBJResult LoadOBJ(const std::string& filePath) {
     while (std::getline(file, line)) {
         // Remove \r (Windows line endings)
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        line = WithoutInlineComment(line);
         if (line.empty()) continue;
 
         const char* p = line.c_str();
@@ -361,10 +512,8 @@ OBJResult LoadOBJ(const std::string& filePath) {
         }
         // ── mtllib ───────────────────────────────────────────
         else if (std::strncmp(p, "mtllib", 6) == 0 && (p[6] == ' ' || p[6] == '\t')) {
-            if (mtlLibFile.empty()) {
-                std::string name(p + 7);
-                mtlLibFile = TrimCopy(name);
-            }
+            auto libraries = ParseMaterialLibraries(p + 7);
+            mtlLibFiles.insert(mtlLibFiles.end(), libraries.begin(), libraries.end());
         }
         // ── usemtl ───────────────────────────────────────────
         else if (std::strncmp(p, "usemtl", 6) == 0 && (p[6] == ' ' || p[6] == '\t')) {
@@ -384,29 +533,30 @@ OBJResult LoadOBJ(const std::string& filePath) {
     // Carrega depois do parse do .obj porque o usemtl pode citar
     // um material definido em qualquer ponto do .mtl.
     MTLData mtl;
-    if (!mtlLibFile.empty()) {
-        const std::string objDir = DirectoryOf(filePath);
-        const std::string mtlPath = objDir + mtlLibFile;
-        mtl = LoadMTLFile(mtlPath);
-        result.materials = mtl.list;
-        if (!mtl.found) {
-            result.materialWarning = "Arquivo .mtl '" + mtlLibFile +
-                "' nao encontrado — modelo sem cores de material.";
-        } else {
-            // Textura difusa do primeiro material que referencia uma.
-            for (const auto& mat : mtl.list) {
-                if (!mat.hasDiffuseTexture) continue;
-                result.diffuseTexturePath = DirectoryOf(mtlPath) + mat.diffuseTextureFile;
-                std::error_code ec;
-                result.diffuseTextureExists =
-                    std::filesystem::exists(result.diffuseTexturePath, ec);
-                if (!result.diffuseTextureExists) {
-                    result.materialWarning = "Textura '" + mat.diffuseTextureFile +
-                        "' nao encontrada — modelo sem textura.";
-                }
-                break;
-            }
+    const std::string objDirectory = DirectoryOf(filePath);
+    for (const auto& library : mtlLibFiles) {
+        const std::string mtlPath = ResolveRelativePath(objDirectory, library);
+        MTLData loaded = LoadMTLFile(mtlPath);
+        if (!loaded.found) {
+            if (!result.materialWarning.empty()) result.materialWarning += " ";
+            result.materialWarning += "Arquivo .mtl '" + mtlPath +
+                "' nao encontrado.";
         }
+        MergeMaterials(mtl, std::move(loaded));
+    }
+    result.materials = mtl.list;
+    for (const auto& mat : result.materials) {
+        if (result.diffuseTexturePath.empty() && mat.hasDiffuseTexture) {
+            result.diffuseTexturePath = mat.diffuseTexturePath;
+            result.diffuseTextureExists = mat.diffuseTexture &&
+                                          mat.diffuseTexture->IsValid();
+        }
+        AppendTextureWarning(result.materialWarning, "Albedo",
+                             mat.diffuseTexturePath, mat.diffuseTexture);
+        AppendTextureWarning(result.materialWarning, "Metallic",
+                             mat.metallicTexturePath, mat.metallicTexture);
+        AppendTextureWarning(result.materialWarning, "Roughness",
+                             mat.roughnessTexturePath, mat.roughnessTexture);
     }
 
     // ── Montagem de vértices deduplicados ─────────────────────
@@ -490,6 +640,7 @@ OBJResult LoadOBJ(const std::string& filePath) {
     // Fan-triangulation: f v0 v1 v2 v3... → (v0,v1,v2), (v0,v2,v3), ...
     // Uma parte por vez, na ordem do arquivo.
     std::vector<OBJPart> parts;
+    std::vector<OBJMaterialRange> materialRanges;
     for (const auto& key : partOrder) {
         OBJPart part;
         part.name = key.empty() ? "Modelo" : key;
@@ -500,15 +651,24 @@ OBJResult LoadOBJ(const std::string& filePath) {
             for (size_t k = 1; k + 1 < face->indices.size(); ++k) {
                 uint32_t ik  = getOrAdd(face->indices[k], matIndex);
                 uint32_t ik1 = getOrAdd(face->indices[k + 1], matIndex);
-                indices.push_back(i0);
-                indices.push_back(ik);
-                indices.push_back(ik1);
+                for (const uint32_t index : {i0, ik, ik1}) {
+                    if (materialRanges.empty() ||
+                        materialRanges.back().materialIndex != matIndex ||
+                        materialRanges.back().indexStart +
+                            materialRanges.back().indexCount != indices.size()) {
+                        materialRanges.push_back(
+                            OBJMaterialRange{indices.size(), 0, matIndex});
+                    }
+                    indices.push_back(index);
+                    ++materialRanges.back().indexCount;
+                }
             }
         }
         part.indexCount = indices.size() - part.indexStart;
         parts.push_back(std::move(part));
     }
     result.parts = parts;
+    result.materialRanges = std::move(materialRanges);
 
     if (indices.empty()) {
         result.errorMessage = "Nenhuma face valida no arquivo: " + filePath;
