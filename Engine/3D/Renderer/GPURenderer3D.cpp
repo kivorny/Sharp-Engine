@@ -347,7 +347,7 @@ void main() {
     float sunVisibility = uSunShadowEnabled != 0
         ? shadowVisibility(vSunShadowCoord, uShadowMap, N, L) : 1.0;
     sunVisibility = mix(1.0, sunVisibility,
-                        clamp(uShadowStrength * 0.72, 0.0, 0.9));
+                        clamp(uShadowStrength, 0.0, 1.0));
     vec3 direct = (diffuse + specular * uSpecStr) *
                   nDotL * uDiffuse * uLightColor * sunVisibility;
     vec3 rim = base.rgb * pow(1.0 - nDotV, 3.0) *
@@ -372,7 +372,7 @@ void main() {
             atten *= smoothstep(uPointLightCosAngle[i], cosInner, cosA);
         }
         float nDotLp = max(dot(N, Lp), 0.0);
-        vec3 Hp = normalize(Lp + V);
+        vec3 Hp = normalize(Lp + V + vec3(0.00001));
         float nDotHp = max(dot(N, Hp), 0.0);
         vec3 diffP = (1.0 - fresnel) * (1.0 - metallic) * base.rgb / 3.14159265 * nDotLp;
         vec3 specP = vec3(pow(nDotHp, uShininess)) * uSpecStr * nDotLp;
@@ -380,7 +380,7 @@ void main() {
             i == uShadowedPointLightIndex
             ? shadowVisibility(vSpotShadowCoord, uSpotShadowMap, N, Lp) : 1.0;
         pointVisibility = mix(1.0, pointVisibility,
-                              clamp(uShadowStrength * 0.72, 0.0, 0.9));
+                              clamp(uShadowStrength, 0.0, 1.0));
         pointLight += (diffP + specP) * atten * uPointLightColor[i] *
                       uDiffuse * pointVisibility;
     }

@@ -2325,9 +2325,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->SetTime(m_SkyTime);
 #endif
     renderer->SetLightDirection(-sky.sunDirection);
-#if SHARP_EDITOR_HAS_GPU_3D
     renderer->SetShadowStrength(sky.shadowStrength);
-#endif
     // Cor da luz: base quente do sol tingida pela cor escolhida no nó
     // do sol (sky.sunColor vem do Sky3D). Sem sol visível, cai para a
     // cor do horizonte, como antes.
@@ -2460,7 +2458,6 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     }
     renderer->SetPointLights(pointLights);
 
-#if SHARP_EDITOR_HAS_GPU_3D
     std::vector<Renderer::ShadowCaster3D> shadowCasters;
     if (root) {
         std::function<void(const std::shared_ptr<Functions::SceneNode>&,
@@ -2517,7 +2514,6 @@ void EditorView::RenderEngineScene3D(int width, int height) {
         }
     }
     renderer->RenderShadowMaps(shadowCasters, camera);
-#endif
 
     std::vector<std::pair<std::shared_ptr<Functions::SceneNode>, Math::Matrix4x4>> waterNodes;
     if (root) {

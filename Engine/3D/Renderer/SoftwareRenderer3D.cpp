@@ -997,6 +997,9 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                         baseColor = Color(baseColor.r * texel.r, baseColor.g * texel.g,
                                           baseColor.b * texel.b, baseColor.a * texel.a);
                     }
+                    const float shadowStrength = std::clamp(m_ShadowStrength, 0.0f, 1.0f);
+                    const float sunVisibility = 1.0f - shadowStrength * (1.0f -
+                        m_ShadowOcclusion.Visibility(worldPosition, normal, lightDirection));
                     const float diffuse = std::max(0.0f, Math::Vector3::Dot(normal, lightDirection));
                     const Math::Vector3 viewDirection = (camera.position - worldPosition).Normalized();
                     const Math::Vector3 halfDirection = (lightDirection + viewDirection).Normalized();
@@ -1055,7 +1058,8 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                         const float specularPoint = std::pow(nDotHalf, m_Shininess) *
                             m_SpecularStrength * nDotLight;
                         const float scale = attenuation * m_DiffuseStrength *
-                            light.intensity;
+                            light.intensity * (1.0f - shadowStrength * (1.0f -
+                                m_ShadowOcclusion.Visibility(worldPosition, normal, lightDirection, distance)));
                         pointLight.r += (baseColor.r * diffusePoint + specularPoint) *
                             scale * light.color.x;
                         pointLight.g += (baseColor.g * diffusePoint + specularPoint) *
@@ -1064,7 +1068,7 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                             scale * light.color.z;
                     }
                     const float diffuseLighting = std::clamp(
-                        m_AmbientIntensity + m_DiffuseStrength * diffuse *
+                        m_AmbientIntensity + sunVisibility * m_DiffuseStrength * diffuse *
                             (1.0f - fresnel) * (1.0f - metallic),
                         0.0f, 1.0f);
                     const float hemiWeight = std::clamp(normal.y * 0.5f + 0.5f, 0.0f, 1.0f);
@@ -1078,15 +1082,15 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
                     Color litColor(
                         baseColor.r * (diffuseLighting * m_LightColor.r +
                                        m_AmbientIntensity * hemiR * 0.22f + rim) +
-                            specular * m_LightColor.r +
+                            sunVisibility * specular * m_LightColor.r +
                             baseColor.r * material.emissive + pointLight.r,
                         baseColor.g * (diffuseLighting * m_LightColor.g +
                                        m_AmbientIntensity * hemiG * 0.22f + rim) +
-                            specular * m_LightColor.g +
+                            sunVisibility * specular * m_LightColor.g +
                             baseColor.g * material.emissive + pointLight.g,
                         baseColor.b * (diffuseLighting * m_LightColor.b +
                                        m_AmbientIntensity * hemiB * 0.22f + rim) +
-                            specular * m_LightColor.b +
+                            sunVisibility * specular * m_LightColor.b +
                             baseColor.b * material.emissive + pointLight.b,
                         baseColor.a
                     );
@@ -1116,6 +1120,28 @@ void SoftwareRenderer3D::DrawTriangleInternal(const Geometry::Vertex3D& v0,
     for (size_t i = 1; i + 1 < clippedVertexCount; ++i) {
         rasterizeTriangle(clippedPolygon[0], clippedPolygon[i], clippedPolygon[i + 1]);
     }
+}
+
+void SoftwareRenderer3D::RenderShadowMaps(
+    const std::vector<ShadowCaster3D>& casters, const Camera3D&) {
+    m_ShadowOcclusion.Clear();
+    for (const auto& caster : casters) {
+        if (!caster.mesh) continue;
+        const auto& mesh = *caster.mesh;
+        const size_t start = caster.indexCount == 0 ? 0 : caster.indexStart;
+        if (start >= mesh.indices.size()) continue;
+        const size_t count = caster.indexCount == 0 ? mesh.indices.size()
+            : std::min(caster.indexCount, mesh.indices.size() - start);
+        for (size_t i = start; i + 2 < start + count; i += 3) {
+            const auto a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2];
+            if (a >= mesh.vertices.size() || b >= mesh.vertices.size() || c >= mesh.vertices.size()) continue;
+            m_ShadowOcclusion.AddTriangle(
+                caster.modelMatrix.MultiplyPoint(mesh.vertices[a].position),
+                caster.modelMatrix.MultiplyPoint(mesh.vertices[b].position),
+                caster.modelMatrix.MultiplyPoint(mesh.vertices[c].position));
+        }
+    }
+    m_ShadowOcclusion.Build();
 }
 
 void SoftwareRenderer3D::SetPointLights(const std::vector<PointLight3D>& lights) {

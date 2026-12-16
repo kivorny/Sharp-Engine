@@ -4,6 +4,8 @@
 #include "Engine/2D/Renderer/Color.hpp"
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Engine/3D/Renderer/Material3D.hpp"
+#include "Engine/3D/Renderer/ShadowCaster3D.hpp"
+#include "Engine/3D/Renderer/ShadowOcclusion3D.hpp"
 #include "Engine/3D/Renderer/PointLight3D.hpp"
 #include "Engine/3D/Renderer/Sky.hpp"
 #include "Engine/3D/Math/Vector3.hpp"
@@ -48,10 +50,16 @@ public:
     void SetLightDirection(const Math::Vector3& dir) noexcept { m_LightDirection = dir.Normalized(); }
     [[nodiscard]] Math::Vector3 GetLightDirection() const noexcept { return m_LightDirection; }
     void SetLightColor(const Color& color) noexcept { m_LightColor = color; }
+    void SetShadowStrength(float strength) noexcept {
+        if (std::isfinite(strength)) m_ShadowStrength = std::clamp(strength, 0.0f, 2.0f);
+    }
     [[nodiscard]] Color GetLightColor() const noexcept { return m_LightColor; }
     // Luzes de ponto/cone dos nodes Light3D (até kMaxPointLights;
     // as demais são ignoradas). Valem para os meshes desenhados
     // depois desta chamada, até a próxima.
+    // Build world-space occluders once before drawing the scene.
+    void RenderShadowMaps(const std::vector<ShadowCaster3D>& casters, const Camera3D& camera);
+
     void SetPointLights(const std::vector<PointLight3D>& lights);
     [[nodiscard]] const std::vector<PointLight3D>& GetPointLights() const noexcept { return m_PointLights; }
 
@@ -206,6 +214,8 @@ private:
     Math::Vector3 m_LightDirection{0.40824829f, -0.81649658f, 0.40824829f};
     Color m_LightColor{1.0f, 1.0f, 1.0f, 1.0f};
     std::vector<PointLight3D> m_PointLights;
+    ShadowOcclusion3D m_ShadowOcclusion;
+    float m_ShadowStrength = 1.0f;
     float m_AmbientIntensity = 0.2f;
     float m_DiffuseStrength = 0.8f;
     float m_SpecularStrength = 0.12f;

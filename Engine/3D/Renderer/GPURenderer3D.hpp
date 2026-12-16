@@ -8,6 +8,7 @@
 // ============================================================
 
 #include "Engine/3D/Renderer/Material3D.hpp"
+#include "Engine/3D/Renderer/ShadowCaster3D.hpp"
 #include "Engine/3D/Renderer/PointLight3D.hpp"
 #include "Engine/3D/Renderer/Sky.hpp"
 #include "Engine/3D/Math/Vector3.hpp"
@@ -29,13 +30,6 @@ using GLuint = std::uint32_t;
 using GLint = std::int32_t;
 using GLenum = std::uint32_t;
 using GLsizei = std::int32_t;
-
-struct ShadowCaster3D {
-    const Geometry::Mesh3D* mesh = nullptr;
-    Math::Matrix4x4 modelMatrix;
-    size_t indexStart = 0;
-    size_t indexCount = 0;
-};
 
 // ── Fog (same struct as SoftwareRenderer3D) ──────────────────
 // FogSettings is already declared in Sky.hpp; reuse it.

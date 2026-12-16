@@ -16,6 +16,121 @@ class GPUShaderTests(unittest.TestCase):
     def test_water_color_follows_uniforms(self):
         asyncio.run(self.check_water_color())
 
+    _mesh_pixels = None
+
+    def mesh_pixels(self):
+        if GPUShaderTests._mesh_pixels is None:
+            GPUShaderTests._mesh_pixels = asyncio.run(self.check_mesh_lighting())
+        return GPUShaderTests._mesh_pixels
+
+    def test_wall_blocks_direct_sunlight(self):
+        pixels = self.mesh_pixels()
+        self.assertGreater(pixels['sun'][0], 60, pixels)
+        self.assertLessEqual(max(pixels['blocked'][:3]), 1, pixels)
+        self.assertEqual(pixels['disabled'], pixels['sun'], pixels)
+
+    def test_textured_obj_material_receives_shadows(self):
+        pixels = self.mesh_pixels()
+        self.assertLessEqual(max(pixels['textured'][:3]), 1, pixels)
+
+    def test_light3d_illuminates_without_sunlight(self):
+        pixels = self.mesh_pixels()
+        self.assertGreater(pixels['local'][1], 60, pixels)
+        self.assertLessEqual(pixels['local'][0], 1, pixels)
+        self.assertLessEqual(pixels['local'][2], 1, pixels)
+
+    async def check_mesh_lighting(self):
+        source = (Path(__file__).resolve().parents[1] /
+                  'Engine/3D/Renderer/GPURenderer3D.cpp').read_text()
+        shaders = dict(re.findall(
+            r'static const char\* (k\w+) = R"GLSL\((.*?)\)GLSL";', source, re.S))
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page(viewport={'width': 1280, 'height': 1800})
+                pixels = await page.evaluate(r'''(sources) => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = 32;
+                    const gl = canvas.getContext('webgl2', {preserveDrawingBuffer: true});
+                    if (!gl) throw new Error('WebGL 2 unavailable');
+                    const program = name => {
+                        const p = gl.createProgram();
+                        for (const [type, suffix] of [[gl.VERTEX_SHADER, 'Vert'], [gl.FRAGMENT_SHADER, 'Frag']]) {
+                            const shader = gl.createShader(type);
+                            gl.shaderSource(shader, sources['k' + name + suffix]);
+                            gl.compileShader(shader);
+                            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+                            gl.attachShader(p, shader);
+                        }
+                        gl.linkProgram(p);
+                        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+                        return p;
+                    };
+                    const mesh = program('Mesh'), shadow = program('Shadow');
+                    const identity = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+                    const lightVP = [1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,0,1];
+                    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+                    const buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+                    const vertices = z => new Float32Array([-1,-1,z, 1,-1,z, 1,1,z, -1,-1,z, 1,1,z, -1,1,z]);
+                    gl.bufferData(gl.ARRAY_BUFFER, vertices(0), gl.DYNAMIC_DRAW);
+                    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+                    gl.vertexAttrib3f(1,0,0,1); gl.vertexAttrib2f(2,0,0);
+                    gl.vertexAttrib4f(3,1,1,1,1); gl.vertexAttrib3f(4,1,0,0); gl.vertexAttrib3f(5,0,1,0);
+                    const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture);
+                    gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,32,32,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);
+                    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+                    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+                    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+                    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+                    const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+                    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,texture,0);
+                    gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+                    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('Shadow FBO incomplete');
+                    const matrix = (p,n,v) => gl.uniformMatrix4fv(gl.getUniformLocation(p,n),false,v);
+                    const f = (n,v) => gl.uniform1f(gl.getUniformLocation(mesh,n),v);
+                    const i = (n,v) => gl.uniform1i(gl.getUniformLocation(mesh,n),v);
+                    const v3 = (n,v) => gl.uniform3fv(gl.getUniformLocation(mesh,n),v);
+                    function render(blocked, local, strength=1, textured=false) {
+                        gl.bindFramebuffer(gl.FRAMEBUFFER,fbo); gl.viewport(0,0,32,32);
+                        gl.enable(gl.DEPTH_TEST); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
+                        if (blocked) {
+                            gl.useProgram(shadow); matrix(shadow,'uModel',identity); matrix(shadow,'uLightVP',lightVP);
+                            gl.bufferData(gl.ARRAY_BUFFER,vertices(0.5),gl.DYNAMIC_DRAW); gl.drawArrays(gl.TRIANGLES,0,6);
+                        }
+                        gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.disable(gl.DEPTH_TEST);
+                        gl.useProgram(mesh); gl.bufferData(gl.ARRAY_BUFFER,vertices(0),gl.DYNAMIC_DRAW);
+                        for (const n of ['uMVP','uVP','uModel','uNormalMat','uSpotLightVP']) matrix(mesh,n,identity);
+                        matrix(mesh,'uLightVP',lightVP);
+                        gl.uniform4f(gl.getUniformLocation(mesh,'uAlbedo'),1,1,1,1);
+                        gl.uniform2f(gl.getUniformLocation(mesh,'uUVTiling'),1,1);
+                        f('uRoughness',0.8); f('uDiffuse',1); f('uAmbient',0); f('uSpecStr',0); f('uEmissive',0);
+                        f('uShadowStrength',strength); f('uShininess',32); f('uAO',1);
+                        v3('uLightDir',[0,0,-1]); v3('uLightColor',[1,1,1]); v3('uCameraPos',[0,0,5]);
+                        i('uSunShadowEnabled',1); i('uSpotShadowEnabled',0); i('uShadowMap',6); i('uSpotShadowMap',7);
+                        gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D,texture);
+                        gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D,texture);
+                        i('uPointLightCount',local ? 1 : 0); v3('uPointLightPos[0]',[0,0,2]);
+                        v3('uPointLightColor[0]',[0,2,0]); f('uPointLightRange[0]',10); f('uPointLightCosAngle[0]',-2);
+                        // Exercise the same textured material path used by imported OBJ models.
+                        gl.activeTexture(gl.TEXTURE0);
+                        const albedo = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,albedo);
+                        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));
+                        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+                        i('uAlbedoMap',0); i('uHasAlbedoMap',textured ? 1 : 0);
+                        gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES,0,6);
+                        const pixel = new Uint8Array(4); gl.readPixels(16,16,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+                        const error = gl.getError(); if (error) throw new Error('GL error ' + error);
+                        gl.deleteTexture(albedo); return Array.from(pixel);
+                    }
+                    return {sun:render(false,false), blocked:render(true,false),
+                        local:render(true,true), textured:render(true,false,1,true),
+                        disabled:render(true,false,0)};
+                }''', shaders)
+                print('Mesh lighting pixels:', pixels)
+                return pixels
+            finally:
+                await browser.close()
+
     async def check_water_color(self):
         """Renderiza o shader de agua de verdade (WebGL 2) com a camera
         do editor (baixa, rasante, como no celular do Theo) e tres
