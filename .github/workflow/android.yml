@@ -1,1 +1,57 @@
+name: Android APK Build
 
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          # The legacy 'tools' package no longer exists in the SDK repository
+          packages: 'platform-tools'
+
+      - name: Install NDK (version 25+)
+        run: |
+          yes | sdkmanager --install "ndk;25.2.9519653" "cmake;3.22.1"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Release APK
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/25.2.9519653"
+          ./gradlew assembleRelease --stacktrace
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p build/artifacts
+          find Platform/Android/build/outputs/apk/release/ -name "*.apk" -exec cp {} build/artifacts/SharpEngine.apk \;
+          ls -la build/artifacts/
+
+      - name: Upload SharpEngine-Android-APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SharpEngine-Android-APK
+          path: build/artifacts/SharpEngine.apk
+          if-no-files-found: error
