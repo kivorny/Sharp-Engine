@@ -1359,6 +1359,7 @@ void EditorView::StepPlayPhysics(float deltaTime) {
     // Objetos na agua vao para o shader (reflexo + espuma de contato).
     if (m_GPURenderer3D) {
         float bodies[16] = {};
+        float foam[4] = {};
         int count = 0;
         for (const auto& [id, info] : m_PlayBodies) {
             (void)id;
@@ -1369,9 +1370,15 @@ void EditorView::StepPlayPhysics(float deltaTime) {
             bodies[count * 4 + 1] = info.body->position.y;
             bodies[count * 4 + 2] = info.body->position.z;
             bodies[count * 4 + 3] = info.body->radius;
+            // O anel de espuma so deve aparecer forte enquanto o corpo se
+            // mexe; parado, ele vira so uma linha d'agua fraca — sem isso
+            // o anel ficava cravado/permanente em volta de objetos quietos.
+            const float speed = info.body->velocity.Length();
+            foam[count] = std::clamp(speed / 1.5f, 0.0f, 1.0f);
             ++count;
         }
         m_GPURenderer3D->SetWaterBodies(bodies, count);
+        m_GPURenderer3D->SetWaterBodyFoam(foam, count);
     }
 }
 
