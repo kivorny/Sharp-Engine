@@ -2325,6 +2325,9 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->SetTime(m_SkyTime);
 #endif
     renderer->SetLightDirection(-sky.sunDirection);
+#if SHARP_EDITOR_HAS_GPU_3D
+    renderer->SetShadowStrength(sky.shadowStrength);
+#endif
     // Cor da luz: base quente do sol tingida pela cor escolhida no nó
     // do sol (sky.sunColor vem do Sky3D). Sem sol visível, cai para a
     // cor do horizonte, como antes.
@@ -2457,6 +2460,65 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     }
     renderer->SetPointLights(pointLights);
 
+#if SHARP_EDITOR_HAS_GPU_3D
+    std::vector<Renderer::ShadowCaster3D> shadowCasters;
+    if (root) {
+        std::function<void(const std::shared_ptr<Functions::SceneNode>&,
+                           const Math::Matrix4x4&)> collectShadowCasters;
+        collectShadowCasters = [&](const std::shared_ptr<Functions::SceneNode>& node,
+                                   const Math::Matrix4x4& parentMatrix) {
+            if (!node || !node->visible) return;
+            Math::Matrix4x4 modelMatrix = parentMatrix;
+            if (node->type == "MeshInstance3D" || node->type == "Node3D" ||
+                node->type == Functions::EditorTools::kWater3DType ||
+                node->type == "Light3D") {
+                const Math::Transform3D transform(
+                    Math::Vector3(node->position[0], node->position[1], node->position[2]),
+                    Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
+                                                node->rotation[1] * kDegToRad,
+                                                node->rotation[2] * kDegToRad),
+                    Math::Vector3(node->scale[0], node->scale[1], node->scale[2]));
+                modelMatrix = parentMatrix * transform.GetWorldMatrix();
+            }
+
+            const Math::Vector3 worldPosition =
+                modelMatrix.MultiplyPoint(Math::Vector3::Zero);
+            const bool regionActive = m_ActiveStreamingRegions.contains(
+                WorldStreamingRegionForPosition(
+                    worldPosition, m_WorldStreamingSettings.regionSize));
+            if (node->type == "MeshInstance3D" && regionActive &&
+                node->meshPartIndex != Functions::kMeshPartGroupOnly) {
+                const Geometry::Mesh3D* mesh = &m_CubeMesh;
+                if (!node->meshPath.empty()) {
+                    const auto cached = m_MeshCache.find(node->meshPath);
+                    if (cached != m_MeshCache.end() && cached->second) {
+                        mesh = &cached->second->mesh;
+                    }
+                }
+
+                Renderer::ShadowCaster3D caster;
+                caster.mesh = mesh;
+                caster.modelMatrix = modelMatrix;
+                if (node->meshPartIndex >= 0 &&
+                    node->meshPartIndex < static_cast<int>(mesh->parts.size())) {
+                    const auto& part =
+                        mesh->parts[static_cast<size_t>(node->meshPartIndex)];
+                    caster.indexStart = part.indexStart;
+                    caster.indexCount = part.indexCount;
+                }
+                shadowCasters.push_back(caster);
+            }
+            for (const auto& child : node->children) {
+                collectShadowCasters(child, modelMatrix);
+            }
+        };
+        for (const auto& child : root->children) {
+            collectShadowCasters(child, Math::Matrix4x4::Identity());
+        }
+    }
+    renderer->RenderShadowMaps(shadowCasters, camera);
+#endif
+
     std::vector<std::pair<std::shared_ptr<Functions::SceneNode>, Math::Matrix4x4>> waterNodes;
     if (root) {
         // O transform do pai compõe com o do filho: mover o nó raiz
@@ -2508,10 +2570,6 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                             meshToUse = &objResult->mesh;
                             m_MeshLastUseFrame[node->meshPath] = m_EditorFrame;
                         }
-                    }
-                    if (nodeTransform.position.y > 0.05f) {
-                        renderer->DrawShadow(*meshToUse, modelMatrix, camera, 0.0f,
-                                             0.24f * std::clamp(sky.shadowStrength, 0.0f, 2.0f));
                     }
                     // Parte do modelo (filho de um "Objeto 3D"): desenha
                     // só o trecho dela; o raiz (-1) desenha o mesh todo.

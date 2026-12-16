@@ -116,8 +116,7 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float waterLength = 20.0f;
 
     // Light3D (poste, lâmpada, etc.): luz de ponto ou cone (spot) que
-    // ilumina os meshes da cena. Sem sombra própria — o motor só tem
-    // sombra do sol direcional.
+    // ilumina os meshes da cena; o primeiro spot também projeta sombras.
     // lightType: 0 = ponto (ilumina em todas as direções), 1 = cone.
     int lightType = 1;
     float lightIntensity = 2.0f;

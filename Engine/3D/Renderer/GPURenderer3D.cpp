@@ -52,6 +52,9 @@ void GPURenderer3D::SetLightDirection(const Math::Vector3& direction) noexcept {
     const float length = direction.Length();
     m_LightDirection = length > 1e-6f ? direction / length : Math::Vector3(0.0f, -1.0f, 0.0f);
 }
+void GPURenderer3D::SetShadowStrength(float strength) noexcept {
+    if (std::isfinite(strength)) m_ShadowStrength = std::clamp(strength, 0.0f, 2.0f);
+}
 void GPURenderer3D::SetAmbientIntensity(float value) noexcept {
     if (std::isfinite(value)) m_AmbientIntensity = std::clamp(value, 0.0f, 1.0f);
 }
@@ -104,6 +107,8 @@ void GPURenderer3D::SetWaterDepth(float) noexcept {}
 int GPURenderer3D::GetWaterRippleCount(float) const noexcept { return 0; }
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
                                const Camera3D&, float, float) {}
+void GPURenderer3D::RenderShadowMaps(const std::vector<ShadowCaster3D>&,
+                                    const Camera3D&) {}
 void GPURenderer3D::DrawGrid(const Camera3D&, float, const Color&) {}
 void GPURenderer3D::DrawLine3D(const Math::Vector3&, const Math::Vector3&,
                                const Camera3D&, const Color&) {}
@@ -137,12 +142,12 @@ uniform mat4 uVP;
 uniform mat4 uModel;
 uniform mat4 uNormalMat;
 uniform vec3 uLightDir;
-uniform highp int uShadowPass;
-uniform float uShadowPlane;
-uniform vec2 uShadowCenter;
-uniform float uShadowScale;
+uniform mat4 uLightVP;
+uniform mat4 uSpotLightVP;
 
 out vec3 vWorldPos;
+out vec4 vSunShadowCoord;
+out vec4 vSpotShadowCoord;
 out vec3 vNormal;
 out vec3 vTangent;
 out vec3 vBitangent;
@@ -156,22 +161,25 @@ void main() {
     vBitangent = normalize(mat3(uModel) * aBitangent);
     vColor    = aColor;
     vUV       = aTexCoord;
-    if (uShadowPass != 0 && abs(uLightDir.y) > 0.0001) {
-        float distanceToPlane = (uShadowPlane - worldPos.y) / uLightDir.y;
-        if (distanceToPlane > 0.0) {
-            worldPos.xyz += uLightDir * distanceToPlane;
-        }
-        float bias = 0.0015 + 0.003 * (1.0 - abs(uLightDir.y));
-        worldPos.xz = uShadowCenter +
-            (worldPos.xz - uShadowCenter) * uShadowScale;
-        worldPos.y = uShadowPlane + bias;
-        vWorldPos = worldPos.xyz;
-        gl_Position = uVP * worldPos;
-    } else {
-        vWorldPos = worldPos.xyz;
-        gl_Position = uMVP * vec4(aPosition, 1.0);
-    }
+    vWorldPos = worldPos.xyz;
+    vSunShadowCoord = uLightVP * worldPos;
+    vSpotShadowCoord = uSpotLightVP * worldPos;
+    gl_Position = uMVP * vec4(aPosition, 1.0);
 }
+)GLSL";
+
+static const char* kShadowVert = R"GLSL(#version 300 es
+layout(location = 0) in vec3 aPosition;
+uniform mat4 uModel;
+uniform mat4 uLightVP;
+void main() {
+    gl_Position = uLightVP * uModel * vec4(aPosition, 1.0);
+}
+)GLSL";
+
+static const char* kShadowFrag = R"GLSL(#version 300 es
+precision highp float;
+void main() {}
 )GLSL";
 
 // ── Mesh fragment shader (Blinn-Phong + PBR lite) ────────────
@@ -179,6 +187,8 @@ static const char* kMeshFrag = R"GLSL(#version 300 es
 precision highp float;
 
 in vec3 vWorldPos;
+in vec4 vSunShadowCoord;
+in vec4 vSpotShadowCoord;
 in vec3 vNormal;
 in vec3 vTangent;
 in vec3 vBitangent;
@@ -236,10 +246,12 @@ uniform int   uToneMapping;
 uniform float uExposure;
 uniform int   uGammaEnabled;
 uniform float uGamma;
-uniform highp int uShadowPass;
-uniform float uShadowOpacity;
-uniform vec2 uShadowCenter;
-uniform float uShadowExtent;
+uniform sampler2D uShadowMap;
+uniform sampler2D uSpotShadowMap;
+uniform int uSunShadowEnabled;
+uniform int uSpotShadowEnabled;
+uniform float uShadowStrength;
+uniform int uShadowedPointLightIndex;
 
 out vec4 fragColor;
 
@@ -249,19 +261,30 @@ float aces(float x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
-void main() {
-    if (uShadowPass != 0) {
-        float distanceToCenter = uShadowExtent > 0.001
-            ? length((vWorldPos.xz - uShadowCenter) / uShadowExtent)
-            : 0.0;
-        float penumbra = 1.0 - smoothstep(0.18, 1.0, distanceToCenter);
-        float contact = 1.0 - smoothstep(0.0, 0.34, abs(distanceToCenter - 0.18));
-        float shadowAlpha = uShadowOpacity *
-            clamp(penumbra * 0.82 + contact * 0.18, 0.0, 1.0);
-        fragColor = vec4(vec3(0.035, 0.045, 0.055), shadowAlpha);
-        return;
-    }
+float shadowVisibility(vec4 shadowCoord, sampler2D shadowMap,
+                      vec3 normal, vec3 lightDirection) {
+    if (shadowCoord.w <= 0.0) return 1.0;
+    vec3 projected = shadowCoord.xyz / shadowCoord.w;
+    projected = projected * 0.5 + 0.5;
+    if (projected.z <= 0.0 || projected.z >= 1.0 ||
+        projected.x <= 0.0 || projected.x >= 1.0 ||
+        projected.y <= 0.0 || projected.y >= 1.0) return 1.0;
 
+    float bias = max(0.00025 * (1.0 - max(dot(normal, lightDirection), 0.0)),
+                     0.00008);
+    vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));
+    float visibility = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            float closestDepth = texture(shadowMap,
+                projected.xy + vec2(float(x), float(y)) * texel).r;
+            visibility += projected.z - bias <= closestDepth ? 1.0 : 0.0;
+        }
+    }
+    return visibility / 9.0;
+}
+
+void main() {
     vec3 N = normalize(vNormal);
     vec3 L = normalize(-uLightDir);
     vec3 V = normalize(uCameraPos - vWorldPos);
@@ -321,8 +344,12 @@ void main() {
     vec3 groundAmbient = vec3(0.10, 0.09, 0.07);
     vec3 hemisphere = mix(groundAmbient, skyAmbient, hemiWeight);
     vec3 ambient = base.rgb * uAmbient * hemisphere * 1.22 * ao;
+    float sunVisibility = uSunShadowEnabled != 0
+        ? shadowVisibility(vSunShadowCoord, uShadowMap, N, L) : 1.0;
+    sunVisibility = mix(1.0, sunVisibility,
+                        clamp(uShadowStrength * 0.72, 0.0, 0.9));
     vec3 direct = (diffuse + specular * uSpecStr) *
-                  nDotL * uDiffuse * uLightColor;
+                  nDotL * uDiffuse * uLightColor * sunVisibility;
     vec3 rim = base.rgb * pow(1.0 - nDotV, 3.0) *
                hemisphere * uAmbient * 0.18;
     // Luzes de ponto/cone dos Light3D: difusa + brilho de Blinn, com
@@ -349,7 +376,13 @@ void main() {
         float nDotHp = max(dot(N, Hp), 0.0);
         vec3 diffP = (1.0 - fresnel) * (1.0 - metallic) * base.rgb / 3.14159265 * nDotLp;
         vec3 specP = vec3(pow(nDotHp, uShininess)) * uSpecStr * nDotLp;
-        pointLight += (diffP + specP) * atten * uPointLightColor[i] * uDiffuse;
+        float pointVisibility = uSpotShadowEnabled != 0 &&
+            i == uShadowedPointLightIndex
+            ? shadowVisibility(vSpotShadowCoord, uSpotShadowMap, N, Lp) : 1.0;
+        pointVisibility = mix(1.0, pointVisibility,
+                              clamp(uShadowStrength * 0.72, 0.0, 0.9));
+        pointLight += (diffP + specP) * atten * uPointLightColor[i] *
+                      uDiffuse * pointVisibility;
     }
     vec3 emissive = base.rgb * uEmissive;
     if (uHasEmissiveMap != 0) {
@@ -1232,6 +1265,7 @@ GPURenderer3D::GPURenderer3D() = default;
 
 GPURenderer3D::~GPURenderer3D() {
     DestroyFBO();
+    DestroyShadowMaps();
     DestroyShaders();
     for (auto& [key, m] : m_MeshCache) {
         if (m.vao) glDeleteVertexArrays(1, &m.vao);
@@ -1296,6 +1330,61 @@ void GPURenderer3D::DestroyFBO() {
     m_FBOWidth = m_FBOHeight = 0;
 }
 
+bool GPURenderer3D::EnsureShadowMap(GLuint& framebuffer, GLuint& texture,
+                                    int resolution) {
+    if (framebuffer && texture) return true;
+
+    GLint previousFramebuffer = 0;
+    GLint previousTexture = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFramebuffer);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    glGenTextures(1, &texture);
+    if (!texture) return false;
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, resolution, resolution,
+                 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glGenFramebuffers(1, &framebuffer);
+    if (!framebuffer) {
+        glDeleteTextures(1, &texture);
+        texture = 0;
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+        return false;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+                           texture, 0);
+    const GLenum noColorBuffer = GL_NONE;
+    glDrawBuffers(1, &noColorBuffer);
+    glReadBuffer(GL_NONE);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFramebuffer));
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        LOGE("Shadow map FBO incomplete: 0x%x", status);
+        if (framebuffer) glDeleteFramebuffers(1, &framebuffer);
+        if (texture) glDeleteTextures(1, &texture);
+        framebuffer = 0;
+        texture = 0;
+        return false;
+    }
+    return true;
+}
+
+void GPURenderer3D::DestroyShadowMaps() {
+    if (m_SunShadowFBO) glDeleteFramebuffers(1, &m_SunShadowFBO);
+    if (m_SunShadowTexture) glDeleteTextures(1, &m_SunShadowTexture);
+    if (m_SpotShadowFBO) glDeleteFramebuffers(1, &m_SpotShadowFBO);
+    if (m_SpotShadowTexture) glDeleteTextures(1, &m_SpotShadowTexture);
+    m_SunShadowFBO = m_SunShadowTexture = 0;
+    m_SpotShadowFBO = m_SpotShadowTexture = 0;
+}
+
 // ============================================================
 //  Shader compilation
 // ============================================================
@@ -1353,18 +1442,33 @@ bool GPURenderer3D::CompileShaders() {
         m_uExposure     = glGetUniformLocation(m_MeshProg, "uExposure");
         m_uGammaEnabled = glGetUniformLocation(m_MeshProg, "uGammaEnabled");
         m_uGamma        = glGetUniformLocation(m_MeshProg, "uGamma");
-        m_uShadowPass   = glGetUniformLocation(m_MeshProg, "uShadowPass");
-        m_uShadowPlane  = glGetUniformLocation(m_MeshProg, "uShadowPlane");
-        m_uShadowOpacity = glGetUniformLocation(m_MeshProg, "uShadowOpacity");
-        m_uShadowCenter = glGetUniformLocation(m_MeshProg, "uShadowCenter");
-        m_uShadowExtent = glGetUniformLocation(m_MeshProg, "uShadowExtent");
-        m_uShadowScale  = glGetUniformLocation(m_MeshProg, "uShadowScale");
+        m_uLightVP      = glGetUniformLocation(m_MeshProg, "uLightVP");
+        m_uSpotLightVP  = glGetUniformLocation(m_MeshProg, "uSpotLightVP");
+        m_uShadowMap    = glGetUniformLocation(m_MeshProg, "uShadowMap");
+        m_uSpotShadowMap = glGetUniformLocation(m_MeshProg, "uSpotShadowMap");
+        m_uSunShadowEnabled = glGetUniformLocation(m_MeshProg, "uSunShadowEnabled");
+        m_uSpotShadowEnabled = glGetUniformLocation(m_MeshProg, "uSpotShadowEnabled");
+        m_uShadowStrength = glGetUniformLocation(m_MeshProg, "uShadowStrength");
+        m_uShadowedPointLightIndex =
+            glGetUniformLocation(m_MeshProg, "uShadowedPointLightIndex");
         m_uPointLightCount = glGetUniformLocation(m_MeshProg, "uPointLightCount");
         m_uPointLightPos = glGetUniformLocation(m_MeshProg, "uPointLightPos[0]");
         m_uPointLightColor = glGetUniformLocation(m_MeshProg, "uPointLightColor[0]");
         m_uPointLightRange = glGetUniformLocation(m_MeshProg, "uPointLightRange[0]");
         m_uPointLightDir = glGetUniformLocation(m_MeshProg, "uPointLightDir[0]");
         m_uPointLightCosAngle = glGetUniformLocation(m_MeshProg, "uPointLightCosAngle[0]");
+    }
+
+    // ── Shadow depth program ──────────────────────────────────
+    {
+        GLuint v = CompileShader(GL_VERTEX_SHADER, kShadowVert);
+        GLuint f = CompileShader(GL_FRAGMENT_SHADER, kShadowFrag);
+        m_ShadowProg = LinkProgram(v, f);
+        if (v) glDeleteShader(v);
+        if (f) glDeleteShader(f);
+        if (!m_ShadowProg) return false;
+        m_shadowModel = glGetUniformLocation(m_ShadowProg, "uModel");
+        m_shadowLightVP = glGetUniformLocation(m_ShadowProg, "uLightVP");
     }
 
     // ── Grid program ──────────────────────────────────────────
@@ -1467,6 +1571,7 @@ bool GPURenderer3D::CompileShaders() {
 
 void GPURenderer3D::DestroyShaders() {
     if (m_MeshProg) { glDeleteProgram(m_MeshProg); m_MeshProg = 0; }
+    if (m_ShadowProg) { glDeleteProgram(m_ShadowProg); m_ShadowProg = 0; }
     if (m_GridProg) { glDeleteProgram(m_GridProg); m_GridProg = 0; }
     if (m_SkyProg)  { glDeleteProgram(m_SkyProg);  m_SkyProg  = 0; }
     if (m_WaterProg) { glDeleteProgram(m_WaterProg); m_WaterProg = 0; }
@@ -1545,6 +1650,8 @@ bool GPURenderer3D::Begin(int width, int height) {
 
 void GPURenderer3D::QueueMeshRelease(const Geometry::Mesh3D& mesh) {
     m_PendingMeshReleases.insert(&mesh);
+    m_SunShadowReady = false;
+    m_SpotShadowReady = false;
 }
 
 void GPURenderer3D::QueueMaterialTextureRelease(
@@ -1598,6 +1705,9 @@ void GPURenderer3D::Clear(const Color& color) {
 void GPURenderer3D::SetLightDirection(const Math::Vector3& dir) noexcept {
     float len = dir.Length();
     m_LightDirection = len > 1e-6f ? dir * (1.0f / len) : Math::Vector3(0, -1, 0);
+}
+void GPURenderer3D::SetShadowStrength(float strength) noexcept {
+    if (std::isfinite(strength)) m_ShadowStrength = std::clamp(strength, 0.0f, 2.0f);
 }
 void GPURenderer3D::SetAmbientIntensity(float v) noexcept {
     m_AmbientIntensity = std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : m_AmbientIntensity;
@@ -1789,7 +1899,7 @@ void GPURenderer3D::DrawMesh(const Geometry::Mesh3D& mesh,
                               const Math::Matrix4x4& modelMatrix,
                               const Camera3D& camera,
                               const Material3D& material) {
-    DrawMeshInternal(mesh, modelMatrix, camera, material, false, 0.0f, 0.0f);
+    DrawMeshInternal(mesh, modelMatrix, camera, material);
 }
 
 void GPURenderer3D::DrawMeshPart(const Geometry::Mesh3D& mesh,
@@ -1798,8 +1908,7 @@ void GPURenderer3D::DrawMeshPart(const Geometry::Mesh3D& mesh,
                                  const Material3D& material,
                                  size_t indexStart,
                                  size_t indexCount) {
-    DrawMeshInternal(mesh, modelMatrix, camera, material, false, 0.0f, 0.0f,
-                     1.0f, indexStart, indexCount);
+    DrawMeshInternal(mesh, modelMatrix, camera, material, indexStart, indexCount);
 }
 
 void GPURenderer3D::DrawWater(const Math::Vector3& position,
@@ -2086,34 +2195,168 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
 }
 
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D& mesh,
-                                const Math::Matrix4x4& modelMatrix,
-                                const Camera3D& camera,
-                                float receiverHeight,
-                                float opacity) {
-    if (!std::isfinite(m_LightDirection.y) || m_LightDirection.y >= -1e-4f ||
-        !std::isfinite(receiverHeight) || !std::isfinite(opacity)) {
-        return;
+                               const Math::Matrix4x4&,
+                               const Camera3D&,
+                               float,
+                               float) {}
+
+void GPURenderer3D::RenderShadowMaps(
+    const std::vector<ShadowCaster3D>& casters, const Camera3D& camera) {
+    if (!m_ShadowProg) return;
+    const bool hadSunShadow = m_SunShadowReady;
+    const bool hadSpotShadow = m_SpotShadowReady;
+    const int previousSpotIndex = m_ShadowedPointLightIndex;
+    const bool castersChanged =
+        casters.size() != m_LastShadowCasters.size() ||
+        !std::equal(casters.begin(), casters.end(), m_LastShadowCasters.begin(),
+                    [](const ShadowCaster3D& lhs, const ShadowCaster3D& rhs) {
+                        return lhs.mesh == rhs.mesh &&
+                               lhs.modelMatrix.m == rhs.modelMatrix.m &&
+                               lhs.indexStart == rhs.indexStart &&
+                               lhs.indexCount == rhs.indexCount;
+                    });
+
+    constexpr float sunRadius = 60.0f;
+    const Math::Vector3 cameraForward = camera.GetForward();
+    const Math::Vector3 center = camera.position + cameraForward * 30.0f;
+    const Math::Vector3 lightUp =
+        std::abs(Math::Vector3::Dot(m_LightDirection, Math::Vector3::Up)) > 0.95f
+            ? Math::Vector3(0.0f, 0.0f, 1.0f)
+            : Math::Vector3::Up;
+    const Math::Vector3 sunEye = center - m_LightDirection * (sunRadius * 2.0f);
+    m_SunLightVP =
+        Math::Matrix4x4::Orthographic(-sunRadius, sunRadius, -sunRadius, sunRadius,
+                                      0.1f, sunRadius * 4.0f) *
+        Math::Matrix4x4::LookAt(sunEye, center, lightUp);
+    if (EnsureShadowMap(m_SunShadowFBO, m_SunShadowTexture,
+                        kSunShadowResolution)) {
+        if (!hadSunShadow || castersChanged ||
+            m_SunLightVP.m != m_LastSunLightVP.m) {
+            RenderShadowDepthPass(casters, m_SunLightVP, m_SunShadowFBO,
+                                  kSunShadowResolution);
+        }
+        m_SunShadowReady = true;
+    } else {
+        m_SunShadowReady = false;
     }
 
-    Material3D shadowMaterial;
-    constexpr float passScale[] = {1.00f, 1.10f, 1.22f};
-    constexpr float passWeight[] = {0.58f, 0.28f, 0.14f};
-    const float shadowOpacity = std::clamp(opacity, 0.0f, 1.0f);
-    for (size_t pass = 0; pass < std::size(passScale); ++pass) {
-        DrawMeshInternal(mesh, modelMatrix, camera, shadowMaterial, true,
-                         receiverHeight, shadowOpacity * passWeight[pass],
-                         passScale[pass]);
+    m_SpotShadowReady = false;
+    m_ShadowedPointLightIndex = -1;
+    for (size_t i = 0; i < m_PointLights.size(); ++i) {
+        const auto& light = m_PointLights[i];
+        if (light.cosConeAngle <= -1.5f || light.range <= 0.1f ||
+            light.intensity <= 0.0f) {
+            continue;
+        }
+        const Math::Vector3 direction =
+            light.direction.LengthSquared() > 1e-6f
+                ? light.direction.Normalized()
+                : Math::Vector3(0.0f, -1.0f, 0.0f);
+        const float coneAngle = std::acos(std::clamp(light.cosConeAngle, -0.99f, 0.99f));
+        const float fov = std::clamp(coneAngle * 2.0f, 0.17453293f, 3.05432619f);
+        const Math::Vector3 spotUp =
+            std::abs(Math::Vector3::Dot(direction, Math::Vector3::Up)) > 0.95f
+                ? Math::Vector3(0.0f, 0.0f, 1.0f)
+                : Math::Vector3::Up;
+        m_SpotLightVP =
+            Math::Matrix4x4::Perspective(fov, 1.0f, 0.05f, light.range) *
+            Math::Matrix4x4::LookAt(light.position, light.position + direction, spotUp);
+        if (EnsureShadowMap(m_SpotShadowFBO, m_SpotShadowTexture,
+                            kSpotShadowResolution)) {
+            if (!hadSpotShadow || castersChanged || previousSpotIndex != static_cast<int>(i) ||
+                m_SpotLightVP.m != m_LastSpotLightVP.m) {
+                RenderShadowDepthPass(casters, m_SpotLightVP, m_SpotShadowFBO,
+                                      kSpotShadowResolution);
+            }
+            m_SpotShadowReady = true;
+            m_ShadowedPointLightIndex = static_cast<int>(i);
+        } else {
+            m_SpotShadowReady = false;
+            m_ShadowedPointLightIndex = -1;
+        }
+        break;
     }
+
+    m_LastShadowCasters = casters;
+    m_LastSunLightVP = m_SunLightVP;
+    if (m_SpotShadowReady) m_LastSpotLightVP = m_SpotLightVP;
+    glBindFramebuffer(GL_FRAMEBUFFER, m_FBO);
+    glViewport(0, 0, m_Width, m_Height);
+}
+
+void GPURenderer3D::RenderShadowDepthPass(
+    const std::vector<ShadowCaster3D>& casters,
+    const Math::Matrix4x4& lightVP, GLuint framebuffer, int resolution) {
+    GLint previousFramebuffer = 0;
+    GLint previousViewport[4] = {};
+    GLint previousDepthFunc = GL_LESS;
+    GLboolean previousDepthMask = GL_TRUE;
+    GLboolean previousBlend = GL_FALSE;
+    GLboolean previousCull = GL_FALSE;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFramebuffer);
+    glGetIntegerv(GL_VIEWPORT, previousViewport);
+    glGetIntegerv(GL_DEPTH_FUNC, &previousDepthFunc);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &previousDepthMask);
+    previousBlend = glIsEnabled(GL_BLEND);
+    previousCull = glIsEnabled(GL_CULL_FACE);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glViewport(0, 0, resolution, resolution);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glUseProgram(m_ShadowProg);
+
+    float lightVPF[16];
+    MatToFloat(lightVP, lightVPF);
+    glUniformMatrix4fv(m_shadowLightVP, 1, GL_FALSE, lightVPF);
+    for (const auto& caster : casters) {
+        if (!caster.mesh || caster.mesh->vertices.empty() ||
+            caster.mesh->indices.empty()) {
+            continue;
+        }
+        const auto& mesh = *caster.mesh;
+        if (caster.indexCount != 0 &&
+            (caster.indexStart >= mesh.indices.size() || caster.indexCount < 3)) {
+            continue;
+        }
+        UploadMeshIfNeeded(mesh);
+        const auto gpuIt = m_MeshCache.find(static_cast<const void*>(&mesh));
+        if (gpuIt == m_MeshCache.end()) continue;
+        float modelF[16];
+        MatToFloat(caster.modelMatrix, modelF);
+        glUniformMatrix4fv(m_shadowModel, 1, GL_FALSE, modelF);
+        glBindVertexArray(gpuIt->second.vao);
+        if (caster.indexCount == 0) {
+            glDrawElements(GL_TRIANGLES, gpuIt->second.indexCount,
+                           GL_UNSIGNED_INT, nullptr);
+        } else {
+            const size_t count = std::min(caster.indexCount,
+                                          mesh.indices.size() - caster.indexStart);
+            glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(count),
+                           GL_UNSIGNED_INT,
+                           reinterpret_cast<const void*>(
+                               caster.indexStart * sizeof(std::uint32_t)));
+        }
+    }
+    glBindVertexArray(0);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFramebuffer));
+    glViewport(previousViewport[0], previousViewport[1],
+               previousViewport[2], previousViewport[3]);
+    glDepthFunc(static_cast<GLenum>(previousDepthFunc));
+    glDepthMask(previousDepthMask);
+    if (previousBlend == GL_TRUE) glEnable(GL_BLEND);
+    if (previousCull == GL_TRUE) glEnable(GL_CULL_FACE);
 }
 
 void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
                                       const Math::Matrix4x4& modelMatrix,
                                       const Camera3D& camera,
                                       const Material3D& material,
-                                      bool shadowPass,
-                                      float receiverHeight,
-                                      float shadowOpacity,
-                                      float shadowScale,
                                       size_t indexStart,
                                       size_t indexCount) {
     if (!m_MeshProg || mesh.vertices.empty() || mesh.indices.empty()) return;
@@ -2143,42 +2386,22 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniformMatrix4fv(m_uVP,        1, GL_FALSE, vpF);
     glUniformMatrix4fv(m_uModel,     1, GL_FALSE, modelF);
     glUniformMatrix4fv(m_uNormalMat, 1, GL_FALSE, nmF);
-    glUniform1i(m_uShadowPass, shadowPass ? 1 : 0);
-    glUniform1f(m_uShadowPlane, receiverHeight);
-    glUniform1f(m_uShadowOpacity, shadowOpacity);
-    glUniform1f(m_uShadowScale, shadowScale);
-    if (shadowPass) {
-        Math::Vector3 center{0.0f, 0.0f, 0.0f};
-        for (const auto& vertex : mesh.vertices) {
-            center = center + modelMatrix.MultiplyPoint(vertex.position);
-        }
-        if (!mesh.vertices.empty()) {
-            center = center * (1.0f / static_cast<float>(mesh.vertices.size()));
-        }
-        if (std::abs(m_LightDirection.y) > 1e-4f) {
-            const float distanceToPlane =
-                (receiverHeight - center.y) / m_LightDirection.y;
-            if (distanceToPlane > 0.0f) {
-                center = center + m_LightDirection * distanceToPlane;
-            }
-        }
-        float extent = 0.01f;
-        for (const auto& vertex : mesh.vertices) {
-            Math::Vector3 projected = modelMatrix.MultiplyPoint(vertex.position);
-            if (std::abs(m_LightDirection.y) > 1e-4f) {
-                const float distanceToPlane =
-                    (receiverHeight - projected.y) / m_LightDirection.y;
-                if (distanceToPlane > 0.0f) {
-                    projected = projected + m_LightDirection * distanceToPlane;
-                }
-            }
-            const float dx = projected.x - center.x;
-            const float dz = projected.z - center.z;
-            extent = std::max(extent, std::sqrt(dx * dx + dz * dz));
-        }
-        glUniform2f(m_uShadowCenter, center.x, center.z);
-        glUniform1f(m_uShadowExtent, std::max(0.05f, extent));
-    }
+    float lightVPF[16], spotLightVPF[16];
+    MatToFloat(m_SunLightVP, lightVPF);
+    MatToFloat(m_SpotLightVP, spotLightVPF);
+    glUniformMatrix4fv(m_uLightVP, 1, GL_FALSE, lightVPF);
+    glUniformMatrix4fv(m_uSpotLightVP, 1, GL_FALSE, spotLightVPF);
+    glUniform1i(m_uSunShadowEnabled, m_SunShadowReady ? 1 : 0);
+    glUniform1i(m_uSpotShadowEnabled, m_SpotShadowReady ? 1 : 0);
+    glUniform1f(m_uShadowStrength, m_ShadowStrength);
+    glUniform1i(m_uShadowedPointLightIndex, m_ShadowedPointLightIndex);
+    glActiveTexture(GL_TEXTURE6);
+    glBindTexture(GL_TEXTURE_2D, m_SunShadowReady ? m_SunShadowTexture : 0);
+    glUniform1i(m_uShadowMap, 6);
+    glActiveTexture(GL_TEXTURE7);
+    glBindTexture(GL_TEXTURE_2D, m_SpotShadowReady ? m_SpotShadowTexture : 0);
+    glUniform1i(m_uSpotShadowMap, 7);
+    glActiveTexture(GL_TEXTURE0);
 
     glUniform4f(m_uAlbedo,    material.albedo.r, material.albedo.g,
                                material.albedo.b, material.albedo.a);
@@ -2265,27 +2488,6 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniform1i(m_uGammaEnabled, m_GammaCorrectionEnabled ? 1 : 0);
     glUniform1f(m_uGamma,        m_Gamma);
 
-    GLboolean blendWasEnabled = GL_FALSE;
-    GLboolean depthMaskWasEnabled = GL_TRUE;
-    GLint blendSrcRgb = GL_ONE;
-    GLint blendDstRgb = GL_ZERO;
-    GLint blendSrcAlpha = GL_ONE;
-    GLint blendDstAlpha = GL_ZERO;
-    GLboolean cullWasEnabled = GL_FALSE;
-    if (shadowPass) {
-        blendWasEnabled = glIsEnabled(GL_BLEND);
-        cullWasEnabled = glIsEnabled(GL_CULL_FACE);
-        glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMaskWasEnabled);
-        glGetIntegerv(GL_BLEND_SRC_RGB, &blendSrcRgb);
-        glGetIntegerv(GL_BLEND_DST_RGB, &blendDstRgb);
-        glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendSrcAlpha);
-        glGetIntegerv(GL_BLEND_DST_ALPHA, &blendDstAlpha);
-        glEnable(GL_BLEND);
-        glDisable(GL_CULL_FACE);
-        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        glDepthMask(GL_FALSE);
-    }
-
     glBindVertexArray(gpu.vao);
     if (indexCount == 0) {
         glDrawElements(GL_TRIANGLES, gpu.indexCount, GL_UNSIGNED_INT, nullptr);
@@ -2295,14 +2497,6 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
                        reinterpret_cast<const void*>(indexStart * sizeof(uint32_t)));
     }
     glBindVertexArray(0);
-
-    if (shadowPass) {
-        glDepthMask(depthMaskWasEnabled);
-        glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
-        if (blendWasEnabled == GL_FALSE) glDisable(GL_BLEND);
-        if (cullWasEnabled == GL_TRUE) glEnable(GL_CULL_FACE);
-        glUniform1i(m_uShadowPass, 0);
-    }
 }
 
 // ============================================================
