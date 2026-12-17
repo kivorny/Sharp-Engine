@@ -762,7 +762,7 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
 
         // Subtitle
         float subY = titleY + titleSize.y + 10.0f * fontScale;
-        const char* subText = isUltraCompact ? "Crie seu primeiro projeto." : "Crie ou importe um projeto para começar.";
+        const char* subText = "Crie seu primeiro projeto e comece a construir.";
         float subFs = ImGui::GetFontSize() * 1.15f;
         ImVec2 subSize = hubFont->CalcTextSizeA(subFs, FLT_MAX, 0.0f, subText);
         dl->AddText(hubFont, subFs, ImVec2(cx - subSize.x * 0.5f, subY),
@@ -771,10 +771,8 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
         // Buttons below
         float btnY = subY + subSize.y + 28.0f * fontScale;
         float btnH_px = std::max(58.0f * fontScale, ImGui::GetFrameHeight() * 1.6f);
-        float btnW = isUltraCompact ? (boxW - 32.0f * fontScale) : (260.0f * fontScale);
-        float gap = 16.0f * fontScale;
-        float totalBtnW = isUltraCompact ? btnW : (btnW * 2.0f + gap);
-        float btnStartX = cx - totalBtnW * 0.5f;
+        float btnW = isUltraCompact ? (boxW - 32.0f * fontScale) : (320.0f * fontScale);
+        float btnStartX = cx - btnW * 0.5f;
 
         ImGui::SetCursorScreenPos(ImVec2(btnStartX, btnY));
 
@@ -788,20 +786,6 @@ void MainView::RenderEmptyState(bool isUltraCompact) {
             m_ErrorMessage.clear();
         }
         ImGui::PopStyleColor(4);
-
-        // Secondary CTA: Importar
-        if (isUltraCompact) {
-            ImGui::Spacing();
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (boxW - btnW) * 0.5f - ImGui::GetWindowPos().x + pos.x - ImGui::GetWindowPos().x);
-            // Recalc for ultra compact
-            ImGui::SetCursorScreenPos(ImVec2(btnStartX, ImGui::GetCursorScreenPos().y));
-        } else {
-            ImGui::SameLine(0, gap);
-        }
-        if (ImGui::Button("Importar Projeto", ImVec2(btnW, btnH_px))) {
-            m_ShowImportModal = true;
-            m_ErrorMessage.clear();
-        }
 
         // Reserve space so the child doesn't collapse
         float usedH = (btnY - pos.y) + btnH_px + 24.0f * fontScale;
