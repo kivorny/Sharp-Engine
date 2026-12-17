@@ -6204,35 +6204,217 @@ void EditorView::RenderHamburgerMenuModal(float scale) {
 }
 
 void EditorView::RenderProjectHub(float scale) {
-    if (!m_ShowProjectHub) return;
+    if (!m_ShowProjectHub) { m_ProjectHubLoaded = false; return; }
+
+    // Load current app identity from project.sharp once per opening
+    if (!m_ProjectHubLoaded) {
+        const auto& info = m_Functions.GetCurrentProject();
+        std::string appName = info.appName.empty() ? info.name : info.appName;
+        std::snprintf(m_AppNameBuf, sizeof(m_AppNameBuf), "%s", appName.c_str());
+        std::string package = info.packageName;
+        if (package.empty()) {
+            std::string slug;
+            for (char c : info.name) {
+                if (std::isalnum(static_cast<unsigned char>(c)))
+                    slug += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            if (slug.empty()) slug = "meujogo";
+            package = "com.kivorny." + slug;
+        }
+        std::snprintf(m_PackageBuf, sizeof(m_PackageBuf), "%s", package.c_str());
+        std::snprintf(m_VersionNameBuf, sizeof(m_VersionNameBuf), "%s",
+                      info.versionName.empty() ? "1.0.0" : info.versionName.c_str());
+        m_VersionCodeBuf = info.versionCode > 0 ? info.versionCode : 1;
+        auto has = [&](const char* perm) {
+            return info.permissions.find(perm) != std::string::npos;
+        };
+        m_PermInternet = has("INTERNET");
+        m_PermVibrate = has("VIBRATE");
+        m_PermWakeLock = has("WAKE_LOCK");
+        m_PermStorage = has("READ_EXTERNAL_STORAGE") || has("MANAGE_EXTERNAL_STORAGE");
+        m_PermCamera = has("CAMERA");
+        m_PermMicrophone = has("RECORD_AUDIO");
+        m_PermLocation = has("ACCESS_FINE_LOCATION");
+        m_PermNotifications = has("POST_NOTIFICATIONS");
+        m_ProjectHubStatus.clear();
+        m_ProjectHubLoaded = true;
+    }
 
     ImGuiIO& io = ImGui::GetIO();
-    const bool mobileLayout = io.DisplaySize.x / scale < 720.0f;
-    const float maxHubW = std::max(1.0f, io.DisplaySize.x - 16.0f * scale);
-    const float maxHubH = std::max(1.0f, io.DisplaySize.y - 16.0f * scale);
-    const float minHubW = std::min(240.0f * scale, maxHubW);
-    const float minHubH = std::min(160.0f * scale, maxHubH);
-    float hubW = mobileLayout ? maxHubW * 0.94f : std::min(480.0f * scale, io.DisplaySize.x * 0.88f);
-    float hubH = mobileLayout ? maxHubH * 0.72f : std::min(320.0f * scale, io.DisplaySize.y * 0.75f);
+    float hubW = std::min(860.0f * scale, io.DisplaySize.x * 0.96f);
+    bool twoColumns = io.DisplaySize.x > io.DisplaySize.y && hubW > 620.0f * scale;
     ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(hubW, 0.0f),
+                                        ImVec2(hubW, io.DisplaySize.y * 0.94f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.012f, 0.016f, 0.027f, 0.99f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f * scale, 20.0f * scale));
 
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(hubW, hubH), ImGuiCond_Appearing);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(minHubW, minHubH), ImVec2(maxHubW, maxHubH));
+    if (ImGui::Begin("##ProjectHub", &m_ShowProjectHub,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar |
+                     ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImFont* font = ImGui::GetFont();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        float titleFs = ImGui::GetFontSize() * 1.45f;
+        dl->AddText(font, titleFs, ImGui::GetCursorScreenPos(),
+                    IM_COL32(235, 240, 248, 255), "Projeto");
+        ImGui::Dummy(ImVec2(240.0f * scale, titleFs));
+        ImGui::TextDisabled("Identidade do aplicativo que vai ser exportado.");
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
 
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.035f, 0.047f, 0.082f, 0.98f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, IM_COL32(7, 10, 18, 255));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * scale, 12.0f * scale));
+        float availW = ImGui::GetContentRegionAvail().x;
+        float gap = 16.0f * scale;
+        float colW = twoColumns ? (availW - gap) * 0.5f : availW;
+        float fieldH = std::max(48.0f * scale, ImGui::GetFrameHeight() * 1.35f);
 
-    if (ImGui::Begin("Projeto", &m_ShowProjectHub, ImGuiWindowFlags_NoCollapse)) {
-        // Por enquanto vai ficar vazio conforme especificação
+        auto card = [&](const char* id, const char* title, auto&& body) {
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.027f, 0.039f, 0.071f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f * scale);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                                ImVec2(16.0f * scale, 14.0f * scale));
+            ImGui::BeginChild(id, ImVec2(colW, 0),
+                              ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders,
+                              ImGuiWindowFlags_NoScrollbar);
+            ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "%s", title);
+            ImGui::Spacing();
+            body();
+            ImGui::EndChild();
+            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor(2);
+        };
+
+        // Left: identity
+        ImGui::BeginChild("##ProjectLeft", ImVec2(colW, 0),
+                          ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
+        card("##SecApp", "Aplicativo", [&]() {
+            ImGui::TextDisabled("Nome do app");
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::InputText("##AppName", m_AppNameBuf, sizeof(m_AppNameBuf));
+            ImGui::Spacing();
+            ImGui::TextDisabled("Package (ex: com.kivorny.meujogo)");
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::InputText("##Package", m_PackageBuf, sizeof(m_PackageBuf));
+            // Package validation: reverse domain, lowercase letters/digits/_
+            std::string pkg = m_PackageBuf;
+            bool pkgOk = pkg.find('.') != std::string::npos && pkg.front() != '.' &&
+                         pkg.back() != '.';
+            for (char c : pkg) {
+                if (!(std::islower(static_cast<unsigned char>(c)) ||
+                      std::isdigit(static_cast<unsigned char>(c)) || c == '.' || c == '_'))
+                    pkgOk = false;
+            }
+            if (pkgOk) {
+                ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f),
+                                   "Package válido");
+            } else {
+                ImGui::TextColored(ImVec4(0.973f, 0.443f, 0.443f, 1.0f),
+                                   "Package inválido: usa letras minúsculas e pontos");
+            }
+            ImGui::Spacing();
+            float halfW = (ImGui::GetContentRegionAvail().x - 10.0f * scale) * 0.5f;
+            ImGui::BeginGroup();
+            ImGui::TextDisabled("Versão");
+            ImGui::SetNextItemWidth(halfW);
+            ImGui::InputText("##VersionName", m_VersionNameBuf, sizeof(m_VersionNameBuf));
+            ImGui::EndGroup();
+            ImGui::SameLine(0, 10.0f * scale);
+            ImGui::BeginGroup();
+            ImGui::TextDisabled("Código da versão");
+            ImGui::SetNextItemWidth(halfW);
+            ImGui::InputInt("##VersionCode", &m_VersionCodeBuf, 1, 10);
+            if (m_VersionCodeBuf < 1) m_VersionCodeBuf = 1;
+            ImGui::EndGroup();
+            ImGui::Spacing();
+            ImGui::TextDisabled("Ícone: icon.png na pasta do projeto");
+            ImGui::TextDisabled("Cena principal: %s",
+                m_Functions.GetCurrentProject().mainScene.empty()
+                    ? "(nenhuma)" : m_Functions.GetCurrentProject().mainScene.c_str());
+        });
+        ImGui::EndChild();
+
+        if (twoColumns) ImGui::SameLine(0, gap);
+
+        // Right: permissions
+        ImGui::BeginChild("##ProjectRight", ImVec2(colW, 0),
+                          ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
+        card("##SecPerms", "Permissões", [&]() {
+            ImGui::TextDisabled("Só liga o que o jogo realmente usa.");
+            ImGui::Spacing();
+            struct Perm { const char* label; const char* desc; bool* value; };
+            Perm perms[] = {
+                { "Internet", "Acesso à rede", &m_PermInternet },
+                { "Vibrar", "Vibração do aparelho", &m_PermVibrate },
+                { "Manter tela ligada", "A tela não apaga jogando", &m_PermWakeLock },
+                { "Armazenamento", "Ler arquivos do aparelho", &m_PermStorage },
+                { "Câmera", "Usar a câmera", &m_PermCamera },
+                { "Microfone", "Gravar áudio", &m_PermMicrophone },
+                { "Localização", "GPS do aparelho", &m_PermLocation },
+                { "Notificações", "Enviar notificações", &m_PermNotifications },
+            };
+            for (auto& perm : perms) {
+                ImGui::Checkbox(perm.label, perm.value);
+                ImGui::SameLine();
+                ImGui::TextDisabled("- %s", perm.desc);
+            }
+        });
+        ImGui::EndChild();
+
+        if (!m_ProjectHubStatus.empty()) {
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "%s",
+                               m_ProjectHubStatus.c_str());
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        float btnW = (ImGui::GetContentRegionAvail().x - 10.0f * scale) * 0.5f;
+        if (ImGui::Button("Cancelar", ImVec2(btnW, fieldH))) {
+            m_ShowProjectHub = false;
+        }
+        ImGui::SameLine(0, 10.0f * scale);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        if (ImGui::Button("Salvar", ImVec2(btnW, fieldH))) {
+            Functions::ProjectInfo info = m_Functions.GetCurrentProject();
+            info.appName = m_AppNameBuf;
+            info.packageName = m_PackageBuf;
+            info.versionName = m_VersionNameBuf;
+            info.versionCode = m_VersionCodeBuf;
+            std::string perms;
+            auto add = [&](bool on, const char* name) {
+                if (!on) return;
+                if (!perms.empty()) perms += ",";
+                perms += name;
+            };
+            add(m_PermInternet, "android.permission.INTERNET");
+            add(m_PermVibrate, "android.permission.VIBRATE");
+            add(m_PermWakeLock, "android.permission.WAKE_LOCK");
+            add(m_PermStorage, "android.permission.READ_EXTERNAL_STORAGE");
+            add(m_PermCamera, "android.permission.CAMERA");
+            add(m_PermMicrophone, "android.permission.RECORD_AUDIO");
+            add(m_PermLocation, "android.permission.ACCESS_FINE_LOCATION");
+            add(m_PermNotifications, "android.permission.POST_NOTIFICATIONS");
+            info.permissions = perms;
+            m_ProjectHubStatus = m_Functions.SaveProjectInfo(info)
+                ? "Projeto salvo no project.sharp."
+                : "Não consegui salvar. Confere o espaço no aparelho.";
+            if (m_ProjectHubStatus.rfind("Projeto salvo", 0) == 0) {
+                m_ShowProjectHub = false;
+            }
+        }
+        ImGui::PopStyleColor(3);
     }
     ImGui::End();
-
     ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(3);
+    ImGui::PopStyleColor(2);
 }
 
 void EditorView::RenderExportHub(float scale) {
