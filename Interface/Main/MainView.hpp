@@ -106,6 +106,9 @@ private:
     void RenderImportProjectModal();
     void RenderRenameProjectModal();
     void RenderDeleteConfirmModal();
+    void RenderSettingsModal();
+    void LoadHubSettings();
+    void SaveHubSettings() const;
 
     std::string m_SavesPath = "Saves/projects.cfg";
     std::vector<Functions::ProjectInfo> m_Projects;
@@ -119,11 +122,17 @@ private:
     bool m_ShowImportModal = false;
     bool m_ShowRenameModal = false;
     bool m_ShowDeleteModal = false;
+    bool m_ShowSettingsModal = false;
+    float m_UiScale = 1.0f;
 
     // Create Modal fields
     char m_NewProjectName[256] = "MyGame";
     char m_NewProjectDir[512] = "";
     bool m_CreateFolder = true;
+    std::string m_NewProjectLogoPath; // picked logo file, empty = Sharp logo
+    bool m_WaitingLogoPick = false;
+    std::shared_ptr<Renderer::Texture2D> m_NewProjectLogoTexture;
+    ImTextureID m_NewProjectLogoID = 0;
 
     // Import Modal fields
     char m_ImportPath[512] = "";

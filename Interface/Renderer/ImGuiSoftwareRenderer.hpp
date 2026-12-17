@@ -48,6 +48,12 @@ public:
     static void SetScaleFactor(float scaleFactor);
     static float GetScaleFactor() noexcept;
 
+    // User-chosen interface size (settings hub). Multiplies the device
+    // scale everywhere: hub, editor and every modal, and survives the
+    // style resets the renderer does on touch/resize changes.
+    static void SetUserUiScale(float scale);
+    static float GetUserUiScale() noexcept;
+
     // Cleans up resources
     static void Shutdown();
 

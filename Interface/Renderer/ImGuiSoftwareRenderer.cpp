@@ -30,6 +30,7 @@ namespace {
 
     bool s_TouchMode = false;
     float s_ScaleFactor = 1.0f;
+    float s_UserUiScale = 1.0f;
 
     void ApplyMobileStyle(float factor) {
         if (!ImGui::GetCurrentContext()) return;
@@ -48,15 +49,18 @@ namespace {
         style.FrameBorderSize = 0.0f;
         style.PopupBorderSize = 1.0f;
 
-        // Comfortable finger touch paddings and sizes
-        io.FontGlobalScale = factor;
-        style.ScaleAllSizes(factor);
-        style.TouchExtraPadding = ImVec2(4.0f * factor, 4.0f * factor);
-        style.ScrollbarSize = std::max(style.ScrollbarSize, 20.0f * factor);
-        style.GrabMinSize = std::max(style.GrabMinSize, 22.0f * factor);
-        style.FramePadding = ImVec2(std::max(style.FramePadding.x, 10.0f * factor), std::max(style.FramePadding.y, 8.0f * factor));
-        style.ItemSpacing = ImVec2(std::max(style.ItemSpacing.x, 8.0f * factor), std::max(style.ItemSpacing.y, 10.0f * factor));
-        style.WindowPadding = ImVec2(16.0f * factor, 16.0f * factor);
+        // Comfortable finger touch paddings and sizes. The effective
+        // scale is the device factor times the user's interface size
+        // from the settings hub, so it applies to the whole Engine.
+        float effective = factor * s_UserUiScale;
+        io.FontGlobalScale = effective;
+        style.ScaleAllSizes(effective);
+        style.TouchExtraPadding = ImVec2(4.0f * effective, 4.0f * effective);
+        style.ScrollbarSize = std::max(style.ScrollbarSize, 20.0f * effective);
+        style.GrabMinSize = std::max(style.GrabMinSize, 22.0f * effective);
+        style.FramePadding = ImVec2(std::max(style.FramePadding.x, 10.0f * effective), std::max(style.FramePadding.y, 8.0f * effective));
+        style.ItemSpacing = ImVec2(std::max(style.ItemSpacing.x, 8.0f * effective), std::max(style.ItemSpacing.y, 10.0f * effective));
+        style.WindowPadding = ImVec2(16.0f * effective, 16.0f * effective);
     }
 
     // Fast pixel alpha blending helper
@@ -379,6 +383,17 @@ void ImGuiSoftwareRenderer::SetScaleFactor(float scaleFactor) {
 
 float ImGuiSoftwareRenderer::GetScaleFactor() noexcept {
     return s_ScaleFactor;
+}
+
+void ImGuiSoftwareRenderer::SetUserUiScale(float scale) {
+    s_UserUiScale = std::max(0.7f, std::min(scale, 1.6f));
+    if (s_Initialized) {
+        ApplyMobileStyle(s_ScaleFactor);
+    }
+}
+
+float ImGuiSoftwareRenderer::GetUserUiScale() noexcept {
+    return s_UserUiScale;
 }
 
 void ImGuiSoftwareRenderer::Shutdown() {
