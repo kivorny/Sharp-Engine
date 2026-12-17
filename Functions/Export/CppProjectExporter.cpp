@@ -96,42 +96,10 @@ bool ReadFlag(std::istream& input, bool& value) {
             valid = static_cast<bool>(row >> node.texturePath >> node.meshPath);
             if (node.texturePath == "-") node.texturePath.clear();
             if (node.meshPath == "-") node.meshPath.clear();
-        } else if (tag == "MESHPART") {
-            int partIndex = -1;
-            valid = static_cast<bool>(row >> partIndex);
-            if (valid) node.meshPartIndex = partIndex;
         } else if (tag == "SCRIPT") {
             valid = static_cast<bool>(row >> node.scriptPath);
             if (node.scriptPath == "-") node.scriptPath.clear();
-        } else if (tag == "SKY2") {
-            valid = ReadFlag(row, node.skyEnabled);
-            for (float& value : node.skySunDirection) valid = valid && ReadFloat(row, value);
-            valid = valid &&
-                    ReadFloat(row, node.skyTurbidity) &&
-                    ReadFloat(row, node.skyRayleigh) &&
-                    ReadFloat(row, node.skyMie) &&
-                    ReadFloat(row, node.skyMieDirectionalG) &&
-                    ReadFloat(row, node.skyExposure) &&
-                    ReadFloat(row, node.skySunIntensity) &&
-                    ReadFloat(row, node.skySunDiscIntensity) &&
-                    ReadFloat(row, node.skyAmbientIntensity) &&
-                    ReadFlag(row, node.skyEnableSunDisc) &&
-                    ReadFlag(row, node.skyEnableStars) &&
-                    ReadFloat(row, node.skyStarIntensity);
-            for (float& value : node.skyZenithColor) valid = valid && ReadFloat(row, value);
-            for (float& value : node.skyHorizonColor) valid = valid && ReadFloat(row, value);
-            for (float& value : node.skyGroundColor) valid = valid && ReadFloat(row, value);
-            valid = valid &&
-                    ReadFloat(row, node.skySunDiscSize) &&
-                    ReadFloat(row, node.skySunGlare) &&
-                    ReadFlag(row, node.skyEnableGodRays) &&
-                    ReadFloat(row, node.skyGodRaysIntensity);
-            for (float& value : node.skySunColor) valid = valid && ReadFloat(row, value);
-            valid = valid && ReadFloat(row, node.skyShadowStrength);
-            node.hasSky = true;
         } else if (tag == "SKY") {
-            bool unusedFlag = false;
-            float unusedValues[6]{};
             valid = ReadFlag(row, node.skyEnabled);
             for (float& value : node.skySunDirection) valid = valid && ReadFloat(row, value);
             valid = valid &&
@@ -144,29 +112,37 @@ bool ReadFlag(std::istream& input, bool& value) {
                     ReadFloat(row, node.skySunDiscIntensity) &&
                     ReadFloat(row, node.skyAmbientIntensity) &&
                     ReadFlag(row, node.skyEnableSunDisc) &&
-                    ReadFlag(row, unusedFlag) &&
-                    ReadFloat(row, unusedValues[0]) &&
-                    ReadFloat(row, unusedValues[1]) &&
-                    ReadFloat(row, unusedValues[2]) &&
-                    ReadFloat(row, unusedValues[3]) &&
-                    ReadFloat(row, unusedValues[4]) &&
-                    ReadFloat(row, unusedValues[5]) &&
+                    ReadFlag(row, node.skyEnableClouds) &&
+                    ReadFloat(row, node.skyCloudCoverage) &&
+                    ReadFloat(row, node.skyCloudSharpness) &&
+                    ReadFloat(row, node.skyCloudAltitude) &&
+                    ReadFloat(row, node.skyCloudScale) &&
+                    ReadFloat(row, node.skyCloudSpeed) &&
+                    ReadFloat(row, node.skyCloudOpacity) &&
                     ReadFlag(row, node.skyEnableStars) &&
                     ReadFloat(row, node.skyStarIntensity);
             for (float& value : node.skyZenithColor) valid = valid && ReadFloat(row, value);
             for (float& value : node.skyHorizonColor) valid = valid && ReadFloat(row, value);
             for (float& value : node.skyGroundColor) valid = valid && ReadFloat(row, value);
-            int unusedQuality = 1;
-            float unusedTail[4]{};
-            int unusedLegacyFlag = 1;
-            float unusedLegacyValues[6]{};
+            if (valid && !(row >> node.skyCloudQuality)) node.skyCloudQuality = 1;
+            node.skyCloudQuality = std::clamp(node.skyCloudQuality, 0, 2);
+
+            // Cloud + cirrus parameters (Sky3D port). Optional so that scene
+            // files written before the port still load.
             if (valid) {
-                row >> unusedQuality
-                    >> unusedTail[0] >> unusedTail[1] >> unusedTail[2] >> unusedTail[3]
-                    >> unusedLegacyFlag
-                    >> unusedLegacyValues[0] >> unusedLegacyValues[1]
-                    >> unusedLegacyValues[2] >> unusedLegacyValues[3]
-                    >> unusedLegacyValues[4] >> unusedLegacyValues[5];
+                if (!(row >> node.skyCloudWindDirection)) node.skyCloudWindDirection = 0.0f;
+                if (!(row >> node.skyCloudThickness)) node.skyCloudThickness = 1.0f;
+                if (!(row >> node.skyCloudAbsorption)) node.skyCloudAbsorption = 2.0f;
+                if (!(row >> node.skyCloudIntensity)) node.skyCloudIntensity = 1.0f;
+                int cirrusEnabled = 1;
+                if (!(row >> cirrusEnabled)) cirrusEnabled = 1;
+                node.skyEnableCirrus = (cirrusEnabled != 0);
+                if (!(row >> node.skyCirrusCoverage)) node.skyCirrusCoverage = 0.45f;
+                if (!(row >> node.skyCirrusThickness)) node.skyCirrusThickness = 1.7f;
+                if (!(row >> node.skyCirrusAbsorption)) node.skyCirrusAbsorption = 2.0f;
+                if (!(row >> node.skyCirrusIntensity)) node.skyCirrusIntensity = 1.6f;
+                if (!(row >> node.skyCirrusScale)) node.skyCirrusScale = 0.11f;
+                if (!(row >> node.skyCirrusSpeed)) node.skyCirrusSpeed = 0.2f;
             }
             node.hasSky = true;
         } else {
@@ -302,12 +278,8 @@ void EmitScene(std::ostringstream& output, const std::string& functionName,
                << "        nodes[" << i << "]->bounce = " << FloatLiteral(node.bounce) << ";\n"
                << "        nodes[" << i << "]->collisionShape = " << node.collisionShape << ";\n"
                << "        nodes[" << i << "]->texturePath = \"" << EscapeCppString(node.texturePath) << "\";\n"
-               << "        nodes[" << i << "]->meshPath = \"" << EscapeCppString(node.meshPath) << "\";\n";
-        if (node.meshPartIndex != -1) {
-            output << "        nodes[" << i << "]->meshPartIndex = "
-                   << node.meshPartIndex << ";\n";
-        }
-        output << "        nodes[" << i << "]->scriptPath = \"" << EscapeCppString(node.scriptPath) << "\";\n"
+               << "        nodes[" << i << "]->meshPath = \"" << EscapeCppString(node.meshPath) << "\";\n"
+               << "        nodes[" << i << "]->scriptPath = \"" << EscapeCppString(node.scriptPath) << "\";\n"
                << "        nodes[" << i << "]->hasSkySettings = " << (node.hasSky ? "true" : "false") << ";\n";
         if (node.hasSky) {
             output << "        nodes[" << i << "]->skyEnabled = " << (node.skyEnabled ? "true" : "false") << ";\n";
@@ -320,8 +292,19 @@ void EmitScene(std::ostringstream& output, const std::string& functionName,
                 {"skyMie", node.skyMie}, {"skyMieDirectionalG", node.skyMieDirectionalG},
                 {"skyExposure", node.skyExposure}, {"skySunIntensity", node.skySunIntensity},
                 {"skySunDiscIntensity", node.skySunDiscIntensity}, {"skyAmbientIntensity", node.skyAmbientIntensity},
-                {"skySunDiscSize", node.skySunDiscSize}, {"skySunGlare", node.skySunGlare},
-                {"skyGodRaysIntensity", node.skyGodRaysIntensity},
+                {"skyCloudCoverage", node.skyCloudCoverage}, {"skyCloudSharpness", node.skyCloudSharpness},
+                {"skyCloudAltitude", node.skyCloudAltitude}, {"skyCloudScale", node.skyCloudScale},
+                {"skyCloudSpeed", node.skyCloudSpeed}, {"skyCloudOpacity", node.skyCloudOpacity},
+                {"skyCloudWindDirection", node.skyCloudWindDirection},
+                {"skyCloudThickness", node.skyCloudThickness},
+                {"skyCloudAbsorption", node.skyCloudAbsorption},
+                {"skyCloudIntensity", node.skyCloudIntensity},
+                {"skyCirrusCoverage", node.skyCirrusCoverage},
+                {"skyCirrusThickness", node.skyCirrusThickness},
+                {"skyCirrusAbsorption", node.skyCirrusAbsorption},
+                {"skyCirrusIntensity", node.skyCirrusIntensity},
+                {"skyCirrusScale", node.skyCirrusScale},
+                {"skyCirrusSpeed", node.skyCirrusSpeed},
                 {"skyStarIntensity", node.skyStarIntensity}
             };
             for (const auto& property : skyFloats) {
@@ -330,13 +313,15 @@ void EmitScene(std::ostringstream& output, const std::string& functionName,
             }
             const std::pair<const char*, bool> skyBools[] = {
                 {"skyEnableSunDisc", node.skyEnableSunDisc},
-                {"skyEnableGodRays", node.skyEnableGodRays},
+                {"skyEnableClouds", node.skyEnableClouds},
+                {"skyEnableCirrus", node.skyEnableCirrus},
                 {"skyEnableStars", node.skyEnableStars}
             };
             for (const auto& property : skyBools) {
                 output << "        nodes[" << i << "]->" << property.first << " = "
                        << (property.second ? "true" : "false") << ";\n";
             }
+            output << "        nodes[" << i << "]->skyCloudQuality = " << node.skyCloudQuality << ";\n";
             const std::pair<const char*, const float*> skyColors[] = {
                 {"skyZenithColor", node.skyZenithColor},
                 {"skyHorizonColor", node.skyHorizonColor},
@@ -650,7 +635,7 @@ bool CppProjectExporter::ExportProject(
             return false;
         }
         if (entry.is_regular_file(ec) &&
-            (entry.path().extension() == ".sharp" || entry.path().extension() == ".shscripts")) {
+            entry.path().extension() == ".shscripts") {
             scriptFiles.push_back(entry.path());
         }
         if (ec) {
@@ -812,6 +797,279 @@ bool CppProjectExporter::ExportProject(
     return true;
 }
 
+
+// ---- Android: transpiled C++ -> complete Android project (APK/AAB) ----
+// The engine transpiles scenes + .shscripts to C++ (GeneratedProject.cpp).
+// Compiling that C++ into an APK/AAB needs the Android NDK + Gradle, which
+// do not run on the phone, so the export assembles the full Android project
+// (manifest with the app identity/permissions, Gradle, CMake compiling the
+// generated code with the engine libs, assets, icon) and zips it. The
+// build-game GitHub Actions workflow compiles that zip into APK or AAB.
+struct AndroidIdentity {
+    std::string appName;
+    std::string packageName;
+    std::string versionName = "1.0.0";
+    int versionCode = 1;
+    std::vector<std::string> permissions;
+};
+
+std::string XmlEscape(const std::string& value) {
+    std::string out;
+    for (char c : value) {
+        switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            default: out += c;
+        }
+    }
+    return out;
+}
+
+AndroidIdentity ReadAndroidIdentity(const fs::path& root, const std::string& fallbackName) {
+    AndroidIdentity id;
+    id.appName = fallbackName;
+    std::ifstream input(root / "project.sharp");
+    std::string line;
+    while (std::getline(input, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = line.substr(0, eq);
+        const std::string value = line.substr(eq + 1);
+        if (key == "appName" && !value.empty()) id.appName = value;
+        else if (key == "name" && id.appName == fallbackName && !value.empty()) id.appName = value;
+        else if (key == "packageName") id.packageName = value;
+        else if (key == "versionName" && !value.empty()) id.versionName = value;
+        else if (key == "versionCode") {
+            try { id.versionCode = std::max(1, std::stoi(value)); } catch (...) {}
+        } else if (key == "permissions") {
+            std::stringstream stream(value);
+            std::string item;
+            while (std::getline(stream, item, ',')) {
+                if (!item.empty()) id.permissions.push_back(item);
+            }
+        }
+    }
+    if (id.packageName.empty()) {
+        std::string slug;
+        for (char c : fallbackName) {
+            if (std::isalnum(static_cast<unsigned char>(c))) {
+                slug += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+        }
+        if (slug.empty()) slug = "jogo";
+        id.packageName = "com.kivorny." + slug;
+    }
+    return id;
+}
+
+bool WriteAndroidProject(const fs::path& root, const fs::path& outputDir,
+                         const AndroidIdentity& id, std::string* outError) {
+    std::error_code ec;
+    const fs::path app = outputDir / "app";
+    const fs::path mainDir = app / "src" / "main";
+    fs::create_directories(mainDir / "cpp", ec);
+    fs::create_directories(mainDir / "assets" / "game", ec);
+    fs::create_directories(mainDir / "res" / "mipmap-xxxhdpi", ec);
+    if (ec) { SetError(outError, "Não foi possível criar o projeto Android."); return false; }
+
+    // Transpile scenes + .shscripts to C++ into app/src/main/cpp.
+    std::string genError;
+    if (!CppProjectExporter::ExportProject(root.string(), (mainDir / "cpp").string(), &genError)) {
+        SetError(outError, genError);
+        return false;
+    }
+
+    std::ostringstream manifest;
+    manifest << "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+             << "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n"
+             << "    <uses-feature android:glEsVersion=\"0x00030000\" android:required=\"true\" />\n";
+    for (const auto& perm : id.permissions) {
+        manifest << "    <uses-permission android:name=\"" << XmlEscape(perm) << "\" />\n";
+    }
+    manifest << "    <application android:label=\"" << XmlEscape(id.appName)
+             << "\" android:icon=\"@mipmap/ic_launcher\""
+             << " android:theme=\"@android:style/Theme.NoTitleBar.Fullscreen\""
+             << " android:hardwareAccelerated=\"true\" android:hasCode=\"true\">\n"
+             << "        <activity android:name=\"android.app.NativeActivity\""
+             << " android:exported=\"true\" android:screenOrientation=\"landscape\""
+             << " android:configChanges=\"orientation|keyboardHidden|screenSize\">\n"
+             << "            <meta-data android:name=\"android.app.lib_name\""
+             << " android:value=\"sharp_engine\" />\n"
+             << "            <intent-filter>\n"
+             << "                <action android:name=\"android.intent.action.MAIN\" />\n"
+             << "                <category android:name=\"android.intent.category.LAUNCHER\" />\n"
+             << "            </intent-filter>\n"
+             << "        </activity>\n"
+             << "    </application>\n</manifest>\n";
+    if (!WriteTextFile(mainDir / "AndroidManifest.xml", manifest.str())) {
+        SetError(outError, "Não foi possível gravar o AndroidManifest.xml.");
+        return false;
+    }
+
+    std::ostringstream gradle;
+    gradle << "plugins { id 'com.android.application' }\n"
+           << "android {\n"
+           << "    namespace '" << id.packageName << "'\n"
+           << "    compileSdk 34\n"
+           << "    defaultConfig {\n"
+           << "        applicationId \"" << id.packageName << "\"\n"
+           << "        minSdk 21\n        targetSdk 34\n"
+           << "        versionCode " << id.versionCode << "\n"
+           << "        versionName \"" << id.versionName << "\"\n"
+           << "        ndk { abiFilters 'arm64-v8a' }\n"
+           << "        externalNativeBuild { cmake { cppFlags \"-std=c++20 -O2\""
+           << " arguments \"-DANDROID_STL=c++_static\" } }\n"
+           << "    }\n"
+           << "    externalNativeBuild { cmake { path \"src/main/cpp/CMakeLists.txt\""
+           << " version \"3.22.1+\" } }\n"
+           << "    buildTypes { release { minifyEnabled false } }\n"
+           << "}\n";
+    if (!WriteTextFile(app / "build.gradle", gradle.str()) ||
+        !WriteTextFile(outputDir / "settings.gradle",
+                       "rootProject.name = 'SharpGame'\ninclude ':app'\n") ||
+        !WriteTextFile(outputDir / "build.gradle",
+                       "plugins { id 'com.android.application' version '8.5.2' apply false }\n") ||
+        !WriteTextFile(outputDir / "gradle.properties",
+                       "android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2g\n")) {
+        SetError(outError, "Não foi possível gravar os arquivos Gradle.");
+        return false;
+    }
+
+    // CMake: engine libs + transpiled game code in the sharp_engine library.
+    const std::string cmake =
+        "cmake_minimum_required(VERSION 3.16)\n"
+        "project(SharpGame LANGUAGES C CXX)\n"
+        "set(CMAKE_CXX_STANDARD 20)\n"
+        "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n"
+        "if(NOT DEFINED SHARP_ENGINE_DIR)\n"
+        "    set(SHARP_ENGINE_DIR \"$ENV{SHARP_ENGINE_DIR}\")\n"
+        "endif()\n"
+        "add_subdirectory(\"${SHARP_ENGINE_DIR}\" \"${CMAKE_BINARY_DIR}/sharp-engine\")\n"
+        "target_sources(sharp_engine PRIVATE\n"
+        "    \"${CMAKE_CURRENT_SOURCE_DIR}/GeneratedProject.cpp\")\n"
+        "target_compile_definitions(sharp_engine PRIVATE SHARP_GENERATED_GAME=1)\n"
+        "target_include_directories(sharp_engine PRIVATE \"${CMAKE_CURRENT_SOURCE_DIR}\")\n";
+    if (!WriteTextFile(mainDir / "cpp" / "CMakeLists.txt", cmake)) {
+        SetError(outError, "Não foi possível gravar o CMakeLists.txt do jogo.");
+        return false;
+    }
+
+    // Game data + icon.
+    fs::copy_file(root / "project.sharp", mainDir / "assets" / "game" / "project.sharp",
+                  fs::copy_options::overwrite_existing, ec);
+    for (const char* folder : {"Scenes", "Scripts", "Assets"}) {
+        std::string copyError;
+        if (fs::is_directory(root / folder, ec)) {
+            if (!CopyProjectTree(root / folder, mainDir / "assets" / "game" / folder, copyError)) {
+                SetError(outError, copyError);
+                return false;
+            }
+        }
+    }
+    if (fs::is_regular_file(root / "icon.png", ec)) {
+        fs::copy_file(root / "icon.png", mainDir / "res" / "mipmap-xxxhdpi" / "ic_launcher.png",
+                      fs::copy_options::overwrite_existing, ec);
+    }
+    WriteTextFile(outputDir / "build-android.sh", R"SHARP_SH(#!/data/data/com.termux/files/usr/bin/bash
+# Sharp Engine - compila o jogo exportado em APK/AAB no proprio celular (Termux)
+# Uso: bash build-android.sh [apk|aab]
+set -e
+FORMATO="${1:-apk}"
+cd "$(dirname "$0")"
+
+echo "== Sharp Engine: build Android no aparelho =="
+for cmd in clang++ aapt2 apksigner zipalign zip; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "Falta $cmd. Instala com: pkg install clang aapt2 apksigner zipalign zip"
+    exit 1
+  fi
+done
+
+# Codigo da Engine (libs + AndroidWindow) - clona se nao tiver
+ENGINE_DIR="${SHARP_ENGINE_DIR:-$HOME/Sharp-Engine}"
+if [ ! -d "$ENGINE_DIR/Engine" ]; then
+  echo "Baixando o codigo da Sharp Engine..."
+  git clone --depth 1 https://github.com/kivorny/Sharp-Engine.git "$ENGINE_DIR"
+fi
+
+mkdir -p build/lib/arm64-v8a build/obj
+echo "== Compilando C++ transpilado + Engine (arm64) =="
+# Fontes da Engine + codigo gerado do jogo
+find "$ENGINE_DIR/Engine" "$ENGINE_DIR/Functions" "$ENGINE_DIR/Interface" \
+  -name '*.cpp' > build/sources.txt
+echo "app/src/main/cpp/GeneratedProject.cpp" >> build/sources.txt
+echo "$ENGINE_DIR/Platform/Android/AndroidWindow.cpp" >> build/sources.txt
+
+clang++ -std=c++20 -O2 -fPIC -shared \
+  -DSHARP_GENERATED_GAME=1 \
+  -I"$ENGINE_DIR" -Iapp/src/main/cpp \
+  -I"$ENGINE_DIR/Interface/ThirdParty/imgui" \
+  -I"$ENGINE_DIR/Interface/ThirdParty/imgui/backends" \
+  @build/sources.txt \
+  -o build/lib/arm64-v8a/libsharp_engine.so \
+  -lEGL -lGLESv3 -landroid -llog -lm -ldl
+
+echo "== Empacotando APK =="
+aapt2 compile --dir app/src/main/res -o build/res.zip 2>/dev/null || true
+aapt2 link -o build/jogo-unsigned.apk \
+  -I "$PREFIX/share/aapt2/android.jar" \
+  --manifest app/src/main/AndroidManifest.xml \
+  build/res.zip 2>/dev/null || \
+aapt2 link -o build/jogo-unsigned.apk \
+  --manifest app/src/main/AndroidManifest.xml
+
+cd build
+zip -q -r jogo-unsigned.apk lib
+cd ..
+if [ -d app/src/main/assets ]; then
+  (cd app/src/main && zip -q -r ../../../build/jogo-unsigned.apk assets)
+fi
+
+zipalign -f 4 build/jogo-unsigned.apk build/jogo-aligned.apk
+
+# Assinatura local (keystore gerada no aparelho se nao existir)
+if [ ! -f sharp-game.keystore ]; then
+  keytool -genkeypair -keystore sharp-game.keystore -alias sharp-game \
+    -keyalg RSA -keysize 2048 -validity 10000 \
+    -storepass sharpengine -keypass sharpengine \
+    -dname "CN=Sharp Engine Game" 2>/dev/null || \
+  echo "keytool nao encontrado: instala com pkg install openjdk-17"
+fi
+apksigner sign --ks sharp-game.keystore \
+  --ks-pass pass:sharpengine --key-pass pass:sharpengine \
+  --out jogo.apk build/jogo-aligned.apk
+
+echo "APK pronto: $(pwd)/jogo.apk"
+
+if [ "$FORMATO" = "aab" ]; then
+  if command -v bundletool >/dev/null 2>&1; then
+    echo "== Gerando AAB =="
+    mkdir -p build/bundle/base/lib/arm64-v8a build/bundle/base/manifest
+    cp build/lib/arm64-v8a/libsharp_engine.so build/bundle/base/lib/arm64-v8a/
+    cp app/src/main/AndroidManifest.xml build/bundle/base/manifest/
+    (cd build/bundle && zip -q -r ../base.zip base)
+    bundletool build-bundle --modules=build/base.zip --output=jogo.aab \
+      --ks=sharp-game.keystore --ks-pass=pass:sharpengine \
+      --ks-key-alias=sharp-game --key-pass=pass:sharpengine
+    echo "AAB pronto: $(pwd)/jogo.aab"
+  else
+    echo "bundletool nao encontrado (pkg install bundletool) - APK gerado mesmo assim."
+  fi
+fi
+)SHARP_SH");
+    WriteTextFile(outputDir / "LEIA-ME.txt",
+        "Projeto Android gerado pela Sharp Engine.\n"
+        "O codigo transpilado das cenas e dos .shscripts esta em app/src/main/cpp/GeneratedProject.cpp.\n"
+        "Para virar APK/AAB no proprio celular (Termux):\n"
+        "  pkg install clang aapt2 apksigner zipalign zip git openjdk-17\n"
+        "  bash build-android.sh apk   (ou aab)\n"
+        "Tambem da pra compilar com o workflow build-game do repositorio da Engine.\n");
+    return true;
+}
+
 bool CppProjectExporter::BuildProject(
     const std::string& projectPath,
     ExportPlatform platform,
@@ -857,9 +1115,27 @@ bool CppProjectExporter::BuildProject(
         playerName = "SharpPlayer-windows-x64.exe";
         applicationName = projectName + ".exe";
     } else {
-        return failExport(
-            "A exportação Android exige o player-template.apk e a assinatura local do APK; "
-            "esses artefatos ainda não estão disponíveis nesta versão.");
+        // Android: transpile scenes + .shscripts to C++ and assemble the
+        // complete Android project; the build-game workflow compiles it
+        // into APK (assembleRelease) or AAB (bundleRelease).
+        const AndroidIdentity identity = ReadAndroidIdentity(root, projectName);
+        const fs::path androidDir = outputDir / "android";
+        fs::create_directories(androidDir, ec);
+        std::string androidError;
+        if (!WriteAndroidProject(root, androidDir, identity, &androidError)) {
+            return failExport(androidError);
+        }
+        const fs::path zipPath = outputDir / (projectName + "-android.zip");
+        std::string zipError;
+        if (!CreateZipFromDirectory(androidDir.string(), zipPath.string(), &zipError)) {
+            return failExport("Não foi possível criar o pacote Android: " + zipError);
+        }
+        WriteTextFile(outputDir / "export.log",
+            "Exportação Android concluída.\nProjeto Android: " + zipPath.string() +
+            "\nCompile o zip com o workflow build-game para gerar o APK ou AAB.\n");
+        if (outApplicationPath) *outApplicationPath = zipPath.string();
+        if (outError) outError->clear();
+        return true;
     }
 
     std::vector<uint8_t> playerBytes;

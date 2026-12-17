@@ -1,0 +1,65 @@
+name: Build Game (APK/AAB)
+
+on:
+  workflow_dispatch:
+    inputs:
+      game_zip_url:
+        description: "URL do zip do projeto Android exportado pela Sharp Engine"
+        required: true
+      format:
+        description: "Formato final"
+        required: true
+        default: "apk"
+        type: choice
+        options:
+          - apk
+          - aab
+
+jobs:
+  build-game:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Sharp Engine
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK and CMake
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;25.2.9519653" "cmake;3.22.1" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Download exported game project
+        run: |
+          mkdir -p game
+          curl -L "${{ inputs.game_zip_url }}" -o game.zip
+          unzip -q game.zip -d game
+          ls game
+
+      - name: Build APK or AAB from transpiled C++
+        working-directory: game
+        env:
+          SHARP_ENGINE_DIR: ${{ github.workspace }}
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/25.2.9519653
+        run: |
+          if [ "${{ inputs.format }}" = "aab" ]; then
+            gradle bundleRelease --stacktrace
+          else
+            gradle assembleRelease --stacktrace
+          fi
+
+      - name: Upload game artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SharpGame-${{ inputs.format }}
+          path: |
+            game/app/build/outputs/apk/release/*.apk
+            game/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error

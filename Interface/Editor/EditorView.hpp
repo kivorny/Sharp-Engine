@@ -20,6 +20,7 @@
 #include <memory>
 #include <string>
 #include <atomic>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -316,6 +317,9 @@ private:
     std::atomic<bool> m_ExportSuccess{false};
     std::string m_ExportThreadResult;
     float m_ExportProgress = 0.0f;
+    // Internal terminal (builds APK/AAB inside the Engine)
+    std::string m_TerminalLog;
+    std::mutex m_TerminalMutex;
     std::string m_ExportStatus;
     bool m_ShowRestartConfirmModal = false;
     bool m_ShowExitConfirmModal = false;

@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -4829,9 +4830,9 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             }
             if (scripts.empty()) {
                 ImGui::TextDisabled("Nenhum script encontrado no projeto.");
-                if (ImGui::Button("Criar Novo Script (Main.sharp)")) {
-                    m_Functions.CreateScriptFile("Scripts/Main.sharp");
-                    m_CurrentEditingScript = "Scripts/Main.sharp";
+                if (ImGui::Button("Criar Novo Script (Main.shscripts)")) {
+                    m_Functions.CreateScriptFile("Scripts/Main.shscripts");
+                    m_CurrentEditingScript = "Scripts/Main.shscripts";
                     m_Functions.LoadScriptFile(m_CurrentEditingScript, m_ScriptBuffer);
                 }
             } else {
@@ -5154,8 +5155,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                     } else if (entry.name.size() >= 5 &&
                                entry.name.compare(entry.name.size() - 5, 5, ".shcn") == 0) {
                         OpenSceneInEditor(entry.relativePath);
-                    } else if (entry.name.rfind(".sharp") != std::string::npos ||
-                               entry.name.rfind(".shscripts") != std::string::npos ||
+                    } else if (entry.name.rfind(".shscripts") != std::string::npos ||
                                entry.name.rfind(".cs") != std::string::npos) {
                         std::string content;
                         if (m_Functions.LoadScriptFile(entry.relativePath, content)) {
@@ -6600,7 +6600,12 @@ void EditorView::RenderExportHub(float scale) {
                     std::string projectPath = m_CurrentProjectPath;
                     bool saved = m_Functions.SaveProject();
                     if (m_ExportThread.joinable()) m_ExportThread.join();
-                    m_ExportThread = std::thread([this, platform, projectPath, saved]() {
+                    const std::string exportFormat = m_ExportFormat;
+                    {
+                        std::lock_guard<std::mutex> lock(m_TerminalMutex);
+                        m_TerminalLog = "$ sharp build " + exportFormat + "\n";
+                    }
+                    m_ExportThread = std::thread([this, platform, projectPath, saved, exportFormat]() {
                         if (!saved) {
                             m_ExportThreadResult =
                                 "Não foi possível salvar o projeto antes de exportar.";
@@ -6614,6 +6619,48 @@ void EditorView::RenderExportHub(float scale) {
                         bool ok = Functions::CppProjectExporter::BuildProject(
                             projectPath, platform, outputDirectory,
                             &applicationPath, &error);
+                        if (ok && platform == Functions::ExportPlatform::Android) {
+                            // Internal terminal: compile the transpiled C++
+                            // into APK/AAB inside the Engine, running the
+                            // build-android.sh shell script and streaming
+                            // its output to the terminal hub.
+                            const std::string fmt =
+                                exportFormat == "AAB" ? "aab" : "apk";
+                            const std::string androidDir =
+                                outputDirectory + "/android";
+                            const std::string command =
+                                "export PATH=/data/data/com.termux/files/usr/bin:$PATH; "
+                                "cd '" + androidDir + "' && bash build-android.sh " +
+                                fmt + " 2>&1";
+                            {
+                                std::lock_guard<std::mutex> lock(m_TerminalMutex);
+                                m_TerminalLog += "$ bash build-android.sh " + fmt + "\n";
+                            }
+                            FILE* pipe = popen(command.c_str(), "r");
+                            if (pipe) {
+                                char buffer[512];
+                                while (std::fgets(buffer, sizeof(buffer), pipe)) {
+                                    std::lock_guard<std::mutex> lock(m_TerminalMutex);
+                                    m_TerminalLog += buffer;
+                                    if (m_TerminalLog.size() > 60000) {
+                                        m_TerminalLog.erase(0, m_TerminalLog.size() - 60000);
+                                    }
+                                }
+                                pclose(pipe);
+                            }
+                            const std::string built =
+                                androidDir + "/jogo." + fmt;
+                            std::error_code builtEc;
+                            if (std::filesystem::is_regular_file(built, builtEc)) {
+                                applicationPath = built;
+                            } else {
+                                ok = false;
+                                error = "O terminal interno nao conseguiu gerar o " +
+                                        exportFormat +
+                                        ". Olha o log do terminal: provavelmente faltam "
+                                        "ferramentas (clang/aapt2/apksigner) no aparelho.";
+                            }
+                        }
                         m_ExportThreadResult = ok ? applicationPath : error;
                         m_ExportSuccess = ok;
                         m_ExportDone = true;
@@ -6660,6 +6707,17 @@ void EditorView::RenderExportHub(float scale) {
                 ImGui::Spacing();
                 ImGui::ProgressBar(m_ExportProgress, ImVec2(-1.0f, 26.0f * scale), "");
                 ImGui::Spacing();
+                ImGui::TextDisabled("Terminal interno da Engine:");
+                ImGui::BeginChild("##SharpTerminal",
+                                  ImVec2(0, 220.0f * scale), true);
+                {
+                    std::lock_guard<std::mutex> lock(m_TerminalMutex);
+                    ImGui::TextUnformatted(m_TerminalLog.c_str());
+                }
+                if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4.0f) {
+                    ImGui::SetScrollHereY(1.0f);
+                }
+                ImGui::EndChild();
                 ImGui::TextDisabled("Não fecha o app enquanto exporta.");
             }
             ImGui::End();
@@ -6723,11 +6781,9 @@ void EditorView::RenderExportHub(float scale) {
                 std::filesystem::path source(m_ExportedFile);
                 std::filesystem::path destination =
                     std::filesystem::path(m_ExportBrowsePath) / source.filename();
-                if (m_ExportFormat == "AAB") {
-                    destination.replace_extension(".aab");
-                } else if (m_ExportFormat == "APK") {
-                    destination.replace_extension(".apk");
-                }
+                // Android export delivers the assembled Android project
+                // (.zip with the transpiled C++); the build-game workflow
+                // compiles it into the real APK/AAB. Keep its name.
                 std::filesystem::copy_file(
                     source, destination,
                     std::filesystem::copy_options::overwrite_existing, copyEc);
