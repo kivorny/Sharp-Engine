@@ -313,7 +313,7 @@ bool HamburgerButton(const char* strId, const ImVec2& size) {
     float startY = pos.y + (size.y - totalH) * 0.5f;
 
     ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 2; ++i) {
         float y = startY + static_cast<float>(i) * (barH + spacingY);
         dl->AddRectFilled(ImVec2(startX, y), ImVec2(startX + barW, y + barH), col, 1.5f * scale);
     }
@@ -6203,6 +6203,47 @@ void EditorView::RenderHamburgerMenuModal(float scale) {
     ImGui::PopStyleColor(2);
 }
 
+
+namespace {
+// Android permissions offered in the Project hub (Godot-style list)
+struct HubPermission { const char* label; const char* desc; const char* name; };
+constexpr HubPermission kHubPermissions[] = {
+    { "Internet", "Acesso à rede", "android.permission.INTERNET" },
+    { "Estado da rede", "Ver se está conectado", "android.permission.ACCESS_NETWORK_STATE" },
+    { "Wi-Fi", "Ver estado do Wi-Fi", "android.permission.ACCESS_WIFI_STATE" },
+    { "Mudar Wi-Fi", "Ligar/desligar Wi-Fi", "android.permission.CHANGE_WIFI_STATE" },
+    { "Vibrar", "Vibração do aparelho", "android.permission.VIBRATE" },
+    { "Manter tela ligada", "A tela não apaga jogando", "android.permission.WAKE_LOCK" },
+    { "Lanterna", "Usar o flash como lanterna", "android.permission.FLASHLIGHT" },
+    { "Armazenamento (ler)", "Ler arquivos do aparelho", "android.permission.READ_EXTERNAL_STORAGE" },
+    { "Armazenamento (escrever)", "Salvar arquivos no aparelho", "android.permission.WRITE_EXTERNAL_STORAGE" },
+    { "Todos os arquivos", "Acesso total ao armazenamento", "android.permission.MANAGE_EXTERNAL_STORAGE" },
+    { "Fotos e mídia", "Ler fotos e vídeos", "android.permission.READ_MEDIA_IMAGES" },
+    { "Câmera", "Usar a câmera", "android.permission.CAMERA" },
+    { "Microfone", "Gravar áudio", "android.permission.RECORD_AUDIO" },
+    { "Localização precisa", "GPS do aparelho", "android.permission.ACCESS_FINE_LOCATION" },
+    { "Localização aproximada", "Localização pela rede", "android.permission.ACCESS_COARSE_LOCATION" },
+    { "Localização em segundo plano", "GPS com o app fechado", "android.permission.ACCESS_BACKGROUND_LOCATION" },
+    { "Notificações", "Enviar notificações", "android.permission.POST_NOTIFICATIONS" },
+    { "Bluetooth", "Conectar dispositivos Bluetooth", "android.permission.BLUETOOTH_CONNECT" },
+    { "NFC", "Ler tags NFC", "android.permission.NFC" },
+    { "Sensores do corpo", "Batimento e sensores", "android.permission.BODY_SENSORS" },
+    { "Atividade física", "Passos e movimento", "android.permission.ACTIVITY_RECOGNITION" },
+    { "Serviço em primeiro plano", "Rodar com notificação fixa", "android.permission.FOREGROUND_SERVICE" },
+    { "Alarmes exatos", "Agendar alarmes precisos", "android.permission.SCHEDULE_EXACT_ALARM" },
+    { "Biometria", "Digital e rosto", "android.permission.USE_BIOMETRIC" },
+    { "Contatos", "Ler contatos", "android.permission.READ_CONTACTS" },
+    { "Ligar", "Fazer ligações", "android.permission.CALL_PHONE" },
+    { "Enviar SMS", "Mandar mensagens SMS", "android.permission.SEND_SMS" },
+    { "Receber SMS", "Ler SMS recebidos", "android.permission.RECEIVE_SMS" },
+    { "Calendário", "Ler e escrever eventos", "android.permission.READ_CALENDAR" },
+    { "Sobrepor outros apps", "Janela flutuante", "android.permission.SYSTEM_ALERT_WINDOW" },
+    { "Instalar apps", "Instalar APKs", "android.permission.REQUEST_INSTALL_PACKAGES" },
+};
+constexpr int kHubPermissionCount =
+    static_cast<int>(sizeof(kHubPermissions) / sizeof(kHubPermissions[0]));
+} // namespace
+
 void EditorView::RenderProjectHub(float scale) {
     if (!m_ShowProjectHub) { m_ProjectHubLoaded = false; return; }
 
@@ -6225,17 +6266,10 @@ void EditorView::RenderProjectHub(float scale) {
         std::snprintf(m_VersionNameBuf, sizeof(m_VersionNameBuf), "%s",
                       info.versionName.empty() ? "1.0.0" : info.versionName.c_str());
         m_VersionCodeBuf = info.versionCode > 0 ? info.versionCode : 1;
-        auto has = [&](const char* perm) {
-            return info.permissions.find(perm) != std::string::npos;
-        };
-        m_PermInternet = has("INTERNET");
-        m_PermVibrate = has("VIBRATE");
-        m_PermWakeLock = has("WAKE_LOCK");
-        m_PermStorage = has("READ_EXTERNAL_STORAGE") || has("MANAGE_EXTERNAL_STORAGE");
-        m_PermCamera = has("CAMERA");
-        m_PermMicrophone = has("RECORD_AUDIO");
-        m_PermLocation = has("ACCESS_FINE_LOCATION");
-        m_PermNotifications = has("POST_NOTIFICATIONS");
+        for (int i = 0; i < kHubPermissionCount; ++i) {
+            m_PermStates[i] =
+                info.permissions.find(kHubPermissions[i].name) != std::string::npos;
+        }
         m_ProjectHubStatus.clear();
         m_ProjectHubLoaded = true;
     }
@@ -6254,6 +6288,7 @@ void EditorView::RenderProjectHub(float scale) {
 
     if (ImGui::Begin("##ProjectHub", &m_ShowProjectHub,
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar |
+                     ImGuiWindowFlags_NoScrollbar |
                      ImGuiWindowFlags_AlwaysAutoResize)) {
         ImFont* font = ImGui::GetFont();
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -6272,9 +6307,9 @@ void EditorView::RenderProjectHub(float scale) {
 
         // Section tabs, like Godot's export dialog
         {
-            const char* tabs[] = { "Geral", "Permissões", "Exportar" };
+            const char* tabs[] = { "Geral", "Permissões" };
             float tabGap = 8.0f * scale;
-            float tabW = (availW - 2.0f * tabGap) / 3.0f;
+            float tabW = (availW - tabGap) / 2.0f;
             float tabH = std::max(46.0f * scale, ImGui::GetFrameHeight() * 1.3f);
             for (int i = 0; i < 3; ++i) {
                 bool active = m_ProjectHubTab == i;
@@ -6284,7 +6319,7 @@ void EditorView::RenderProjectHub(float scale) {
                 }
                 if (ImGui::Button(tabs[i], ImVec2(tabW, tabH))) m_ProjectHubTab = i;
                 if (active) ImGui::PopStyleColor(2);
-                if (i < 2) ImGui::SameLine(0, tabGap);
+                if (i < 1) ImGui::SameLine(0, tabGap);
             }
             ImGui::Spacing();
         }
@@ -6365,64 +6400,18 @@ void EditorView::RenderProjectHub(float scale) {
         card("##SecPerms", "Permissões", [&]() {
             ImGui::TextDisabled("Só liga o que o jogo realmente usa.");
             ImGui::Spacing();
-            struct Perm { const char* label; const char* desc; bool* value; };
-            Perm perms[] = {
-                { "Internet", "Acesso à rede", &m_PermInternet },
-                { "Vibrar", "Vibração do aparelho", &m_PermVibrate },
-                { "Manter tela ligada", "A tela não apaga jogando", &m_PermWakeLock },
-                { "Armazenamento", "Ler arquivos do aparelho", &m_PermStorage },
-                { "Câmera", "Usar a câmera", &m_PermCamera },
-                { "Microfone", "Gravar áudio", &m_PermMicrophone },
-                { "Localização", "GPS do aparelho", &m_PermLocation },
-                { "Notificações", "Enviar notificações", &m_PermNotifications },
-            };
-            for (auto& perm : perms) {
-                ImGui::Checkbox(perm.label, perm.value);
+            // Scroll lives inside the permissions card, not on the hub
+            float listH = std::min(320.0f * scale, io.DisplaySize.y * 0.42f);
+            ImGui::BeginChild("##PermsScroll", ImVec2(0, listH), false,
+                              ImGuiWindowFlags_AlwaysVerticalScrollbar);
+            for (int i = 0; i < kHubPermissionCount; ++i) {
+                ImGui::Checkbox(kHubPermissions[i].label, &m_PermStates[i]);
                 ImGui::SameLine();
-                ImGui::TextDisabled("- %s", perm.desc);
+                ImGui::TextDisabled("- %s", kHubPermissions[i].desc);
             }
+            ImGui::EndChild();
         });
         ImGui::EndChild();
-        }
-
-        // Section: Exportar (same exporter as the old Export hub)
-        if (m_ProjectHubTab == 2) {
-            card("##SecExport", "Exportar", [&]() {
-                ImGui::TextDisabled("Gera o aplicativo com a identidade e as");
-                ImGui::TextDisabled("permissões definidas nas outras abas.");
-                ImGui::Spacing();
-                float gap2 = 10.0f * scale;
-                float btnW2 = (ImGui::GetContentRegionAvail().x - 2.0f * gap2) / 3.0f;
-                auto buildFor = [&](Functions::ExportPlatform platform) {
-                    if (!m_Functions.SaveProject()) {
-                        m_ProjectHubStatus = "Não foi possível salvar o projeto antes de exportar.";
-                        return;
-                    }
-                    std::string error, applicationPath;
-                    std::string outputDirectory =
-                        DefaultExportDirectory(m_CurrentProjectPath, platform);
-                    if (Functions::CppProjectExporter::BuildProject(
-                            m_CurrentProjectPath, platform, outputDirectory,
-                            &applicationPath, &error)) {
-                        m_ProjectHubStatus = "Aplicativo gerado: " + applicationPath;
-                    } else {
-                        m_ProjectHubStatus = "Erro: " + error;
-                    }
-                };
-                if (ExportPlatformButton("##HubExportAndroid", "Android",
-                        Functions::ExportPlatform::Android, scale, btnW2))
-                    buildFor(Functions::ExportPlatform::Android);
-                ImGui::SameLine(0, gap2);
-                if (ExportPlatformButton("##HubExportWindows", "Windows",
-                        Functions::ExportPlatform::Windows, scale, btnW2))
-                    buildFor(Functions::ExportPlatform::Windows);
-                ImGui::SameLine(0, gap2);
-                if (ExportPlatformButton("##HubExportLinux", "Linux",
-                        Functions::ExportPlatform::Linux, scale, btnW2))
-                    buildFor(Functions::ExportPlatform::Linux);
-                ImGui::Spacing();
-                ImGui::TextDisabled("Destino: Documents/Sharp Engine/Exports");
-            });
         }
 
         if (!m_ProjectHubStatus.empty()) {
@@ -6450,19 +6439,11 @@ void EditorView::RenderProjectHub(float scale) {
             info.versionName = m_VersionNameBuf;
             info.versionCode = m_VersionCodeBuf;
             std::string perms;
-            auto add = [&](bool on, const char* name) {
-                if (!on) return;
+            for (int i = 0; i < kHubPermissionCount; ++i) {
+                if (!m_PermStates[i]) continue;
                 if (!perms.empty()) perms += ",";
-                perms += name;
-            };
-            add(m_PermInternet, "android.permission.INTERNET");
-            add(m_PermVibrate, "android.permission.VIBRATE");
-            add(m_PermWakeLock, "android.permission.WAKE_LOCK");
-            add(m_PermStorage, "android.permission.READ_EXTERNAL_STORAGE");
-            add(m_PermCamera, "android.permission.CAMERA");
-            add(m_PermMicrophone, "android.permission.RECORD_AUDIO");
-            add(m_PermLocation, "android.permission.ACCESS_FINE_LOCATION");
-            add(m_PermNotifications, "android.permission.POST_NOTIFICATIONS");
+                perms += kHubPermissions[i].name;
+            }
             info.permissions = perms;
             m_ProjectHubStatus = m_Functions.SaveProjectInfo(info)
                 ? "Projeto salvo no project.sharp."
