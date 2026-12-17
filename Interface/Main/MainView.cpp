@@ -1298,7 +1298,7 @@ void MainView::RenderCreateProjectModal() {
             ImGui::TextDisabled("Seu projeto");
             ImVec2 cardPos = ImGui::GetCursorScreenPos();
             float cardW = ImGui::GetContentRegionAvail().x;
-            float cardH = 252.0f * fontScale;
+            float cardH = 216.0f * fontScale;
             dl->AddRectFilled(cardPos, ImVec2(cardPos.x + cardW, cardPos.y + cardH),
                               IM_COL32(7, 10, 18, 255), 16.0f * fontScale);
             dl->AddRect(cardPos, ImVec2(cardPos.x + cardW, cardPos.y + cardH),
@@ -1308,7 +1308,7 @@ void MainView::RenderCreateProjectModal() {
                                      cardPos.y + cardH - 14.0f * fontScale),
                               IM_COL32(96, 165, 250, 255), 2.0f);
 
-            float iconSize = 92.0f * fontScale;
+            float iconSize = 76.0f * fontScale;
             ImVec2 iconPos(cardPos.x + (cardW - iconSize) * 0.5f,
                            cardPos.y + 22.0f * fontScale);
             if (m_HubLogoID != 0) {
@@ -1342,9 +1342,6 @@ void MainView::RenderCreateProjectModal() {
                         IM_COL32(96, 165, 250, 255), badge);
 
             ImGui::Dummy(ImVec2(cardW, cardH));
-            ImGui::Spacing();
-            ImGui::TextDisabled("Cenas 2D e 3D no mesmo editor,");
-            ImGui::TextDisabled("prontas pra usar desde o início.");
         }
         ImGui::EndChild();
 
