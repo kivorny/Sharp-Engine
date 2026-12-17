@@ -6551,28 +6551,218 @@ void EditorView::RenderExportHub(float scale) {
         std::string exportLabel =
             std::string("Exportar para ") + presets[m_ExportPlatform].name;
         if (ImGui::Button(exportLabel.c_str(), ImVec2(btnW, btnH))) {
-            Functions::ExportPlatform platform =
-                m_ExportPlatform == 0 ? Functions::ExportPlatform::Android :
-                m_ExportPlatform == 1 ? Functions::ExportPlatform::Windows :
-                                        Functions::ExportPlatform::Linux;
-            if (!m_Functions.SaveProject()) {
-                m_ExportStatus = "ERRO  Não foi possível salvar o projeto antes de exportar.";
-            } else {
-                std::string error, applicationPath;
-                std::string outputDirectory =
-                    DefaultExportDirectory(m_CurrentProjectPath, platform);
-                if (Functions::CppProjectExporter::BuildProject(
-                        m_CurrentProjectPath, platform, outputDirectory,
-                        &applicationPath, &error)) {
-                    m_ExportStatus = "OK  Aplicativo gerado: " + applicationPath;
-                } else {
-                    m_ExportStatus = "ERRO  " + error;
-                }
-            }
+            m_ExportStep = 1;
+            m_ExportStatus.clear();
         }
         ImGui::PopStyleColor(3);
     }
     ImGui::End();
+
+    // ---- Export flow: formato -> carregando -> escolher pasta -> pronto ----
+    if (m_ExportStep == 1) {
+        ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(std::min(560.0f * scale, io.DisplaySize.x * 0.92f), 0),
+                                 ImGuiCond_Always);
+        if (ImGui::Begin("Formato de exportação", nullptr,
+                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("Como quer exportar para %s?",
+                        m_ExportPlatform == 0 ? "Android" :
+                        m_ExportPlatform == 1 ? "Windows" : "Linux");
+            ImGui::Spacing();
+            struct FormatOption { const char* name; const char* desc; };
+            const FormatOption androidFormats[] = {
+                { "APK", "Instala direto no celular" },
+                { "AAB", "Para publicar na Play Store" },
+            };
+            const FormatOption windowsFormats[] = {
+                { "EXE", "Executável do Windows" },
+            };
+            const FormatOption linuxFormats[] = {
+                { "Executável", "Binário do Linux" },
+            };
+            const FormatOption* formats = m_ExportPlatform == 0 ? androidFormats :
+                                          m_ExportPlatform == 1 ? windowsFormats : linuxFormats;
+            int formatCount = m_ExportPlatform == 0 ? 2 : 1;
+            float fmtW = ImGui::GetContentRegionAvail().x;
+            for (int i = 0; i < formatCount; ++i) {
+                std::string label = std::string(formats[i].name) + "\n" + formats[i].desc;
+                if (ImGui::Button(label.c_str(), ImVec2(fmtW, 58.0f * scale))) {
+                    m_ExportFormat = formats[i].name;
+                    m_ExportStep = 2;
+                    m_ExportProgress = 0.0f;
+                    m_ExportDone = false;
+                    m_ExportSuccess = false;
+                    m_ExportThreadResult.clear();
+                    Functions::ExportPlatform platform =
+                        m_ExportPlatform == 0 ? Functions::ExportPlatform::Android :
+                        m_ExportPlatform == 1 ? Functions::ExportPlatform::Windows :
+                                                Functions::ExportPlatform::Linux;
+                    std::string projectPath = m_CurrentProjectPath;
+                    bool saved = m_Functions.SaveProject();
+                    if (m_ExportThread.joinable()) m_ExportThread.join();
+                    m_ExportThread = std::thread([this, platform, projectPath, saved]() {
+                        if (!saved) {
+                            m_ExportThreadResult =
+                                "Não foi possível salvar o projeto antes de exportar.";
+                            m_ExportSuccess = false;
+                            m_ExportDone = true;
+                            return;
+                        }
+                        std::string error, applicationPath;
+                        std::string outputDirectory =
+                            DefaultExportDirectory(projectPath, platform);
+                        bool ok = Functions::CppProjectExporter::BuildProject(
+                            projectPath, platform, outputDirectory,
+                            &applicationPath, &error);
+                        m_ExportThreadResult = ok ? applicationPath : error;
+                        m_ExportSuccess = ok;
+                        m_ExportDone = true;
+                    });
+                }
+                ImGui::Spacing();
+            }
+            if (ImGui::Button("Voltar", ImVec2(fmtW, 46.0f * scale))) {
+                m_ExportStep = 0;
+            }
+        }
+        ImGui::End();
+    } else if (m_ExportStep == 2) {
+        // Horizontal loading hub
+        m_ExportProgress += io.DeltaTime * 0.25f;
+        if (m_ExportProgress > 0.92f) m_ExportProgress = 0.92f;
+        if (m_ExportDone) {
+            if (m_ExportThread.joinable()) m_ExportThread.join();
+            if (m_ExportSuccess) {
+                m_ExportedFile = m_ExportThreadResult;
+                m_ExportBrowsePath = "/storage/emulated/0";
+                std::error_code ec;
+                if (!std::filesystem::is_directory(m_ExportBrowsePath, ec)) {
+                    m_ExportBrowsePath = DefaultExportDirectory(
+                        m_CurrentProjectPath, Functions::ExportPlatform::Android);
+                }
+                m_ExportStep = 3;
+            } else {
+                m_ExportStatus = "ERRO  " + m_ExportThreadResult;
+                m_ExportStep = 4;
+            }
+        } else {
+            ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+            ImGui::SetNextWindowSize(
+                ImVec2(std::min(720.0f * scale, io.DisplaySize.x * 0.92f), 0),
+                ImGuiCond_Always);
+            if (ImGui::Begin("Exportando", nullptr,
+                             ImGuiWindowFlags_NoCollapse |
+                             ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::Text("Gerando %s para %s...",
+                            m_ExportFormat.c_str(),
+                            m_ExportPlatform == 0 ? "Android" :
+                            m_ExportPlatform == 1 ? "Windows" : "Linux");
+                ImGui::Spacing();
+                ImGui::ProgressBar(m_ExportProgress, ImVec2(-1.0f, 26.0f * scale), "");
+                ImGui::Spacing();
+                ImGui::TextDisabled("Não fecha o app enquanto exporta.");
+            }
+            ImGui::End();
+        }
+    } else if (m_ExportStep == 3) {
+        // File manager rooted at /storage/emulated/0
+        ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(
+            ImVec2(std::min(820.0f * scale, io.DisplaySize.x * 0.94f),
+                   std::min(560.0f * scale, io.DisplaySize.y * 0.92f)),
+            ImGuiCond_Always);
+        if (ImGui::Begin("Onde salvar o arquivo?", nullptr,
+                         ImGuiWindowFlags_NoCollapse)) {
+            ImGui::TextDisabled("%s", m_ExportBrowsePath.c_str());
+            ImGui::Spacing();
+            float listH = ImGui::GetContentRegionAvail().y - 120.0f * scale;
+            if (listH < 120.0f * scale) listH = 120.0f * scale;
+            ImGui::BeginChild("##ExportFolders", ImVec2(0, listH), true);
+            std::error_code ec;
+            std::filesystem::path current(m_ExportBrowsePath);
+            if (current.has_parent_path() &&
+                m_ExportBrowsePath != "/storage/emulated/0" &&
+                m_ExportBrowsePath != "/storage/emulated/0/") {
+                if (ImGui::Selectable("..  (voltar)", false, 0,
+                                      ImVec2(0, 40.0f * scale))) {
+                    m_ExportBrowsePath = current.parent_path().string();
+                }
+            }
+            std::vector<std::string> folders;
+            for (const auto& entry :
+                 std::filesystem::directory_iterator(current, ec)) {
+                std::error_code entryEc;
+                if (entry.is_directory(entryEc)) {
+                    folders.push_back(entry.path().filename().string());
+                }
+            }
+            std::sort(folders.begin(), folders.end());
+            for (const auto& folder : folders) {
+                if (folder.empty() || folder[0] == '.') continue;
+                std::string label = folder + "/";
+                if (ImGui::Selectable(label.c_str(), false, 0,
+                                      ImVec2(0, 40.0f * scale))) {
+                    m_ExportBrowsePath = (current / folder).string();
+                }
+            }
+            if (folders.empty()) {
+                ImGui::TextDisabled("Nenhuma pasta aqui.");
+            }
+            ImGui::EndChild();
+            ImGui::Spacing();
+            float btnW2 = (ImGui::GetContentRegionAvail().x - 10.0f * scale) * 0.5f;
+            float btnH2 = std::max(46.0f * scale, ImGui::GetFrameHeight() * 1.3f);
+            if (ImGui::Button("Cancelar", ImVec2(btnW2, btnH2))) {
+                m_ExportStep = 0;
+            }
+            ImGui::SameLine(0, 10.0f * scale);
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            if (ImGui::Button("Salvar aqui", ImVec2(btnW2, btnH2))) {
+                std::error_code copyEc;
+                std::filesystem::path source(m_ExportedFile);
+                std::filesystem::path destination =
+                    std::filesystem::path(m_ExportBrowsePath) / source.filename();
+                if (m_ExportFormat == "AAB") {
+                    destination.replace_extension(".aab");
+                } else if (m_ExportFormat == "APK") {
+                    destination.replace_extension(".apk");
+                }
+                std::filesystem::copy_file(
+                    source, destination,
+                    std::filesystem::copy_options::overwrite_existing, copyEc);
+                if (copyEc) {
+                    m_ExportStatus = "ERRO  Não consegui copiar para " +
+                                     destination.string();
+                } else {
+                    m_ExportStatus = "OK  Arquivo salvo em " + destination.string();
+                }
+                m_ExportStep = 4;
+            }
+            ImGui::PopStyleColor(2);
+        }
+        ImGui::End();
+    } else if (m_ExportStep == 4) {
+        ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(std::min(620.0f * scale, io.DisplaySize.x * 0.92f), 0),
+                                 ImGuiCond_Always);
+        if (ImGui::Begin("Exportação", nullptr,
+                         ImGuiWindowFlags_NoCollapse |
+                         ImGuiWindowFlags_AlwaysAutoResize)) {
+            bool isError = m_ExportStatus.rfind("ERRO", 0) == 0;
+            ImGui::TextColored(isError ? ImVec4(0.973f, 0.443f, 0.443f, 1.0f)
+                                       : ImVec4(0.376f, 0.647f, 0.980f, 1.0f),
+                               "%s", isError ? "Não deu para exportar" : "Pronto!");
+            ImGui::Spacing();
+            ImGui::TextWrapped("%s", m_ExportStatus.c_str());
+            ImGui::Spacing();
+            if (ImGui::Button("Fechar", ImVec2(-1.0f, 46.0f * scale))) {
+                m_ExportStep = 0;
+                m_ShowExportHub = false;
+            }
+        }
+        ImGui::End();
+    }
 
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(4);
