@@ -296,19 +296,12 @@ private:
     bool m_OpenHamburgerMenuRequested = false;
     bool m_ShowProjectHub = false;
     bool m_ProjectHubLoaded = false;
-    int m_ProjectHubTab = 0; // 0 Geral, 1 Permissoes, 2 Exportar
+    int m_ProjectHubTab = 0; // 0 Geral, 1 Permissoes
     char m_AppNameBuf[128] = {};
     char m_PackageBuf[160] = {};
     char m_VersionNameBuf[32] = {};
     int m_VersionCodeBuf = 1;
-    bool m_PermInternet = false;
-    bool m_PermVibrate = false;
-    bool m_PermWakeLock = false;
-    bool m_PermStorage = false;
-    bool m_PermCamera = false;
-    bool m_PermMicrophone = false;
-    bool m_PermLocation = false;
-    bool m_PermNotifications = false;
+    bool m_PermStates[40] = {};
     std::string m_ProjectHubStatus;
     bool m_ShowExportHub = false;
     std::string m_ExportStatus;
