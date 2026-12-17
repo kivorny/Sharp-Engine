@@ -19,6 +19,8 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <atomic>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -304,6 +306,16 @@ private:
     bool m_PermStates[40] = {};
     std::string m_ProjectHubStatus;
     bool m_ShowExportHub = false;
+    int m_ExportPlatform = 0; // 0 Android, 1 Windows, 2 Linux
+    int m_ExportStep = 0; // 0 presets, 1 formato, 2 carregando, 3 escolher pasta, 4 pronto/erro
+    std::string m_ExportFormat;
+    std::string m_ExportedFile;
+    std::string m_ExportBrowsePath;
+    std::thread m_ExportThread;
+    std::atomic<bool> m_ExportDone{false};
+    std::atomic<bool> m_ExportSuccess{false};
+    std::string m_ExportThreadResult;
+    float m_ExportProgress = 0.0f;
     std::string m_ExportStatus;
     bool m_ShowRestartConfirmModal = false;
     bool m_ShowExitConfirmModal = false;
@@ -505,6 +517,8 @@ private:
     std::shared_ptr<Renderer::Texture2D> m_FileIconTexture;
     std::shared_ptr<Renderer::Texture2D> m_Model3DIconTexture;
     ImTextureID m_FolderIconID = 0;
+    std::shared_ptr<Renderer::Texture2D> m_PlatformLogoTextures[3];
+    ImTextureID m_PlatformLogoIDs[3] = {0, 0, 0};
     ImTextureID m_FileIconID = 0;
     ImTextureID m_Model3DIconID = 0;
     std::unordered_map<std::string, std::shared_ptr<Renderer::Texture2D>> m_SceneNodeIconTextures;
