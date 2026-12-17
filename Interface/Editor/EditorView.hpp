@@ -311,6 +311,7 @@ private:
     char m_VersionNameBuf[32] = {};
     int m_VersionCodeBuf = 1;
     bool m_PermStates[40] = {};
+    bool m_WorldStreamingBuf = false; // Project hub toggle (Opcoes do jogo)
     std::string m_ProjectHubStatus;
     bool m_ShowExportHub = false;
     int m_ExportPlatform = 0; // 0 Android, 1 Windows, 2 Linux
@@ -578,6 +579,11 @@ private:
     void RenderMeshPreviewModal(float scale);
     void RenderMeshPreview(int width, int height);
     void ProcessWorldStreaming();
+    // World Streaming only runs if the user enabled it in the Project hub
+    // (project.sharp worldStreaming=1). Off by default, editor and player.
+    [[nodiscard]] bool IsWorldStreamingEnabled() const {
+        return m_Functions.GetCurrentProject().worldStreaming;
+    }
     void ApplyPreviewMeshResult(const std::shared_ptr<Loaders::OBJResult>& result);
     void PruneStreamedMeshes();
     void ClearStreamedMeshes();
