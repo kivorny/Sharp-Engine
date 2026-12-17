@@ -304,6 +304,7 @@ private:
     bool m_PermStates[40] = {};
     std::string m_ProjectHubStatus;
     bool m_ShowExportHub = false;
+    int m_ExportPlatform = 0; // 0 Android, 1 Windows, 2 Linux
     std::string m_ExportStatus;
     bool m_ShowRestartConfirmModal = false;
     bool m_ShowExitConfirmModal = false;
