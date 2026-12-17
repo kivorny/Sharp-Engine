@@ -1042,7 +1042,11 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
                     dl->AddRect(p0, p1, IM_COL32(120, 133, 154, static_cast<int>(56 * cardAlpha)), rounding, 0, 1.0f);
                 }
 
-                // Invisible selectable over entire card
+                // Invisible selectable over entire card (no own highlight:
+                // the card background above is the visual)
+                ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
                 if (ImGui::Selectable(selLabel.c_str(), isSelected,
                         ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap,
                         ImVec2(regionW - 2.0f * fontScale, cardH))) {
@@ -1052,6 +1056,7 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
                     }
                 }
                 isHovered = ImGui::IsItemHovered();
+                ImGui::PopStyleColor(3);
 
                 // Hover glow when not selected
                 if (isHovered && !isSelected) {
@@ -1081,7 +1086,7 @@ void MainView::RenderProjectList(float listWidth, float availableHeight, bool is
                 }
 
                 // ── Text area ────────────────────────────────────────────────
-                float textX = thumbOffX + thumbSize + 10.0f * fontScale;
+                float textX = cursorPos.x + thumbOffX + thumbSize + 14.0f * fontScale;
                 float textTopY = cursorPos.y + (cardH - lineHeight * 2.1f) * 0.5f;
 
                 // Project name
@@ -1205,7 +1210,7 @@ void MainView::RenderCreateProjectModal() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f * fontScale, 20.0f * fontScale));
 
     if (ImGui::BeginPopupModal("Criar Novo Projeto", &m_ShowCreateModal,
-                               ImGuiWindowFlags_AlwaysAutoResize)) {
+                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
 
         // Header: transparent logo + title, silver/blue like the splash
@@ -1446,7 +1451,7 @@ void MainView::RenderImportProjectModal() {
     ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.039f, 0.047f, 0.067f, 0.98f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
 
-    if (ImGui::BeginPopupModal("Importar Projeto", &m_ShowImportModal, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal("Importar Projeto", &m_ShowImportModal, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "Importar Projeto Existente");
         ImGui::Spacing();
         ImGui::TextWrapped("Informe o caminho da pasta raiz do projeto ou do arquivo 'project.sharp':");
@@ -1517,7 +1522,7 @@ void MainView::RenderRenameProjectModal() {
     ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.039f, 0.047f, 0.067f, 0.98f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
 
-    if (ImGui::BeginPopupModal("Renomear Projeto", &m_ShowRenameModal, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal("Renomear Projeto", &m_ShowRenameModal, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "Renomear Projeto");
         ImGui::Spacing();
         ImGui::Separator();
@@ -1585,7 +1590,7 @@ void MainView::RenderDeleteConfirmModal() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f * fontScale, 20.0f * fontScale));
 
     if (ImGui::BeginPopupModal("Confirmar Remoção", &m_ShowDeleteModal,
-                               ImGuiWindowFlags_AlwaysAutoResize)) {
+                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         ImFont* font = ImGui::GetFont();
         bool hasProject = m_SelectedIndex >= 0 &&
@@ -1785,7 +1790,7 @@ void MainView::RenderSettingsModal() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f * fontScale, 20.0f * fontScale));
 
     if (ImGui::BeginPopupModal("Configurações", &m_ShowSettingsModal,
-                               ImGuiWindowFlags_AlwaysAutoResize)) {
+                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         ImFont* font = ImGui::GetFont();
         float btnH = std::max(44.0f * fontScale, ImGui::GetFrameHeight() * 1.25f);
@@ -1813,6 +1818,13 @@ void MainView::RenderSettingsModal() {
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
+
+        // Scrollable body so the Fechar button is always visible,
+        // whatever the interface size
+        float scrollH = viewportSize.y * 0.94f - 240.0f * fontScale;
+        if (scrollH < 200.0f * fontScale) scrollH = 200.0f * fontScale;
+        ImGui::BeginChild("##SettingsScroll", ImVec2(0, scrollH), 0,
+                          ImGuiWindowFlags_NoBackground);
 
         float availW = ImGui::GetContentRegionAvail().x;
         float gap = 16.0f * fontScale;
@@ -1911,21 +1923,18 @@ void MainView::RenderSettingsModal() {
         ImGui::Spacing();
         card("##SecAbout", "Sobre", [&]() {
             float iconSize = 56.0f * fontScale;
-            ImVec2 pos = ImGui::GetCursorScreenPos();
             if (m_HubLogoID != 0) {
-                dl->AddImage(m_HubLogoID, pos,
-                             ImVec2(pos.x + iconSize, pos.y + iconSize),
-                             ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE);
-                ImGui::Dummy(ImVec2(iconSize, iconSize));
+                ImGui::Image(m_HubLogoID, ImVec2(iconSize, iconSize));
                 ImGui::SameLine(0, 14.0f * fontScale);
             }
             ImGui::BeginGroup();
             ImGui::Text("Sharp Engine");
-            ImGui::TextDisabled("v0.1.0-alpha — Kivorny");
+            ImGui::TextDisabled("v0.1.0-alpha - Kivorny");
             ImGui::TextDisabled("Precisão · Velocidade · Simplicidade");
             ImGui::EndGroup();
         });
         ImGui::EndChild();
+        ImGui::EndChild(); // ##SettingsScroll
 
         ImGui::Spacing();
         ImGui::Separator();
