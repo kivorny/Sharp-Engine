@@ -386,7 +386,7 @@ float ImGuiSoftwareRenderer::GetScaleFactor() noexcept {
 }
 
 void ImGuiSoftwareRenderer::SetUserUiScale(float scale) {
-    s_UserUiScale = std::max(0.7f, std::min(scale, 1.6f));
+    s_UserUiScale = std::max(0.6f, std::min(scale, 1.8f));
     if (s_Initialized) {
         ApplyMobileStyle(s_ScaleFactor);
     }

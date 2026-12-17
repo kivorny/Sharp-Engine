@@ -431,6 +431,10 @@ void MainView::UpdateAndRender() {
 }
 
 void MainView::UpdateAndRender(float deltaTime) {
+    // The configured interface size always wins in the main screen
+    if (ImGuiSoftwareRenderer::GetUserUiScale() != m_UiScale) {
+        ImGuiSoftwareRenderer::SetUserUiScale(m_UiScale);
+    }
     Update(deltaTime);
 
     ImGuiIO& io = ImGui::GetIO();
@@ -1738,7 +1742,7 @@ void MainView::LoadHubSettings() {
                                            : ProjectSortMode::LastModified;
         } else if (key == "ui_scale") {
             float value = 1.0f; in >> value;
-            m_UiScale = std::clamp(value, 0.85f, 1.30f);
+            m_UiScale = std::clamp(value, 0.70f, 1.50f);
             ImGuiSoftwareRenderer::SetUserUiScale(m_UiScale);
         } else {
             std::string rest; std::getline(in, rest);
@@ -1831,7 +1835,7 @@ void MainView::RenderSettingsModal() {
         card("##SecInterface", "Interface", [&]() {
             ImGui::TextDisabled("Tamanho da interface");
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::SliderFloat("##UiScale", &m_UiScale, 0.85f, 1.30f, "%.2fx")) {
+            if (ImGui::SliderFloat("##UiScale", &m_UiScale, 0.70f, 1.50f, "%.2fx")) {
                 ImGuiSoftwareRenderer::SetUserUiScale(m_UiScale);
             }
             if (ImGui::IsItemDeactivatedAfterEdit()) SaveHubSettings();
