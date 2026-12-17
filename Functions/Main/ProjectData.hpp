@@ -25,6 +25,10 @@ struct ProjectInfo {
     int versionCode = 1;
     std::string permissions;  // Comma-separated Android permission names
 
+    // Game options (Project hub, "Opcoes do jogo"). All off by default:
+    // a feature only runs in the user's game if they enable it here.
+    bool worldStreaming = false; // Load the world in parts as the camera moves
+
     // Serialize to simple key=value format for project.sharp
     std::string Serialize() const {
         std::ostringstream ss;
@@ -42,6 +46,7 @@ struct ProjectInfo {
         ss << "versionName=" << versionName << "\n";
         ss << "versionCode=" << versionCode << "\n";
         ss << "permissions=" << permissions << "\n";
+        ss << "worldStreaming=" << (worldStreaming ? "1" : "0") << "\n";
         return ss.str();
     }
 
@@ -86,6 +91,7 @@ struct ProjectInfo {
                 try { info.versionCode = std::stoi(val); } catch (...) { info.versionCode = 1; }
             }
             else if (key == "permissions") info.permissions = val;
+            else if (key == "worldStreaming") info.worldStreaming = (val == "1" || val == "true");
         }
 
         // Like Godot and modern game engines, projects support both 2D and 3D

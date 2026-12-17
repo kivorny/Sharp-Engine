@@ -577,6 +577,7 @@ void EditorView::ClearStreamedMeshes() {
 
 bool EditorView::IsStreamingPositionActiveForTest(
     const Math::Vector3& position) const {
+    if (!IsWorldStreamingEnabled()) return true;
     return m_ActiveStreamingRegions.contains(
         WorldStreamingRegionForPosition(position, m_WorldStreamingSettings.regionSize));
 }
@@ -591,6 +592,10 @@ std::size_t EditorView::GetStreamedMeshBytesForTest() const noexcept {
 }
 
 void EditorView::ProcessWorldStreaming() {
+    // Opcao do projeto (hub Projeto): sem o usuario ligar o World
+    // Streaming, nada de regioes/prefetch/prune por distancia. Todos os
+    // meshes da cena carregam e desenham, como um jogo comum.
+    const bool streamingEnabled = IsWorldStreamingEnabled();
     ++m_EditorFrame;
     m_ActiveStreamingAssets.clear();
     m_ActiveStreamingRegions.clear();
@@ -638,11 +643,13 @@ void EditorView::ProcessWorldStreaming() {
             }
         }
 
-        const WorldStreamingRegionPlan plan = PlanWorldStreamingRegions(
-            m_CameraPos, ComputeCameraForward(), m_WorldStreamingSettings);
-        m_ActiveStreamingRegions = plan.active;
-        m_PrefetchStreamingRegions = plan.prefetch;
-        if (selectedPosition) {
+        if (streamingEnabled) {
+            const WorldStreamingRegionPlan plan = PlanWorldStreamingRegions(
+                m_CameraPos, ComputeCameraForward(), m_WorldStreamingSettings);
+            m_ActiveStreamingRegions = plan.active;
+            m_PrefetchStreamingRegions = plan.prefetch;
+        }
+        if (streamingEnabled && selectedPosition) {
             const auto selectedRegion = WorldStreamingRegionForPosition(
                 *selectedPosition, m_WorldStreamingSettings.regionSize);
             m_ActiveStreamingRegions.insert(selectedRegion);
@@ -654,8 +661,10 @@ void EditorView::ProcessWorldStreaming() {
     for (const auto& mesh : sceneMeshes) {
         const WorldStreamingRegion region = WorldStreamingRegionForPosition(
             mesh.position, m_WorldStreamingSettings.regionSize);
-        const bool active = m_ActiveStreamingRegions.contains(region);
-        const bool prefetch = m_PrefetchStreamingRegions.contains(region);
+        const bool active = !streamingEnabled ||
+            m_ActiveStreamingRegions.contains(region);
+        const bool prefetch = streamingEnabled &&
+            m_PrefetchStreamingRegions.contains(region);
         if (!active && !prefetch) continue;
 
         const Math::Vector3 offset = mesh.position - m_CameraPos;
@@ -2525,7 +2534,8 @@ void EditorView::RenderEngineScene3D(int width, int height) {
 
             const Math::Vector3 worldPosition =
                 modelMatrix.MultiplyPoint(Math::Vector3::Zero);
-            const bool regionActive = m_ActiveStreamingRegions.contains(
+            const bool regionActive = !IsWorldStreamingEnabled() ||
+                m_ActiveStreamingRegions.contains(
                 WorldStreamingRegionForPosition(
                     worldPosition, m_WorldStreamingSettings.regionSize));
             if (node->type == "MeshInstance3D" && regionActive &&
@@ -2590,7 +2600,8 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                     waterNodes.emplace_back(node, modelMatrix);
                 }
                 const Math::Vector3 worldPosition = modelMatrix.MultiplyPoint(Math::Vector3::Zero);
-                const bool regionActive = m_ActiveStreamingRegions.contains(
+                const bool regionActive = !IsWorldStreamingEnabled() ||
+                    m_ActiveStreamingRegions.contains(
                     WorldStreamingRegionForPosition(
                         worldPosition, m_WorldStreamingSettings.regionSize));
                 if (node->type == "MeshInstance3D" && regionActive &&
@@ -6329,6 +6340,7 @@ void EditorView::RenderProjectHub(float scale) {
             m_PermStates[i] =
                 info.permissions.find(kHubPermissions[i].name) != std::string::npos;
         }
+        m_WorldStreamingBuf = info.worldStreaming;
         m_ProjectHubStatus.clear();
         m_ProjectHubLoaded = true;
     }
@@ -6371,9 +6383,7 @@ void EditorView::RenderProjectHub(float scale) {
         float bodyH = ImGui::GetContentRegionAvail().y - 84.0f * scale;
         if (bodyH < 120.0f * scale) bodyH = 120.0f * scale;
         ImGui::BeginChild("##ProjectBody", ImVec2(0, bodyH), false,
-                          m_ProjectHubTab == 1
-                              ? ImGuiWindowFlags_AlwaysVerticalScrollbar
-                              : ImGuiWindowFlags_NoScrollbar);
+                          ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
         if (m_ProjectHubTab == 0) {
             ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "Aplicativo");
@@ -6416,6 +6426,15 @@ void EditorView::RenderProjectHub(float scale) {
             ImGui::TextDisabled("Cena principal: %s",
                 m_Functions.GetCurrentProject().mainScene.empty()
                     ? "(nenhuma)" : m_Functions.GetCurrentProject().mainScene.c_str());
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f),
+                               "Opções do jogo");
+            ImGui::TextDisabled("Ajudas que o jogo pode usar. Só funciona o que você ligar aqui.");
+            ImGui::Spacing();
+            ImGui::Checkbox("World Streaming", &m_WorldStreamingBuf);
+            ImGui::TextDisabled("Carrega o mundo por partes conforme a câmera anda. Desligado por padrão.");
         } else {
             ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "Permissões");
             ImGui::TextDisabled("Só liga o que o jogo realmente usa.");
@@ -6455,6 +6474,7 @@ void EditorView::RenderProjectHub(float scale) {
                 perms += kHubPermissions[i].name;
             }
             info.permissions = perms;
+            info.worldStreaming = m_WorldStreamingBuf;
             if (m_Functions.SaveProjectInfo(info)) {
                 m_ShowProjectHub = false;
             } else {
