@@ -6413,55 +6413,125 @@ void EditorView::RenderExportHub(float scale) {
     if (!m_ShowExportHub) return;
 
     ImGuiIO& io = ImGui::GetIO();
-    const bool mobileLayout = io.DisplaySize.x / scale < 720.0f;
-    const float maxHubW = std::max(1.0f, io.DisplaySize.x - 16.0f * scale);
-    const float maxHubH = std::max(1.0f, io.DisplaySize.y - 16.0f * scale);
-    const float minHubW = std::min(280.0f * scale, maxHubW);
-    const float minHubH = std::min(200.0f * scale, maxHubH);
-    float hubW = mobileLayout ? maxHubW * 0.96f : std::min(500.0f * scale, io.DisplaySize.x * 0.88f);
-    float hubH = mobileLayout ? maxHubH * 0.80f : std::min(400.0f * scale, io.DisplaySize.y * 0.80f);
+    float hubW = std::min(860.0f * scale, io.DisplaySize.x * 0.94f);
+    float hubH = std::min(560.0f * scale, io.DisplaySize.y * 0.92f);
     ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
-
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(hubW, hubH), ImGuiCond_Appearing);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(minHubW, minHubH), ImVec2(maxHubW, maxHubH));
 
-    ImGui::PushStyleColor(ImGuiCol_WindowBg,      ImVec4(0.075f, 0.094f, 0.122f, 0.98f));
-    ImGui::PushStyleColor(ImGuiCol_Border,        ImVec4(0.145f, 0.388f, 0.922f, 0.40f));
-    ImGui::PushStyleColor(ImGuiCol_TitleBg,       ImVec4(0.020f, 0.027f, 0.047f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.012f, 0.016f, 0.027f, 0.99f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TitleBg, ImVec4(0.020f, 0.027f, 0.047f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4(0.020f, 0.027f, 0.047f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,  10.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,   ImVec2(16.0f * scale, 14.0f * scale));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,     ImVec2(10.0f * scale, 10.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f * scale, 16.0f * scale));
 
-    if (ImGui::Begin("  Exportar Projeto", &m_ShowExportHub, ImGuiWindowFlags_NoCollapse)) {
+    if (ImGui::Begin("Exportar", &m_ShowExportHub, ImGuiWindowFlags_NoCollapse)) {
+        const auto& info = m_Functions.GetCurrentProject();
+        float availW = ImGui::GetContentRegionAvail().x;
+        float gap = 16.0f * scale;
+        bool twoColumns = availW > 620.0f * scale;
+        float leftW = twoColumns ? 250.0f * scale : availW;
+        float rightW = twoColumns ? availW - leftW - gap : availW;
+        float bodyH = ImGui::GetContentRegionAvail().y - 84.0f * scale;
+        if (bodyH < 140.0f * scale) bodyH = 140.0f * scale;
 
-        // ── Cabeçalho ─────────────────────────────────────────────────────────────
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
-        ImGui::TextUnformatted("Plataforma de destino");
-        ImGui::PopStyleColor();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.60f, 0.65f, 0.70f, 1.0f));
-        ImGui::TextUnformatted("Escolha a plataforma para gerar o aplicativo:");
-        ImGui::PopStyleColor();
-
+        // Presets (Godot-style platform list)
+        ImGui::BeginChild("##ExportPresets", ImVec2(leftW, twoColumns ? bodyH : 0),
+                          false, ImGuiWindowFlags_NoScrollbar);
+        ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "Plataformas");
         ImGui::Spacing();
-        ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.145f, 0.388f, 0.922f, 0.25f));
-        ImGui::Separator();
-        ImGui::PopStyleColor();
+        struct Preset { const char* name; const char* desc; };
+        const Preset presets[] = {
+            { "Android", "APK para celular" },
+            { "Windows", "Executável .exe" },
+            { "Linux", "Executável Linux" },
+        };
+        for (int i = 0; i < 3; ++i) {
+            bool active = m_ExportPlatform == i;
+            if (active) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            std::string label = std::string(presets[i].name) + "\n" + presets[i].desc;
+            if (ImGui::Button(label.c_str(),
+                              ImVec2(-1.0f, 58.0f * scale))) {
+                m_ExportPlatform = i;
+                m_ExportStatus.clear();
+            }
+            if (active) ImGui::PopStyleColor(2);
+            ImGui::Spacing();
+        }
+        ImGui::EndChild();
+
+        if (twoColumns) ImGui::SameLine(0, gap);
+
+        // Options for the selected preset
+        ImGui::BeginChild("##ExportOptions", ImVec2(rightW, twoColumns ? bodyH : 0),
+                          false, ImGuiWindowFlags_NoScrollbar);
+        ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "Opções");
         ImGui::Spacing();
+        std::string appName = info.appName.empty() ? info.name : info.appName;
+        ImGui::TextDisabled("Aplicativo");
+        ImGui::Text("%s", appName.empty() ? "(sem nome)" : appName.c_str());
+        ImGui::Spacing();
+        if (m_ExportPlatform == 0) {
+            ImGui::TextDisabled("Package");
+            ImGui::Text("%s", info.packageName.empty()
+                                  ? "(define no hub Projeto)" : info.packageName.c_str());
+            ImGui::Spacing();
+            ImGui::TextDisabled("Versão");
+            ImGui::Text("%s (%d)", info.versionName.c_str(), info.versionCode);
+            ImGui::Spacing();
+            int permCount = 0;
+            for (char c : info.permissions) if (c == ',') ++permCount;
+            if (!info.permissions.empty()) ++permCount;
+            ImGui::TextDisabled("Permissões");
+            ImGui::Text("%d selecionadas no hub Projeto", permCount);
+            ImGui::Spacing();
+        }
+        ImGui::TextDisabled("Cena principal");
+        ImGui::Text("%s", info.mainScene.empty() ? "(nenhuma)" : info.mainScene.c_str());
+        ImGui::Spacing();
+        ImGui::TextDisabled("Destino");
+        ImGui::TextWrapped("Documents/Sharp Engine/Exports/%s",
+                           presets[m_ExportPlatform].name);
+        ImGui::Spacing();
+        ImGui::TextDisabled("Inclui Scenes, Scripts e Assets.");
+        ImGui::TextDisabled("Nenhum compilador é executado no aparelho.");
+        if (m_ExportPlatform == 0) {
+            ImGui::TextDisabled("Android exige o player-template.apk e assinatura local.");
+        }
+        ImGui::EndChild();
 
-        // ── Botões de plataforma ───────────────────────────────────────────────────
-        const float buttonGap = 10.0f * scale;
-        const float availW    = ImGui::GetContentRegionAvail().x;
-        const float buttonWidth = std::max(1.0f, (availW - 2.0f * buttonGap) / 3.0f);
-
-        const auto buildForPlatform = [this](Functions::ExportPlatform platform) {
+        if (!m_ExportStatus.empty()) {
+            bool isError = m_ExportStatus.rfind("ERRO", 0) == 0;
+            ImGui::TextColored(isError ? ImVec4(0.973f, 0.443f, 0.443f, 1.0f)
+                                       : ImVec4(0.376f, 0.647f, 0.980f, 1.0f),
+                               "%s", m_ExportStatus.c_str());
+        }
+        ImGui::Spacing();
+        float btnW = (ImGui::GetContentRegionAvail().x - 10.0f * scale) * 0.5f;
+        float btnH = std::max(46.0f * scale, ImGui::GetFrameHeight() * 1.3f);
+        if (ImGui::Button("Fechar", ImVec2(btnW, btnH))) {
+            m_ShowExportHub = false;
+        }
+        ImGui::SameLine(0, 10.0f * scale);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        std::string exportLabel =
+            std::string("Exportar para ") + presets[m_ExportPlatform].name;
+        if (ImGui::Button(exportLabel.c_str(), ImVec2(btnW, btnH))) {
+            Functions::ExportPlatform platform =
+                m_ExportPlatform == 0 ? Functions::ExportPlatform::Android :
+                m_ExportPlatform == 1 ? Functions::ExportPlatform::Windows :
+                                        Functions::ExportPlatform::Linux;
             if (!m_Functions.SaveProject()) {
-                m_ExportStatus = "Nao foi possivel salvar o projeto antes da geracao.";
+                m_ExportStatus = "ERRO  Não foi possível salvar o projeto antes de exportar.";
             } else {
-                std::string error;
-                std::string applicationPath;
-                const std::string outputDirectory =
+                std::string error, applicationPath;
+                std::string outputDirectory =
                     DefaultExportDirectory(m_CurrentProjectPath, platform);
                 if (Functions::CppProjectExporter::BuildProject(
                         m_CurrentProjectPath, platform, outputDirectory,
@@ -6471,102 +6541,12 @@ void EditorView::RenderExportHub(float scale) {
                     m_ExportStatus = "ERRO  " + error;
                 }
             }
-        };
-
-        // Estilo comum para os botões de plataforma
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 7.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,  ImVec2(8.0f * scale, 6.0f * scale));
-
-        if (ExportPlatformButton("##ExportAndroid", "Android",
-                                 Functions::ExportPlatform::Android, scale, buttonWidth)) {
-            buildForPlatform(Functions::ExportPlatform::Android);
-        }
-        ImGui::SameLine(0.0f, buttonGap);
-        if (ExportPlatformButton("##ExportWindows", "Windows",
-                                 Functions::ExportPlatform::Windows, scale, buttonWidth)) {
-            buildForPlatform(Functions::ExportPlatform::Windows);
-        }
-        ImGui::SameLine(0.0f, buttonGap);
-        if (ExportPlatformButton("##ExportLinux", "Linux",
-                                 Functions::ExportPlatform::Linux, scale, buttonWidth)) {
-            buildForPlatform(Functions::ExportPlatform::Linux);
-        }
-
-        ImGui::PopStyleVar(2);
-        ImGui::Spacing();
-
-        // ── Status da exportação ──────────────────────────────────────────────────
-        if (!m_ExportStatus.empty()) {
-            ImGui::Spacing();
-            const bool isError = m_ExportStatus.rfind("ERRO", 0) == 0;
-            const bool isOk    = m_ExportStatus.rfind("OK",   0) == 0;
-            ImU32 bgColor  = isError ? IM_COL32(80, 20, 20, 200) :
-                             isOk    ? IM_COL32(10, 50, 35, 200) :
-                                       IM_COL32(20, 30, 42, 200);
-            ImU32 brColor  = isError ? IM_COL32(220, 70, 70, 200) :
-                             isOk    ? IM_COL32(50, 200, 100, 200) :
-                                       IM_COL32(37, 99, 235, 100);
-            ImVec4 txtColor = isError ? ImVec4(1.0f, 0.45f, 0.45f, 1.0f) :
-                              isOk    ? ImVec4(0.35f, 0.90f, 0.55f, 1.0f) :
-                                        ImVec4(0.70f, 0.75f, 0.80f, 1.0f);
-
-            ImVec2 statusPos  = ImGui::GetCursorScreenPos();
-            float  statusW    = ImGui::GetContentRegionAvail().x;
-            float  statusH    = ImGui::GetTextLineHeightWithSpacing() * 2.2f;
-            ImDrawList* dl    = ImGui::GetWindowDrawList();
-            dl->AddRectFilled(statusPos, ImVec2(statusPos.x + statusW, statusPos.y + statusH),
-                              bgColor, 6.0f * scale);
-            dl->AddRect(statusPos, ImVec2(statusPos.x + statusW, statusPos.y + statusH),
-                        brColor, 6.0f * scale, 0, 1.0f * scale);
-
-            ImGui::SetCursorScreenPos(ImVec2(statusPos.x + 10.0f * scale,
-                                             statusPos.y + (statusH - ImGui::GetTextLineHeight()) * 0.5f));
-            ImGui::PushStyleColor(ImGuiCol_Text, txtColor);
-            ImGui::TextWrapped("%s", m_ExportStatus.c_str());
-            ImGui::PopStyleColor();
-            ImGui::SetCursorScreenPos(ImVec2(statusPos.x, statusPos.y + statusH + 4.0f * scale));
-        }
-
-        ImGui::Spacing();
-        ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.106f, 0.125f, 0.157f, 0.6f));
-        ImGui::Separator();
-        ImGui::PopStyleColor();
-        ImGui::Spacing();
-
-        // ── Informações ───────────────────────────────────────────────────────────
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.50f, 0.55f, 0.60f, 1.0f));
-        ImGui::TextWrapped(
-            "Destino: Documents/Sharp Engine/Exports");
-        ImGui::Spacing();
-        ImGui::TextWrapped(
-            "Inclui Scenes, Scripts e Assets em game/. "
-            "Nenhum compilador e executado no aparelho. "
-            "Log disponivel em export.log."
-        );
-        ImGui::PopStyleColor();
-
-        // ── Botão fechar ──────────────────────────────────────────────────────────
-        const float closeH = std::max(32.0f * scale, ImGui::GetFrameHeight() * 1.3f);
-        const float closeW = std::min(120.0f * scale, ImGui::GetContentRegionAvail().x);
-        ImGui::Spacing();
-
-        // Alinha o botão à direita
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
-                             std::max(0.0f, ImGui::GetContentRegionAvail().x - closeW));
-
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f * scale);
-        ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.047f, 0.059f, 0.090f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.27f, 0.34f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.30f, 0.36f, 0.44f, 1.0f));
-        if (ImGui::Button("Fechar", ImVec2(closeW, closeH))) {
-            m_ShowExportHub = false;
         }
         ImGui::PopStyleColor(3);
-        ImGui::PopStyleVar();
     }
     ImGui::End();
 
-    ImGui::PopStyleVar(3);
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(4);
 }
 
