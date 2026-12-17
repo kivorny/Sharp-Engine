@@ -6268,7 +6268,26 @@ void EditorView::RenderProjectHub(float scale) {
 
         float availW = ImGui::GetContentRegionAvail().x;
         float gap = 16.0f * scale;
-        float colW = twoColumns ? (availW - gap) * 0.5f : availW;
+        float colW = availW;
+
+        // Section tabs, like Godot's export dialog
+        {
+            const char* tabs[] = { "Geral", "Permissões", "Exportar" };
+            float tabGap = 8.0f * scale;
+            float tabW = (availW - 2.0f * tabGap) / 3.0f;
+            float tabH = std::max(46.0f * scale, ImGui::GetFrameHeight() * 1.3f);
+            for (int i = 0; i < 3; ++i) {
+                bool active = m_ProjectHubTab == i;
+                if (active) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                }
+                if (ImGui::Button(tabs[i], ImVec2(tabW, tabH))) m_ProjectHubTab = i;
+                if (active) ImGui::PopStyleColor(2);
+                if (i < 2) ImGui::SameLine(0, tabGap);
+            }
+            ImGui::Spacing();
+        }
         float fieldH = std::max(48.0f * scale, ImGui::GetFrameHeight() * 1.35f);
 
         auto card = [&](const char* id, const char* title, auto&& body) {
@@ -6288,7 +6307,8 @@ void EditorView::RenderProjectHub(float scale) {
             ImGui::PopStyleColor(2);
         };
 
-        // Left: identity
+        // Section: Geral
+        if (m_ProjectHubTab == 0) {
         ImGui::BeginChild("##ProjectLeft", ImVec2(colW, 0),
                           ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
         card("##SecApp", "Aplicativo", [&]() {
@@ -6336,10 +6356,10 @@ void EditorView::RenderProjectHub(float scale) {
                     ? "(nenhuma)" : m_Functions.GetCurrentProject().mainScene.c_str());
         });
         ImGui::EndChild();
+        }
 
-        if (twoColumns) ImGui::SameLine(0, gap);
-
-        // Right: permissions
+        // Section: Permissoes
+        if (m_ProjectHubTab == 1) {
         ImGui::BeginChild("##ProjectRight", ImVec2(colW, 0),
                           ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
         card("##SecPerms", "Permissões", [&]() {
@@ -6363,6 +6383,47 @@ void EditorView::RenderProjectHub(float scale) {
             }
         });
         ImGui::EndChild();
+        }
+
+        // Section: Exportar (same exporter as the old Export hub)
+        if (m_ProjectHubTab == 2) {
+            card("##SecExport", "Exportar", [&]() {
+                ImGui::TextDisabled("Gera o aplicativo com a identidade e as");
+                ImGui::TextDisabled("permissões definidas nas outras abas.");
+                ImGui::Spacing();
+                float gap2 = 10.0f * scale;
+                float btnW2 = (ImGui::GetContentRegionAvail().x - 2.0f * gap2) / 3.0f;
+                auto buildFor = [&](Functions::ExportPlatform platform) {
+                    if (!m_Functions.SaveProject()) {
+                        m_ProjectHubStatus = "Não foi possível salvar o projeto antes de exportar.";
+                        return;
+                    }
+                    std::string error, applicationPath;
+                    std::string outputDirectory =
+                        DefaultExportDirectory(m_CurrentProjectPath, platform);
+                    if (Functions::CppProjectExporter::BuildProject(
+                            m_CurrentProjectPath, platform, outputDirectory,
+                            &applicationPath, &error)) {
+                        m_ProjectHubStatus = "Aplicativo gerado: " + applicationPath;
+                    } else {
+                        m_ProjectHubStatus = "Erro: " + error;
+                    }
+                };
+                if (ExportPlatformButton("##HubExportAndroid", "Android",
+                        Functions::ExportPlatform::Android, scale, btnW2))
+                    buildFor(Functions::ExportPlatform::Android);
+                ImGui::SameLine(0, gap2);
+                if (ExportPlatformButton("##HubExportWindows", "Windows",
+                        Functions::ExportPlatform::Windows, scale, btnW2))
+                    buildFor(Functions::ExportPlatform::Windows);
+                ImGui::SameLine(0, gap2);
+                if (ExportPlatformButton("##HubExportLinux", "Linux",
+                        Functions::ExportPlatform::Linux, scale, btnW2))
+                    buildFor(Functions::ExportPlatform::Linux);
+                ImGui::Spacing();
+                ImGui::TextDisabled("Destino: Documents/Sharp Engine/Exports");
+            });
+        }
 
         if (!m_ProjectHubStatus.empty()) {
             ImGui::Spacing();
