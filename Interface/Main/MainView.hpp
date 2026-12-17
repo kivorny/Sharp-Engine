@@ -129,6 +129,7 @@ private:
     char m_NewProjectName[256] = "MyGame";
     char m_NewProjectDir[512] = "";
     bool m_CreateFolder = true;
+    int m_NewProjectTemplate = 2; // 0=2D, 1=3D, 2=2D + 3D
 
     // Import Modal fields
     char m_ImportPath[512] = "";
