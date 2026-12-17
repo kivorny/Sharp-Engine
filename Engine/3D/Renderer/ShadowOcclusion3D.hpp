@@ -108,7 +108,19 @@ public:
         // a origem ao longo do raio, o que descola a sombra do objeto
         // em vez de so evitar o auto-acerto.
         const float nDotL = std::clamp(normal.Dot(ray), 0.0f, 1.0f);
-        const float bias = std::clamp(0.01f * (1.0f - nDotL), 0.0015f, 0.01f);
+        // O bias tambem precisa escalar com a magnitude da posicao: um
+        // epsilon absoluto (0.0015..0.01) so e seguro perto da origem.
+        // Luz pontual (Light3D) e o sol iluminam objetos em qualquer
+        // canto do mundo/com qualquer escala, entao em coordenadas
+        // grandes (ex.: um nó bem longe da origem ou escalado para
+        // dezenas de metros) esse epsilon fixo fica menor que o erro de
+        // precisão do float ali e a sombra volta a se auto-acertar
+        // ("quase certo" perto da origem, errado longe dela).
+        const float positionScale = std::max({std::abs(position.x),
+                                              std::abs(position.y),
+                                              std::abs(position.z), 1.0f});
+        const float bias = std::clamp(0.01f * (1.0f - nDotL), 0.0015f, 0.01f) *
+            positionScale;
         const Vec origin = position + normal * bias;
         return HitNode(0, origin, ray, distance - bias) ? 0.0f : 1.0f;
     }
