@@ -128,6 +128,12 @@ bool ReadFlag(std::istream& input, bool& value) {
             for (float& value : node.skyGroundColor) valid = valid && ReadFloat(row, value);
 
             node.hasSky = true;
+        } else if (tag == "WATER" || tag == "LIGHT" || tag == "MESHPART" ||
+                   tag == "SKY2") {
+            // Records written by the editor for Water3D/Light3D/mesh parts
+            // and the current sky format. The generated game reads the
+            // scene files from assets, so export only needs to accept them.
+            valid = true;
         } else {
             error = "Registro de cena desconhecido: " + tag;
             return false;
