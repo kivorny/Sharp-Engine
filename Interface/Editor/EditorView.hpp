@@ -506,6 +506,8 @@ private:
     std::shared_ptr<Renderer::Texture2D> m_FileIconTexture;
     std::shared_ptr<Renderer::Texture2D> m_Model3DIconTexture;
     ImTextureID m_FolderIconID = 0;
+    std::shared_ptr<Renderer::Texture2D> m_PlatformLogoTextures[3];
+    ImTextureID m_PlatformLogoIDs[3] = {0, 0, 0};
     ImTextureID m_FileIconID = 0;
     ImTextureID m_Model3DIconID = 0;
     std::unordered_map<std::string, std::shared_ptr<Renderer::Texture2D>> m_SceneNodeIconTextures;
