@@ -4656,7 +4656,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
     
             }
 
-            if (has3DViewport) {
+            if (has3DViewport && !m_PlayerMode) {
                 // 3D toolbar: translucent rounded bar with transform modes and quick actions.
                 EnsureSceneNodeIcons();
                 // Botões maiores no toque (52*scale em vez de 40*scale):
@@ -4848,6 +4848,13 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 UpdateTransformGizmo(viewportPos, contentSize, scale);
                 DrawTransformGizmo(dl, viewportPos, contentSize, scale);
 
+                DrawVirtualJoystick(dl, leftJoystickCenter, joystickOuterRadius,
+                                    joystickKnobRadius, m_LeftStick);
+                DrawVirtualJoystick(dl, rightJoystickCenter, joystickOuterRadius,
+                                    joystickKnobRadius, m_RightStick);
+            }
+            if (has3DViewport && m_PlayerMode) {
+                // Exported game: no editor toolbar/gizmo, only game controls.
                 DrawVirtualJoystick(dl, leftJoystickCenter, joystickOuterRadius,
                                     joystickKnobRadius, m_LeftStick);
                 DrawVirtualJoystick(dl, rightJoystickCenter, joystickOuterRadius,

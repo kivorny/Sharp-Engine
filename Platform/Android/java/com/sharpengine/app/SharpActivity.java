@@ -112,22 +112,34 @@ public class SharpActivity extends NativeActivity {
         w.getDecorView().setOnSystemUiVisibilityChangeListener(v -> hideSystemBars());
         hideSystemBars();
 
-        // Check and request runtime permissions (storage and game engine capabilities)
-        checkAndRequestPermissions();
-        ensureDocumentsProjectsDirectory();
+        // Exported games never ask for storage permission or create
+        // project folders; only the editor does.
+        if (!isExportedGame()) {
+            checkAndRequestPermissions();
+            ensureDocumentsProjectsDirectory();
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         hideSystemBars();
-        ensureDocumentsProjectsDirectory();
+        if (!isExportedGame()) ensureDocumentsProjectsDirectory();
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideSystemBars();
+    }
+
+    private boolean isExportedGame() {
+        try {
+            getAssets().open("game/project.sharp").close();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void checkAndRequestPermissions() {
