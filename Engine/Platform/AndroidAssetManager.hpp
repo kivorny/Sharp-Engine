@@ -36,6 +36,9 @@ public:
     // Reads full asset content into a buffer
     static bool ReadAsset(const std::string& assetPath, std::vector<uint8_t>& outBuffer);
 
+    // Lists every file under an asset directory, recursively (relative paths)
+    static std::vector<std::string> ListAssetsRecursive(const std::string& directory);
+
     // Opens the system image picker (Android). Returns false elsewhere.
     static bool OpenImagePicker();
 

@@ -137,6 +137,11 @@ public:
     // Playback control
     [[nodiscard]] bool IsPlaying() const noexcept;
     void TriggerPlayToggle();
+
+    // Player mode: exported game APK. Fullscreen viewport only, no
+    // editor chrome, play starts automatically.
+    void SetPlayerMode(bool enabled) noexcept { m_PlayerMode = enabled; }
+    [[nodiscard]] bool IsPlayerMode() const noexcept { return m_PlayerMode; }
     void TriggerRestartPlay();
     void SelectMainScene(const std::string& sceneRelativePath);
 
@@ -292,6 +297,7 @@ private:
     std::string m_CurrentProjectPath;
     bool m_ShouldReturnToHub = false;
     WorkspaceMode m_WorkspaceMode = WorkspaceMode::Mode2D;
+    bool m_PlayerMode = false;
     bool m_IsModified = false;
 
     // UI state

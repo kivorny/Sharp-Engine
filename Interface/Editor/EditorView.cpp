@@ -17,6 +17,7 @@
 #include "Functions/Editor/Tools/3D/SceneTools.hpp"
 #include "Functions/Editor/Tools/3D/Scene3D.hpp"
 #include "Functions/Export/CppProjectExporter.hpp"
+#include "Functions/Export/ApkPackager.hpp"
 #include "Engine/Platform/AndroidAssetManager.hpp"
 #define NANOSVG_IMPLEMENTATION
 #include <nanosvg.h>
@@ -1095,6 +1096,18 @@ void EditorView::TriggerPlayToggle() {
     if (IsPlaying()) {
         ClearPlayPhysics(true);
         m_Functions.SetPlayState(Functions::EditorPlayState::Stopped);
+        return;
+    }
+
+    if (m_PlayerMode) {
+        auto root = m_Functions.GetRootNode();
+        if (root && (root->type == Functions::EditorTools::kCena3DType ||
+                     root->type == Functions::EditorTools::kScene3DType)) {
+            SetWorkspaceMode(WorkspaceMode::Mode3D);
+        } else {
+            SetWorkspaceMode(WorkspaceMode::Mode2D);
+        }
+        m_Functions.SetPlayState(Functions::EditorPlayState::Playing);
         return;
     }
 
@@ -2845,6 +2858,15 @@ void EditorView::UpdateAndRender(float deltaTime) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 6.0f * scale));
 
     ImGui::Begin("SharpEngineEditorView", nullptr, windowFlags);
+
+    if (m_PlayerMode) {
+        // Exported game: only the game viewport, fullscreen.
+        RenderCentralViewport(ImVec2(0, 0), io.DisplaySize, scale);
+        ImGui::End();
+        ImGui::PopStyleVar(5);
+        ImGui::PopStyleColor(28);
+        return;
+    }
 
     // 1. Render Top Bar: Hamburger, workspace buttons, and play controls.
     float topBarH = 0.0f;
@@ -6526,9 +6548,9 @@ void EditorView::RenderExportHub(float scale) {
                            presets[m_ExportPlatform].name);
         ImGui::Spacing();
         ImGui::TextDisabled("Inclui Scenes, Scripts e Assets.");
-        ImGui::TextDisabled("O terminal interno compila o APK/AAB no aparelho.");
+        ImGui::TextDisabled("A Engine gera o APK sozinha, sem Termux.");
         if (m_ExportPlatform == 0) {
-            ImGui::TextDisabled("Android exige o player-template.apk e assinatura local.");
+            ImGui::TextDisabled("Template do jogo embutido na Engine.");
         }
         ImGui::EndChild();
 
@@ -6616,50 +6638,102 @@ void EditorView::RenderExportHub(float scale) {
                         std::string error, applicationPath;
                         std::string outputDirectory =
                             DefaultExportDirectory(projectPath, platform);
-                        bool ok = Functions::CppProjectExporter::BuildProject(
-                            projectPath, platform, outputDirectory,
-                            &applicationPath, &error);
-                        if (ok && platform == Functions::ExportPlatform::Android) {
-                            // Internal terminal: compile the transpiled C++
-                            // into APK/AAB inside the Engine, running the
-                            // build-android.sh shell script and streaming
-                            // its output to the terminal hub.
-                            const std::string fmt =
-                                exportFormat == "AAB" ? "aab" : "apk";
-                            const std::string androidDir =
-                                outputDirectory + "/android";
-                            const std::string command =
-                                "export PATH=/data/data/com.termux/files/usr/bin:$PATH; "
-                                "cd '" + androidDir + "' && bash build-android.sh " +
-                                fmt + " 2>&1";
-                            {
-                                std::lock_guard<std::mutex> lock(m_TerminalMutex);
-                                m_TerminalLog += "$ bash build-android.sh " + fmt + "\n";
+                        bool ok = false;
+                        auto terminalLog = [this](const std::string& line) {
+                            std::lock_guard<std::mutex> lock(m_TerminalMutex);
+                            m_TerminalLog += line + "\n";
+                            if (m_TerminalLog.size() > 60000) {
+                                m_TerminalLog.erase(0, m_TerminalLog.size() - 60000);
                             }
-                            FILE* pipe = popen(command.c_str(), "r");
-                            if (pipe) {
-                                char buffer[512];
-                                while (std::fgets(buffer, sizeof(buffer), pipe)) {
-                                    std::lock_guard<std::mutex> lock(m_TerminalMutex);
-                                    m_TerminalLog += buffer;
-                                    if (m_TerminalLog.size() > 60000) {
-                                        m_TerminalLog.erase(0, m_TerminalLog.size() - 60000);
+                        };
+                        if (platform == Functions::ExportPlatform::Android) {
+                            // Self-contained export: the Engine carries a
+                            // prebuilt player template and packages/signs
+                            // the game APK itself. No Termux, no compiler.
+                            if (exportFormat == "AAB") {
+                                error = "AAB ainda não é gerado dentro da Engine. "
+                                        "Exporta em APK por enquanto.";
+                            } else {
+                                terminalLog("$ sharp export apk");
+                                std::vector<uint8_t> templateApk;
+                                bool haveTemplate =
+                                    Platform::AndroidAssetManager::ReadAsset(
+                                        "players/player-template.apk", templateApk);
+                                if (!haveTemplate) {
+                                    // Desktop/dev fallback next to the binary.
+                                    std::ifstream in("assets/players/player-template.apk",
+                                                     std::ios::binary);
+                                    if (in) {
+                                        templateApk.assign(
+                                            std::istreambuf_iterator<char>(in),
+                                            std::istreambuf_iterator<char>());
+                                        haveTemplate = !templateApk.empty();
                                     }
                                 }
-                                pclose(pipe);
+                                if (!haveTemplate) {
+                                    error = "Template do jogo não encontrado dentro "
+                                            "da Engine (players/player-template.apk).";
+                                } else {
+                                    Functions::ApkIdentity identity;
+                                    std::ifstream projectFile(
+                                        projectPath + "/project.sharp");
+                                    std::string line;
+                                    std::string fallbackName;
+                                    while (std::getline(projectFile, line)) {
+                                        auto eq = line.find('=');
+                                        if (eq == std::string::npos) continue;
+                                        std::string key = line.substr(0, eq);
+                                        std::string value = line.substr(eq + 1);
+                                        if (!value.empty() && value.back() == '\r')
+                                            value.pop_back();
+                                        if (key == "name") fallbackName = value;
+                                        else if (key == "appName") identity.appName = value;
+                                        else if (key == "packageName") identity.packageName = value;
+                                        else if (key == "versionName") identity.versionName = value;
+                                        else if (key == "versionCode") {
+                                            try { identity.versionCode = std::stoi(value); }
+                                            catch (...) {}
+                                        } else if (key == "permissions") {
+                                            std::size_t pos = 0;
+                                            while (pos < value.size()) {
+                                                auto comma = value.find(',', pos);
+                                                std::string perm = value.substr(
+                                                    pos, comma == std::string::npos
+                                                             ? std::string::npos
+                                                             : comma - pos);
+                                                if (!perm.empty())
+                                                    identity.permissions.push_back(perm);
+                                                if (comma == std::string::npos) break;
+                                                pos = comma + 1;
+                                            }
+                                        }
+                                    }
+                                    if (identity.appName.empty())
+                                        identity.appName = fallbackName;
+                                    if (identity.packageName.empty()) {
+                                        std::string slug;
+                                        for (char c : fallbackName) {
+                                            if (std::isalnum(static_cast<unsigned char>(c)))
+                                                slug += static_cast<char>(
+                                                    std::tolower(static_cast<unsigned char>(c)));
+                                        }
+                                        identity.packageName =
+                                            "com.kivorny." + (slug.empty() ? "jogo" : slug);
+                                    }
+                                    std::string outputDirectory =
+                                        DefaultExportDirectory(projectPath, platform);
+                                    applicationPath = outputDirectory + "/jogo.apk";
+                                    ok = Functions::ApkPackager::BuildGameApk(
+                                        templateApk, projectPath, identity,
+                                        applicationPath, terminalLog, &error);
+                                }
                             }
-                            const std::string built =
-                                androidDir + "/jogo." + fmt;
-                            std::error_code builtEc;
-                            if (std::filesystem::is_regular_file(built, builtEc)) {
-                                applicationPath = built;
-                            } else {
-                                ok = false;
-                                error = "O terminal interno nao conseguiu gerar o " +
-                                        exportFormat +
-                                        ". Olha o log do terminal: provavelmente faltam "
-                                        "ferramentas (clang/aapt2/apksigner) no aparelho.";
-                            }
+                        } else {
+                            std::string outputDirectory =
+                                DefaultExportDirectory(projectPath, platform);
+                            ok = Functions::CppProjectExporter::BuildProject(
+                                projectPath, platform, outputDirectory,
+                                &applicationPath, &error);
                         }
                         m_ExportThreadResult = ok ? applicationPath : error;
                         m_ExportSuccess = ok;

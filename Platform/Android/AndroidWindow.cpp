@@ -16,6 +16,8 @@
 #include <android/native_activity.h>
 #include <jni.h>
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <cstring>
 
 #define LOG_TAG "SharpEngine"
@@ -593,6 +595,49 @@ void AndroidWindow::Run() {
                 mainView->Initialize("Saves/projects.cfg");
                 m_ActiveMainView = mainView.get();
                 viewsInitialized = true;
+
+                // Player mode: an exported game carries game/project.sharp
+                // inside the APK. Extract it and run the game directly,
+                // without splash hub or editor chrome.
+                std::vector<uint8_t> probe;
+                if (Sharp::Platform::AndroidAssetManager::ReadAsset(
+                        "game/project.sharp", probe)) {
+                    std::string documents =
+                        Sharp::Platform::AndroidAssetManager::
+                            GetExternalDocumentsDirectory();
+                    if (!documents.empty()) {
+                        std::filesystem::path gameDir =
+                            std::filesystem::path(documents) / "SharpPlayer" / "game";
+                        std::error_code ec;
+                        for (const std::string& asset :
+                             Sharp::Platform::AndroidAssetManager::
+                                 ListAssetsRecursive("game")) {
+                            std::vector<uint8_t> bytes;
+                            if (!Sharp::Platform::AndroidAssetManager::ReadAsset(
+                                    asset, bytes)) {
+                                continue;
+                            }
+                            std::filesystem::path relative =
+                                std::filesystem::path(asset).lexically_relative("game");
+                            std::filesystem::path destination = gameDir / relative;
+                            std::filesystem::create_directories(
+                                destination.parent_path(), ec);
+                            std::ofstream out(destination, std::ios::binary | std::ios::trunc);
+                            if (out) {
+                                out.write(reinterpret_cast<const char*>(bytes.data()),
+                                          static_cast<std::streamsize>(bytes.size()));
+                            }
+                        }
+                        editorView = std::make_unique<Interface::EditorView>();
+                        m_ActiveEditorView = editorView.get();
+                        editorView->SetPlayerMode(true);
+                        if (editorView->OpenProject(gameDir.string())) {
+                            editorView->TriggerPlayToggle();
+                            m_CurrentState = AndroidAppState::Editor;
+                            LOGI("Player mode: jogo exportado iniciado.");
+                        }
+                    }
+                }
             }
 
             Time2D::Update();
