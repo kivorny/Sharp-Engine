@@ -6344,8 +6344,6 @@ void EditorView::RenderProjectHub(float scale) {
 
         // Section: Geral
         if (m_ProjectHubTab == 0) {
-        ImGui::BeginChild("##ProjectLeft", ImVec2(colW, 0),
-                          ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
         card("##SecApp", "Aplicativo", [&]() {
             ImGui::TextDisabled("Nome do app");
             ImGui::SetNextItemWidth(-1.0f);
@@ -6356,8 +6354,8 @@ void EditorView::RenderProjectHub(float scale) {
             ImGui::InputText("##Package", m_PackageBuf, sizeof(m_PackageBuf));
             // Package validation: reverse domain, lowercase letters/digits/_
             std::string pkg = m_PackageBuf;
-            bool pkgOk = pkg.find('.') != std::string::npos && pkg.front() != '.' &&
-                         pkg.back() != '.';
+            bool pkgOk = !pkg.empty() && pkg.find('.') != std::string::npos &&
+                         pkg.front() != '.' && pkg.back() != '.';
             for (char c : pkg) {
                 if (!(std::islower(static_cast<unsigned char>(c)) ||
                       std::isdigit(static_cast<unsigned char>(c)) || c == '.' || c == '_'))
@@ -6390,13 +6388,10 @@ void EditorView::RenderProjectHub(float scale) {
                 m_Functions.GetCurrentProject().mainScene.empty()
                     ? "(nenhuma)" : m_Functions.GetCurrentProject().mainScene.c_str());
         });
-        ImGui::EndChild();
         }
 
         // Section: Permissoes
         if (m_ProjectHubTab == 1) {
-        ImGui::BeginChild("##ProjectRight", ImVec2(colW, 0),
-                          ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
         card("##SecPerms", "Permissões", [&]() {
             ImGui::TextDisabled("Só liga o que o jogo realmente usa.");
             ImGui::Spacing();
@@ -6411,7 +6406,6 @@ void EditorView::RenderProjectHub(float scale) {
             }
             ImGui::EndChild();
         });
-        ImGui::EndChild();
         }
 
         if (!m_ProjectHubStatus.empty()) {
