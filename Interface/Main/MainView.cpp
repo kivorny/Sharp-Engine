@@ -1203,7 +1203,7 @@ void MainView::RenderCreateProjectModal() {
 
     ImVec2 center = ImGui::GetMainViewport() ? ImGui::GetMainViewport()->GetCenter()
                                              : ImVec2(viewportSize.x * 0.5f, viewportSize.y * 0.5f);
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, maxModalH));
 
     ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.012f, 0.016f, 0.027f, 0.99f));
@@ -1445,7 +1445,7 @@ void MainView::RenderImportProjectModal() {
     if (ImGui::GetMainViewport()) {
         center = ImGui::GetMainViewport()->GetCenter();
     }
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, maxModalH));
 
     ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.039f, 0.047f, 0.067f, 0.98f));
@@ -1516,7 +1516,7 @@ void MainView::RenderRenameProjectModal() {
     if (ImGui::GetMainViewport()) {
         center = ImGui::GetMainViewport()->GetCenter();
     }
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, maxModalH));
 
     ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.039f, 0.047f, 0.067f, 0.98f));
@@ -1583,7 +1583,7 @@ void MainView::RenderDeleteConfirmModal() {
 
     ImVec2 center = ImGui::GetMainViewport() ? ImGui::GetMainViewport()->GetCenter()
                                              : ImVec2(viewportSize.x * 0.5f, viewportSize.y * 0.5f);
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, maxModalH));
 
     ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.012f, 0.016f, 0.027f, 0.99f));
@@ -1782,7 +1782,7 @@ void MainView::RenderSettingsModal() {
     bool twoColumns = viewportSize.x > viewportSize.y && modalW > 620.0f * fontScale;
     ImVec2 center = ImGui::GetMainViewport() ? ImGui::GetMainViewport()->GetCenter()
                                              : ImVec2(viewportSize.x * 0.5f, viewportSize.y * 0.5f);
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f),
                                         ImVec2(modalW, viewportSize.y * 0.94f));
 
@@ -1844,37 +1844,6 @@ void MainView::RenderSettingsModal() {
         // Left column
         ImGui::BeginChild("##SettingsLeft", ImVec2(colW, 0),
                           ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
-        card("##SecProjects", "Projetos", [&]() {
-            ImGui::TextDisabled("Ordenar por");
-            bool byRecent = (m_SortMode == ProjectSortMode::LastModified);
-            float halfW = (ImGui::GetContentRegionAvail().x - 10.0f * fontScale) * 0.5f;
-            auto sortButton = [&](const char* label, bool active, ProjectSortMode mode) {
-                ImGui::PushStyleColor(ImGuiCol_Button,
-                    active ? ImVec4(0.039f, 0.067f, 0.133f, 1.0f)
-                           : ImVec4(0.035f, 0.039f, 0.055f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Border,
-                    active ? ImVec4(0.145f, 0.388f, 0.922f, 1.0f)
-                           : ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Text,
-                    active ? ImVec4(0.376f, 0.647f, 0.980f, 1.0f)
-                           : ImVec4(0.922f, 0.941f, 0.973f, 1.0f));
-                if (ImGui::Button(label, ImVec2(halfW, btnH))) {
-                    m_SortMode = mode;
-                    SaveHubSettings();
-                }
-                ImGui::PopStyleColor(3);
-            };
-            sortButton("Mais recente", byRecent, ProjectSortMode::LastModified);
-            ImGui::SameLine(0, 10.0f * fontScale);
-            sortButton("Nome", !byRecent, ProjectSortMode::Name);
-            ImGui::TextDisabled("Favoritos sempre aparecem primeiro.");
-            ImGui::Spacing();
-            if (ImGui::Button("Recarregar lista de projetos", ImVec2(-1.0f, btnH))) {
-                TriggerScanProjects();
-                m_StatusMessage = "Lista de projetos recarregada.";
-            }
-        });
-        ImGui::Spacing();
         card("##SecInterface", "Interface", [&]() {
             ImGui::TextDisabled("Tamanho da interface");
             ImGui::SetNextItemWidth(-1.0f);
@@ -1882,6 +1851,19 @@ void MainView::RenderSettingsModal() {
                 ImGuiSoftwareRenderer::SetUserUiScale(m_UiScale);
             }
             if (ImGui::IsItemDeactivatedAfterEdit()) SaveHubSettings();
+        });
+        ImGui::Spacing();
+        card("##SecAbout", "Sobre", [&]() {
+            float iconSize = 56.0f * fontScale;
+            if (m_HubLogoID != 0) {
+                ImGui::Image(m_HubLogoID, ImVec2(iconSize, iconSize));
+                ImGui::SameLine(0, 14.0f * fontScale);
+            }
+            ImGui::BeginGroup();
+            ImGui::Text("Sharp Engine");
+            ImGui::TextDisabled("v0.1.0-alpha - Kivorny");
+            ImGui::TextDisabled("Precisão · Velocidade · Simplicidade");
+            ImGui::EndGroup();
         });
         ImGui::EndChild();
 
@@ -1903,19 +1885,6 @@ void MainView::RenderSettingsModal() {
                 SaveHubSettings();
                 m_StatusMessage = "Configurações restauradas.";
             }
-        });
-        ImGui::Spacing();
-        card("##SecAbout", "Sobre", [&]() {
-            float iconSize = 56.0f * fontScale;
-            if (m_HubLogoID != 0) {
-                ImGui::Image(m_HubLogoID, ImVec2(iconSize, iconSize));
-                ImGui::SameLine(0, 14.0f * fontScale);
-            }
-            ImGui::BeginGroup();
-            ImGui::Text("Sharp Engine");
-            ImGui::TextDisabled("v0.1.0-alpha - Kivorny");
-            ImGui::TextDisabled("Precisão · Velocidade · Simplicidade");
-            ImGui::EndGroup();
         });
         ImGui::EndChild();
 
