@@ -2436,7 +2436,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
         gridLuminance < 0.18f || gridLuminance > 0.82f || gridColor.a < 0.15f) {
         gridColor = Renderer::Color(0.36f, 0.43f, 0.52f, 0.55f);
     }
-    if (m_Show3DGrid) {
+    if (m_Show3DGrid && !m_PlayerMode) {
         renderer->DrawGrid(camera, 1.0f, gridColor);
     }
 
@@ -2571,6 +2571,10 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     renderer->RenderShadowMaps(shadowCasters, camera);
 
     std::vector<std::pair<std::shared_ptr<Functions::SceneNode>, Math::Matrix4x4>> waterNodes;
+    // Nodes sem geometria propria (Node3D/Camera3D) ganham marcador
+    // no editor para existirem de verdade na viewport; no Play/jogo
+    // exportado nao aparecem (sao agrupamento/ponto de vista).
+    std::vector<std::pair<std::shared_ptr<Functions::SceneNode>, Math::Matrix4x4>> markerNodes;
     if (root) {
         // O transform do pai compõe com o do filho: mover o nó raiz
         // de um modelo ("Objeto 3D") move o modelo inteiro, e cada
@@ -2586,7 +2590,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             // valer no tamanho desenhado (antes era ignorada).
             if (node->type == "MeshInstance3D" || node->type == "Node3D" ||
                 node->type == Functions::EditorTools::kWater3DType ||
-                node->type == "Light3D") {
+                node->type == "Light3D" || node->type == "Camera3D") {
                 const Math::Transform3D nodeTransform(
                     Math::Vector3(node->position[0], node->position[1], node->position[2]),
                     // Inspector rotation is edited in degrees; the quaternion expects radians.
@@ -2599,13 +2603,17 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                 if (node->type == Functions::EditorTools::kWater3DType) {
                     waterNodes.emplace_back(node, modelMatrix);
                 }
+                if (node->type == "Node3D" || node->type == "Camera3D") {
+                    markerNodes.emplace_back(node, modelMatrix);
+                }
                 const Math::Vector3 worldPosition = modelMatrix.MultiplyPoint(Math::Vector3::Zero);
                 const bool regionActive = !IsWorldStreamingEnabled() ||
                     m_ActiveStreamingRegions.contains(
                     WorldStreamingRegionForPosition(
                         worldPosition, m_WorldStreamingSettings.regionSize));
                 if (node->type == "MeshInstance3D" && regionActive &&
-                    node->meshPartIndex != Functions::kMeshPartGroupOnly) {
+                    (node->meshPartIndex != Functions::kMeshPartGroupOnly ||
+                     node->children.empty())) {
                     Renderer::Material3D nodeMaterial;
                     nodeMaterial.albedo = Renderer::Color(node->color[0], node->color[1],
                                                           node->color[2], node->color[3]);
@@ -2668,9 +2676,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                 drawSceneNode(child, modelMatrix);
             }
         };
-        for (const auto& child : root->children) {
-            drawSceneNode(child, Math::Matrix4x4::Identity());
-        }
+        drawSceneNode(root, Math::Matrix4x4::Identity());
     }
     // Impactos da física no Play viram ripple na água desenhada agora.
     DrainPendingRipples();
@@ -2721,6 +2727,44 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             Math::Vector3(water->waterFlow[0], water->waterFlow[1], water->waterFlow[2]),
             water->waterFoamIntensity, m_SkyTime, camera);
 #endif
+    }
+
+    // ── Marcadores Node3D/Camera3D (só no editor) ────────────────
+    if (!IsPlaying() && !m_PlayerMode) {
+        for (const auto& [marker, markerMatrix] : markerNodes) {
+            const Math::Vector3 origin = markerMatrix.MultiplyPoint(Math::Vector3::Zero);
+            const Math::Vector3 axisX = markerMatrix.MultiplyPoint(Math::Vector3(0.6f, 0.0f, 0.0f));
+            const Math::Vector3 axisY = markerMatrix.MultiplyPoint(Math::Vector3(0.0f, 0.6f, 0.0f));
+            const Math::Vector3 axisZ = markerMatrix.MultiplyPoint(Math::Vector3(0.0f, 0.0f, 0.6f));
+            renderer->DrawLine3D(origin, axisX, camera, Renderer::Color(0.95f, 0.25f, 0.25f, 1.0f));
+            renderer->DrawLine3D(origin, axisY, camera, Renderer::Color(0.25f, 0.9f, 0.35f, 1.0f));
+            renderer->DrawLine3D(origin, axisZ, camera, Renderer::Color(0.3f, 0.5f, 1.0f, 1.0f));
+            if (marker->type == "Camera3D") {
+                // Corpo da camera + cone de visao (frente = -Z local).
+                Renderer::Material3D camMaterial;
+                camMaterial.albedo = Renderer::Color(0.85f, 0.88f, 0.95f, 1.0f);
+                camMaterial.emissive = 0.35f;
+                const Math::Matrix4x4 camBody = markerMatrix *
+                    Math::Transform3D(Math::Vector3::Zero, Math::Quaternion::Identity(),
+                                      Math::Vector3(0.45f, 0.32f, 0.6f)).GetWorldMatrix();
+                renderer->DrawMesh(m_CubeMesh, camBody, camera, camMaterial);
+                const Math::Vector3 apex = markerMatrix.MultiplyPoint(Math::Vector3(0.0f, 0.0f, -0.3f));
+                const float coneDist = 2.2f;
+                const float coneHalfW = 1.1f;
+                const float coneHalfH = 0.65f;
+                const Math::Vector3 corners[4] = {
+                    markerMatrix.MultiplyPoint(Math::Vector3(-coneHalfW, -coneHalfH, -coneDist)),
+                    markerMatrix.MultiplyPoint(Math::Vector3(coneHalfW, -coneHalfH, -coneDist)),
+                    markerMatrix.MultiplyPoint(Math::Vector3(coneHalfW, coneHalfH, -coneDist)),
+                    markerMatrix.MultiplyPoint(Math::Vector3(-coneHalfW, coneHalfH, -coneDist)),
+                };
+                const Renderer::Color coneColor(0.37f, 0.65f, 0.98f, 1.0f);
+                for (int i = 0; i < 4; ++i) {
+                    renderer->DrawLine3D(apex, corners[i], camera, coneColor);
+                    renderer->DrawLine3D(corners[i], corners[(i + 1) % 4], camera, coneColor);
+                }
+            }
+        }
     }
 
     // ── Visuais do Light3D (só no editor, não no Play) ───────────
