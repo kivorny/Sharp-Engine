@@ -1750,7 +1750,7 @@ void MainView::LoadHubSettings() {
         } else if (key == "ui_scale") {
             float value = 1.0f; in >> value;
             m_UiScale = std::clamp(value, 0.85f, 1.30f);
-            ImGui::GetIO().FontGlobalScale = m_UiScale;
+            ImGuiSoftwareRenderer::SetUserUiScale(m_UiScale);
         } else {
             std::string rest; std::getline(in, rest);
         }
@@ -1874,7 +1874,7 @@ void MainView::RenderSettingsModal() {
             ImGui::TextDisabled("Tamanho da interface");
             ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::SliderFloat("##UiScale", &m_UiScale, 0.85f, 1.30f, "%.2fx")) {
-                ImGui::GetIO().FontGlobalScale = m_UiScale;
+                ImGuiSoftwareRenderer::SetUserUiScale(m_UiScale);
             }
             if (ImGui::IsItemDeactivatedAfterEdit()) SaveHubSettings();
         });
@@ -1903,7 +1903,7 @@ void MainView::RenderSettingsModal() {
             if (ImGui::Button("Restaurar padrões", ImVec2(-1.0f, btnH))) {
                 m_SortMode = ProjectSortMode::LastModified;
                 m_UiScale = 1.0f;
-                ImGui::GetIO().FontGlobalScale = 1.0f;
+                ImGuiSoftwareRenderer::SetUserUiScale(1.0f);
                 SaveHubSettings();
                 m_StatusMessage = "Configurações restauradas.";
             }
