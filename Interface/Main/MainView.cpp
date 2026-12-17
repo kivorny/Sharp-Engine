@@ -1189,7 +1189,7 @@ void MainView::RenderCreateProjectModal() {
     if (ImGui::GetMainViewport()) {
         viewportSize = ImGui::GetMainViewport()->Size;
     }
-    // Wide in landscape (16:9): form on the left, templates on the right.
+    // Wide in landscape (16:9): form on the left, live preview on the right.
     float modalW = std::min(860.0f * fontScale, viewportSize.x * 0.96f);
     float maxModalH = viewportSize.y * 0.94f;
     bool twoColumns = viewportSize.x > viewportSize.y && modalW > 620.0f * fontScale;
@@ -1226,7 +1226,7 @@ void MainView::RenderCreateProjectModal() {
             dl->AddText(font, titleFs, ImVec2(tPos.x + novoW + titleFs * 0.35f, tPos.y),
                         IM_COL32(96, 165, 250, 255), "Sharp");
             ImGui::Dummy(ImVec2(novoW + titleFs * 2.2f, titleFs));
-            ImGui::TextDisabled("Dê um nome, escolha o template e comece a criar.");
+            ImGui::TextDisabled("Dê um nome e comece a criar. Todo projeto é 2D + 3D.");
             ImGui::EndGroup();
         }
         ImGui::Spacing();
@@ -1289,58 +1289,62 @@ void MainView::RenderCreateProjectModal() {
 
         if (twoColumns) ImGui::SameLine(0, gap);
 
-        // ---------------------------------------------------------- Templates
-        ImGui::BeginChild("##CreateTemplates", ImVec2(sideW, 0),
+        // ---------------------------------------------------------- Preview
+        // Every Sharp project is 2D + 3D in the editor; this panel shows
+        // what will be created, live from the form.
+        ImGui::BeginChild("##CreatePreview", ImVec2(sideW, 0),
                           ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
         {
-            ImGui::TextDisabled("Template");
-            struct TemplateCard { const char* name; const char* desc; const char* value; };
-            const TemplateCard cards[3] = {
-                { "2D",     "Sprites, tilemaps e física 2D",        "2D" },
-                { "3D",     "Cenas 3D, luz, água e modelos",        "3D" },
-                { "2D + 3D","Os dois mundos no mesmo projeto",      "2D + 3D" },
-            };
-            float cardH = 64.0f * fontScale;
-            for (int i = 0; i < 3; ++i) {
-                bool selected = (m_NewProjectTemplate == i);
-                ImVec2 cardPos = ImGui::GetCursorScreenPos();
-                float cardW = ImGui::GetContentRegionAvail().x;
-                ImGui::PushStyleColor(ImGuiCol_Button,
-                    selected ? ImVec4(0.039f, 0.067f, 0.133f, 1.0f)
-                             : ImVec4(0.035f, 0.039f, 0.055f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                    ImVec4(0.055f, 0.086f, 0.149f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive,
-                    ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Border,
-                    selected ? ImVec4(0.145f, 0.388f, 0.922f, 1.0f)
-                             : ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
-                std::string id = std::string("##Template") + std::to_string(i);
-                if (ImGui::Button(id.c_str(), ImVec2(cardW, cardH))) {
-                    m_NewProjectTemplate = i;
-                }
-                ImGui::PopStyleColor(4);
+            ImGui::TextDisabled("Seu projeto");
+            ImVec2 cardPos = ImGui::GetCursorScreenPos();
+            float cardW = ImGui::GetContentRegionAvail().x;
+            float cardH = 252.0f * fontScale;
+            dl->AddRectFilled(cardPos, ImVec2(cardPos.x + cardW, cardPos.y + cardH),
+                              IM_COL32(7, 10, 18, 255), 16.0f * fontScale);
+            dl->AddRect(cardPos, ImVec2(cardPos.x + cardW, cardPos.y + cardH),
+                        IM_COL32(37, 99, 235, 160), 16.0f * fontScale, 0, 1.5f);
+            dl->AddRectFilled(ImVec2(cardPos.x, cardPos.y + 14.0f * fontScale),
+                              ImVec2(cardPos.x + 4.0f * fontScale,
+                                     cardPos.y + cardH - 14.0f * fontScale),
+                              IM_COL32(96, 165, 250, 255), 2.0f);
 
-                ImFont* font = ImGui::GetFont();
-                float nameFs = ImGui::GetFontSize() * 1.15f;
-                dl->AddText(font, nameFs,
-                            ImVec2(cardPos.x + 16.0f * fontScale,
-                                   cardPos.y + 10.0f * fontScale),
-                            selected ? IM_COL32(96, 165, 250, 255)
-                                     : IM_COL32(235, 240, 248, 255),
-                            cards[i].name);
-                dl->AddText(font, ImGui::GetFontSize() * 0.92f,
-                            ImVec2(cardPos.x + 16.0f * fontScale,
-                                   cardPos.y + 12.0f * fontScale + nameFs),
-                            IM_COL32(128, 140, 162, 255), cards[i].desc);
-                if (selected) {
-                    dl->AddRectFilled(
-                        ImVec2(cardPos.x, cardPos.y + 10.0f * fontScale),
-                        ImVec2(cardPos.x + 4.0f * fontScale, cardPos.y + cardH - 10.0f * fontScale),
-                        IM_COL32(96, 165, 250, 255), 2.0f);
-                }
-                ImGui::Spacing();
+            float iconSize = 92.0f * fontScale;
+            ImVec2 iconPos(cardPos.x + (cardW - iconSize) * 0.5f,
+                           cardPos.y + 22.0f * fontScale);
+            if (m_HubLogoID != 0) {
+                dl->AddImage(m_HubLogoID, iconPos,
+                             ImVec2(iconPos.x + iconSize, iconPos.y + iconSize),
+                             ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE);
             }
+
+            ImFont* font = ImGui::GetFont();
+            float nameFs = ImGui::GetFontSize() * 1.3f;
+            const char* shownName = std::strlen(m_NewProjectName) > 0
+                                        ? m_NewProjectName : "Sem nome";
+            float nameW = font->CalcTextSizeA(nameFs, FLT_MAX, 0.0f, shownName).x;
+            dl->AddText(font, nameFs,
+                        ImVec2(cardPos.x + (cardW - nameW) * 0.5f,
+                               iconPos.y + iconSize + 14.0f * fontScale),
+                        IM_COL32(235, 240, 248, 255), shownName);
+
+            const char* badge = "2D + 3D";
+            float badgeFs = ImGui::GetFontSize() * 0.95f;
+            float badgeW = font->CalcTextSizeA(badgeFs, FLT_MAX, 0.0f, badge).x;
+            float badgeY = iconPos.y + iconSize + 14.0f * fontScale + nameFs + 12.0f * fontScale;
+            ImVec2 badgeMin(cardPos.x + (cardW - badgeW) * 0.5f - 14.0f * fontScale, badgeY);
+            ImVec2 badgeMax(cardPos.x + (cardW + badgeW) * 0.5f + 14.0f * fontScale,
+                            badgeY + badgeFs + 10.0f * fontScale);
+            dl->AddRect(badgeMin, badgeMax, IM_COL32(96, 165, 250, 200),
+                        999.0f, 0, 1.2f);
+            dl->AddText(font, badgeFs,
+                        ImVec2(cardPos.x + (cardW - badgeW) * 0.5f,
+                               badgeY + 5.0f * fontScale),
+                        IM_COL32(96, 165, 250, 255), badge);
+
+            ImGui::Dummy(ImVec2(cardW, cardH));
+            ImGui::Spacing();
+            ImGui::TextDisabled("Cenas 2D e 3D no mesmo editor,");
+            ImGui::TextDisabled("prontas pra usar desde o início.");
         }
         ImGui::EndChild();
 
@@ -1352,7 +1356,6 @@ void MainView::RenderCreateProjectModal() {
         float btnH = std::max(52.0f * fontScale, ImGui::GetFrameHeight() * 1.45f);
         float modalBtnW = (ImGui::GetContentRegionAvail().x - spacingX) * 0.5f;
 
-        const char* templateValues[3] = { "2D", "3D", "2D + 3D" };
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
@@ -1366,8 +1369,7 @@ void MainView::RenderCreateProjectModal() {
                 }
                 finalDir = p.string();
             }
-            if (TriggerCreateProject(m_NewProjectName, finalDir,
-                                     templateValues[m_NewProjectTemplate])) {
+            if (TriggerCreateProject(m_NewProjectName, finalDir)) {
                 TriggerOpenProject(0);
                 m_ShowCreateModal = false;
                 ImGui::CloseCurrentPopup();
