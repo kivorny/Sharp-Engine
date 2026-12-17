@@ -1819,13 +1819,6 @@ void MainView::RenderSettingsModal() {
         ImGui::Separator();
         ImGui::Spacing();
 
-        // Scrollable body so the Fechar button is always visible,
-        // whatever the interface size
-        float scrollH = viewportSize.y * 0.94f - 240.0f * fontScale;
-        if (scrollH < 200.0f * fontScale) scrollH = 200.0f * fontScale;
-        ImGui::BeginChild("##SettingsScroll", ImVec2(0, scrollH), 0,
-                          ImGuiWindowFlags_NoBackground);
-
         float availW = ImGui::GetContentRegionAvail().x;
         float gap = 16.0f * fontScale;
         float colW = twoColumns ? (availW - gap) * 0.5f : availW;
@@ -1897,15 +1890,6 @@ void MainView::RenderSettingsModal() {
         // Right column
         ImGui::BeginChild("##SettingsRight", ImVec2(colW, 0),
                           ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
-        card("##SecEntrance", "Entrada", [&]() {
-            if (ImGui::Button("Rever animação de entrada", ImVec2(-1.0f, btnH))) {
-                m_ShowSettingsModal = false;
-                ImGui::CloseCurrentPopup();
-                ResetIntroAnimation();
-            }
-            ImGui::TextDisabled("A pantera se monta de novo na tela principal.");
-        });
-        ImGui::Spacing();
         card("##SecMaintenance", "Manutenção", [&]() {
             if (ImGui::Button("Limpar cache das logos", ImVec2(-1.0f, btnH))) {
                 ClearProjectIconCache();
@@ -1934,7 +1918,6 @@ void MainView::RenderSettingsModal() {
             ImGui::EndGroup();
         });
         ImGui::EndChild();
-        ImGui::EndChild(); // ##SettingsScroll
 
         ImGui::Spacing();
         ImGui::Separator();
