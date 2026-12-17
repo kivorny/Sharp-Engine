@@ -42,12 +42,12 @@ jobs:
         run: |
           # Old Gradle/CMake cache restored files from another project
           # (android/app/src/main/cpp/...) and broke the native build.
-          rm -rf android Platform/Android/.cxx Platform/Android/build build .gradle
+          rm -rf android app Platform/Android/.cxx Platform/Android/build build .gradle ~/.gradle/caches ~/.gradle/daemon
 
       - name: Build Release APK
         run: |
           export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/25.2.9519653"
-          ./gradlew --no-build-cache assembleRelease --stacktrace
+          GRADLE_USER_HOME=/tmp/gradle-home ./gradlew --no-build-cache --no-daemon assembleRelease --stacktrace
 
       - name: Prepare APK artifact
         run: |
