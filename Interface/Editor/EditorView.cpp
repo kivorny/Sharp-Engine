@@ -6247,7 +6247,6 @@ constexpr int kHubPermissionCount =
 void EditorView::RenderProjectHub(float scale) {
     if (!m_ShowProjectHub) { m_ProjectHubLoaded = false; return; }
 
-    // Load current app identity from project.sharp once per opening
     if (!m_ProjectHubLoaded) {
         const auto& info = m_Functions.GetCurrentProject();
         std::string appName = info.appName.empty() ? info.name : info.appName;
@@ -6275,78 +6274,50 @@ void EditorView::RenderProjectHub(float scale) {
     }
 
     ImGuiIO& io = ImGui::GetIO();
-    float hubW = std::min(860.0f * scale, io.DisplaySize.x * 0.96f);
-    bool twoColumns = io.DisplaySize.x > io.DisplaySize.y && hubW > 620.0f * scale;
+    float hubW = std::min(760.0f * scale, io.DisplaySize.x * 0.94f);
+    float hubH = std::min(560.0f * scale, io.DisplaySize.y * 0.92f);
     ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
-    float hubH = std::min(620.0f * scale, io.DisplaySize.y * 0.94f);
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(hubW, hubH), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(hubW, hubH), ImGuiCond_Appearing);
+
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.012f, 0.016f, 0.027f, 0.99f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f * scale, 20.0f * scale));
+    ImGui::PushStyleColor(ImGuiCol_TitleBg, ImVec4(0.020f, 0.027f, 0.047f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4(0.020f, 0.027f, 0.047f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f * scale, 16.0f * scale));
 
-    if (ImGui::Begin("##ProjectHub", &m_ShowProjectHub,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar |
-                     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoResize |
-                     ImGuiWindowFlags_NoMove)) {
-        ImFont* font = ImGui::GetFont();
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        float titleFs = ImGui::GetFontSize() * 1.45f;
-        dl->AddText(font, titleFs, ImGui::GetCursorScreenPos(),
-                    IM_COL32(235, 240, 248, 255), "Projeto");
-        ImGui::Dummy(ImVec2(240.0f * scale, titleFs));
-        ImGui::TextDisabled("Identidade do aplicativo que vai ser exportado.");
+    if (ImGui::Begin("Projeto", &m_ShowProjectHub, ImGuiWindowFlags_NoCollapse)) {
+        // Tabs
+        float availW = ImGui::GetContentRegionAvail().x;
+        float tabGap = 8.0f * scale;
+        float tabW = (availW - tabGap) * 0.5f;
+        float tabH = std::max(44.0f * scale, ImGui::GetFrameHeight() * 1.3f);
+        const char* tabs[] = { "Geral", "Permissões" };
+        for (int i = 0; i < 2; ++i) {
+            bool active = m_ProjectHubTab == i;
+            if (active) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            if (ImGui::Button(tabs[i], ImVec2(tabW, tabH))) m_ProjectHubTab = i;
+            if (active) ImGui::PopStyleColor(2);
+            if (i == 0) ImGui::SameLine(0, tabGap);
+        }
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
-        float availW = ImGui::GetContentRegionAvail().x;
-        float gap = 16.0f * scale;
-        float colW = availW;
+        float bodyH = ImGui::GetContentRegionAvail().y - 84.0f * scale;
+        if (bodyH < 120.0f * scale) bodyH = 120.0f * scale;
+        ImGui::BeginChild("##ProjectBody", ImVec2(0, bodyH), false,
+                          m_ProjectHubTab == 1
+                              ? ImGuiWindowFlags_AlwaysVerticalScrollbar
+                              : ImGuiWindowFlags_NoScrollbar);
 
-        // Section tabs, like Godot's export dialog
-        {
-            const char* tabs[] = { "Geral", "Permissões" };
-            float tabGap = 8.0f * scale;
-            float tabW = (availW - tabGap) / 2.0f;
-            float tabH = std::max(46.0f * scale, ImGui::GetFrameHeight() * 1.3f);
-            for (int i = 0; i < 3; ++i) {
-                bool active = m_ProjectHubTab == i;
-                if (active) {
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-                }
-                if (ImGui::Button(tabs[i], ImVec2(tabW, tabH))) m_ProjectHubTab = i;
-                if (active) ImGui::PopStyleColor(2);
-                if (i < 1) ImGui::SameLine(0, tabGap);
-            }
-            ImGui::Spacing();
-        }
-        float fieldH = std::max(48.0f * scale, ImGui::GetFrameHeight() * 1.35f);
-
-        auto card = [&](const char* id, const char* title, auto&& body) {
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.027f, 0.039f, 0.071f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
-            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f * scale);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                                ImVec2(16.0f * scale, 14.0f * scale));
-            float cardH = std::max(200.0f, ImGui::GetContentRegionAvail().y -
-                                              120.0f * scale);
-            ImGui::BeginChild(id, ImVec2(colW, cardH),
-                              ImGuiChildFlags_Borders,
-                              ImGuiWindowFlags_NoScrollbar);
-            ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "%s", title);
-            ImGui::Spacing();
-            body();
-            ImGui::EndChild();
-            ImGui::PopStyleVar(2);
-            ImGui::PopStyleColor(2);
-        };
-
-        // Section: Geral
         if (m_ProjectHubTab == 0) {
-        card("##SecApp", "Aplicativo", [&]() {
+            ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "Aplicativo");
+            ImGui::Spacing();
             ImGui::TextDisabled("Nome do app");
             ImGui::SetNextItemWidth(-1.0f);
             ImGui::InputText("##AppName", m_AppNameBuf, sizeof(m_AppNameBuf));
@@ -6354,7 +6325,6 @@ void EditorView::RenderProjectHub(float scale) {
             ImGui::TextDisabled("Package (ex: com.kivorny.meujogo)");
             ImGui::SetNextItemWidth(-1.0f);
             ImGui::InputText("##Package", m_PackageBuf, sizeof(m_PackageBuf));
-            // Package validation: reverse domain, lowercase letters/digits/_
             std::string pkg = m_PackageBuf;
             bool pkgOk = !pkg.empty() && pkg.find('.') != std::string::npos &&
                          pkg.front() != '.' && pkg.back() != '.';
@@ -6372,63 +6342,47 @@ void EditorView::RenderProjectHub(float scale) {
             }
             ImGui::Spacing();
             float halfW = (ImGui::GetContentRegionAvail().x - 10.0f * scale) * 0.5f;
-            ImGui::BeginGroup();
             ImGui::TextDisabled("Versão");
+            ImGui::SameLine(halfW + 10.0f * scale);
+            ImGui::TextDisabled("Código da versão");
             ImGui::SetNextItemWidth(halfW);
             ImGui::InputText("##VersionName", m_VersionNameBuf, sizeof(m_VersionNameBuf));
-            ImGui::EndGroup();
             ImGui::SameLine(0, 10.0f * scale);
-            ImGui::BeginGroup();
-            ImGui::TextDisabled("Código da versão");
             ImGui::SetNextItemWidth(halfW);
             ImGui::InputInt("##VersionCode", &m_VersionCodeBuf, 1, 10);
             if (m_VersionCodeBuf < 1) m_VersionCodeBuf = 1;
-            ImGui::EndGroup();
             ImGui::Spacing();
             ImGui::TextDisabled("Ícone: icon.png na pasta do projeto");
             ImGui::TextDisabled("Cena principal: %s",
                 m_Functions.GetCurrentProject().mainScene.empty()
                     ? "(nenhuma)" : m_Functions.GetCurrentProject().mainScene.c_str());
-        });
-        }
-
-        // Section: Permissoes
-        if (m_ProjectHubTab == 1) {
-        card("##SecPerms", "Permissões", [&]() {
+        } else {
+            ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "Permissões");
             ImGui::TextDisabled("Só liga o que o jogo realmente usa.");
             ImGui::Spacing();
-            // Scroll lives inside the permissions card, not on the hub
-            float listH = std::min(320.0f * scale, io.DisplaySize.y * 0.42f);
-            ImGui::BeginChild("##PermsScroll", ImVec2(0, listH), false,
-                              ImGuiWindowFlags_AlwaysVerticalScrollbar);
             for (int i = 0; i < kHubPermissionCount; ++i) {
                 ImGui::Checkbox(kHubPermissions[i].label, &m_PermStates[i]);
                 ImGui::SameLine();
                 ImGui::TextDisabled("- %s", kHubPermissions[i].desc);
             }
-            ImGui::EndChild();
-        });
         }
+        ImGui::EndChild();
 
         if (!m_ProjectHubStatus.empty()) {
-            ImGui::Spacing();
             ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "%s",
                                m_ProjectHubStatus.c_str());
         }
-
         ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
         float btnW = (ImGui::GetContentRegionAvail().x - 10.0f * scale) * 0.5f;
-        if (ImGui::Button("Cancelar", ImVec2(btnW, fieldH))) {
+        float btnH = std::max(46.0f * scale, ImGui::GetFrameHeight() * 1.3f);
+        if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
             m_ShowProjectHub = false;
         }
         ImGui::SameLine(0, 10.0f * scale);
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        if (ImGui::Button("Salvar", ImVec2(btnW, fieldH))) {
+        if (ImGui::Button("Salvar", ImVec2(btnW, btnH))) {
             Functions::ProjectInfo info = m_Functions.GetCurrentProject();
             info.appName = m_AppNameBuf;
             info.packageName = m_PackageBuf;
@@ -6441,18 +6395,18 @@ void EditorView::RenderProjectHub(float scale) {
                 perms += kHubPermissions[i].name;
             }
             info.permissions = perms;
-            m_ProjectHubStatus = m_Functions.SaveProjectInfo(info)
-                ? "Projeto salvo no project.sharp."
-                : "Não consegui salvar. Confere o espaço no aparelho.";
-            if (m_ProjectHubStatus.rfind("Projeto salvo", 0) == 0) {
+            if (m_Functions.SaveProjectInfo(info)) {
                 m_ShowProjectHub = false;
+            } else {
+                m_ProjectHubStatus = "Não consegui salvar. Confere o espaço no aparelho.";
             }
         }
         ImGui::PopStyleColor(3);
     }
     ImGui::End();
+
     ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(2);
+    ImGui::PopStyleColor(4);
 }
 
 void EditorView::RenderExportHub(float scale) {
