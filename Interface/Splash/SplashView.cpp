@@ -1,6 +1,7 @@
 #include "Interface/Splash/SplashView.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -10,15 +11,13 @@ namespace Sharp::Interface {
 
 namespace {
 
-constexpr float kPi = 3.14159265358979f;
-
-// Palette (deep navy -> electric cyan accent)
-constexpr int kBgTop[3]    = { 8, 12, 22 };
-constexpr int kBgBottom[3] = { 2, 4, 9 };
-constexpr int kAccent[3]   = { 56, 189, 248 };   // cyan
-constexpr int kAccent2[3]  = { 129, 140, 248 };  // soft indigo
-constexpr int kText[3]     = { 240, 246, 252 };
-constexpr int kMuted[3]    = { 120, 135, 158 };
+// Palette taken from the logo itself: near-black, silver panther, blue eye.
+constexpr int kBgTop[3]    = { 10, 15, 26 };    // deep blue-black
+constexpr int kBgBottom[3] = { 2, 3, 6 };       // almost pure black
+constexpr int kAccent[3]   = { 37, 99, 235 };   // eye blue
+constexpr int kAccentHi[3] = { 96, 165, 250 };  // light blue
+constexpr int kSilver[3]   = { 235, 240, 248 }; // panther silver
+constexpr int kMuted[3]    = { 128, 140, 162 };
 
 inline ImU32 Col(const int c[3], float a) {
     return IM_COL32(c[0], c[1], c[2], static_cast<int>(std::clamp(a, 0.0f, 1.0f) * 255.0f));
@@ -61,7 +60,18 @@ SplashView::~SplashView() {
 }
 
 bool SplashView::Initialize(const std::string& logoPath) {
-    m_LogoTexture = Renderer::Texture2D::LoadFromFile(logoPath);
+    // Prefer the transparent cut-out (just the S with the panther inside) so
+    // no square image background shows on the splash. Fall back to the
+    // requested path when the transparent asset is not available.
+    const std::array<std::string, 3> candidates = {
+        "Logo/logo-transparent.png",
+        "logo-transparent.png",
+        logoPath,
+    };
+    for (const std::string& path : candidates) {
+        m_LogoTexture = Renderer::Texture2D::LoadFromFile(path);
+        if (m_LogoTexture && m_LogoTexture->IsValid()) break;
+    }
     if (!m_LogoTexture || !m_LogoTexture->IsValid()) {
         std::cerr << "[SplashView] Warning: Could not load logo from " << logoPath << std::endl;
         return false;
@@ -91,11 +101,11 @@ void SplashView::UpdateAndRender(float deltaTime) {
 
     ImGui::Begin("##SharpSplashView", nullptr, windowFlags);
 
-    const float alpha   = m_Functions.GetAlpha();
-    const float scale   = m_Functions.GetScale();
-    const float glow    = m_Functions.GetGlow();
-    const float elapsed = m_Functions.GetTotalElapsedTime();
-    const float total   = std::max(m_Functions.GetTotalDuration(), 0.001f);
+    const float alpha    = m_Functions.GetAlpha();
+    const float scale    = m_Functions.GetScale();
+    const float glow     = m_Functions.GetGlow();
+    const float elapsed  = m_Functions.GetTotalElapsedTime();
+    const float total    = std::max(m_Functions.GetTotalDuration(), 0.001f);
     const float progress = std::clamp(elapsed / total, 0.0f, 1.0f);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -107,74 +117,29 @@ void SplashView::UpdateAndRender(float deltaTime) {
     const bool portrait = size.y > size.x;
 
     // ---------------------------------------------------------------- Background
-    // Vertical gradient
+    // Clean near-black gradient, matching the logo's own black.
     dl->AddRectFilledMultiColor(ImVec2(0, 0), size,
                                 Col(kBgTop, 1.0f), Col(kBgTop, 1.0f),
                                 Col(kBgBottom, 1.0f), Col(kBgBottom, 1.0f));
 
-    // Subtle dot grid that fades towards the edges
-    {
-        const float spacing = std::clamp(minDim * 0.055f, 22.0f, 48.0f);
-        const float maxDist = std::sqrt(center.x * center.x + center.y * center.y);
-        for (float y = std::fmod(center.y, spacing); y < size.y; y += spacing) {
-            for (float x = std::fmod(center.x, spacing); x < size.x; x += spacing) {
-                const float dx = x - center.x, dy = y - center.y;
-                const float d = std::sqrt(dx * dx + dy * dy) / maxDist;
-                const float a = (1.0f - d) * 0.10f * alpha;
-                if (a > 0.005f) dl->AddCircleFilled(ImVec2(x, y), 1.1f, Col(kMuted, a), 6);
-            }
-        }
-    }
-
-    // ---------------------------------------------------------------- Logo block
-    // Provide generous breathing room on mobile by keeping dynamicBase balanced
-    const float dynamicBase = std::clamp(minDim * (portrait ? 0.46f : 0.36f), 100.0f, m_BaseLogoSize);
+    // ---------------------------------------------------------------- Logo
+    const float dynamicBase = std::clamp(minDim * (portrait ? 0.68f : 0.52f), 140.0f, m_BaseLogoSize);
     const float logoSize = dynamicBase * scale;
-    const ImVec2 logoCenter(center.x, center.y - size.y * (portrait ? 0.09f : 0.08f));
+    const ImVec2 logoCenter(center.x, center.y - size.y * (portrait ? 0.10f : 0.09f));
 
-    // Soft layered aura (many thin layers -> smooth falloff)
+    // Very soft blue aura behind the panther, in the eye's colour.
     if (glow > 0.01f) {
-        const float baseR = dynamicBase * 0.50f;
-        const int layers = 12;
+        const float baseR = dynamicBase * 0.52f;
+        const int layers = 16;
         for (int i = layers; i >= 1; --i) {
             const float t = static_cast<float>(i) / layers;
-            const float r = baseR * (0.85f + t * 0.70f);
-            const float a = glow * alpha * 0.035f * (1.0f - t * 0.7f);
-            const int* c = (i % 2 == 0) ? kAccent : kAccent2;
-            dl->AddCircleFilled(logoCenter, r, Col(c, a), 64);
+            const float r = baseR * (0.80f + t * 0.85f);
+            const float a = glow * alpha * 0.028f * (1.0f - t * 0.75f);
+            dl->AddCircleFilled(logoCenter, r, Col(kAccent, a), 64);
         }
     }
 
-    // Orbit ring + rotating accent arcs
-    {
-        const float ringR = dynamicBase * 0.58f * (0.9f + 0.1f * scale);
-        dl->AddCircle(logoCenter, ringR, Col(kAccent, 0.10f * alpha), 96, 1.0f);
-
-        const float rot = elapsed * 1.6f;
-        const float sweep = kPi * 0.45f;
-        for (int k = 0; k < 2; ++k) {
-            const float start = rot + k * kPi;
-            dl->PathArcTo(logoCenter, ringR, start, start + sweep, 32);
-            dl->PathStroke(Col(k == 0 ? kAccent : kAccent2, 0.85f * alpha), ImDrawFlags_None, 2.0f);
-            // Bright head dot
-            const ImVec2 head(logoCenter.x + std::cos(start + sweep) * ringR,
-                              logoCenter.y + std::sin(start + sweep) * ringR);
-            dl->AddCircleFilled(head, 2.8f, Col(kText, alpha), 12);
-            dl->AddCircleFilled(head, 6.0f, Col(kAccent, 0.18f * alpha), 16);
-        }
-
-        // Outer counter-rotating dashed ring
-        const float outerR = ringR + 10.0f;
-        const int dashes = 40;
-        for (int i = 0; i < dashes; ++i) {
-            if (i % 3 != 0) continue;
-            const float a0 = -elapsed * 0.5f + (2.0f * kPi * i) / dashes;
-            dl->PathArcTo(logoCenter, outerR, a0, a0 + 0.06f, 4);
-            dl->PathStroke(Col(kMuted, 0.25f * alpha), ImDrawFlags_None, 1.0f);
-        }
-    }
-
-    // Logo image
+    // Transparent logo: only the S with the panther inside, no image box.
     const ImVec2 pMin(logoCenter.x - logoSize * 0.5f, logoCenter.y - logoSize * 0.5f);
     const ImVec2 pMax(logoCenter.x + logoSize * 0.5f, logoCenter.y + logoSize * 0.5f);
     if (m_LogoTextureID != 0) {
@@ -187,43 +152,42 @@ void SplashView::UpdateAndRender(float deltaTime) {
     const float textAlpha = alpha * textReveal;
     const float slide = (1.0f - textReveal) * 10.0f;
 
-    const float titleSize = std::clamp(minDim * 0.055f, baseFont * 1.3f, baseFont * 2.2f);
-    const float tracking = titleSize * 0.25f;
-    const float ringBottom = logoCenter.y + dynamicBase * 0.58f + 10.0f;
-    const float titleY = ringBottom + std::max(18.0f, minDim * 0.038f) + slide;
+    const float titleSize = std::clamp(minDim * 0.060f, baseFont * 1.4f, baseFont * 2.4f);
+    const float titleY = logoCenter.y + dynamicBase * 0.5f +
+                         std::max(20.0f, minDim * 0.045f) + slide;
 
-    DrawTrackedText(dl, font, titleSize, center.x, titleY, Col(kText, textAlpha), "SHARP", tracking);
-    const float engineSize = titleSize * 0.40f;
-    const float engineY = titleY + titleSize + 4.0f;
-    DrawTrackedText(dl, font, engineSize, center.x, engineY, Col(kAccent, textAlpha),
-                    "E N G I N E", engineSize * 0.32f);
+    DrawTrackedText(dl, font, titleSize, center.x, titleY, Col(kSilver, textAlpha),
+                    "SHARP", titleSize * 0.30f);
+    const float engineSize = titleSize * 0.42f;
+    const float engineY = titleY + titleSize + 6.0f;
+    DrawTrackedText(dl, font, engineSize, center.x, engineY, Col(kAccentHi, textAlpha),
+                    "ENGINE", engineSize * 0.62f);
 
     // ---------------------------------------------------------------- Progress
-    const float barW = std::clamp(minDim * 0.44f, 180.0f, 320.0f);
-    const float barH = 4.0f;
-    const float barY = engineY + engineSize + std::max(22.0f, minDim * 0.040f);
+    const float barW = std::clamp(minDim * 0.46f, 180.0f, 340.0f);
+    const float barH = 3.0f;
+    const float barY = engineY + engineSize + std::max(26.0f, minDim * 0.045f);
     const ImVec2 bMin(center.x - barW * 0.5f, barY);
     const ImVec2 bMax(center.x + barW * 0.5f, barY + barH);
-    dl->AddRectFilled(bMin, bMax, Col(kMuted, 0.22f * alpha), barH);
+    dl->AddRectFilled(bMin, bMax, Col(kSilver, 0.12f * alpha), barH);
 
     const float fillW = barW * EaseOutCubic(progress);
     if (fillW > 1.0f) {
         const ImVec2 fMax(bMin.x + fillW, bMax.y);
         dl->AddRectFilledMultiColor(bMin, fMax,
-                                    Col(kAccent2, alpha), Col(kAccent, alpha),
-                                    Col(kAccent, alpha), Col(kAccent2, alpha));
-        // Glow at the leading edge
+                                    Col(kAccent, alpha), Col(kAccentHi, alpha),
+                                    Col(kAccentHi, alpha), Col(kAccent, alpha));
         const ImVec2 tip(fMax.x, barY + barH * 0.5f);
-        dl->AddCircleFilled(tip, 8.0f, Col(kAccent, 0.20f * alpha), 16);
-        dl->AddCircleFilled(tip, 3.0f, Col(kText, 0.95f * alpha), 12);
+        dl->AddCircleFilled(tip, 7.0f, Col(kAccent, 0.22f * alpha), 16);
+        dl->AddCircleFilled(tip, 2.6f, Col(kSilver, 0.95f * alpha), 12);
     }
 
-    // Status + percentage under the bar (with generous spacing and overlap prevention)
+    // Status + percentage under the bar.
     {
         const float smallSize = baseFont * 0.90f;
-        const char* status = progress < 0.35f ? "Initializing core..."
-                           : progress < 0.75f ? "Loading modules..."
-                                              : "Ready";
+        const char* status = progress < 0.35f ? "Inicializando..."
+                           : progress < 0.75f ? "Carregando módulos..."
+                                              : "Pronto";
         const float sy = bMax.y + 12.0f;
 
         char pct[8];
@@ -231,41 +195,27 @@ void SplashView::UpdateAndRender(float deltaTime) {
         const float pw = font->CalcTextSizeA(smallSize, FLT_MAX, 0.0f, pct).x;
         const float sw = font->CalcTextSizeA(smallSize, FLT_MAX, 0.0f, status).x;
 
-        // If bar is too narrow to display both side-by-side with padding, stack or adjust
         if (barW < (sw + pw + 20.0f)) {
-            // Stack centered
-            dl->AddText(font, smallSize, ImVec2(center.x - sw * 0.5f, sy), Col(kMuted, 0.9f * textAlpha), status);
-            dl->AddText(font, smallSize, ImVec2(center.x - pw * 0.5f, sy + smallSize + 4.0f), Col(kAccent, 0.9f * textAlpha), pct);
+            dl->AddText(font, smallSize, ImVec2(center.x - sw * 0.5f, sy),
+                        Col(kMuted, 0.9f * textAlpha), status);
+            dl->AddText(font, smallSize, ImVec2(center.x - pw * 0.5f, sy + smallSize + 4.0f),
+                        Col(kAccentHi, 0.9f * textAlpha), pct);
         } else {
-            dl->AddText(font, smallSize, ImVec2(bMin.x, sy), Col(kMuted, 0.9f * textAlpha), status);
-            dl->AddText(font, smallSize, ImVec2(bMax.x - pw, sy), Col(kAccent, 0.95f * textAlpha), pct);
+            dl->AddText(font, smallSize, ImVec2(bMin.x, sy),
+                        Col(kMuted, 0.9f * textAlpha), status);
+            dl->AddText(font, smallSize, ImVec2(bMax.x - pw, sy),
+                        Col(kAccentHi, 0.95f * textAlpha), pct);
         }
     }
 
     // ---------------------------------------------------------------- Footer
     {
-        const char* tagline = "Precision  \xC2\xB7  Speed  \xC2\xB7  Simplicity";
+        const char* tagline = "Precisão  \xC2\xB7  Velocidade  \xC2\xB7  Simplicidade";
         const float fs = baseFont * 0.9f;
         const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, tagline);
         const float margin = std::max(24.0f, size.y * 0.04f);
         dl->AddText(font, fs, ImVec2(center.x - ts.x * 0.5f, size.y - margin - ts.y),
                     Col(kMuted, 0.7f * textAlpha), tagline);
-    }
-
-    // Corner brackets frame
-    {
-        const float m = std::max(16.0f, minDim * 0.04f);
-        const float len = std::max(18.0f, minDim * 0.05f);
-        const ImU32 c = Col(kMuted, 0.35f * alpha);
-        const float th = 1.2f;
-        dl->AddLine(ImVec2(m, m), ImVec2(m + len, m), c, th);
-        dl->AddLine(ImVec2(m, m), ImVec2(m, m + len), c, th);
-        dl->AddLine(ImVec2(size.x - m, m), ImVec2(size.x - m - len, m), c, th);
-        dl->AddLine(ImVec2(size.x - m, m), ImVec2(size.x - m, m + len), c, th);
-        dl->AddLine(ImVec2(m, size.y - m), ImVec2(m + len, size.y - m), c, th);
-        dl->AddLine(ImVec2(m, size.y - m), ImVec2(m, size.y - m - len), c, th);
-        dl->AddLine(ImVec2(size.x - m, size.y - m), ImVec2(size.x - m - len, size.y - m), c, th);
-        dl->AddLine(ImVec2(size.x - m, size.y - m), ImVec2(size.x - m, size.y - m - len), c, th);
     }
 
     ImGui::End();
