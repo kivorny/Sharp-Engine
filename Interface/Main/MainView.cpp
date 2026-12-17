@@ -1324,7 +1324,7 @@ void MainView::RenderCreateProjectModal() {
             ImGui::TextDisabled("Logo do projeto");
             ImVec2 cardPos = ImGui::GetCursorScreenPos();
             float cardW = ImGui::GetContentRegionAvail().x;
-            float cardH = 168.0f * fontScale;
+            float cardH = 140.0f * fontScale;
             dl->AddRectFilled(cardPos, ImVec2(cardPos.x + cardW, cardPos.y + cardH),
                               IM_COL32(7, 10, 18, 255), 16.0f * fontScale);
             dl->AddRect(cardPos, ImVec2(cardPos.x + cardW, cardPos.y + cardH),
@@ -1332,7 +1332,7 @@ void MainView::RenderCreateProjectModal() {
 
             ImTextureID shownLogo = (m_NewProjectLogoID != 0)
                                         ? m_NewProjectLogoID : m_HubLogoID;
-            float iconSize = 112.0f * fontScale;
+            float iconSize = 96.0f * fontScale;
             ImVec2 iconPos(cardPos.x + (cardW - iconSize) * 0.5f,
                            cardPos.y + (cardH - iconSize) * 0.5f);
             if (shownLogo != 0) {
@@ -1369,8 +1369,7 @@ void MainView::RenderCreateProjectModal() {
                 }
             }
             ImGui::Spacing();
-            ImGui::TextDisabled("PNG ou JPG, de preferência quadrada.");
-            ImGui::TextDisabled("Sem enviar, usa a logo da Sharp.");
+            ImGui::TextDisabled("PNG ou JPG quadrada. Sem enviar, usa a da Sharp.");
         }
         ImGui::EndChild();
 
