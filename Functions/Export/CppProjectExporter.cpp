@@ -973,12 +973,100 @@ bool WriteAndroidProject(const fs::path& root, const fs::path& outputDir,
         fs::copy_file(root / "icon.png", mainDir / "res" / "mipmap-xxxhdpi" / "ic_launcher.png",
                       fs::copy_options::overwrite_existing, ec);
     }
+    WriteTextFile(outputDir / "build-android.sh", R"SHARP_SH(#!/data/data/com.termux/files/usr/bin/bash
+# Sharp Engine - compila o jogo exportado em APK/AAB no proprio celular (Termux)
+# Uso: bash build-android.sh [apk|aab]
+set -e
+FORMATO="${1:-apk}"
+cd "$(dirname "$0")"
+
+echo "== Sharp Engine: build Android no aparelho =="
+for cmd in clang++ aapt2 apksigner zipalign zip; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "Falta $cmd. Instala com: pkg install clang aapt2 apksigner zipalign zip"
+    exit 1
+  fi
+done
+
+# Codigo da Engine (libs + AndroidWindow) - clona se nao tiver
+ENGINE_DIR="${SHARP_ENGINE_DIR:-$HOME/Sharp-Engine}"
+if [ ! -d "$ENGINE_DIR/Engine" ]; then
+  echo "Baixando o codigo da Sharp Engine..."
+  git clone --depth 1 https://github.com/kivorny/Sharp-Engine.git "$ENGINE_DIR"
+fi
+
+mkdir -p build/lib/arm64-v8a build/obj
+echo "== Compilando C++ transpilado + Engine (arm64) =="
+# Fontes da Engine + codigo gerado do jogo
+find "$ENGINE_DIR/Engine" "$ENGINE_DIR/Functions" "$ENGINE_DIR/Interface" \
+  -name '*.cpp' > build/sources.txt
+echo "app/src/main/cpp/GeneratedProject.cpp" >> build/sources.txt
+echo "$ENGINE_DIR/Platform/Android/AndroidWindow.cpp" >> build/sources.txt
+
+clang++ -std=c++20 -O2 -fPIC -shared \
+  -DSHARP_GENERATED_GAME=1 \
+  -I"$ENGINE_DIR" -Iapp/src/main/cpp \
+  -I"$ENGINE_DIR/Interface/ThirdParty/imgui" \
+  -I"$ENGINE_DIR/Interface/ThirdParty/imgui/backends" \
+  @build/sources.txt \
+  -o build/lib/arm64-v8a/libsharp_engine.so \
+  -lEGL -lGLESv3 -landroid -llog -lm -ldl
+
+echo "== Empacotando APK =="
+aapt2 compile --dir app/src/main/res -o build/res.zip 2>/dev/null || true
+aapt2 link -o build/jogo-unsigned.apk \
+  -I "$PREFIX/share/aapt2/android.jar" \
+  --manifest app/src/main/AndroidManifest.xml \
+  build/res.zip 2>/dev/null || \
+aapt2 link -o build/jogo-unsigned.apk \
+  --manifest app/src/main/AndroidManifest.xml
+
+cd build
+zip -q -r jogo-unsigned.apk lib
+cd ..
+if [ -d app/src/main/assets ]; then
+  (cd app/src/main && zip -q -r ../../../build/jogo-unsigned.apk assets)
+fi
+
+zipalign -f 4 build/jogo-unsigned.apk build/jogo-aligned.apk
+
+# Assinatura local (keystore gerada no aparelho se nao existir)
+if [ ! -f sharp-game.keystore ]; then
+  keytool -genkeypair -keystore sharp-game.keystore -alias sharp-game \
+    -keyalg RSA -keysize 2048 -validity 10000 \
+    -storepass sharpengine -keypass sharpengine \
+    -dname "CN=Sharp Engine Game" 2>/dev/null || \
+  echo "keytool nao encontrado: instala com pkg install openjdk-17"
+fi
+apksigner sign --ks sharp-game.keystore \
+  --ks-pass pass:sharpengine --key-pass pass:sharpengine \
+  --out jogo.apk build/jogo-aligned.apk
+
+echo "APK pronto: $(pwd)/jogo.apk"
+
+if [ "$FORMATO" = "aab" ]; then
+  if command -v bundletool >/dev/null 2>&1; then
+    echo "== Gerando AAB =="
+    mkdir -p build/bundle/base/lib/arm64-v8a build/bundle/base/manifest
+    cp build/lib/arm64-v8a/libsharp_engine.so build/bundle/base/lib/arm64-v8a/
+    cp app/src/main/AndroidManifest.xml build/bundle/base/manifest/
+    (cd build/bundle && zip -q -r ../base.zip base)
+    bundletool build-bundle --modules=build/base.zip --output=jogo.aab \
+      --ks=sharp-game.keystore --ks-pass=pass:sharpengine \
+      --ks-key-alias=sharp-game --key-pass=pass:sharpengine
+    echo "AAB pronto: $(pwd)/jogo.aab"
+  else
+    echo "bundletool nao encontrado (pkg install bundletool) - APK gerado mesmo assim."
+  fi
+fi
+)SHARP_SH");
     WriteTextFile(outputDir / "LEIA-ME.txt",
         "Projeto Android gerado pela Sharp Engine.\n"
         "O codigo transpilado das cenas e dos .shscripts esta em app/src/main/cpp/GeneratedProject.cpp.\n"
-        "Para virar APK ou AAB, compile com o workflow build-game do repositorio da Engine\n"
-        "(assembleRelease = APK, bundleRelease = AAB) ou abra no Android Studio com\n"
-        "SHARP_ENGINE_DIR apontando para o codigo da Engine.\n");
+        "Para virar APK/AAB no proprio celular (Termux):\n"
+        "  pkg install clang aapt2 apksigner zipalign zip git openjdk-17\n"
+        "  bash build-android.sh apk   (ou aab)\n"
+        "Tambem da pra compilar com o workflow build-game do repositorio da Engine.\n");
     return true;
 }
 
