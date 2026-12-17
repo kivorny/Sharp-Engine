@@ -22,6 +22,8 @@ public:
     bool SaveProject();
     [[nodiscard]] bool IsProjectLoaded() const noexcept { return m_IsProjectLoaded; }
     [[nodiscard]] const ProjectInfo& GetCurrentProject() const noexcept { return m_CurrentProject; }
+    // Project hub: replaces app identity fields and writes project.sharp
+    bool SaveProjectInfo(const ProjectInfo& info);
     [[nodiscard]] const std::string& GetProjectPath() const noexcept { return m_ProjectPath; }
 
     // Unsaved changes (new / modified files kept only in memory until saved
