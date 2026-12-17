@@ -2847,13 +2847,15 @@ void EditorView::UpdateAndRender(float deltaTime) {
 
     // 1. Render Top Bar: Hamburger, workspace buttons, and play controls.
     float topBarH = 0.0f;
-    RenderTopBar(scale, topBarH);
     float sceneTabsH = 0.0f;
-    RenderSceneTabs(scale, sceneTabsH);
+    if (!m_PlayerMode) {
+        RenderTopBar(scale, topBarH);
+        RenderSceneTabs(scale, sceneTabsH);
+    }
 
     // 2. Compute non-touching layout for Left Hub, Right Hub, Central Viewport, and Bottom Bar
     // Margins ensure no elements touch the top bar or screen edges
-    const bool mobileLayout = io.DisplaySize.x / scale < 720.0f;
+    const bool mobileLayout = m_PlayerMode || io.DisplaySize.x / scale < 720.0f;
     const float marginX = 8.0f * scale;
     const float marginY = 8.0f * scale;
     const float gap = 8.0f * scale;
@@ -2899,9 +2901,9 @@ void EditorView::UpdateAndRender(float deltaTime) {
     float centerW = std::max(1.0f, centerEndX - centerStartX);
 
     // Bottom Bar height: smaller than Top Bar (around 60% of top bar height)
-    float bottomBarH = mobileLayout
-        ? std::max(56.0f * scale, topBarH * 0.92f)
-        : std::max(32.0f * scale, topBarH * 0.60f);
+    float bottomBarH = m_PlayerMode ? 0.0f
+        : mobileLayout ? std::max(56.0f * scale, topBarH * 0.92f)
+                       : std::max(32.0f * scale, topBarH * 0.60f);
 
     // Check if bottom attached hub is open
     bool hasBottomHub = (m_ActiveBottomTab != BottomBarTab::None);
@@ -2944,10 +2946,12 @@ void EditorView::UpdateAndRender(float deltaTime) {
         RenderRightHub(m_RightHubPos, m_RightHubSize, scale);
     }
     RenderCentralViewport(m_CentralViewportPos, m_CentralViewportSize, scale);
-    if (hasBottomHub) {
+    if (!m_PlayerMode && hasBottomHub) {
         RenderBottomHub(m_BottomHubPos, m_BottomHubSize, scale);
     }
-    RenderBottomBar(m_BottomBarPos, m_BottomBarSize, scale);
+    if (!m_PlayerMode) {
+        RenderBottomBar(m_BottomBarPos, m_BottomBarSize, scale);
+    }
     if (mobileLayout && m_MobilePanel != EditorMobilePanel::None) {
         RenderMobilePanel(scale, availableTopY, availableBottomY - bottomBarH);
     }
