@@ -568,7 +568,7 @@ bool PatchManifest(Bytes& manifest, const ApkIdentity& identity, std::string& er
                 if (element == "application") applicationIndex = kept.size();
                 if (!identity.appName.empty())
                     setStringAttr(chunk, "label", identity.appName);
-            } else if (element == "uses-permission" && !identity.permissions.empty()) {
+            } else if (element == "uses-permission") {
                 skipNextEnd = true;
                 continue;
             }
@@ -750,8 +750,11 @@ bool ApkPackager::BuildGameApk(const std::vector<uint8_t>& templateApk,
             if (!PatchManifest(entry.data, identity, error)) return fail(error);
             entry.store = false;
         }
+        // Template resource names are obfuscated (res/BW.xml adaptive icon,
+        // res/8c.png foreground, ...); every res/*.png in the template is a
+        // launcher icon (legacy, round and adaptive foreground densities),
+        // so replace them all with the project icon.
         if (hasIcon && name.rfind("res/", 0) == 0 &&
-            name.find("ic_launcher") != std::string::npos &&
             name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0) {
             entry.data = icon;
             entry.store = false;

@@ -1100,13 +1100,30 @@ void EditorView::TriggerPlayToggle() {
     }
 
     if (m_PlayerMode) {
-        auto root = m_Functions.GetRootNode();
-        if (root && (root->type == Functions::EditorTools::kCena3DType ||
-                     root->type == Functions::EditorTools::kScene3DType)) {
-            SetWorkspaceMode(WorkspaceMode::Mode3D);
+        // LoadProject opens the legacy scene.sharp / a default 2D scene;
+        // the exported game must start on the project's main scene (or the
+        // first available scene when none is set).
+        if (m_Functions.HasMainScene()) {
+            m_Functions.LoadScene(m_Functions.GetMainScene());
         } else {
-            SetWorkspaceMode(WorkspaceMode::Mode2D);
+            const auto scenes = m_Functions.GetAvailableScenes();
+            if (!scenes.empty()) m_Functions.LoadScene(scenes.front());
         }
+        bool is3D = false;
+        std::vector<Functions::SceneNode*> stack;
+        if (auto root = m_Functions.GetRootNode()) stack.push_back(root.get());
+        while (!stack.empty() && !is3D) {
+            Functions::SceneNode* node = stack.back();
+            stack.pop_back();
+            if (node->type == Functions::EditorTools::kCena3DType ||
+                node->type == Functions::EditorTools::kScene3DType) {
+                is3D = true;
+                break;
+            }
+            for (const auto& child : node->children)
+                if (child) stack.push_back(child.get());
+        }
+        SetWorkspaceMode(is3D ? WorkspaceMode::Mode3D : WorkspaceMode::Mode2D);
         m_Functions.SetPlayState(Functions::EditorPlayState::Playing);
         return;
     }
