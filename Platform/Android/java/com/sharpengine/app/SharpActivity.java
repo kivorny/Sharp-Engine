@@ -17,6 +17,8 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -30,6 +32,71 @@ public class SharpActivity extends NativeActivity {
 
     private static final String TAG = "SharpActivity";
     private static final int PERMISSION_REQUEST_CODE = 1001;
+    private static final int LOGO_PICK_REQUEST_CODE = 1002;
+
+    // Result of the logo picker, polled from native code.
+    private static volatile String pickedLogoPath = null;
+    private static volatile boolean logoPickDone = false;
+
+    /** Called from native code (JNI) to open the system image picker. */
+    public void openLogoPicker() {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("image/*");
+                startActivityForResult(intent, LOGO_PICK_REQUEST_CODE);
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to open logo picker: " + e.getMessage());
+                logoPickDone = true;
+            }
+        });
+    }
+
+    /** Returns the picked logo path once, then clears it. Null if none yet. */
+    public String consumePickedLogoPath() {
+        if (!logoPickDone) return null;
+        logoPickDone = false;
+        String path = pickedLogoPath;
+        pickedLogoPath = null;
+        return path != null ? path : "";
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != LOGO_PICK_REQUEST_CODE) return;
+        pickedLogoPath = null;
+        try {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Uri uri = data.getData();
+                String mime = getContentResolver().getType(uri);
+                String ext = ".png";
+                if (mime != null && mime.contains("jpeg")) ext = ".jpg";
+                else if (mime != null && mime.contains("webp")) ext = ".webp";
+                File dir = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+                if (dir != null) {
+                    if (!dir.exists()) dir.mkdirs();
+                    File out = new File(dir, "picked-logo" + ext);
+                    try (InputStream in = getContentResolver().openInputStream(uri);
+                         FileOutputStream fos = new FileOutputStream(out)) {
+                        if (in != null) {
+                            byte[] buffer = new byte[8192];
+                            int read;
+                            while ((read = in.read(buffer)) > 0) {
+                                fos.write(buffer, 0, read);
+                            }
+                            pickedLogoPath = out.getAbsolutePath();
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to copy picked logo: " + e.getMessage());
+            pickedLogoPath = null;
+        }
+        logoPickDone = true;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

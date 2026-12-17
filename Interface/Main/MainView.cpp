@@ -1,6 +1,7 @@
 #include "Interface/Main/MainView.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include "Engine/2D/Core/Easing.hpp"
+#include "Engine/Platform/AndroidAssetManager.hpp"
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
@@ -1289,59 +1290,87 @@ void MainView::RenderCreateProjectModal() {
 
         if (twoColumns) ImGui::SameLine(0, gap);
 
-        // ---------------------------------------------------------- Preview
-        // Every Sharp project is 2D + 3D in the editor; this panel shows
-        // what will be created, live from the form.
-        ImGui::BeginChild("##CreatePreview", ImVec2(sideW, 0),
+        // ---------------------------------------------------------- Logo upload
+        // The user sends the project logo here; it becomes icon.png.
+        // Without an upload, the project uses the Sharp logo.
+        if (m_WaitingLogoPick) {
+            bool finished = false;
+            std::string picked =
+                Platform::AndroidAssetManager::PollPickedImagePath(finished);
+            if (finished) {
+                m_WaitingLogoPick = false;
+                if (!picked.empty()) {
+                    m_NewProjectLogoPath = picked;
+                    if (m_NewProjectLogoID != 0) {
+                        ImGuiSoftwareRenderer::UnregisterTexture(m_NewProjectLogoID);
+                        m_NewProjectLogoID = 0;
+                    }
+                    m_NewProjectLogoTexture =
+                        Renderer::Texture2D::LoadFromFile(picked);
+                    if (m_NewProjectLogoTexture && m_NewProjectLogoTexture->IsValid()) {
+                        m_NewProjectLogoID = ImGuiSoftwareRenderer::RegisterTexture(
+                            m_NewProjectLogoTexture);
+                    } else {
+                        m_NewProjectLogoPath.clear();
+                        m_ErrorMessage = "Não consegui ler essa imagem. Tenta um PNG ou JPG.";
+                    }
+                }
+            }
+        }
+
+        ImGui::BeginChild("##CreateLogo", ImVec2(sideW, 0),
                           ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
         {
-            ImGui::TextDisabled("Seu projeto");
+            ImGui::TextDisabled("Logo do projeto");
             ImVec2 cardPos = ImGui::GetCursorScreenPos();
             float cardW = ImGui::GetContentRegionAvail().x;
-            float cardH = 216.0f * fontScale;
+            float cardH = 168.0f * fontScale;
             dl->AddRectFilled(cardPos, ImVec2(cardPos.x + cardW, cardPos.y + cardH),
                               IM_COL32(7, 10, 18, 255), 16.0f * fontScale);
             dl->AddRect(cardPos, ImVec2(cardPos.x + cardW, cardPos.y + cardH),
                         IM_COL32(37, 99, 235, 160), 16.0f * fontScale, 0, 1.5f);
-            dl->AddRectFilled(ImVec2(cardPos.x, cardPos.y + 14.0f * fontScale),
-                              ImVec2(cardPos.x + 4.0f * fontScale,
-                                     cardPos.y + cardH - 14.0f * fontScale),
-                              IM_COL32(96, 165, 250, 255), 2.0f);
 
-            float iconSize = 76.0f * fontScale;
+            ImTextureID shownLogo = (m_NewProjectLogoID != 0)
+                                        ? m_NewProjectLogoID : m_HubLogoID;
+            float iconSize = 112.0f * fontScale;
             ImVec2 iconPos(cardPos.x + (cardW - iconSize) * 0.5f,
-                           cardPos.y + 22.0f * fontScale);
-            if (m_HubLogoID != 0) {
-                dl->AddImage(m_HubLogoID, iconPos,
+                           cardPos.y + (cardH - iconSize) * 0.5f);
+            if (shownLogo != 0) {
+                dl->AddImage(shownLogo, iconPos,
                              ImVec2(iconPos.x + iconSize, iconPos.y + iconSize),
                              ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE);
             }
-
-            ImFont* font = ImGui::GetFont();
-            float nameFs = ImGui::GetFontSize() * 1.3f;
-            const char* shownName = std::strlen(m_NewProjectName) > 0
-                                        ? m_NewProjectName : "Sem nome";
-            float nameW = font->CalcTextSizeA(nameFs, FLT_MAX, 0.0f, shownName).x;
-            dl->AddText(font, nameFs,
-                        ImVec2(cardPos.x + (cardW - nameW) * 0.5f,
-                               iconPos.y + iconSize + 14.0f * fontScale),
-                        IM_COL32(235, 240, 248, 255), shownName);
-
-            const char* badge = "2D + 3D";
-            float badgeFs = ImGui::GetFontSize() * 0.95f;
-            float badgeW = font->CalcTextSizeA(badgeFs, FLT_MAX, 0.0f, badge).x;
-            float badgeY = iconPos.y + iconSize + 14.0f * fontScale + nameFs + 12.0f * fontScale;
-            ImVec2 badgeMin(cardPos.x + (cardW - badgeW) * 0.5f - 14.0f * fontScale, badgeY);
-            ImVec2 badgeMax(cardPos.x + (cardW + badgeW) * 0.5f + 14.0f * fontScale,
-                            badgeY + badgeFs + 10.0f * fontScale);
-            dl->AddRect(badgeMin, badgeMax, IM_COL32(96, 165, 250, 200),
-                        999.0f, 0, 1.2f);
-            dl->AddText(font, badgeFs,
-                        ImVec2(cardPos.x + (cardW - badgeW) * 0.5f,
-                               badgeY + 5.0f * fontScale),
-                        IM_COL32(96, 165, 250, 255), badge);
-
             ImGui::Dummy(ImVec2(cardW, cardH));
+            ImGui::Spacing();
+
+            float btnH2 = std::max(48.0f * fontScale, ImGui::GetFrameHeight() * 1.35f);
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            if (ImGui::Button(m_WaitingLogoPick ? "Abrindo galeria..." : "Enviar logo",
+                              ImVec2(-1.0f, btnH2))) {
+                if (Platform::AndroidAssetManager::OpenImagePicker()) {
+                    m_WaitingLogoPick = true;
+                } else {
+                    m_ErrorMessage = "Envio de logo disponível no Android.";
+                }
+            }
+            ImGui::PopStyleColor(3);
+
+            if (!m_NewProjectLogoPath.empty()) {
+                ImGui::Spacing();
+                if (ImGui::Button("Usar logo da Sharp", ImVec2(-1.0f, btnH2))) {
+                    m_NewProjectLogoPath.clear();
+                    if (m_NewProjectLogoID != 0) {
+                        ImGuiSoftwareRenderer::UnregisterTexture(m_NewProjectLogoID);
+                        m_NewProjectLogoID = 0;
+                    }
+                    m_NewProjectLogoTexture.reset();
+                }
+            }
+            ImGui::Spacing();
+            ImGui::TextDisabled("PNG ou JPG, de preferência quadrada.");
+            ImGui::TextDisabled("Sem enviar, usa a logo da Sharp.");
         }
         ImGui::EndChild();
 
@@ -1367,6 +1396,13 @@ void MainView::RenderCreateProjectModal() {
                 finalDir = p.string();
             }
             if (TriggerCreateProject(m_NewProjectName, finalDir)) {
+                if (!m_NewProjectLogoPath.empty()) {
+                    std::error_code ec;
+                    fs::copy_file(m_NewProjectLogoPath,
+                                  fs::path(finalDir) / "icon.png",
+                                  fs::copy_options::overwrite_existing, ec);
+                    ClearProjectIconCache();
+                }
                 TriggerOpenProject(0);
                 m_ShowCreateModal = false;
                 ImGui::CloseCurrentPopup();

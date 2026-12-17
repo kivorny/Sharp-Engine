@@ -89,4 +89,74 @@ bool AndroidAssetManager::ReadAsset(const std::string& assetPath, std::vector<ui
 #endif
 }
 
+#if defined(__ANDROID__)
+namespace {
+// Runs a no-arg method on the activity; returns its String result when
+// stringResult is non-null.
+bool CallActivityMethod(const char* name, const char* signature,
+                        std::string* stringResult) {
+    ANativeActivity* activity = AndroidAssetManager::GetActivity();
+    if (!activity || !activity->vm || !activity->clazz) return false;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (activity->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        attached = true;
+    }
+    bool ok = false;
+    jclass activityClass = env->GetObjectClass(activity->clazz);
+    jmethodID method = activityClass
+        ? env->GetMethodID(activityClass, name, signature) : nullptr;
+    if (method) {
+        if (stringResult) {
+            auto result = static_cast<jstring>(
+                env->CallObjectMethod(activity->clazz, method));
+            if (result && !env->ExceptionCheck()) {
+                const char* chars = env->GetStringUTFChars(result, nullptr);
+                if (chars) {
+                    *stringResult = chars;
+                    env->ReleaseStringUTFChars(result, chars);
+                    ok = true;
+                }
+            } else if (!env->ExceptionCheck()) {
+                ok = false; // null: still picking
+            }
+            if (result) env->DeleteLocalRef(result);
+        } else {
+            env->CallVoidMethod(activity->clazz, method);
+            ok = !env->ExceptionCheck();
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (activityClass) env->DeleteLocalRef(activityClass);
+    if (attached) activity->vm->DetachCurrentThread();
+    return ok;
+}
+} // namespace
+#endif
+
+bool AndroidAssetManager::OpenImagePicker() {
+#if defined(__ANDROID__)
+    return CallActivityMethod("openLogoPicker", "()V", nullptr);
+#else
+    return false;
+#endif
+}
+
+std::string AndroidAssetManager::PollPickedImagePath(bool& finished) {
+    finished = false;
+#if defined(__ANDROID__)
+    std::string path;
+    if (CallActivityMethod("consumePickedLogoPath",
+                           "()Ljava/lang/String;", &path)) {
+        finished = true;
+        return path; // empty when the user cancelled
+    }
+    return {};
+#else
+    finished = true;
+    return {};
+#endif
+}
+
 } // namespace Sharp::Platform

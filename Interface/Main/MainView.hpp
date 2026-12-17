@@ -129,6 +129,10 @@ private:
     char m_NewProjectName[256] = "MyGame";
     char m_NewProjectDir[512] = "";
     bool m_CreateFolder = true;
+    std::string m_NewProjectLogoPath; // picked logo file, empty = Sharp logo
+    bool m_WaitingLogoPick = false;
+    std::shared_ptr<Renderer::Texture2D> m_NewProjectLogoTexture;
+    ImTextureID m_NewProjectLogoID = 0;
 
     // Import Modal fields
     char m_ImportPath[512] = "";
