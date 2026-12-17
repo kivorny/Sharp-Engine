@@ -13,8 +13,10 @@ public:
     SplashView();
     ~SplashView();
 
-    // Loads mascot logo (defaults to "Logo/logo.png") and registers it with ImGuiSoftwareRenderer
-    bool Initialize(const std::string& logoPath = "Logo/logo.png");
+    // Loads the transparent logo (just the S with the panther inside, no image
+    // background) and registers it with ImGuiSoftwareRenderer. Falls back to
+    // logoPath when the transparent asset is unavailable.
+    bool Initialize(const std::string& logoPath = "Logo/logo-transparent.png");
 
     // Updates logic and renders the splash view into ImGui
     void UpdateAndRender(float deltaTime);
@@ -32,7 +34,7 @@ private:
     Functions::SplashFunctions m_Functions;
     std::shared_ptr<Renderer::Texture2D> m_LogoTexture;
     ImTextureID m_LogoTextureID = 0;
-    float m_BaseLogoSize = 320.0f; // Aumentado para mobile
+    float m_BaseLogoSize = 460.0f; // Logo grande e limpa, pensada para mobile
 };
 
 } // namespace Sharp::Interface
