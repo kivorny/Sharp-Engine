@@ -667,6 +667,7 @@ Bytes BuildSigningBlock(const Bytes& zip, std::size_t cdOffset) {
     PutLenPrefixed(signedData, digestsSeq);
     PutLenPrefixed(signedData, certsSeq);
     PutLenPrefixed(signedData, Bytes()); // additional attributes
+    PutLenPrefixed(signedData, Bytes()); // trailing empty field (v2 format)
 
     Bytes signature = RsaSignPkcs1Sha256(signedData);
     Bytes signaturesSeq;
@@ -681,7 +682,11 @@ Bytes BuildSigningBlock(const Bytes& zip, std::size_t cdOffset) {
     PutLenPrefixed(signer, signaturesSeq);
     PutLenPrefixed(signer, Bytes(kSpkiDer, kSpkiDer + kSpkiDerSize));
     Bytes signersSeq;
-    PutLenPrefixed(signersSeq, signer);
+    {
+        Bytes signerSeq;
+        PutLenPrefixed(signerSeq, signer);
+        PutLenPrefixed(signersSeq, signerSeq);
+    }
 
     // Signing block: size, pairs, size, magic.
     uint64_t pairLen = 4 + signersSeq.size();
