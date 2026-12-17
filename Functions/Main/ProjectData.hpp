@@ -18,6 +18,13 @@ struct ProjectInfo {
     std::string description;
     std::string mainScene; // Relative path of the main scene (ex: "Scenes/Cena2D.shcn")
 
+    // App identity (Project hub in the editor)
+    std::string appName;      // Display name of the exported app (empty = project name)
+    std::string packageName;  // Android package, ex: "com.kivorny.meujogo"
+    std::string versionName = "1.0.0";
+    int versionCode = 1;
+    std::string permissions;  // Comma-separated Android permission names
+
     // Serialize to simple key=value format for project.sharp
     std::string Serialize() const {
         std::ostringstream ss;
@@ -30,6 +37,11 @@ struct ProjectInfo {
         ss << "lastModified=" << lastModified << "\n";
         ss << "description=" << description << "\n";
         ss << "mainScene=" << mainScene << "\n";
+        ss << "appName=" << appName << "\n";
+        ss << "packageName=" << packageName << "\n";
+        ss << "versionName=" << versionName << "\n";
+        ss << "versionCode=" << versionCode << "\n";
+        ss << "permissions=" << permissions << "\n";
         return ss.str();
     }
 
@@ -67,6 +79,13 @@ struct ProjectInfo {
             }
             else if (key == "description") info.description = val;
             else if (key == "mainScene") info.mainScene = val;
+            else if (key == "appName") info.appName = val;
+            else if (key == "packageName") info.packageName = val;
+            else if (key == "versionName") info.versionName = val;
+            else if (key == "versionCode") {
+                try { info.versionCode = std::stoi(val); } catch (...) { info.versionCode = 1; }
+            }
+            else if (key == "permissions") info.permissions = val;
         }
 
         // Like Godot and modern game engines, projects support both 2D and 3D
