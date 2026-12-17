@@ -861,6 +861,20 @@ void EditorView::EnsureFileManagerIcons() {
             m_FileIconID = ImGuiSoftwareRenderer::RegisterTexture(m_FileIconTexture);
         }
     }
+    {
+        const unsigned char* logoData[3] = {s_AndroidLogoPngData, s_WindowsLogoPngData, s_LinuxLogoPngData};
+        const size_t logoSize[3] = {s_AndroidLogoPngSize, s_WindowsLogoPngSize, s_LinuxLogoPngSize};
+        for (int i = 0; i < 3; ++i) {
+            if (m_PlatformLogoIDs[i] == 0 && logoSize[i] > 0) {
+                m_PlatformLogoTextures[i] =
+                    Renderer::Texture2D::LoadFromMemory(logoData[i], logoSize[i]);
+                if (m_PlatformLogoTextures[i] && m_PlatformLogoTextures[i]->IsValid()) {
+                    m_PlatformLogoIDs[i] =
+                        ImGuiSoftwareRenderer::RegisterTexture(m_PlatformLogoTextures[i]);
+                }
+            }
+        }
+    }
     if (m_Model3DIconID == 0 && s_Modelo3DIconPngSize > 0) {
         m_Model3DIconTexture = Renderer::Texture2D::LoadFromMemory(s_Modelo3DIconPngData, s_Modelo3DIconPngSize);
         if (m_Model3DIconTexture && m_Model3DIconTexture->IsValid()) {
@@ -6447,15 +6461,29 @@ void EditorView::RenderExportHub(float scale) {
             { "Windows", "Executável .exe" },
             { "Linux", "Executável Linux" },
         };
+        EnsureFileManagerIcons();
         for (int i = 0; i < 3; ++i) {
             bool active = m_ExportPlatform == i;
             if (active) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
             }
-            std::string label = std::string(presets[i].name) + "\n" + presets[i].desc;
-            if (ImGui::Button(label.c_str(),
-                              ImVec2(-1.0f, 58.0f * scale))) {
+            ImVec2 presetPos = ImGui::GetCursorScreenPos();
+            float presetW = ImGui::GetContentRegionAvail().x;
+            std::string label = std::string("      ") + presets[i].name +
+                                "\n      " + presets[i].desc;
+            bool clicked = ImGui::Button(label.c_str(),
+                              ImVec2(-1.0f, 58.0f * scale));
+            if (m_PlatformLogoIDs[i] != 0) {
+                float logoSize = 36.0f * scale;
+                ImVec2 logoPos(presetPos.x + 14.0f * scale,
+                               presetPos.y + (58.0f * scale - logoSize) * 0.5f);
+                ImGui::GetWindowDrawList()->AddImage(
+                    m_PlatformLogoIDs[i], logoPos,
+                    ImVec2(logoPos.x + logoSize, logoPos.y + logoSize));
+            }
+            (void)presetW;
+            if (clicked) {
                 m_ExportPlatform = i;
                 m_ExportStatus.clear();
             }
