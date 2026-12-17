@@ -159,4 +159,38 @@ std::string AndroidAssetManager::PollPickedImagePath(bool& finished) {
 #endif
 }
 
+
+std::vector<std::string> AndroidAssetManager::ListAssetsRecursive(
+    const std::string& directory) {
+    std::vector<std::string> files;
+#if defined(__ANDROID__)
+    if (!s_AssetManager) return files;
+    std::vector<std::string> pending{directory};
+    while (!pending.empty()) {
+        std::string current = pending.back();
+        pending.pop_back();
+        AAssetDir* dir = AAssetManager_openDir(s_AssetManager, current.c_str());
+        if (!dir) continue;
+        const char* name = nullptr;
+        while ((name = AAssetDir_getNextFileName(dir)) != nullptr) {
+            std::string child = current.empty() ? name : current + "/" + name;
+            // AAssetDir only lists files; subdirectories appear as entries
+            // that can be opened as dirs but not as assets.
+            AAsset* asset = AAssetManager_open(s_AssetManager, child.c_str(),
+                                               AASSET_MODE_STREAMING);
+            if (asset) {
+                AAsset_close(asset);
+                files.push_back(child);
+            } else {
+                pending.push_back(child);
+            }
+        }
+        AAssetDir_close(dir);
+    }
+#else
+    (void)directory;
+#endif
+    return files;
+}
+
 } // namespace Sharp::Platform

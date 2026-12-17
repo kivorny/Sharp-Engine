@@ -94,6 +94,8 @@ public:
     [[nodiscard]] ImVec2 GetMobilePanelPos() const noexcept { return m_MobilePanelPos; }
     [[nodiscard]] ImVec2 GetMobilePanelSize() const noexcept { return m_MobilePanelSize; }
 
+    void SetPlayerMode(bool player) noexcept { m_PlayerMode = player; }
+    [[nodiscard]] bool IsPlayerMode() const noexcept { return m_PlayerMode; }
     [[nodiscard]] bool IsProjectHubOpen() const noexcept { return m_ShowProjectHub; }
     void SetProjectHubOpen(bool open) noexcept { m_ShowProjectHub = open; }
 
@@ -297,6 +299,7 @@ private:
     bool m_ShowHamburgerMenu = false;
     bool m_OpenHamburgerMenuRequested = false;
     bool m_ShowProjectHub = false;
+    bool m_PlayerMode = false;
     bool m_ProjectHubLoaded = false;
     int m_ProjectHubTab = 0; // 0 Geral, 1 Permissoes
     char m_AppNameBuf[128] = {};
