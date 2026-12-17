@@ -28,7 +28,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          # The legacy 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
 
       - name: Install NDK (version 25+)
@@ -40,10 +39,24 @@ jobs:
 
       - name: Clean stale build cache
         run: |
-          # Old Gradle/CMake cache restored files from another project
-          # (android/app/src/main/cpp/...) and broke the native build.
-          rm -rf android app Platform/Android/.cxx Platform/Android/build build .gradle ~/.gradle/caches ~/.gradle/daemon
+          rm -rf android app Platform/Android/.cxx Platform/Android/build build .gradle ~/.gradle/caches ~/.gradle/daemon assets/players
 
+      # Pass 1: player template (Engine in game mode). The editor APK
+      # carries it as assets/players/player-template.apk and packages
+      # exported games from it on-device, with no external tools.
+      - name: Build player template APK
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/25.2.9519653"
+          GRADLE_USER_HOME=/tmp/gradle-home ./gradlew --no-build-cache --no-daemon assembleRelease --stacktrace
+          mkdir -p assets/players
+          find Platform/Android/build/outputs/apk/release/ -name "*.apk" -exec cp {} assets/players/player-template.apk \;
+          ls -la assets/players/
+
+      - name: Clean before editor build
+        run: |
+          rm -rf Platform/Android/.cxx Platform/Android/build
+
+      # Pass 2: editor APK containing the player template asset.
       - name: Build Release APK
         run: |
           export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/25.2.9519653"
