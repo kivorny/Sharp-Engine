@@ -4829,9 +4829,9 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             }
             if (scripts.empty()) {
                 ImGui::TextDisabled("Nenhum script encontrado no projeto.");
-                if (ImGui::Button("Criar Novo Script (Main.sharp)")) {
-                    m_Functions.CreateScriptFile("Scripts/Main.sharp");
-                    m_CurrentEditingScript = "Scripts/Main.sharp";
+                if (ImGui::Button("Criar Novo Script (Main.shscripts)")) {
+                    m_Functions.CreateScriptFile("Scripts/Main.shscripts");
+                    m_CurrentEditingScript = "Scripts/Main.shscripts";
                     m_Functions.LoadScriptFile(m_CurrentEditingScript, m_ScriptBuffer);
                 }
             } else {
@@ -5154,8 +5154,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                     } else if (entry.name.size() >= 5 &&
                                entry.name.compare(entry.name.size() - 5, 5, ".shcn") == 0) {
                         OpenSceneInEditor(entry.relativePath);
-                    } else if (entry.name.rfind(".sharp") != std::string::npos ||
-                               entry.name.rfind(".shscripts") != std::string::npos ||
+                    } else if (entry.name.rfind(".shscripts") != std::string::npos ||
                                entry.name.rfind(".cs") != std::string::npos) {
                         std::string content;
                         if (m_Functions.LoadScriptFile(entry.relativePath, content)) {
