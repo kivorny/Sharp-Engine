@@ -1773,8 +1773,8 @@ void MainView::RenderSettingsModal() {
     float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
     ImVec2 viewportSize = ImGui::GetIO().DisplaySize;
     if (ImGui::GetMainViewport()) viewportSize = ImGui::GetMainViewport()->Size;
-    float modalW = std::min(820.0f * fontScale, viewportSize.x * 0.96f);
-    bool twoColumns = viewportSize.x > viewportSize.y && modalW > 600.0f * fontScale;
+    float modalW = std::min(860.0f * fontScale, viewportSize.x * 0.96f);
+    bool twoColumns = viewportSize.x > viewportSize.y && modalW > 620.0f * fontScale;
     ImVec2 center = ImGui::GetMainViewport() ? ImGui::GetMainViewport()->GetCenter()
                                              : ImVec2(viewportSize.x * 0.5f, viewportSize.y * 0.5f);
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -1788,6 +1788,7 @@ void MainView::RenderSettingsModal() {
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         ImFont* font = ImGui::GetFont();
+        float btnH = std::max(44.0f * fontScale, ImGui::GetFrameHeight() * 1.25f);
 
         // Header: logo + title
         {
@@ -1814,30 +1815,33 @@ void MainView::RenderSettingsModal() {
         ImGui::Spacing();
 
         float availW = ImGui::GetContentRegionAvail().x;
-        float gap = 22.0f * fontScale;
+        float gap = 16.0f * fontScale;
         float colW = twoColumns ? (availW - gap) * 0.5f : availW;
 
-        auto sectionCard = [&](const char* id, const char* title, auto&& body) {
-            ImGui::BeginChild(id, ImVec2(colW, 0), ImGuiChildFlags_AutoResizeY,
+        // One bordered card per section, with its own padding
+        auto card = [&](const char* id, const char* title, auto&& body) {
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.027f, 0.039f, 0.071f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f * fontScale);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                                ImVec2(16.0f * fontScale, 14.0f * fontScale));
+            ImGui::BeginChild(id, ImVec2(colW, 0),
+                              ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders,
                               ImGuiWindowFlags_NoScrollbar);
-            ImVec2 cardPos = ImGui::GetCursorScreenPos();
-            float cardW = ImGui::GetContentRegionAvail().x;
-            // Card background is drawn after measuring via a first pass dummy:
-            // simpler to draw a bordered child look with style colors.
-            (void)cardPos; (void)cardW;
             ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "%s", title);
             ImGui::Spacing();
             body();
             ImGui::EndChild();
+            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor(2);
         };
 
-        // Left column: projects + interface
+        // Left column
         ImGui::BeginChild("##SettingsLeft", ImVec2(colW, 0),
                           ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
-        sectionCard("##SecProjects", "Projetos", [&]() {
+        card("##SecProjects", "Projetos", [&]() {
             ImGui::TextDisabled("Ordenar por");
             bool byRecent = (m_SortMode == ProjectSortMode::LastModified);
-            float btnH = std::max(48.0f * fontScale, ImGui::GetFrameHeight() * 1.35f);
             float halfW = (ImGui::GetContentRegionAvail().x - 10.0f * fontScale) * 0.5f;
             auto sortButton = [&](const char* label, bool active, ProjectSortMode mode) {
                 ImGui::PushStyleColor(ImGuiCol_Button,
@@ -1859,33 +1863,29 @@ void MainView::RenderSettingsModal() {
             ImGui::SameLine(0, 10.0f * fontScale);
             sortButton("Nome", !byRecent, ProjectSortMode::Name);
             ImGui::TextDisabled("Favoritos sempre aparecem primeiro.");
+            ImGui::Spacing();
+            if (ImGui::Button("Recarregar lista de projetos", ImVec2(-1.0f, btnH))) {
+                TriggerScanProjects();
+                m_StatusMessage = "Lista de projetos recarregada.";
+            }
         });
         ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-        sectionCard("##SecInterface", "Interface", [&]() {
+        card("##SecInterface", "Interface", [&]() {
             ImGui::TextDisabled("Tamanho da interface");
             ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::SliderFloat("##UiScale", &m_UiScale, 0.85f, 1.30f, "%.2fx")) {
                 ImGui::GetIO().FontGlobalScale = m_UiScale;
             }
             if (ImGui::IsItemDeactivatedAfterEdit()) SaveHubSettings();
-            float btnH = std::max(44.0f * fontScale, ImGui::GetFrameHeight() * 1.25f);
-            if (ImGui::Button("Voltar ao tamanho padrão", ImVec2(-1.0f, btnH))) {
-                m_UiScale = 1.0f;
-                ImGui::GetIO().FontGlobalScale = 1.0f;
-                SaveHubSettings();
-            }
         });
         ImGui::EndChild();
 
         if (twoColumns) ImGui::SameLine(0, gap);
 
-        // Right column: entrance + about
+        // Right column
         ImGui::BeginChild("##SettingsRight", ImVec2(colW, 0),
                           ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
-        sectionCard("##SecEntrance", "Entrada", [&]() {
-            float btnH = std::max(48.0f * fontScale, ImGui::GetFrameHeight() * 1.35f);
+        card("##SecEntrance", "Entrada", [&]() {
             if (ImGui::Button("Rever animação de entrada", ImVec2(-1.0f, btnH))) {
                 m_ShowSettingsModal = false;
                 ImGui::CloseCurrentPopup();
@@ -1894,10 +1894,23 @@ void MainView::RenderSettingsModal() {
             ImGui::TextDisabled("A pantera se monta de novo na tela principal.");
         });
         ImGui::Spacing();
-        ImGui::Separator();
+        card("##SecMaintenance", "Manutenção", [&]() {
+            if (ImGui::Button("Limpar cache das logos", ImVec2(-1.0f, btnH))) {
+                ClearProjectIconCache();
+                m_StatusMessage = "Cache das logos limpo.";
+            }
+            ImGui::Spacing();
+            if (ImGui::Button("Restaurar padrões", ImVec2(-1.0f, btnH))) {
+                m_SortMode = ProjectSortMode::LastModified;
+                m_UiScale = 1.0f;
+                ImGui::GetIO().FontGlobalScale = 1.0f;
+                SaveHubSettings();
+                m_StatusMessage = "Configurações restauradas.";
+            }
+        });
         ImGui::Spacing();
-        sectionCard("##SecAbout", "Sobre", [&]() {
-            float iconSize = 64.0f * fontScale;
+        card("##SecAbout", "Sobre", [&]() {
+            float iconSize = 56.0f * fontScale;
             ImVec2 pos = ImGui::GetCursorScreenPos();
             if (m_HubLogoID != 0) {
                 dl->AddImage(m_HubLogoID, pos,
