@@ -952,6 +952,7 @@ void MainView::RenderRightActionSidebar(float sidebarWidth, float availableHeigh
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.52f, 0.14f, 0.17f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.30f, 0.08f, 0.10f, 1.0f));
     if (ImGui::Button("Remover", fullBtn)) {
+        m_DeleteFromDisk = false; // always start on the safe option
         m_ShowDeleteModal = true;
         m_DeleteFromDisk = false;
     }
@@ -1572,58 +1573,152 @@ void MainView::RenderDeleteConfirmModal() {
     if (ImGui::GetMainViewport()) {
         viewportSize = ImGui::GetMainViewport()->Size;
     }
-    float modalW = std::min(500.0f * fontScale, viewportSize.x * 0.94f);
-    float maxModalH = viewportSize.y * 0.92f;
+    float modalW = std::min(760.0f * fontScale, viewportSize.x * 0.96f);
+    float maxModalH = viewportSize.y * 0.94f;
 
-    ImVec2 center = ImVec2(viewportSize.x * 0.5f, viewportSize.y * 0.5f);
-    if (ImGui::GetMainViewport()) {
-        center = ImGui::GetMainViewport()->GetCenter();
-    }
+    ImVec2 center = ImGui::GetMainViewport() ? ImGui::GetMainViewport()->GetCenter()
+                                             : ImVec2(viewportSize.x * 0.5f, viewportSize.y * 0.5f);
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, maxModalH));
 
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.039f, 0.047f, 0.067f, 0.98f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.012f, 0.016f, 0.027f, 0.99f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f * fontScale, 20.0f * fontScale));
 
-    if (ImGui::BeginPopupModal("Confirmar Remoção", &m_ShowDeleteModal, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.40f, 1.0f), "Remover Projeto");
+    if (ImGui::BeginPopupModal("Confirmar Remoção", &m_ShowDeleteModal,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImFont* font = ImGui::GetFont();
+        bool hasProject = m_SelectedIndex >= 0 &&
+                          m_SelectedIndex < static_cast<int>(m_Projects.size());
+
+        // Header
+        float titleFs = ImGui::GetFontSize() * 1.45f;
+        ImVec2 tPos = ImGui::GetCursorScreenPos();
+        dl->AddText(font, titleFs, tPos, IM_COL32(248, 113, 113, 255), "Excluir projeto");
+        ImGui::Dummy(ImVec2(320.0f * fontScale, titleFs));
+        ImGui::TextDisabled("Confere se é esse mesmo antes de excluir.");
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (m_SelectedIndex >= 0 && m_SelectedIndex < static_cast<int>(m_Projects.size())) {
-            ImGui::TextWrapped("Deseja realmente remover o projeto '%s'?", m_Projects[m_SelectedIndex].name.c_str());
-            ImGui::Spacing();
-            ImGui::TextDisabled("Caminho: %s", m_Projects[m_SelectedIndex].path.c_str());
-        } else {
+        if (!hasProject) {
             ImGui::Text("Nenhum projeto selecionado.");
+        } else {
+            const auto& proj = m_Projects[m_SelectedIndex];
+
+            // Project card: icon, name, path, last modified
+            ImVec2 cardPos = ImGui::GetCursorScreenPos();
+            float cardW = ImGui::GetContentRegionAvail().x;
+            float cardH = 104.0f * fontScale;
+            dl->AddRectFilled(cardPos, ImVec2(cardPos.x + cardW, cardPos.y + cardH),
+                              IM_COL32(7, 10, 18, 255), 16.0f * fontScale);
+            dl->AddRect(cardPos, ImVec2(cardPos.x + cardW, cardPos.y + cardH),
+                        IM_COL32(248, 113, 113, 120), 16.0f * fontScale, 0, 1.2f);
+            dl->AddRectFilled(ImVec2(cardPos.x, cardPos.y + 12.0f * fontScale),
+                              ImVec2(cardPos.x + 4.0f * fontScale,
+                                     cardPos.y + cardH - 12.0f * fontScale),
+                              IM_COL32(248, 113, 113, 255), 2.0f);
+
+            float iconSize = 72.0f * fontScale;
+            ImVec2 iconPos(cardPos.x + 20.0f * fontScale,
+                           cardPos.y + (cardH - iconSize) * 0.5f);
+            ImTextureID iconID = GetOrLoadProjectIconID(proj.path);
+            if (iconID == 0) iconID = m_HubLogoID;
+            if (iconID != 0) {
+                dl->AddImage(iconID, iconPos,
+                             ImVec2(iconPos.x + iconSize, iconPos.y + iconSize),
+                             ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE);
+            }
+            float textX = iconPos.x + iconSize + 18.0f * fontScale;
+            float nameFs = ImGui::GetFontSize() * 1.3f;
+            dl->AddText(font, nameFs, ImVec2(textX, cardPos.y + 16.0f * fontScale),
+                        IM_COL32(235, 240, 248, 255), proj.name.c_str());
+            dl->AddText(font, ImGui::GetFontSize() * 0.92f,
+                        ImVec2(textX, cardPos.y + 20.0f * fontScale + nameFs),
+                        IM_COL32(128, 140, 162, 255), proj.path.c_str());
+            std::string modified = "Modificado em " + FormatTimestamp(proj.lastModified);
+            dl->AddText(font, ImGui::GetFontSize() * 0.92f,
+                        ImVec2(textX, cardPos.y + 24.0f * fontScale + nameFs +
+                                          ImGui::GetFontSize()),
+                        IM_COL32(128, 140, 162, 255), modified.c_str());
+            ImGui::Dummy(ImVec2(cardW, cardH));
+            ImGui::Spacing();
+
+            // Two clear choices instead of a checkbox
+            ImGui::TextDisabled("O que tu quer fazer?");
+            struct Choice { const char* title; const char* desc; bool fromDisk; };
+            const Choice choices[2] = {
+                { "Só tirar da lista",
+                  "Os arquivos ficam no aparelho.\nDá pra importar de novo depois.", false },
+                { "Excluir tudo do disco",
+                  "Apaga a pasta do projeto\npra sempre. Não tem volta.", true },
+            };
+            float gap = 14.0f * fontScale;
+            float choiceW = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+            float choiceH = 92.0f * fontScale;
+            for (int i = 0; i < 2; ++i) {
+                if (i == 1) ImGui::SameLine(0, gap);
+                bool selected = (m_DeleteFromDisk == choices[i].fromDisk);
+                ImVec2 cPos = ImGui::GetCursorScreenPos();
+                ImGui::PushStyleColor(ImGuiCol_Button,
+                    selected ? (choices[i].fromDisk
+                                    ? ImVec4(0.20f, 0.055f, 0.065f, 1.0f)
+                                    : ImVec4(0.039f, 0.067f, 0.133f, 1.0f))
+                             : ImVec4(0.035f, 0.039f, 0.055f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                    ImVec4(0.055f, 0.086f, 0.149f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Border,
+                    selected ? (choices[i].fromDisk
+                                    ? ImVec4(0.973f, 0.443f, 0.443f, 1.0f)
+                                    : ImVec4(0.145f, 0.388f, 0.922f, 1.0f))
+                             : ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
+                std::string id = std::string("##DeleteChoice") + std::to_string(i);
+                if (ImGui::Button(id.c_str(), ImVec2(choiceW, choiceH))) {
+                    m_DeleteFromDisk = choices[i].fromDisk;
+                }
+                ImGui::PopStyleColor(3);
+
+                float cNameFs = ImGui::GetFontSize() * 1.12f;
+                dl->AddText(font, cNameFs,
+                            ImVec2(cPos.x + 16.0f * fontScale, cPos.y + 12.0f * fontScale),
+                            selected ? (choices[i].fromDisk
+                                            ? IM_COL32(248, 113, 113, 255)
+                                            : IM_COL32(96, 165, 250, 255))
+                                     : IM_COL32(235, 240, 248, 255),
+                            choices[i].title);
+                // Description wrapped by hand into two short lines
+                dl->AddText(font, ImGui::GetFontSize() * 0.92f,
+                            ImVec2(cPos.x + 16.0f * fontScale,
+                                   cPos.y + 16.0f * fontScale + cNameFs),
+                            IM_COL32(128, 140, 162, 255), choices[i].desc);
+            }
         }
 
         ImGui::Spacing();
-        ImGui::Checkbox("Também excluir todos os arquivos do disco", &m_DeleteFromDisk);
-
-        ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
-        float btnH = std::max(46.0f * fontScale, ImGui::GetFrameHeight() * 1.3f);
+        float btnH = std::max(52.0f * fontScale, ImGui::GetFrameHeight() * 1.45f);
         float spacingX = ImGui::GetStyle().ItemSpacing.x;
         float btnW = (ImGui::GetContentRegionAvail().x - spacingX) * 0.5f;
 
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.50f, 0.16f, 0.18f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.65f, 0.20f, 0.22f, 1.0f));
-        if (ImGui::Button("Confirmar Remoção", ImVec2(btnW, btnH))) {
-            TriggerRemoveProject(m_DeleteFromDisk);
-            m_ShowDeleteModal = false;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::PopStyleColor(2);
-
-        ImGui::SameLine();
+        // Safe action first, destructive action second
         if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
             m_ShowDeleteModal = false;
             ImGui::CloseCurrentPopup();
         }
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.65f, 0.16f, 0.18f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.78f, 0.22f, 0.24f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        const char* confirmLabel = m_DeleteFromDisk ? "Excluir pra sempre"
+                                                    : "Tirar da lista";
+        if (ImGui::Button(confirmLabel, ImVec2(btnW, btnH))) {
+            if (hasProject) TriggerRemoveProject(m_DeleteFromDisk);
+            m_ShowDeleteModal = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(3);
 
         ImGui::EndPopup();
     }
