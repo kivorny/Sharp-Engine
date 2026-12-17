@@ -117,6 +117,7 @@ void MainView::Initialize(const std::string& savesPath) {
     m_SelectedIndex = m_Projects.empty() ? -1 : 0;
     m_ErrorMessage.clear();
     m_StatusMessage = "Carregados " + std::to_string(m_Projects.size()) + " projeto(s).";
+    LoadHubSettings();
 
     // Hub logo: transparent cut-out (only the S with the panther inside),
     // falling back to the boxed logo when it is unavailable.
@@ -528,6 +529,7 @@ void MainView::UpdateAndRender(float deltaTime) {
     RenderImportProjectModal();
     RenderRenameProjectModal();
     RenderDeleteConfirmModal();
+    RenderSettingsModal();
 
     ImGui::End();
     ImGui::PopStyleVar(12);
@@ -647,7 +649,8 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
     float sortBtnW = (!isUltraCompact && !isCompact) ? (108.0f * fontScale) : 0.0f;
 
     float desiredSearchW = isUltraCompact ? (110.0f * fontScale) : (isCompact ? 170.0f * fontScale : 250.0f * fontScale);
-    float rightGroupTotalW = desiredSearchW + (hasSearch ? (clearBtnW + 4.0f * fontScale) : 0.0f) + (sortBtnW > 0.0f ? sortBtnW + 8.0f * fontScale : 0.0f);
+    float gearBtnW = ImGui::GetFrameHeight(); // settings gear, beside the search bar
+    float rightGroupTotalW = desiredSearchW + (hasSearch ? (clearBtnW + 4.0f * fontScale) : 0.0f) + (sortBtnW > 0.0f ? sortBtnW + 8.0f * fontScale : 0.0f) + gearBtnW + 8.0f * fontScale;
     float rightStartX = headerEnd.x - rightGroupTotalW - padX;
 
     float inputY = currentCursor.y + offsetY + (headerH - ImGui::GetFrameHeight()) * 0.5f;
@@ -678,6 +681,30 @@ void MainView::RenderTopHeader(float /*windowWidth*/, bool isUltraCompact, bool 
         if (ImGui::Button("X##ClearSearch", ImVec2(clearBtnW, ImGui::GetFrameHeight()))) {
             m_SearchFilter.clear();
         }
+    }
+
+    // Settings gear, right beside the search bar
+    ImGui::SameLine(0, 8.0f * fontScale);
+    {
+        ImVec2 gearPos = ImGui::GetCursorScreenPos();
+        if (ImGui::Button("##SettingsGear", ImVec2(gearBtnW, ImGui::GetFrameHeight()))) {
+            m_ShowSettingsModal = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Configurações");
+        // Drawn gear: silver ring + teeth, eye-blue center
+        ImVec2 c(gearPos.x + gearBtnW * 0.5f, gearPos.y + ImGui::GetFrameHeight() * 0.5f);
+        float rOut = gearBtnW * 0.30f;
+        float rIn = gearBtnW * 0.17f;
+        ImU32 silver = IM_COL32(235, 240, 248, static_cast<int>(230 * alpha));
+        for (int i = 0; i < 8; ++i) {
+            float a = i * (TWO_PI / 8.0f);
+            ImVec2 p1(c.x + std::cos(a) * rIn, c.y + std::sin(a) * rIn);
+            ImVec2 p2(c.x + std::cos(a) * rOut, c.y + std::sin(a) * rOut);
+            dl->AddLine(p1, p2, silver, std::max(2.0f, gearBtnW * 0.07f));
+        }
+        dl->AddCircle(c, rIn, silver, 24, std::max(2.0f, gearBtnW * 0.07f));
+        dl->AddCircleFilled(c, gearBtnW * 0.06f,
+                            IM_COL32(96, 165, 250, static_cast<int>(255 * alpha)), 12);
     }
 
     ImGui::SetCursorScreenPos(ImVec2(screenPos.x, headerEnd.y + 8.0f * fontScale));
@@ -1454,6 +1481,131 @@ void MainView::RenderDeleteConfirmModal() {
             m_ShowDeleteModal = false;
             ImGui::CloseCurrentPopup();
         }
+
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+
+// ---------------------------------------------------------------------------
+// Settings (gear button beside the search bar)
+// ---------------------------------------------------------------------------
+
+namespace {
+std::string HubSettingsPath(const std::string& savesPath) {
+    fs::path dir = fs::path(savesPath).parent_path();
+    if (dir.empty()) dir = "Saves";
+    return (dir / "hub-settings.cfg").string();
+}
+} // namespace
+
+void MainView::LoadHubSettings() {
+    std::ifstream in(HubSettingsPath(m_SavesPath));
+    if (!in) return;
+    std::string key;
+    while (in >> key) {
+        if (key == "sort") {
+            std::string value; in >> value;
+            m_SortMode = (value == "name") ? ProjectSortMode::Name
+                                           : ProjectSortMode::LastModified;
+        } else if (key == "ui_scale") {
+            float value = 1.0f; in >> value;
+            m_UiScale = std::clamp(value, 0.85f, 1.30f);
+            ImGui::GetIO().FontGlobalScale = m_UiScale;
+        } else {
+            std::string rest; std::getline(in, rest);
+        }
+    }
+}
+
+void MainView::SaveHubSettings() const {
+    std::error_code ec;
+    fs::create_directories(fs::path(HubSettingsPath(m_SavesPath)).parent_path(), ec);
+    std::ofstream out(HubSettingsPath(m_SavesPath));
+    if (!out) return;
+    out << "sort " << (m_SortMode == ProjectSortMode::Name ? "name" : "recent") << "\n";
+    out << "ui_scale " << m_UiScale << "\n";
+}
+
+void MainView::RenderSettingsModal() {
+    if (!m_ShowSettingsModal) return;
+    ImGui::OpenPopup("Configurações");
+
+    float fontScale = ImGui::GetIO().FontGlobalScale > 0.0f ? ImGui::GetIO().FontGlobalScale : 1.0f;
+    ImVec2 viewportSize = ImGui::GetIO().DisplaySize;
+    if (ImGui::GetMainViewport()) viewportSize = ImGui::GetMainViewport()->Size;
+    float modalW = std::min(460.0f * fontScale, viewportSize.x * 0.94f);
+    ImVec2 center = ImGui::GetMainViewport() ? ImGui::GetMainViewport()->GetCenter()
+                                             : ImVec2(viewportSize.x * 0.5f, viewportSize.y * 0.5f);
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f),
+                                        ImVec2(modalW, viewportSize.y * 0.92f));
+
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.039f, 0.047f, 0.067f, 0.98f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * fontScale, 16.0f * fontScale));
+
+    if (ImGui::BeginPopupModal("Configurações", &m_ShowSettingsModal,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextColored(ImVec4(0.922f, 0.941f, 0.973f, 1.0f), "Configurações");
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // Project ordering
+        ImGui::TextDisabled("Ordenar projetos por");
+        bool byRecent = (m_SortMode == ProjectSortMode::LastModified);
+        if (ImGui::RadioButton("Mais recente", byRecent)) {
+            m_SortMode = ProjectSortMode::LastModified;
+            SaveHubSettings();
+        }
+        ImGui::SameLine(0, 18.0f * fontScale);
+        if (ImGui::RadioButton("Nome", !byRecent)) {
+            m_SortMode = ProjectSortMode::Name;
+            SaveHubSettings();
+        }
+        ImGui::TextDisabled("Favoritos sempre aparecem primeiro.");
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // Interface size
+        ImGui::TextDisabled("Tamanho da interface");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::SliderFloat("##UiScale", &m_UiScale, 0.85f, 1.30f, "%.2fx")) {
+            ImGui::GetIO().FontGlobalScale = m_UiScale;
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit()) SaveHubSettings();
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        if (ImGui::Button("Rever animação de entrada",
+                          ImVec2(-1.0f, std::max(46.0f * fontScale, ImGui::GetFrameHeight() * 1.3f)))) {
+            m_ShowSettingsModal = false;
+            ImGui::CloseCurrentPopup();
+            ResetIntroAnimation();
+        }
+
+        ImGui::Spacing();
+        ImGui::TextDisabled("Sharp Engine v0.1.0-alpha — Kivorny");
+        ImGui::TextDisabled("Precisão · Velocidade · Simplicidade");
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.376f, 0.647f, 0.980f, 1.0f));
+        if (ImGui::Button("Fechar",
+                          ImVec2(-1.0f, std::max(46.0f * fontScale, ImGui::GetFrameHeight() * 1.3f)))) {
+            SaveHubSettings();
+            m_ShowSettingsModal = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(2);
 
         ImGui::EndPopup();
     }
