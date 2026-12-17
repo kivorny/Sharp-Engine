@@ -157,7 +157,7 @@ target_compile_definitions(Functions PRIVATE SHARP_ENGINE_SOURCE_DIR="${CMAKE_CU
 
 add_library(ShScripts STATIC ${SHSCRIPTS_SOURCES} ${SHSCRIPTS_HEADERS})
 target_include_directories(ShScripts PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(Functions PUBLIC ShScripts Engine2D)
+target_link_libraries(Functions PUBLIC ShScripts Engine2D z)
 # Quando os Bindings forem implementados, descomentar:
 # target_link_libraries(ShScripts PUBLIC Engine2D Engine3D)
 
