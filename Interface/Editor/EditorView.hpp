@@ -296,6 +296,7 @@ private:
     bool m_OpenHamburgerMenuRequested = false;
     bool m_ShowProjectHub = false;
     bool m_ProjectHubLoaded = false;
+    int m_ProjectHubTab = 0; // 0 Geral, 1 Permissoes, 2 Exportar
     char m_AppNameBuf[128] = {};
     char m_PackageBuf[160] = {};
     char m_VersionNameBuf[32] = {};
