@@ -6278,9 +6278,9 @@ void EditorView::RenderProjectHub(float scale) {
     float hubW = std::min(860.0f * scale, io.DisplaySize.x * 0.96f);
     bool twoColumns = io.DisplaySize.x > io.DisplaySize.y && hubW > 620.0f * scale;
     ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
+    float hubH = std::min(620.0f * scale, io.DisplaySize.y * 0.94f);
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(hubW, 0.0f),
-                                        ImVec2(hubW, io.DisplaySize.y * 0.94f));
+    ImGui::SetNextWindowSize(ImVec2(hubW, hubH), ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.012f, 0.016f, 0.027f, 0.99f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f * scale);
@@ -6288,8 +6288,8 @@ void EditorView::RenderProjectHub(float scale) {
 
     if (ImGui::Begin("##ProjectHub", &m_ShowProjectHub,
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar |
-                     ImGuiWindowFlags_NoScrollbar |
-                     ImGuiWindowFlags_AlwaysAutoResize)) {
+                     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoResize |
+                     ImGuiWindowFlags_NoMove)) {
         ImFont* font = ImGui::GetFont();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         float titleFs = ImGui::GetFontSize() * 1.45f;
@@ -6331,8 +6331,10 @@ void EditorView::RenderProjectHub(float scale) {
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f * scale);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
                                 ImVec2(16.0f * scale, 14.0f * scale));
-            ImGui::BeginChild(id, ImVec2(colW, 0),
-                              ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders,
+            float cardH = std::max(200.0f, ImGui::GetContentRegionAvail().y -
+                                              120.0f * scale);
+            ImGui::BeginChild(id, ImVec2(colW, cardH),
+                              ImGuiChildFlags_Borders,
                               ImGuiWindowFlags_NoScrollbar);
             ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "%s", title);
             ImGui::Spacing();
