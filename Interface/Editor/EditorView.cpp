@@ -6526,7 +6526,7 @@ void EditorView::RenderExportHub(float scale) {
                            presets[m_ExportPlatform].name);
         ImGui::Spacing();
         ImGui::TextDisabled("Inclui Scenes, Scripts e Assets.");
-        ImGui::TextDisabled("Nenhum compilador é executado no aparelho.");
+        ImGui::TextDisabled("O terminal interno compila o APK/AAB no aparelho.");
         if (m_ExportPlatform == 0) {
             ImGui::TextDisabled("Android exige o player-template.apk e assinatura local.");
         }
