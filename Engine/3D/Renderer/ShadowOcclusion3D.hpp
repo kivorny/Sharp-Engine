@@ -101,8 +101,16 @@ public:
                      float distance = std::numeric_limits<float>::infinity()) const {
         if (m_Nodes.empty() || direction.LengthSquared() < 1e-8f) return 1.0f;
         const Vec ray = direction.Normalized();
-        const Vec origin = position + normal * 0.0005f + ray * 0.0005f;
-        return HitNode(0, origin, ray, distance - 0.0005f) ? 0.0f : 1.0f;
+        // Bias deslizante: perto do rasante (N.L baixo) a superficie
+        // precisa de mais folga, senao ela se auto-sombreia ("shadow
+        // acne" — o ruido pontilhado/entrecortado na sombra). O bias
+        // fixo de 0.0005 era pequeno demais para isso e ainda deslocava
+        // a origem ao longo do raio, o que descola a sombra do objeto
+        // em vez de so evitar o auto-acerto.
+        const float nDotL = std::clamp(normal.Dot(ray), 0.0f, 1.0f);
+        const float bias = std::clamp(0.01f * (1.0f - nDotL), 0.0015f, 0.01f);
+        const Vec origin = position + normal * bias;
+        return HitNode(0, origin, ray, distance - bias) ? 0.0f : 1.0f;
     }
 };
 } // namespace Sharp::Renderer

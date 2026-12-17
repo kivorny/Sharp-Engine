@@ -42,7 +42,12 @@ Color ApplyOutputTransform(const Color& color,
                        aces(result.g * exposure),
                        aces(result.b * exposure),
                        std::clamp(result.a, 0.0f, 1.0f));
-    } else if (gammaCorrection) {
+    }
+    // O tonemap so comprime o HDR para 0..1 em espaco linear; ainda
+    // precisa do gamma por cima para virar sRGB. Antes isso era um
+    // "else if", entao com tone mapping E gamma ligados ao mesmo tempo
+    // (o padrao do motor) a imagem saia sem nenhuma correção de gamma.
+    if (gammaCorrection) {
         result.r = std::pow(std::max(0.0f, result.r), 1.0f / gamma);
         result.g = std::pow(std::max(0.0f, result.g), 1.0f / gamma);
         result.b = std::pow(std::max(0.0f, result.b), 1.0f / gamma);

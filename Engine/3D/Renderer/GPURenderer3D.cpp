@@ -398,12 +398,16 @@ void main() {
         lit = mix(lit, uFogColor, fog);
     }
 
-    // Tone mapping / gamma
+    // Tone mapping / gamma: o tonemap so comprime o HDR para 0..1 em
+    // espaco linear, ainda precisa do gamma por cima para virar sRGB.
+    // Antes o "else if" fazia os dois se excluirem, entao com os dois
+    // ligados a imagem saia sem correção de gamma nenhuma (escura/errada).
     if (uToneMapping != 0) {
         lit = vec3(aces(lit.r * uExposure),
                    aces(lit.g * uExposure),
                    aces(lit.b * uExposure));
-    } else if (uGammaEnabled != 0) {
+    }
+    if (uGammaEnabled != 0) {
         float inv = 1.0 / uGamma;
         lit = pow(max(lit, vec3(0.0)), vec3(inv));
     }
