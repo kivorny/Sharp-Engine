@@ -442,6 +442,16 @@ bool EditorFunctions::DeleteScene(
     return true;
 }
 
+bool EditorFunctions::SaveProjectInfo(const ProjectInfo& info) {
+    m_CurrentProject.appName = info.appName;
+    m_CurrentProject.packageName = info.packageName;
+    m_CurrentProject.versionName = info.versionName;
+    m_CurrentProject.versionCode = info.versionCode;
+    m_CurrentProject.permissions = info.permissions;
+    if (!info.name.empty()) m_CurrentProject.name = info.name;
+    return WriteProjectFile();
+}
+
 bool EditorFunctions::WriteProjectFile() {
     if (m_ProjectPath.empty()) return false;
 
