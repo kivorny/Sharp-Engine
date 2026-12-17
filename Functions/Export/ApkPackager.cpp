@@ -561,6 +561,9 @@ bool PatchManifest(Bytes& manifest, const ApkIdentity& identity, std::string& er
                     setStringAttr(chunk, "package", identity.packageName);
                 setIntAttr(chunk, "versionCode", identity.versionCode);
                 setStringAttr(chunk, "versionName", identity.versionName);
+            } else if (element == "uses-sdk") {
+                // v2-only signing requires minSdk >= 24 (Android 7+).
+                setIntAttr(chunk, "minSdkVersion", 24);
             } else if (element == "application" || element == "activity") {
                 if (element == "application") applicationIndex = kept.size();
                 if (!identity.appName.empty())
@@ -633,7 +636,7 @@ Bytes BuildSigningBlock(const Bytes& zip, std::size_t cdOffset) {
         while (pos < s.n) {
             std::size_t take = std::min<std::size_t>(s.n - pos, 1024 * 1024);
             Sha256 h;
-            uint8_t prefix = 0x5a;
+            uint8_t prefix = 0xa5;
             h.Update(&prefix, 1);
             uint8_t lenBuf[4];
             for (int i = 0; i < 4; ++i) lenBuf[i] = static_cast<uint8_t>((take >> (8*i)) & 0xff);
@@ -644,7 +647,7 @@ Bytes BuildSigningBlock(const Bytes& zip, std::size_t cdOffset) {
         }
     }
     Sha256 top;
-    uint8_t prefix = 0xa5;
+    uint8_t prefix = 0x5a;
     top.Update(&prefix, 1);
     uint8_t countBuf[4];
     uint32_t count = static_cast<uint32_t>(chunkDigests.size());
@@ -794,14 +797,24 @@ bool ApkPackager::BuildGameApk(const std::vector<uint8_t>& templateApk,
     Bytes zip = WriteZip(outEntries, cdOffset);
 
     if (log) log("Assinando o APK...");
-    Bytes block = BuildSigningBlock(zip, cdOffset);
+    // Signing block must start on a 4096-byte boundary; pad with zeros
+    // before it (the padding is part of the digested contents).
+    std::size_t pad = (4096 - (cdOffset % 4096)) % 4096;
+    Bytes paddedZip(zip.begin(), zip.begin() + cdOffset);
+    paddedZip.insert(paddedZip.end(), pad, 0);
+    paddedZip.insert(paddedZip.end(), zip.begin() + cdOffset, zip.end());
+    std::size_t paddedCdOffset = cdOffset + pad;
+    Bytes block = BuildSigningBlock(paddedZip, paddedCdOffset);
     Bytes finalApk;
-    finalApk.insert(finalApk.end(), zip.begin(), zip.begin() + cdOffset);
+    finalApk.insert(finalApk.end(), paddedZip.begin(),
+                    paddedZip.begin() + paddedCdOffset);
     finalApk.insert(finalApk.end(), block.begin(), block.end());
-    finalApk.insert(finalApk.end(), zip.begin() + cdOffset, zip.end());
+    finalApk.insert(finalApk.end(), paddedZip.begin() + paddedCdOffset,
+                    paddedZip.end());
     // EOCD central-directory offset shifts by the signing block size.
     std::size_t eocdPos = finalApk.size() - 22;
-    Set32(finalApk, eocdPos + 16, static_cast<uint32_t>(cdOffset + block.size()));
+    Set32(finalApk, eocdPos + 16,
+          static_cast<uint32_t>(paddedCdOffset + block.size()));
 
     fs::path output(outputApkPath);
     fs::create_directories(output.parent_path(), ec);
