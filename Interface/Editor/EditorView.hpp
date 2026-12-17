@@ -19,6 +19,8 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <atomic>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -305,6 +307,15 @@ private:
     std::string m_ProjectHubStatus;
     bool m_ShowExportHub = false;
     int m_ExportPlatform = 0; // 0 Android, 1 Windows, 2 Linux
+    int m_ExportStep = 0; // 0 presets, 1 formato, 2 carregando, 3 escolher pasta, 4 pronto/erro
+    std::string m_ExportFormat;
+    std::string m_ExportedFile;
+    std::string m_ExportBrowsePath;
+    std::thread m_ExportThread;
+    std::atomic<bool> m_ExportDone{false};
+    std::atomic<bool> m_ExportSuccess{false};
+    std::string m_ExportThreadResult;
+    float m_ExportProgress = 0.0f;
     std::string m_ExportStatus;
     bool m_ShowRestartConfirmModal = false;
     bool m_ShowExitConfirmModal = false;
