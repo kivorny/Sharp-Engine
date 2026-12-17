@@ -6811,6 +6811,17 @@ void EditorView::RenderExportHub(float scale) {
                                "%s", isError ? "Não deu para exportar" : "Pronto!");
             ImGui::Spacing();
             ImGui::TextWrapped("%s", m_ExportStatus.c_str());
+            if (isError) {
+                ImGui::Spacing();
+                ImGui::TextDisabled("Log do terminal interno:");
+                ImGui::BeginChild("##SharpTerminalLog",
+                                  ImVec2(0, 200.0f * scale), true);
+                {
+                    std::lock_guard<std::mutex> lock(m_TerminalMutex);
+                    ImGui::TextUnformatted(m_TerminalLog.c_str());
+                }
+                ImGui::EndChild();
+            }
             ImGui::Spacing();
             if (ImGui::Button("Fechar", ImVec2(-1.0f, 46.0f * scale))) {
                 m_ExportStep = 0;
