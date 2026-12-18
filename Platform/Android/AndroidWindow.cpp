@@ -681,8 +681,6 @@ void AndroidWindow::Run() {
                     std::string projPath = mainView->GetProjectToOpenPath();
                     mainView->ClearProjectToOpen();
                     if (!editorView) {
-                        LOGI("Player mode: %d arquivos do jogo extraidos para %s",
-                             extractedFiles, gameDir.string().c_str());
                         editorView = std::make_unique<Interface::EditorView>();
                     }
                     m_ActiveEditorView = editorView.get();
