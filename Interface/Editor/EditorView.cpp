@@ -991,7 +991,13 @@ bool EditorView::OpenProject(const std::string& projectPath) {
     m_SaveError.clear();
     m_CurrentFileBrowserPath.clear();
     m_SelectedBrowserItem.clear();
-    return m_Functions.LoadProject(projectPath);
+    const bool loaded = m_Functions.LoadProject(projectPath);
+    if (loaded && !m_PlayerMode) {
+        // Projeto aberto/criado comeca sem nenhum node selecionado:
+        // inspector fica inativo ate o usuario tocar num node.
+        m_Functions.ClearSelection();
+    }
+    return loaded;
 }
 
 void EditorView::CloseProject(bool saveModifications) {
