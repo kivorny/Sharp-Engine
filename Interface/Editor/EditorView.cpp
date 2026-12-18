@@ -556,6 +556,7 @@ std::string DefaultExportDirectory(
 } // namespace
 
 EditorView::EditorView() {
+    m_ActiveBottomTab = BottomBarTab::FileManagement;
     m_AIChatMessages.push_back({"Sharp AI", "Olá! Sou o Assistente AI do Sharp Engine. Como posso ajudar com sua cena, nós ou scripts hoje?"});
 }
 
@@ -5233,7 +5234,6 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
         // Hub Header with title and close button
         const char* title = "Painel Inferior";
         if (m_ActiveBottomTab == BottomBarTab::FileManagement) title = "Gerenciador de Arquivos";
-        else if (m_ActiveBottomTab == BottomBarTab::Options) title = "Opções do Projeto";
         else if (m_ActiveBottomTab == BottomBarTab::Console) title = "Console & Logs";
         else if (m_ActiveBottomTab == BottomBarTab::Animation) title = "Editor de Animação";
 
@@ -5534,12 +5534,6 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                     }
                 }
             }
-        } else if (m_ActiveBottomTab == BottomBarTab::Options) {
-            ImGui::Text("Configurações Gerais do Editor e Projeto:");
-            static bool vsync = true;
-            static bool showFps = true;
-            ImGui::Checkbox("Sincronização Vertical (V-Sync)", &vsync);
-            ImGui::Checkbox("Exibir Contador de FPS", &showFps);
         } else if (m_ActiveBottomTab == BottomBarTab::Animation) {
             ImGui::Text("Linha do Tempo de Animações");
             ImGui::TextDisabled("Nenhum nó de animação selecionado na cena.");
@@ -6213,22 +6207,21 @@ void EditorView::RenderBottomBar(const ImVec2& pos, const ImVec2& size, float sc
 
         float btnH = std::max(24.0f * scale, size.y - 8.0f * scale);
 
-        // Four balanced options on the bottom bar.
+        // Three balanced options on the bottom bar.
         struct BottomTabInfo {
             BottomBarTab tab;
             const char* label;
         };
         const BottomTabInfo tabs[] = {
             { BottomBarTab::FileManagement, "Arquivos" },
-            { BottomBarTab::Options, "Opções" },
             { BottomBarTab::Console, "Console" },
             { BottomBarTab::Animation, "Animação" }
         };
         const float buttonGap = 6.0f * scale;
         const float buttonWidth =
-            (ImGui::GetContentRegionAvail().x - buttonGap * 3.0f) / 4.0f;
+            (ImGui::GetContentRegionAvail().x - buttonGap * 2.0f) / 3.0f;
 
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 3; ++i) {
             bool isActive = (m_ActiveBottomTab == tabs[i].tab);
             ImVec2 optBtnSize(buttonWidth, btnH);
 
@@ -6249,7 +6242,7 @@ void EditorView::RenderBottomBar(const ImVec2& pos, const ImVec2& size, float sc
             }
 
             ImGui::PopStyleColor(4);
-            if (i < 3) {
+            if (i < 2) {
                 ImGui::SameLine(0.0f, buttonGap);
             }
         }
