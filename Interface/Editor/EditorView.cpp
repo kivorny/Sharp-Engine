@@ -6244,7 +6244,9 @@ void EditorView::RenderTopBar(float scale, float& outTopBarH) {
         TriggerRestartPlay();
     }
 
-    // --- CENTER: 5 Buttons: "2D", "3D", "Scripts", "Plugins", "Assistente AI" ---
+    // --- CENTER: 2D, 3D, Scripts, Plugins, Assistente AI + Projeto ---
+    // Projeto fica no topo, ao lado dos botoes de workspace (pedido do Theo);
+    // abre o hub Projeto existente, igual a opcao do menu hamburger.
     struct ModeBtnInfo {
         WorkspaceMode mode;
         const char* label;
@@ -6270,7 +6272,8 @@ void EditorView::RenderTopBar(float scale, float& outTopBarH) {
                 break;
             }
         }
-        const float comboWidth = std::max(52.0f * scale, rightBound - leftBound);
+        const float projetoW = std::max(ImGui::CalcTextSize("Projeto").x + 24.0f * scale, 48.0f * scale);
+        const float comboWidth = std::max(52.0f * scale, rightBound - leftBound - projetoW - 8.0f * scale);
         ImGui::SetCursorScreenPos(ImVec2(leftBound, curY));
         ImGui::SetNextItemWidth(comboWidth);
         if (ImGui::BeginCombo("##WorkspaceMode", currentMode)) {
@@ -6284,19 +6287,36 @@ void EditorView::RenderTopBar(float scale, float& outTopBarH) {
             }
             ImGui::EndCombo();
         }
+        ImGui::SetCursorScreenPos(ImVec2(leftBound + comboWidth + 8.0f * scale, curY));
+        if (m_ShowProjectHub) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.376f, 0.647f, 0.980f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.012f, 0.016f, 0.027f, 1.0f));
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.922f, 0.941f, 0.973f, 1.0f));
+        }
+        if (ImGui::Button("Projeto", ImVec2(projetoW, btnH))) {
+            TriggerMenuOption("Projeto");
+        }
+        ImGui::PopStyleColor(4);
     } else {
     float modeSpacing = 8.0f * scale;
     float modeBtnH = btnH;
 
     // Calculate total center width to center the buttons nicely
     float totalModeW = 0.0f;
-    float modeWidths[5];
+    float modeWidths[6];
     for (int i = 0; i < 5; ++i) {
         float textW = ImGui::CalcTextSize(modes[i].label).x;
         modeWidths[i] = std::max(textW + 24.0f * scale, 48.0f * scale);
-        totalModeW += modeWidths[i];
-        if (i < 4) totalModeW += modeSpacing;
+        totalModeW += modeWidths[i] + modeSpacing;
     }
+    modeWidths[5] = std::max(ImGui::CalcTextSize("Projeto").x + 24.0f * scale, 48.0f * scale);
+    totalModeW += modeWidths[5];
 
     float centerStartX = screenPos.x + (availW - totalModeW) * 0.5f;
 
@@ -6305,11 +6325,11 @@ void EditorView::RenderTopBar(float scale, float& outTopBarH) {
     if (centerStartX + totalModeW > rightBound) {
         float remainingSpace = std::max(0.0f, rightBound - leftBound);
         if (remainingSpace > 0.0f) {
-            float availableForButtons = remainingSpace - (4.0f * 4.0f * scale);
+            float availableForButtons = remainingSpace - (5.0f * 4.0f * scale);
             float scaleRatio = std::clamp(availableForButtons / totalModeW, 0.65f, 1.0f);
             modeSpacing = 4.0f * scale;
             centerStartX = leftBound;
-            for (int i = 0; i < 5; ++i) {
+            for (int i = 0; i < 6; ++i) {
                 modeWidths[i] *= scaleRatio;
             }
         }
@@ -6339,6 +6359,24 @@ void EditorView::RenderTopBar(float scale, float& outTopBarH) {
         ImGui::PopStyleColor(4);
         modeCursorX += modeWidths[i] + modeSpacing;
     }
+
+    // Projeto: mesmo estilo/tamanho, ao lado do Assistente AI.
+    ImGui::SetCursorScreenPos(ImVec2(modeCursorX, curY));
+    if (m_ShowProjectHub) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.376f, 0.647f, 0.980f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.012f, 0.016f, 0.027f, 1.0f));
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.922f, 0.941f, 0.973f, 1.0f));
+    }
+    if (ImGui::Button("Projeto", ImVec2(modeWidths[5], modeBtnH))) {
+        TriggerMenuOption("Projeto");
+    }
+    ImGui::PopStyleColor(4);
     }
 
     // Set cursor below top bar for scene view / future panels
@@ -6528,10 +6566,10 @@ void EditorView::RenderProjectHub(float scale) {
         // Tabs
         float availW = ImGui::GetContentRegionAvail().x;
         float tabGap = 8.0f * scale;
-        float tabW = (availW - tabGap) * 0.5f;
+        float tabW = (availW - tabGap * 2.0f) / 3.0f;
         float tabH = std::max(44.0f * scale, ImGui::GetFrameHeight() * 1.3f);
-        const char* tabs[] = { "Geral", "Permissões" };
-        for (int i = 0; i < 2; ++i) {
+        const char* tabs[] = { "Geral", "Permissões", "Opções do jogo" };
+        for (int i = 0; i < 3; ++i) {
             bool active = m_ProjectHubTab == i;
             if (active) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
@@ -6539,7 +6577,7 @@ void EditorView::RenderProjectHub(float scale) {
             }
             if (ImGui::Button(tabs[i], ImVec2(tabW, tabH))) m_ProjectHubTab = i;
             if (active) ImGui::PopStyleColor(2);
-            if (i == 0) ImGui::SameLine(0, tabGap);
+            if (i < 2) ImGui::SameLine(0, tabGap);
         }
         ImGui::Spacing();
         ImGui::Separator();
@@ -6591,9 +6629,7 @@ void EditorView::RenderProjectHub(float scale) {
             ImGui::TextDisabled("Cena principal: %s",
                 m_Functions.GetCurrentProject().mainScene.empty()
                     ? "(nenhuma)" : m_Functions.GetCurrentProject().mainScene.c_str());
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
+        } else if (m_ProjectHubTab == 2) {
             ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f),
                                "Opções do jogo");
             ImGui::TextDisabled("Ajudas que o jogo pode usar. Só funciona o que você ligar aqui.");
