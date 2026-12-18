@@ -3045,7 +3045,11 @@ void EditorView::UpdateAndRender(float deltaTime) {
     ImGui::Begin("SharpEngineEditorView", nullptr, windowFlags);
 
     if (m_PlayerMode) {
-        // Exported game: only the game viewport, fullscreen.
+        // Exported game: only the game viewport, fullscreen. Force the
+        // playing state every frame so nothing can leave the game
+        // stopped on a static/default frame.
+        if (!IsPlaying())
+            m_Functions.SetPlayState(Functions::EditorPlayState::Playing);
         RenderCentralViewport(ImVec2(0, 0), io.DisplaySize, scale);
         ImGui::End();
         ImGui::PopStyleVar(6);
