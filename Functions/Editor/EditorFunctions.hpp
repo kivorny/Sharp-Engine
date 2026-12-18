@@ -62,6 +62,7 @@ public:
     bool RenameNode(uint32_t nodeId, const std::string& newName);
     std::shared_ptr<SceneNode> DuplicateNode(uint32_t nodeId);
     void SelectNode(uint32_t nodeId);
+    void ClearSelection() noexcept;
     std::shared_ptr<SceneNode> GetSelectedNode() const noexcept { return m_SelectedNode; }
     [[nodiscard]] uint32_t GetSelectedNodeId() const noexcept { return m_SelectedNodeId; }
 
