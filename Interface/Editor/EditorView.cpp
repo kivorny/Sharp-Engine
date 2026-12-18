@@ -5208,7 +5208,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
     ImGui::SetCursorScreenPos(pos);
 
     // Style the glued bottom hub panel
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.035f, 0.047f, 0.082f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.012f, 0.016f, 0.027f, 0.98f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 6.0f * scale));
@@ -5248,28 +5248,97 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
         // Single shared panel with switching UI depending on active tab
         if (m_ActiveBottomTab == BottomBarTab::FileManagement) {
             EnsureFileManagerIcons();
+            static bool s_FileListView = false;
 
-            std::string displayPath = m_CurrentFileBrowserPath.empty() ? "raiz" : m_CurrentFileBrowserPath;
-            ImGui::TextColored(ImVec4(0.145f, 0.388f, 0.922f, 1.0f), "Projeto");
-            ImGui::SameLine();
-            ImGui::TextDisabled("/ %s", displayPath.c_str());
+            const ImVec4 kSilver(0.922f, 0.941f, 0.973f, 1.0f);
+            const ImVec4 kMuted(0.502f, 0.549f, 0.635f, 1.0f);
+            const ImVec4 kEyeBlue(0.145f, 0.388f, 0.922f, 1.0f);
+            const ImVec4 kLightBlue(0.376f, 0.647f, 0.980f, 1.0f);
 
-            ImGui::SetNextItemWidth(-1.0f);
+            auto goUp = [&]() {
+                size_t slashPos = m_CurrentFileBrowserPath.find_last_of("/\\");
+                if (slashPos != std::string::npos) {
+                    m_CurrentFileBrowserPath = m_CurrentFileBrowserPath.substr(0, slashPos);
+                } else {
+                    m_CurrentFileBrowserPath.clear();
+                }
+                m_SelectedBrowserItem.clear();
+            };
+            auto chip = [&](const char* label, const char* target) {
+                const bool active = m_CurrentFileBrowserPath == target;
+                ImGui::PushStyleColor(ImGuiCol_Button,
+                    active ? kEyeBlue : ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                    active ? kLightBlue : ImVec4(0.086f, 0.106f, 0.157f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, active ? ImVec4(1, 1, 1, 1) : kSilver);
+                const float w = ImGui::CalcTextSize(label).x + 28.0f * scale;
+                if (ImGui::Button(label, ImVec2(w, 34.0f * scale))) {
+                    m_CurrentFileBrowserPath = target;
+                    m_SelectedBrowserItem.clear();
+                }
+                ImGui::PopStyleColor(3);
+            };
+
+            // Breadcrumb: Projeto / pasta / subpasta (tocavel)
+            if (!m_CurrentFileBrowserPath.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, kSilver);
+                if (ImGui::Button("< Voltar", ImVec2(92.0f * scale, 34.0f * scale))) goUp();
+                ImGui::PopStyleColor(2);
+                ImGui::SameLine(0.0f, 12.0f * scale);
+            }
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(kLightBlue, "Projeto");
+            if (m_CurrentFileBrowserPath.empty()) {
+                ImGui::SameLine(0.0f, 6.0f * scale);
+                ImGui::TextColored(kMuted, "/ raiz");
+            } else {
+                std::string acc;
+                size_t start = 0;
+                while (start <= m_CurrentFileBrowserPath.size()) {
+                    size_t slash = m_CurrentFileBrowserPath.find('/', start);
+                    std::string seg = m_CurrentFileBrowserPath.substr(
+                        start, slash == std::string::npos ? std::string::npos : slash - start);
+                    if (!acc.empty()) acc += "/";
+                    acc += seg;
+                    ImGui::SameLine(0.0f, 6.0f * scale);
+                    ImGui::TextColored(kMuted, "/");
+                    ImGui::SameLine(0.0f, 6.0f * scale);
+                    ImGui::PushID(acc.c_str());
+                    ImGui::PushStyleColor(ImGuiCol_Text, kSilver);
+                    if (ImGui::SmallButton(seg.c_str())) {
+                        m_CurrentFileBrowserPath = acc;
+                        m_SelectedBrowserItem.clear();
+                    }
+                    ImGui::PopStyleColor();
+                    ImGui::PopID();
+                    if (slash == std::string::npos) break;
+                    start = slash + 1;
+                }
+            }
+
+            // Busca + alternar grade/lista
+            const float toggleW = 118.0f * scale;
+            ImGui::SetNextItemWidth(std::max(120.0f * scale,
+                ImGui::GetContentRegionAvail().x - toggleW - 10.0f * scale));
             ImGui::InputTextWithHint("##FileBrowserSearch", "Buscar arquivos e pastas...",
                                      m_FileBrowserSearch, sizeof(m_FileBrowserSearch));
-            if (ImGui::SmallButton("Raiz")) {
-                m_CurrentFileBrowserPath.clear();
+            ImGui::SameLine(0.0f, 10.0f * scale);
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, kSilver);
+            if (ImGui::Button(s_FileListView ? "Grade" : "Lista",
+                              ImVec2(toggleW, 0.0f))) {
+                s_FileListView = !s_FileListView;
             }
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Assets")) {
-                m_CurrentFileBrowserPath = "Assets";
-            }
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Scripts")) {
-                m_CurrentFileBrowserPath = "Scripts";
-            }
-            ImGui::Separator();
-            ImGui::Spacing();
+            ImGui::PopStyleColor(2);
+
+            chip("Raiz", "");
+            ImGui::SameLine(0.0f, 8.0f * scale);
+            chip("Assets", "Assets");
+            ImGui::SameLine(0.0f, 8.0f * scale);
+            chip("Scenes", "Scenes");
+            ImGui::SameLine(0.0f, 8.0f * scale);
+            chip("Scripts", "Scripts");
 
             auto entries = m_Functions.GetDirectoryEntries(m_CurrentFileBrowserPath);
             const auto lower = [](std::string value) {
@@ -5285,174 +5354,170 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 if (a.isDirectory != b.isDirectory) return a.isDirectory;
                 return lower(a.name) < lower(b.name);
             });
-            ImGui::TextDisabled("%zu itens", entries.size());
-            ImGui::SameLine();
-            ImGui::TextDisabled("Toque para abrir pastas e visualizar modelos 3D");
+            ImGui::SameLine(0.0f, 14.0f * scale);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(kMuted, "%zu itens", entries.size());
 
-            float availWidth = ImGui::GetContentRegionAvail().x;
-            float cardWidth = std::clamp(availWidth / 3.2f, 106.0f * scale, 150.0f * scale);
-            float cardHeight = 128.0f * scale;
-            float iconSize = 52.0f * scale;
-            const float cardGap = 9.0f * scale;
-            int columns = std::max(1, static_cast<int>((availWidth + cardGap) / (cardWidth + cardGap)));
-
-            // Begin child container for scrolling file cards
-            ImGui::BeginChild("##FileManagerHubGrid", ImVec2(0, 0), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
-
-            int itemIndex = 0;
-
-            if (!m_CurrentFileBrowserPath.empty()) {
-                ImGui::PushID("##BackHubCard");
-                ImVec2 cardScreenPos = ImGui::GetCursorScreenPos();
-                bool clicked = ImGui::InvisibleButton("##BackCardBtn", ImVec2(cardWidth, cardHeight));
-                bool hovered = ImGui::IsItemHovered();
-
-                if (clicked) {
-                    size_t slashPos = m_CurrentFileBrowserPath.find_last_of("/\\");
-                    if (slashPos != std::string::npos) {
-                        m_CurrentFileBrowserPath = m_CurrentFileBrowserPath.substr(0, slashPos);
+            auto openEntry = [&](const auto& entry) {
+                m_SelectedBrowserItem = entry.relativePath;
+                if (entry.isDirectory) {
+                    m_CurrentFileBrowserPath = entry.relativePath;
+                    m_SelectedBrowserItem.clear();
+                } else if (IsModel3DFile(entry.name)) {
+                    OpenMeshPreview(entry.relativePath);
+                } else if (entry.name.size() >= 5 &&
+                           entry.name.compare(entry.name.size() - 5, 5, ".shcn") == 0) {
+                    OpenSceneInEditor(entry.relativePath);
+                } else if (entry.name.rfind(".shscripts") != std::string::npos ||
+                           entry.name.rfind(".cs") != std::string::npos) {
+                    std::string content;
+                    if (m_Functions.LoadScriptFile(entry.relativePath, content)) {
+                        m_CurrentEditingScript = entry.relativePath;
+                        m_ScriptBuffer = std::move(content);
+                        m_ScriptEditorLoadedPath.clear();
+                        SetWorkspaceMode(WorkspaceMode::Scripts);
                     } else {
-                        m_CurrentFileBrowserPath.clear();
+                        m_Functions.AddLog("[ERROR] Não foi possível abrir o script: " +
+                                           entry.relativePath);
                     }
                 }
-                ImDrawList* dl = ImGui::GetWindowDrawList();
-                ImU32 bgCol = hovered ? IM_COL32(35, 45, 60, 255) : IM_COL32(7, 10, 18, 230);
-                ImU32 borderCol = hovered ? IM_COL32(37, 99, 235, 255) : IM_COL32(48, 54, 61, 200);
-                dl->AddRectFilled(cardScreenPos, ImVec2(cardScreenPos.x + cardWidth, cardScreenPos.y + cardHeight), bgCol, 6.0f * scale);
-                dl->AddRect(cardScreenPos, ImVec2(cardScreenPos.x + cardWidth, cardScreenPos.y + cardHeight), borderCol, 6.0f * scale, 0, 1.2f * scale);
+            };
+            auto kindOf = [&](const auto& entry) -> std::string {
+                if (entry.isDirectory) return "PASTA";
+                if (IsModel3DFile(entry.name)) return "MODELO 3D";
+                if (entry.name.size() >= 5 &&
+                    entry.name.compare(entry.name.size() - 5, 5, ".shcn") == 0) return "CENA";
+                if (entry.name.rfind(".shscripts") != std::string::npos) return "SCRIPT";
+                if (entry.name.rfind(".png") != std::string::npos ||
+                    entry.name.rfind(".jpg") != std::string::npos) return "IMAGEM";
+                return "ARQUIVO";
+            };
+            auto sizeOf = [&](const auto& entry) -> std::string {
+                if (entry.isDirectory) return "";
+                char buf[32];
+                if (entry.sizeBytes >= 1024 * 1024)
+                    std::snprintf(buf, sizeof(buf), "%.1f MB",
+                                  static_cast<double>(entry.sizeBytes) / 1048576.0);
+                else if (entry.sizeBytes >= 1024)
+                    std::snprintf(buf, sizeof(buf), "%.0f KB",
+                                  static_cast<double>(entry.sizeBytes) / 1024.0);
+                else
+                    std::snprintf(buf, sizeof(buf), "%zu B", entry.sizeBytes);
+                return buf;
+            };
 
-                // Draw Back Arrow Icon (procedural arrow)
-                float arrowCenterX = cardScreenPos.x + cardWidth * 0.5f;
-                float arrowCenterY = cardScreenPos.y + 24.0f * scale;
-                ImU32 arrowCol = IM_COL32(37, 99, 235, 255);
-                dl->AddTriangleFilled(
-                    ImVec2(arrowCenterX - 14.0f * scale, arrowCenterY),
-                    ImVec2(arrowCenterX + 2.0f * scale, arrowCenterY - 10.0f * scale),
-                    ImVec2(arrowCenterX + 2.0f * scale, arrowCenterY + 10.0f * scale),
-                    arrowCol
-                );
-                dl->AddRectFilled(
-                    ImVec2(arrowCenterX, arrowCenterY - 4.0f * scale),
-                    ImVec2(arrowCenterX + 14.0f * scale, arrowCenterY + 4.0f * scale),
-                    arrowCol, 2.0f * scale
-                );
-
-                const char* backLabel = "Voltar";
-                ImVec2 labelSize = ImGui::CalcTextSize(backLabel);
-                float labelX = cardScreenPos.x + (cardWidth - labelSize.x) * 0.5f;
-                float labelY = cardScreenPos.y + cardHeight - labelSize.y - 8.0f * scale;
-                dl->AddText(ImVec2(labelX, labelY), IM_COL32(230, 235, 240, 255), backLabel);
-
-                ImGui::PopID();
-                itemIndex++;
-                if (itemIndex % columns != 0) {
-                    ImGui::SameLine(0.0f, cardGap);
-                } else {
-                    itemIndex = 0;
-                }
-            }
-
-            for (const auto& entry : entries) {
-                if (itemIndex > 0 && (itemIndex % columns) != 0) {
-                    ImGui::SameLine(0.0f, cardGap);
-                }
-
-                ImGui::PushID(entry.relativePath.c_str());
-                ImVec2 cardScreenPos = ImGui::GetCursorScreenPos();
-                bool clicked = ImGui::InvisibleButton("##ItemCardBtn", ImVec2(cardWidth, cardHeight));
-                bool hovered = ImGui::IsItemHovered();
-                bool isSelected = (m_SelectedBrowserItem == entry.relativePath);
-
-                if (clicked) {
-                    m_SelectedBrowserItem = entry.relativePath;
-                    if (entry.isDirectory) {
-                        m_CurrentFileBrowserPath = entry.relativePath;
-                        m_SelectedBrowserItem.clear();
-                    } else if (IsModel3DFile(entry.name)) {
-                        OpenMeshPreview(entry.relativePath);
-                    } else if (entry.name.size() >= 5 &&
-                               entry.name.compare(entry.name.size() - 5, 5, ".shcn") == 0) {
-                        OpenSceneInEditor(entry.relativePath);
-                    } else if (entry.name.rfind(".shscripts") != std::string::npos ||
-                               entry.name.rfind(".cs") != std::string::npos) {
-                        std::string content;
-                        if (m_Functions.LoadScriptFile(entry.relativePath, content)) {
-                            m_CurrentEditingScript = entry.relativePath;
-                            m_ScriptBuffer = std::move(content);
-                            m_ScriptEditorLoadedPath.clear();
-                            SetWorkspaceMode(WorkspaceMode::Scripts);
-                        } else {
-                            m_Functions.AddLog("[ERROR] Não foi possível abrir o script: " +
-                                               entry.relativePath);
-                        }
-                    }
-                }
-
-                ImDrawList* dl = ImGui::GetWindowDrawList();
-                ImU32 bgCol = isSelected ? IM_COL32(20, 50, 75, 255) : (hovered ? IM_COL32(30, 38, 50, 240) : IM_COL32(18, 22, 28, 220));
-                ImU32 borderCol = isSelected ? IM_COL32(37, 99, 235, 255) : (hovered ? IM_COL32(100, 120, 140, 200) : IM_COL32(40, 46, 56, 180));
-
-                dl->AddRectFilled(cardScreenPos, ImVec2(cardScreenPos.x + cardWidth, cardScreenPos.y + cardHeight), bgCol, 6.0f * scale);
-                dl->AddRect(cardScreenPos, ImVec2(cardScreenPos.x + cardWidth, cardScreenPos.y + cardHeight), borderCol, 6.0f * scale, 0, isSelected ? 1.5f * scale : 1.0f * scale);
-
-                ImTextureID iconID = entry.isDirectory
-                    ? m_FolderIconID
-                    : (IsModel3DFile(entry.name) ? m_Model3DIconID : m_FileIconID);
-                float iconX = cardScreenPos.x + (cardWidth - iconSize) * 0.5f;
-                float iconY = cardScreenPos.y + 6.0f * scale;
-
-                if (iconID != 0) {
-                    dl->AddImage(
-                        iconID,
-                        ImVec2(iconX, iconY),
-                        ImVec2(iconX + iconSize, iconY + iconSize),
-                        ImVec2(0, 0),
-                        ImVec2(1, 1),
-                        IM_COL32(255, 255, 255, 255)
-                    );
-                } else {
-                    // Fallback procedural icon
-                    if (entry.isDirectory) {
-                        dl->AddRectFilled(ImVec2(iconX, iconY + 6.0f * scale), ImVec2(iconX + iconSize, iconY + iconSize), IM_COL32(255, 183, 77, 255), 4.0f * scale);
-                    } else {
-                        dl->AddRectFilled(ImVec2(iconX + 6.0f * scale, iconY), ImVec2(iconX + iconSize - 6.0f * scale, iconY + iconSize), IM_COL32(220, 225, 230, 255), 3.0f * scale);
-                    }
-                }
-
-                const float labelY = cardScreenPos.y + cardHeight - 49.0f * scale;
-                ImU32 textCol = entry.isDirectory ? IM_COL32(255, 204, 128, 255) : IM_COL32(220, 225, 230, 240);
-                dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
-                            ImVec2(cardScreenPos.x + 7.0f * scale, labelY),
-                            textCol, entry.name.c_str(), nullptr, cardWidth - 14.0f * scale);
-                std::string kind = entry.isDirectory ? "PASTA"
-                    : (IsModel3DFile(entry.name) ? "MODELO 3D" : "ARQUIVO");
-                dl->AddText(ImVec2(cardScreenPos.x + 7.0f * scale, labelY + 16.0f * scale),
-                            IM_COL32(125, 155, 175, 230), kind.c_str());
-                if (!entry.isDirectory) {
-                    char sizeBuf[32];
-                    if (entry.sizeBytes >= 1024 * 1024) {
-                        std::snprintf(sizeBuf, sizeof(sizeBuf), "%.1f MB",
-                                      static_cast<double>(entry.sizeBytes) / 1048576.0);
-                    } else if (entry.sizeBytes >= 1024) {
-                        std::snprintf(sizeBuf, sizeof(sizeBuf), "%.0f KB",
-                                      static_cast<double>(entry.sizeBytes) / 1024.0);
-                    } else {
-                        std::snprintf(sizeBuf, sizeof(sizeBuf), "%zu B", entry.sizeBytes);
-                    }
-                    dl->AddText(ImVec2(cardScreenPos.x + 7.0f * scale, labelY + 32.0f * scale),
-                                IM_COL32(125, 155, 175, 230), sizeBuf);
-                }
-
-                ImGui::PopID();
-                itemIndex++;
-            }
+            ImGui::BeginChild("##FileManagerHubGrid", ImVec2(0, 0), false,
+                              ImGuiWindowFlags_AlwaysVerticalScrollbar);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
 
             if (entries.empty()) {
-                if (itemIndex == 0) {
-                    ImGui::TextDisabled("Esta pasta está vazia.");
+                ImGui::Spacing();
+                ImGui::TextColored(kMuted, "%s", query.empty()
+                    ? "Esta pasta está vazia."
+                    : "Nada encontrado para essa busca.");
+            } else if (s_FileListView) {
+                const float rowH = 56.0f * scale;
+                const float rowW = ImGui::GetContentRegionAvail().x;
+                for (const auto& entry : entries) {
+                    ImGui::PushID(entry.relativePath.c_str());
+                    ImVec2 p = ImGui::GetCursorScreenPos();
+                    bool clicked = ImGui::InvisibleButton("##ItemRowBtn", ImVec2(rowW, rowH));
+                    bool hovered = ImGui::IsItemHovered();
+                    bool isSelected = (m_SelectedBrowserItem == entry.relativePath);
+                    if (clicked) openEntry(entry);
+                    dl->AddRectFilled(p, ImVec2(p.x + rowW, p.y + rowH),
+                        isSelected ? IM_COL32(13, 27, 56, 255)
+                                   : (hovered ? IM_COL32(18, 24, 38, 255) : IM_COL32(8, 10, 16, 255)),
+                        10.0f * scale);
+                    dl->AddRect(p, ImVec2(p.x + rowW, p.y + rowH),
+                        isSelected ? IM_COL32(37, 99, 235, 255) : IM_COL32(48, 58, 74, 200),
+                        10.0f * scale, 0, isSelected ? 1.6f * scale : 1.0f * scale);
+                    if (isSelected)
+                        dl->AddRectFilled(p, ImVec2(p.x + 4.0f * scale, p.y + rowH),
+                                          IM_COL32(37, 99, 235, 255), 2.0f * scale);
+                    ImTextureID iconID = entry.isDirectory ? m_FolderIconID
+                        : (IsModel3DFile(entry.name) ? m_Model3DIconID : m_FileIconID);
+                    const float ic = 36.0f * scale;
+                    if (iconID != 0)
+                        dl->AddImage(iconID, ImVec2(p.x + 12.0f * scale, p.y + (rowH - ic) * 0.5f),
+                                     ImVec2(p.x + 12.0f * scale + ic, p.y + (rowH + ic) * 0.5f));
+                    dl->AddText(ImVec2(p.x + 60.0f * scale, p.y + 10.0f * scale),
+                                IM_COL32(235, 240, 248, 255), entry.name.c_str());
+                    std::string meta = kindOf(entry);
+                    std::string sz = sizeOf(entry);
+                    if (!sz.empty()) meta += "  -  " + sz;
+                    dl->AddText(ImVec2(p.x + 60.0f * scale, p.y + 32.0f * scale),
+                                IM_COL32(128, 140, 162, 255), meta.c_str());
+                    if (entry.isDirectory) {
+                        const char* arrow = ">";
+                        ImVec2 as = ImGui::CalcTextSize(arrow);
+                        dl->AddText(ImVec2(p.x + rowW - as.x - 16.0f * scale,
+                                           p.y + (rowH - as.y) * 0.5f),
+                                    IM_COL32(96, 165, 250, 255), arrow);
+                    }
+                    ImGui::PopID();
+                    ImGui::Spacing();
+                }
+            } else {
+                float availWidth = ImGui::GetContentRegionAvail().x;
+                float cardWidth = std::clamp(availWidth / 3.2f, 118.0f * scale, 158.0f * scale);
+                float cardHeight = 132.0f * scale;
+                float iconSize = 50.0f * scale;
+                const float cardGap = 10.0f * scale;
+                int columns = std::max(1, static_cast<int>((availWidth + cardGap) / (cardWidth + cardGap)));
+                int itemIndex = 0;
+                for (const auto& entry : entries) {
+                    if (itemIndex > 0 && (itemIndex % columns) != 0)
+                        ImGui::SameLine(0.0f, cardGap);
+                    ImGui::PushID(entry.relativePath.c_str());
+                    ImVec2 p = ImGui::GetCursorScreenPos();
+                    bool clicked = ImGui::InvisibleButton("##ItemCardBtn", ImVec2(cardWidth, cardHeight));
+                    bool hovered = ImGui::IsItemHovered();
+                    bool isSelected = (m_SelectedBrowserItem == entry.relativePath);
+                    if (clicked) openEntry(entry);
+                    dl->AddRectFilled(p, ImVec2(p.x + cardWidth, p.y + cardHeight),
+                        isSelected ? IM_COL32(13, 27, 56, 255)
+                                   : (hovered ? IM_COL32(18, 24, 38, 255) : IM_COL32(8, 10, 16, 255)),
+                        12.0f * scale);
+                    dl->AddRect(p, ImVec2(p.x + cardWidth, p.y + cardHeight),
+                        isSelected ? IM_COL32(37, 99, 235, 255) : IM_COL32(48, 58, 74, 200),
+                        12.0f * scale, 0, isSelected ? 1.6f * scale : 1.0f * scale);
+                    if (isSelected)
+                        dl->AddRectFilled(p, ImVec2(p.x + cardWidth, p.y + 4.0f * scale),
+                                          IM_COL32(37, 99, 235, 255), 2.0f * scale);
+                    ImTextureID iconID = entry.isDirectory ? m_FolderIconID
+                        : (IsModel3DFile(entry.name) ? m_Model3DIconID : m_FileIconID);
+                    float iconX = p.x + (cardWidth - iconSize) * 0.5f;
+                    float iconY = p.y + 12.0f * scale;
+                    if (iconID != 0) {
+                        dl->AddImage(iconID, ImVec2(iconX, iconY),
+                                     ImVec2(iconX + iconSize, iconY + iconSize));
+                    } else if (entry.isDirectory) {
+                        dl->AddRectFilled(ImVec2(iconX, iconY + 8.0f * scale),
+                                          ImVec2(iconX + iconSize, iconY + iconSize),
+                                          IM_COL32(37, 99, 235, 255), 6.0f * scale);
+                    } else {
+                        dl->AddRectFilled(ImVec2(iconX + 8.0f * scale, iconY),
+                                          ImVec2(iconX + iconSize - 8.0f * scale, iconY + iconSize),
+                                          IM_COL32(235, 240, 248, 255), 4.0f * scale);
+                    }
+                    const float labelY = p.y + cardHeight - 52.0f * scale;
+                    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
+                                ImVec2(p.x + 10.0f * scale, labelY),
+                                IM_COL32(235, 240, 248, 255), entry.name.c_str(),
+                                nullptr, cardWidth - 20.0f * scale);
+                    std::string meta = kindOf(entry);
+                    std::string sz = sizeOf(entry);
+                    if (!sz.empty()) meta += "  -  " + sz;
+                    dl->AddText(ImVec2(p.x + 10.0f * scale, labelY + 20.0f * scale),
+                                entry.isDirectory ? IM_COL32(96, 165, 250, 255)
+                                                  : IM_COL32(128, 140, 162, 255),
+                                meta.c_str());
+                    ImGui::PopID();
+                    itemIndex++;
+                    if (itemIndex % columns == 0) ImGui::Spacing();
                 }
             }
-
             ImGui::EndChild();
         } else if (m_ActiveBottomTab == BottomBarTab::Console) {
             const auto& logs = m_Functions.GetLogs();
