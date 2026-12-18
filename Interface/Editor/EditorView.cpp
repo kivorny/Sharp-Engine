@@ -1109,14 +1109,87 @@ void EditorView::TriggerPlayToggle() {
     }
 
     if (m_PlayerMode) {
-        // LoadProject opens the legacy scene.sharp / a default 2D scene;
-        // the exported game must start on the project's main scene (or the
-        // first available scene when none is set).
-        if (m_Functions.HasMainScene()) {
-            m_Functions.LoadScene(m_Functions.GetMainScene());
-        } else {
-            const auto scenes = m_Functions.GetAvailableScenes();
-            if (!scenes.empty()) m_Functions.LoadScene(scenes.front());
+        // LoadProject opens the legacy scene.sharp / a default scene
+        // (sky + sun only); the exported game must start on the project's
+        // main scene. LoadScene rejects paths without the Scenes/ prefix
+        // or .shcn extension and its result was ignored, so a mainScene
+        // stored as just "Cena3D" silently left the default scene on
+        // screen: sky and joysticks, no water/nodes. Normalize, check the
+        // result, and fall back to the available scenes.
+        auto tryLoadScene = [this](std::string path) {
+            std::replace(path.begin(), path.end(), '\\', '/');
+            if (path.empty()) return false;
+            if (path.rfind("Scenes/", 0) != 0) path = "Scenes/" + path;
+            if (path.size() < 5 || path.compare(path.size() - 5, 5, ".shcn") != 0)
+                path += ".shcn";
+            return m_Functions.LoadScene(path);
+        };
+        auto treeHas3D = [this]() {
+            std::vector<Functions::SceneNode*> pending;
+            if (auto root = m_Functions.GetRootNode()) pending.push_back(root.get());
+            while (!pending.empty()) {
+                Functions::SceneNode* node = pending.back();
+                pending.pop_back();
+                if (node->type == Functions::EditorTools::kCena3DType ||
+                    node->type == Functions::EditorTools::kScene3DType ||
+                    node->type == Functions::EditorTools::kWater3DType ||
+                    node->type == "MeshInstance3D")
+                    return true;
+                for (const auto& child : node->children)
+                    if (child) pending.push_back(child.get());
+            }
+            return false;
+        };
+        bool loaded = false;
+        if (m_Functions.HasMainScene())
+            loaded = tryLoadScene(m_Functions.GetMainScene()) && treeHas3D();
+        if (!loaded) {
+            for (const auto& scene : m_Functions.GetAvailableScenes()) {
+                if (tryLoadScene(scene) && treeHas3D()) { loaded = true; break; }
+            }
+        }
+        // Start looking through the scene Camera3D node when there is
+        // one; joysticks then move from there. Without it, keep the
+        // default framing.
+        {
+            std::function<bool(const std::shared_ptr<Functions::SceneNode>&,
+                               const Math::Matrix4x4&, const Math::Quaternion&)>
+                findCamera;
+            findCamera = [&](const std::shared_ptr<Functions::SceneNode>& node,
+                             const Math::Matrix4x4& parentMatrix,
+                             const Math::Quaternion& parentRotation) -> bool {
+                if (!node || !node->visible) return false;
+                Math::Matrix4x4 worldMatrix = parentMatrix;
+                Math::Quaternion worldRotation = parentRotation;
+                if (node->type == "MeshInstance3D" || node->type == "Node3D" ||
+                    node->type == Functions::EditorTools::kWater3DType ||
+                    node->type == "Light3D" || node->type == "Camera3D") {
+                    const Math::Quaternion localRotation = Math::Quaternion::FromEuler(
+                        node->rotation[0] * kDegToRad, node->rotation[1] * kDegToRad,
+                        node->rotation[2] * kDegToRad);
+                    worldMatrix = parentMatrix * Math::Transform3D(
+                        Math::Vector3(node->position[0], node->position[1],
+                                      node->position[2]),
+                        localRotation,
+                        Math::Vector3(node->scale[0], node->scale[1],
+                                      node->scale[2])).GetWorldMatrix();
+                    worldRotation = (parentRotation * localRotation).Normalized();
+                }
+                if (node->type == "Camera3D") {
+                    m_CameraPos = worldMatrix.MultiplyPoint(Math::Vector3::Zero);
+                    const Math::Vector3 forward =
+                        (worldRotation * Math::Vector3(0.0f, 0.0f, -1.0f)).Normalized();
+                    m_CameraPitch = std::asin(std::clamp(forward.y, -1.0f, 1.0f));
+                    m_CameraYaw = std::atan2(forward.x, forward.z);
+                    return true;
+                }
+                for (const auto& child : node->children)
+                    if (findCamera(child, worldMatrix, worldRotation)) return true;
+                return false;
+            };
+            if (auto root = m_Functions.GetRootNode())
+                findCamera(root, Math::Matrix4x4::Identity(),
+                           Math::Quaternion::Identity());
         }
         bool is3D = false;
         std::vector<Functions::SceneNode*> stack;
@@ -2929,13 +3002,14 @@ void EditorView::UpdateAndRender(float deltaTime) {
     ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 16.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 6.0f * scale));
 
+    if (m_PlayerMode) ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::Begin("SharpEngineEditorView", nullptr, windowFlags);
 
     if (m_PlayerMode) {
         // Exported game: only the game viewport, fullscreen.
         RenderCentralViewport(ImVec2(0, 0), io.DisplaySize, scale);
         ImGui::End();
-        ImGui::PopStyleVar(5);
+        ImGui::PopStyleVar(6);
         ImGui::PopStyleColor(28);
         return;
     }
@@ -6708,6 +6782,12 @@ void EditorView::RenderExportHub(float scale) {
                         m_ExportPlatform == 1 ? Functions::ExportPlatform::Windows :
                                                 Functions::ExportPlatform::Linux;
                     std::string projectPath = m_CurrentProjectPath;
+                    // The exported game starts on the main scene; if the
+                    // user never picked one, the scene open now is it.
+                    if (!m_Functions.HasMainScene() &&
+                        !m_Functions.GetCurrentScenePath().empty()) {
+                        m_Functions.SetMainScene(m_Functions.GetCurrentScenePath());
+                    }
                     bool saved = m_Functions.SaveProject();
                     if (m_ExportThread.joinable()) m_ExportThread.join();
                     const std::string exportFormat = m_ExportFormat;
