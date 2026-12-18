@@ -24,8 +24,7 @@ EditorFunctions::EditorFunctions() {
 void EditorFunctions::CreateDefaultScene() {
     m_NextNodeId = 1;
     m_RootNode = std::make_shared<SceneNode>(m_NextNodeId++, "SceneRoot", "Node2D");
-    m_SelectedNode = m_RootNode;
-    m_SelectedNodeId = m_RootNode->id;
+    ClearSelection();
 
     auto sprite = std::make_shared<SceneNode>(m_NextNodeId++, "Sprite2D", "Sprite2D");
     sprite->position[0] = 0.0f;
@@ -46,8 +45,7 @@ void EditorFunctions::CreateNewScene2D(const std::string& sceneName) {
     StageCurrentScene();
     m_NextNodeId = 1;
     m_RootNode = EditorTools::CreateScene2DRoot(m_NextNodeId, "Cena 2D");
-    m_SelectedNode = m_RootNode;
-    m_SelectedNodeId = m_RootNode->id;
+    ClearSelection();
 
     auto sprite = std::make_shared<SceneNode>(m_NextNodeId++, "Sprite2D", "Sprite2D");
     sprite->position[0] = 0.0f;
@@ -69,8 +67,7 @@ void EditorFunctions::CreateNewScene3D(const std::string& sceneName) {
     StageCurrentScene();
     m_NextNodeId = 1;
     m_RootNode = EditorTools::CreateCena3DScene(m_NextNodeId);
-    m_SelectedNode = m_RootNode;
-    m_SelectedNodeId = m_RootNode->id;
+    ClearSelection();
 
     m_CurrentScenePath = "Scenes/" + sceneName;
     m_IsCurrentSceneUnsaved = true;
@@ -1066,8 +1063,7 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
 
     m_RootNode = newRoot;
     m_NextNodeId = maxId + 1;
-    m_SelectedNode = m_RootNode;
-    m_SelectedNodeId = m_RootNode->id;
+    ClearSelection();
 
     // Ensure a Cena3D has a sky3D child so sky is configurable from nodes
     if (auto cena = EditorTools::FindCena3DNode(m_RootNode)) {
@@ -1256,8 +1252,7 @@ bool EditorFunctions::RemoveNode(uint32_t nodeId) {
     bool removed = m_RootNode->RemoveChild(nodeId);
     if (removed) {
         if (!m_RootNode->FindById(m_SelectedNodeId)) {
-            m_SelectedNode = m_RootNode;
-            m_SelectedNodeId = m_RootNode->id;
+            ClearSelection();
         }
         AddLog("[INFO] Nó ID " + std::to_string(nodeId) + " removido.");
     }
@@ -1278,8 +1273,7 @@ std::shared_ptr<SceneNode> EditorFunctions::CutNode(uint32_t nodeId) {
 
     node->parent.reset();
     if (!m_RootNode->FindById(m_SelectedNodeId)) {
-        m_SelectedNode = m_RootNode;
-        m_SelectedNodeId = m_RootNode->id;
+        ClearSelection();
     }
     AddLog("[INFO] Nó recortado: " + node->name);
     return node;
@@ -1423,10 +1417,14 @@ std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
     return copy;
 }
 
+void EditorFunctions::ClearSelection() noexcept {
+    m_SelectedNode.reset();
+    m_SelectedNodeId = 0;
+}
+
 void EditorFunctions::SelectNode(uint32_t nodeId) {
-    if (!m_RootNode) {
-        m_SelectedNode.reset();
-        m_SelectedNodeId = 0;
+    if (!m_RootNode || nodeId == 0) {
+        ClearSelection();
         return;
     }
 
