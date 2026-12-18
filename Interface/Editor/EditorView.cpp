@@ -1187,9 +1187,48 @@ void EditorView::TriggerPlayToggle() {
                     if (findCamera(child, worldMatrix, worldRotation)) return true;
                 return false;
             };
+            bool foundCamera = false;
             if (auto root = m_Functions.GetRootNode())
-                findCamera(root, Math::Matrix4x4::Identity(),
-                           Math::Quaternion::Identity());
+                foundCamera = findCamera(root, Math::Matrix4x4::Identity(),
+                                         Math::Quaternion::Identity());
+            // A Camera3D dropped at the origin sits at y=0, exactly on
+            // the water/ground plane, looking horizontally: the plane
+            // is edge-on/coplanar and rasterizes to nothing, so the
+            // exported game showed sky only even though the scene and
+            // Water3D were loaded and drawn. When the authored camera
+            // is at/below the highest water plane (or there is none),
+            // frame the scene like the editor default camera
+            // (center + (0, 2.4, 7), pitch -0.16) so nodes are visible.
+            // A camera placed above the plane is respected as authored.
+            float waterPlaneY = -1.0e30f;
+            Math::Vector3 sceneCenter(0.0f, 0.0f, 0.0f);
+            int centerCount = 0;
+            std::vector<Functions::SceneNode*> pending;
+            if (auto root = m_Functions.GetRootNode()) pending.push_back(root.get());
+            while (!pending.empty()) {
+                Functions::SceneNode* node = pending.back();
+                pending.pop_back();
+                if (node->type == Functions::EditorTools::kWater3DType) {
+                    waterPlaneY = std::max(waterPlaneY, node->position[1]);
+                    sceneCenter += Math::Vector3(node->position[0], node->position[1],
+                                                 node->position[2]);
+                    ++centerCount;
+                } else if (node->type == "MeshInstance3D") {
+                    sceneCenter += Math::Vector3(node->position[0], node->position[1],
+                                                 node->position[2]);
+                    ++centerCount;
+                }
+                for (const auto& child : node->children)
+                    if (child) pending.push_back(child.get());
+            }
+            if (centerCount > 0) sceneCenter = sceneCenter * (1.0f / centerCount);
+            const bool cameraDegenerate = !foundCamera ||
+                (waterPlaneY > -1.0e29f && m_CameraPos.y <= waterPlaneY + 0.25f);
+            if (cameraDegenerate && treeHas3D()) {
+                m_CameraPos = sceneCenter + Math::Vector3(0.0f, 2.4f, 7.0f);
+                m_CameraYaw = 3.14159265f;
+                m_CameraPitch = -0.16f;
+            }
         }
         bool is3D = false;
         std::vector<Functions::SceneNode*> stack;
@@ -4713,7 +4752,11 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
 #if SHARP_EDITOR_HAS_GPU_3D
                     m_Mobile3DRenderAccumulator += m_FrameDeltaTime;
-                    if (m_Mobile3DRenderAccumulator >= (1.0f / 30.0f)) {
+                    // Player: render the first frame immediately instead
+                    // of waiting for the 30 fps accumulator to fill.
+                    if (m_Mobile3DRenderAccumulator >= (1.0f / 30.0f) ||
+                        (m_PlayerMode && (!m_GPURenderer3D ||
+                                          m_GPURenderer3D->GetOutputTexture() == 0))) {
                         m_Mobile3DRenderAccumulator = 0.0f;
                         RenderEngineScene3D(vpW, vpH);
                     }
