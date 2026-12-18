@@ -609,6 +609,12 @@ void AndroidWindow::Run() {
                         std::filesystem::path gameDir =
                             std::filesystem::path(documents) / "SharpPlayer" / "game";
                         std::error_code ec;
+                        // Clean previous extraction: LoadProject writes a
+                        // default scene.sharp here, and stale files from
+                        // an older export must not shadow the new game.
+                        std::filesystem::remove_all(gameDir, ec);
+                        ec.clear();
+                        int extractedFiles = 0;
                         for (const std::string& asset :
                              Sharp::Platform::AndroidAssetManager::
                                  ListAssetsRecursive("game")) {
@@ -626,8 +632,11 @@ void AndroidWindow::Run() {
                             if (out) {
                                 out.write(reinterpret_cast<const char*>(bytes.data()),
                                           static_cast<std::streamsize>(bytes.size()));
+                                ++extractedFiles;
                             }
                         }
+                        LOGI("Player mode: %d arquivos do jogo extraidos para %s",
+                             extractedFiles, gameDir.string().c_str());
                         editorView = std::make_unique<Interface::EditorView>();
                         m_ActiveEditorView = editorView.get();
                         editorView->SetPlayerMode(true);
@@ -672,6 +681,8 @@ void AndroidWindow::Run() {
                     std::string projPath = mainView->GetProjectToOpenPath();
                     mainView->ClearProjectToOpen();
                     if (!editorView) {
+                        LOGI("Player mode: %d arquivos do jogo extraidos para %s",
+                             extractedFiles, gameDir.string().c_str());
                         editorView = std::make_unique<Interface::EditorView>();
                     }
                     m_ActiveEditorView = editorView.get();

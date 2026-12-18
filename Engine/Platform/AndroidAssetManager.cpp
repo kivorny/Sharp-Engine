@@ -164,8 +164,99 @@ std::vector<std::string> AndroidAssetManager::ListAssetsRecursive(
     const std::string& directory) {
     std::vector<std::string> files;
 #if defined(__ANDROID__)
+    // AAssetDir_getNextFileName only returns FILES of one directory;
+    // subdirectories are never listed. The old implementation therefore
+    // extracted only game/project.sharp + game/icon.png and never
+    // game/Scenes/*.shcn, so the exported game always fell back to the
+    // default sky scene. Java AssetManager.list() returns files AND
+    // subdirectories, so walk the tree through JNI.
+    if (s_Activity && s_Activity->vm && s_Activity->clazz) {
+        JNIEnv* env = nullptr;
+        bool attached = false;
+        if (s_Activity->vm->GetEnv(reinterpret_cast<void**>(&env),
+                                   JNI_VERSION_1_6) != JNI_OK) {
+            if (s_Activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+                env = nullptr;
+            else
+                attached = true;
+        }
+        if (env) {
+            jclass activityClass = env->GetObjectClass(s_Activity->clazz);
+            jmethodID getAssets = activityClass
+                ? env->GetMethodID(activityClass, "getAssets",
+                                   "()Landroid/content/res/AssetManager;")
+                : nullptr;
+            jobject assets = getAssets
+                ? env->CallObjectMethod(s_Activity->clazz, getAssets)
+                : nullptr;
+            jclass assetsClass = assets ? env->GetObjectClass(assets) : nullptr;
+            jmethodID list = assetsClass
+                ? env->GetMethodID(assetsClass, "list",
+                                   "(Ljava/lang/String;)[Ljava/lang/String;")
+                : nullptr;
+            if (assets && list && !env->ExceptionCheck()) {
+                std::vector<std::string> pending{directory};
+                while (!pending.empty()) {
+                    std::string current = pending.back();
+                    pending.pop_back();
+                    jstring jCurrent = env->NewStringUTF(current.c_str());
+                    auto names = jCurrent
+                        ? static_cast<jobjectArray>(
+                              env->CallObjectMethod(assets, list, jCurrent))
+                        : nullptr;
+                    if (jCurrent) env->DeleteLocalRef(jCurrent);
+                    if (!names || env->ExceptionCheck()) {
+                        if (env->ExceptionCheck()) env->ExceptionClear();
+                        if (names) env->DeleteLocalRef(names);
+                        continue;
+                    }
+                    const jsize count = env->GetArrayLength(names);
+                    for (jsize i = 0; i < count; ++i) {
+                        auto jName = static_cast<jstring>(
+                            env->GetObjectArrayElement(names, i));
+                        if (!jName) continue;
+                        const char* chars = env->GetStringUTFChars(jName, nullptr);
+                        std::string name = chars ? chars : "";
+                        if (chars) env->ReleaseStringUTFChars(jName, chars);
+                        env->DeleteLocalRef(jName);
+                        if (name.empty()) continue;
+                        std::string child =
+                            current.empty() ? name : current + "/" + name;
+                        // A child that lists children of its own is a
+                        // directory; otherwise it is a file.
+                        jstring jChild = env->NewStringUTF(child.c_str());
+                        auto sub = jChild
+                            ? static_cast<jobjectArray>(
+                                  env->CallObjectMethod(assets, list, jChild))
+                            : nullptr;
+                        if (jChild) env->DeleteLocalRef(jChild);
+                        const bool isDir = sub && !env->ExceptionCheck() &&
+                                           env->GetArrayLength(sub) > 0;
+                        if (env->ExceptionCheck()) env->ExceptionClear();
+                        if (sub) env->DeleteLocalRef(sub);
+                        if (isDir)
+                            pending.push_back(child);
+                        else
+                            files.push_back(child);
+                    }
+                    env->DeleteLocalRef(names);
+                }
+            }
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            if (assetsClass) env->DeleteLocalRef(assetsClass);
+            if (assets) env->DeleteLocalRef(assets);
+            if (activityClass) env->DeleteLocalRef(activityClass);
+            if (attached) s_Activity->vm->DetachCurrentThread();
+            if (!files.empty()) return files;
+        }
+    }
+    // Fallback (no JNI): NDK listing of the directory plus the known
+    // project subdirectories, since NDK cannot discover subdirectories.
     if (!s_AssetManager) return files;
-    std::vector<std::string> pending{directory};
+    std::vector<std::string> pending{directory,
+                                     directory + "/Scenes",
+                                     directory + "/Scripts",
+                                     directory + "/Assets"};
     while (!pending.empty()) {
         std::string current = pending.back();
         pending.pop_back();
@@ -173,17 +264,7 @@ std::vector<std::string> AndroidAssetManager::ListAssetsRecursive(
         if (!dir) continue;
         const char* name = nullptr;
         while ((name = AAssetDir_getNextFileName(dir)) != nullptr) {
-            std::string child = current.empty() ? name : current + "/" + name;
-            // AAssetDir only lists files; subdirectories appear as entries
-            // that can be opened as dirs but not as assets.
-            AAsset* asset = AAssetManager_open(s_AssetManager, child.c_str(),
-                                               AASSET_MODE_STREAMING);
-            if (asset) {
-                AAsset_close(asset);
-                files.push_back(child);
-            } else {
-                pending.push_back(child);
-            }
+            files.push_back(current.empty() ? name : current + "/" + name);
         }
         AAssetDir_close(dir);
     }
