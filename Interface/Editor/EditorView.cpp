@@ -4746,7 +4746,10 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
         const float joystickCenterY = viewportPos.y + contentSize.y - joystickMargin - joystickOuterRadius;
         const ImVec2 leftJoystickCenter(viewportPos.x + joystickMargin + joystickOuterRadius, joystickCenterY);
         const ImVec2 rightJoystickCenter(viewportPos.x + contentSize.x - joystickMargin - joystickOuterRadius, joystickCenterY);
-        UpdateVirtualJoysticks(viewportPos, contentSize, scale, has3DViewport);
+        // Joysticks are editor-testing only; exported games get them
+        // via a future plugin, so player mode has no joystick input.
+        UpdateVirtualJoysticks(viewportPos, contentSize, scale,
+                               has3DViewport && !m_PlayerMode);
 
         if (m_WorkspaceMode == WorkspaceMode::Mode2D || m_WorkspaceMode == WorkspaceMode::Mode3D) {
             // Mode 2D and Mode 3D: render engine viewport
@@ -5024,13 +5027,6 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 UpdateTransformGizmo(viewportPos, contentSize, scale);
                 DrawTransformGizmo(dl, viewportPos, contentSize, scale);
 
-                DrawVirtualJoystick(dl, leftJoystickCenter, joystickOuterRadius,
-                                    joystickKnobRadius, m_LeftStick);
-                DrawVirtualJoystick(dl, rightJoystickCenter, joystickOuterRadius,
-                                    joystickKnobRadius, m_RightStick);
-            }
-            if (has3DViewport && m_PlayerMode) {
-                // Exported game: no editor toolbar/gizmo, only game controls.
                 DrawVirtualJoystick(dl, leftJoystickCenter, joystickOuterRadius,
                                     joystickKnobRadius, m_LeftStick);
                 DrawVirtualJoystick(dl, rightJoystickCenter, joystickOuterRadius,
