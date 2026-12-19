@@ -315,7 +315,7 @@ std::string AndroidAssetManager::FetchUrlText(const std::string& url) {
                 jbyte* bytes = env->GetByteArrayElements(buf, nullptr);
                 result.append(reinterpret_cast<const char*>(bytes), static_cast<size_t>(n));
                 env->ReleaseByteArrayElements(buf, bytes, JNI_ABORT);
-                if (result.size() > 1048576) break;
+                if (result.size() > 67108864) break;
             }
             jmethodID close = env->GetMethodID(streamClass, "close", "()V");
             if (close) env->CallVoidMethod(stream, close);
@@ -333,11 +333,16 @@ std::string AndroidAssetManager::FetchUrlText(const std::string& url) {
     size_t n;
     while ((n = fread(buf, 1, sizeof(buf), pipe)) > 0) {
         result.append(buf, n);
-        if (result.size() > 1048576) break;
+        if (result.size() > 67108864) break;
     }
     pclose(pipe);
     return result;
 #endif
+}
+
+std::vector<uint8_t> AndroidAssetManager::FetchUrlBytes(const std::string& url) {
+    std::string text = FetchUrlText(url);
+    return std::vector<uint8_t>(text.begin(), text.end());
 }
 
 } // namespace Sharp::Platform

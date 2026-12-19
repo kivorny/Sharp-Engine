@@ -51,6 +51,9 @@ public:
     // Chamar fora da thread de UI: pode bloquear ate o timeout.
     static std::string FetchUrlText(const std::string& url);
 
+    // Baixa bytes de uma URL https (pacote .zip de plugin, ate 64 MB).
+    static std::vector<uint8_t> FetchUrlBytes(const std::string& url);
+
 private:
 #if defined(__ANDROID__)
     inline static AAssetManager* s_AssetManager = nullptr;
