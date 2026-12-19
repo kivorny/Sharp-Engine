@@ -124,6 +124,13 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float lightRange = 8.0f;
     float lightConeAngle = 45.0f; // graus, só vale para o cone
 
+    // Node de Animacao (2D e 3D): duracao da timeline, loop e
+    // autoplay. Keyframes ainda nao existem; o painel inferior so
+    // abre a timeline com um node destes selecionado.
+    float animDuration = 5.0f; // segundos
+    bool animLoop = true;
+    bool animAutoplay = false;
+
     // Hierarchy
     std::weak_ptr<SceneNode> parent;
     std::vector<std::shared_ptr<SceneNode>> children;

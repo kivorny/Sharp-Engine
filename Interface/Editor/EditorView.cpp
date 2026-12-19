@@ -160,6 +160,8 @@ std::string GetFriendlyNodeTypeName(const std::string& type) {
     if (type == "Control") return "Interface";
     if (type == "Label") return "Texto";
     if (type == "Button") return "Botão";
+    if (type == "Animacao" || type == "Animation" ||
+        type == "AnimationPlayer" || type == "AnimationNode") return "Animação";
     return type;
 }
 
@@ -1768,6 +1770,22 @@ void EditorView::RenderEngineScene2D(int width, int height) {
                 nodeColor = Renderer::Color(0.145f, 0.388f, 0.922f, 0.9f);
             }
 
+            if (child->type == "Animacao") {
+                // Marcador de keyframe (losango) + play, so no editor 2D.
+                const Renderer::Color kf(0.37f, 0.65f, 0.98f, 1.0f);
+                const int cx = static_cast<int32_t>(posX);
+                const int cy = static_cast<int32_t>(posY);
+                const int r = 26;
+                m_SoftwareRenderer2D->DrawLine(cx, cy - r, cx + r, cy, kf);
+                m_SoftwareRenderer2D->DrawLine(cx + r, cy, cx, cy + r, kf);
+                m_SoftwareRenderer2D->DrawLine(cx, cy + r, cx - r, cy, kf);
+                m_SoftwareRenderer2D->DrawLine(cx - r, cy, cx, cy - r, kf);
+                const Renderer::Color play(0.92f, 0.94f, 0.97f, 1.0f);
+                m_SoftwareRenderer2D->DrawLine(cx - 8, cy - 11, cx - 8, cy + 11, play);
+                m_SoftwareRenderer2D->DrawLine(cx - 8, cy + 11, cx + 12, cy, play);
+                m_SoftwareRenderer2D->DrawLine(cx + 12, cy, cx - 8, cy - 11, play);
+                continue;
+            }
             // DrawQuad takes the quad CENTER as position (keeps fill aligned with the wire outline)
             m_SoftwareRenderer2D->DrawQuad(
                 Math::Vector2{posX, posY},
@@ -1846,7 +1864,8 @@ bool EditorView::IsGizmoNode(const std::shared_ptr<Functions::SceneNode>& node) 
     return node->type == "MeshInstance3D" || node->type == "Node3D" ||
            node->type == Functions::EditorTools::kWater3DType ||
            node->type == Functions::EditorTools::kSun3DType ||
-           node->type == "Camera3D" || node->type == "Light3D";
+           node->type == "Camera3D" || node->type == "Light3D" ||
+           node->type == "Animacao";
 }
 
 Math::Matrix4x4 EditorView::GetSelectedNodeWorldMatrix() const {
@@ -2710,7 +2729,8 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             // valer no tamanho desenhado (antes era ignorada).
             if (node->type == "MeshInstance3D" || node->type == "Node3D" ||
                 node->type == Functions::EditorTools::kWater3DType ||
-                node->type == "Light3D" || node->type == "Camera3D") {
+                node->type == "Light3D" || node->type == "Camera3D" ||
+                node->type == "Animacao") {
                 const Math::Transform3D nodeTransform(
                     Math::Vector3(node->position[0], node->position[1], node->position[2]),
                     // Inspector rotation is edited in degrees; the quaternion expects radians.
@@ -2723,7 +2743,8 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                 if (node->type == Functions::EditorTools::kWater3DType) {
                     waterNodes.emplace_back(node, modelMatrix);
                 }
-                if (node->type == "Node3D" || node->type == "Camera3D") {
+                if (node->type == "Node3D" || node->type == "Camera3D" ||
+                    node->type == "Animacao") {
                     markerNodes.emplace_back(node, modelMatrix);
                 }
                 const Math::Vector3 worldPosition = modelMatrix.MultiplyPoint(Math::Vector3::Zero);
@@ -2859,6 +2880,25 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             renderer->DrawLine3D(origin, axisX, camera, Renderer::Color(0.95f, 0.25f, 0.25f, 1.0f));
             renderer->DrawLine3D(origin, axisY, camera, Renderer::Color(0.25f, 0.9f, 0.35f, 1.0f));
             renderer->DrawLine3D(origin, axisZ, camera, Renderer::Color(0.3f, 0.5f, 1.0f, 1.0f));
+            if (marker->type == "Animacao") {
+                // Losango azul de keyframe + play prata (so editor).
+                const Renderer::Color kfColor(0.15f, 0.39f, 0.92f, 1.0f);
+                const Math::Vector3 top = markerMatrix.MultiplyPoint(Math::Vector3(0.0f, 0.45f, 0.0f));
+                const Math::Vector3 bottom = markerMatrix.MultiplyPoint(Math::Vector3(0.0f, -0.45f, 0.0f));
+                const Math::Vector3 left = markerMatrix.MultiplyPoint(Math::Vector3(-0.45f, 0.0f, 0.0f));
+                const Math::Vector3 right = markerMatrix.MultiplyPoint(Math::Vector3(0.45f, 0.0f, 0.0f));
+                renderer->DrawLine3D(top, right, camera, kfColor);
+                renderer->DrawLine3D(right, bottom, camera, kfColor);
+                renderer->DrawLine3D(bottom, left, camera, kfColor);
+                renderer->DrawLine3D(left, top, camera, kfColor);
+                const Renderer::Color playColor(0.92f, 0.94f, 0.97f, 1.0f);
+                const Math::Vector3 p1 = markerMatrix.MultiplyPoint(Math::Vector3(-0.14f, 0.20f, 0.0f));
+                const Math::Vector3 p2 = markerMatrix.MultiplyPoint(Math::Vector3(-0.14f, -0.20f, 0.0f));
+                const Math::Vector3 p3 = markerMatrix.MultiplyPoint(Math::Vector3(0.22f, 0.0f, 0.0f));
+                renderer->DrawLine3D(p1, p2, camera, playColor);
+                renderer->DrawLine3D(p2, p3, camera, playColor);
+                renderer->DrawLine3D(p3, p1, camera, playColor);
+            }
             if (marker->type == "Camera3D") {
                 // Corpo da camera + cone de visao (frente = -Z local).
                 Renderer::Material3D camMaterial;
@@ -3901,7 +3941,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     // cima/baixo. A linha de toque continua alta.
                     const float rowHeight = rowMax.y - rowMin.y;
                     const float iconSize = std::min(
-                        (touchLayout ? 26.0f : 20.0f) * scale,
+                        (touchLayout ? 36.0f : 26.0f) * scale,
                         std::max(12.0f * scale, rowHeight - 10.0f * scale));
                     const ImVec2 iconMin(treeLabelX + 6.0f * scale,
                                          rowCenter - iconSize * 0.5f);
@@ -4134,6 +4174,8 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                                 description = "Corpo 2D controlado pela simulação física.";
                             else if (std::string(item.type) == "CollisionShape")
                                 description = "Define os limites de colisão de um objeto.";
+                            else if (std::string(item.type) == "Animacao")
+                                description = "Anima nodes da cena (2D e 3D).";
                             options.push_back({item.name, item.type, description});
                         }
                     }
@@ -4658,6 +4700,30 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                             0.5f, 5.0f, 90.0f, "%.0f°", ImGuiSliderFlags_AlwaysClamp);
                     }
                     ImGui::TextDisabled("Sem sombra: o motor só projeta sombra do sol.");
+                }
+                endInspectorCard();
+            }
+            // Node de Animacao: duracao/loop/autoplay salvam na cena
+            // (registro ANIMACAO). Keyframes ainda nao existem.
+            if (selected->type == "Animacao") {
+                if (beginInspectorCard("##InspectorAnimacaoCard")) {
+                    ImGui::TextDisabled("Animação");
+                    ImGui::TextDisabled("Duração (s)");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    selectedChanged |= ImGui::DragFloat("##animDuration",
+                        &selected->animDuration, 0.1f, 0.1f, 120.0f, "%.1f",
+                        ImGuiSliderFlags_AlwaysClamp);
+                    bool loop = selected->animLoop;
+                    if (ImGui::Checkbox("Loop (repetir)", &loop)) {
+                        selected->animLoop = loop;
+                        selectedChanged = true;
+                    }
+                    bool autoplay = selected->animAutoplay;
+                    if (ImGui::Checkbox("Autoplay (tocar ao iniciar)", &autoplay)) {
+                        selected->animAutoplay = autoplay;
+                        selectedChanged = true;
+                    }
+                    ImGui::TextDisabled("Abra a aba Animação embaixo para a timeline.");
                 }
                 endInspectorCard();
             }
@@ -5618,15 +5684,57 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
             const ImVec4 kLightBlue(0.376f, 0.647f, 0.980f, 1.0f);
             static float s_AnimTime = 0.0f;      // segundos
             static bool s_AnimPlaying = false;
-            constexpr float kAnimDuration = 5.0f; // segundos na regua
-            if (s_AnimPlaying) {
+            auto selected = m_Functions.GetSelectedNode();
+            const bool animSelected = selected && selected->type == "Animacao";
+            // Duracao vem do node de Animacao selecionado.
+            const float kAnimDuration = animSelected
+                ? std::clamp(selected->animDuration, 0.1f, 120.0f) : 5.0f;
+            if (s_AnimPlaying && animSelected) {
                 s_AnimTime += io.DeltaTime;
                 if (s_AnimTime >= kAnimDuration) {
-                    s_AnimTime = kAnimDuration;
-                    s_AnimPlaying = false;
+                    if (selected->animLoop) {
+                        s_AnimTime = 0.0f;
+                    } else {
+                        s_AnimTime = kAnimDuration;
+                        s_AnimPlaying = false;
+                    }
                 }
             }
-            auto selected = m_Functions.GetSelectedNode();
+            if (!animSelected) {
+                // Mesmo painel de Animacao, conteudo trocado: sem node de
+                // Animacao selecionado a timeline/transporte/tracks somem
+                // e aparece SO esta mensagem, centrada na area do painel.
+                // Nenhum painel/hub novo e criado.
+                s_AnimPlaying = false;
+                const ImVec2 avail = ImGui::GetContentRegionAvail();
+                const char* msg1 = "Selecione um node de Animação";
+                const char* msg2 = "Crie um node Animação na árvore (2D ou 3D)";
+                const char* msg3 = "e selecione ele para a timeline aparecer aqui.";
+                ImFont* font = ImGui::GetFont();
+                const float titleSize = ImGui::GetFontSize() * 1.7f;
+                const float subSize = ImGui::GetFontSize() * 1.1f;
+                const ImVec2 ts1 = font->CalcTextSizeA(titleSize, 1000000.0f, 0.0f, msg1);
+                const ImVec2 ts2 = font->CalcTextSizeA(subSize, 1000000.0f, 0.0f, msg2);
+                const ImVec2 ts3 = font->CalcTextSizeA(subSize, 1000000.0f, 0.0f, msg3);
+                const float gap = 14.0f * scale;
+                const float lineGap = 6.0f * scale;
+                const float totalH = ts1.y + gap + ts2.y + lineGap + ts3.y;
+                const ImVec2 start = ImGui::GetCursorScreenPos();
+                const float topY = start.y + std::max(0.0f, (avail.y - totalH) * 0.5f);
+                ImDrawList* msgDl = ImGui::GetWindowDrawList();
+                msgDl->AddText(font, titleSize,
+                               ImVec2(start.x + std::max(0.0f, (avail.x - ts1.x) * 0.5f), topY),
+                               IM_COL32(235, 240, 248, 255), msg1);
+                msgDl->AddText(font, subSize,
+                               ImVec2(start.x + std::max(0.0f, (avail.x - ts2.x) * 0.5f),
+                                      topY + ts1.y + gap),
+                               IM_COL32(128, 140, 162, 255), msg2);
+                msgDl->AddText(font, subSize,
+                               ImVec2(start.x + std::max(0.0f, (avail.x - ts3.x) * 0.5f),
+                                      topY + ts1.y + gap + ts2.y + lineGap),
+                               IM_COL32(128, 140, 162, 255), msg3);
+                ImGui::Dummy(avail);
+            } else {
 
             // Barra: play / pause / stop + tempo + node selecionado
             ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -5744,7 +5852,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
             }
 
             // Regua: segundos inteiros com rotulo, meios segundos sem.
-            for (int half = 0; half <= 10; ++half) {
+            for (int half = 0; half <= static_cast<int>(kAnimDuration * 2.0f + 0.5f); ++half) {
                 const float t = static_cast<float>(half) * 0.5f;
                 const float x = timeToX(t);
                 const bool whole = (half % 2 == 0);
@@ -5768,8 +5876,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
             }
 
             // Estado vazio honesto no meio das tracks
-            const char* emptyText = selected ? "Sem keyframes"
-                                             : "Selecione um node";
+            const char* emptyText = "Sem keyframes";
             const ImVec2 ets = ImGui::CalcTextSize(emptyText);
             dl->AddText(ImVec2(laneX + (laneW - ets.x) * 0.5f,
                                tlPos.y + rulerH + (trackH * 3.0f - ets.y) * 0.5f),
@@ -5794,6 +5901,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 IM_COL32(96, 165, 250, 255));
             ImGui::SetCursorScreenPos(ImVec2(tlPos.x, tlPos.y + tlH + 6.0f * scale));
             ImGui::Dummy(ImVec2(1.0f, 1.0f));
+            } // fim: node de Animacao selecionado
             (void)kEyeBlue;
         }
     }
