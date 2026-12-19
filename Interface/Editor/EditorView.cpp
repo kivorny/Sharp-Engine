@@ -4900,15 +4900,64 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                         dl->AddRect(ImVec2(x, y), ImVec2(x + btn, y + btn),
                                     IM_COL32(255, 255, 255, 220), 8.0f * scale, 0,
                                     2.0f * scale);
-                    const auto icon = m_SceneNodeIconIDs.find(modes[i].icon);
-                    if (icon != m_SceneNodeIconIDs.end()) {
-                        const float inset = 7.0f * scale;
-                        dl->AddImage(icon->second, ImVec2(x + inset, y + inset),
-                                     ImVec2(x + btn - inset, y + btn - inset));
-                    } else {
-                        const ImVec2 ts = ImGui::CalcTextSize(modes[i].fallback);
-                        dl->AddText(ImVec2(x + (btn - ts.x) * 0.5f, y + (btn - ts.y) * 0.5f),
-                                    IM_COL32(255, 255, 255, 240), modes[i].fallback);
+                    // Icones desenhados em vetor, centrados no botao.
+                    // Os SVGs antigos tinham o desenho pequeno e
+                    // descentrado dentro da textura (print do Theo).
+                    {
+                        const ImVec2 c(x + btn * 0.5f, y + btn * 0.5f);
+                        const float r = btn * 0.30f;
+                        const float th = std::max(2.0f, 3.0f * scale);
+                        const ImU32 colX = IM_COL32(239, 68, 68, 255);
+                        const ImU32 colY = IM_COL32(34, 197, 94, 255);
+                        const ImU32 colZ = IM_COL32(59, 130, 246, 255);
+                        const ImU32 colW = IM_COL32(235, 240, 248, 255);
+                        dl->PushClipRect(ImVec2(x, y), ImVec2(x + btn, y + btn), true);
+                        auto arrow = [&](ImVec2 from, ImVec2 to, ImU32 col) {
+                            dl->AddLine(from, to, col, th);
+                            const float dx = to.x - from.x;
+                            const float dy = to.y - from.y;
+                            const float len = std::sqrt(dx * dx + dy * dy);
+                            if (len < 1.0f) return;
+                            const ImVec2 dir(dx / len, dy / len);
+                            const ImVec2 perp(-dir.y, dir.x);
+                            const float ah = r * 0.42f;
+                            const ImVec2 base(to.x - dir.x * ah, to.y - dir.y * ah);
+                            dl->AddTriangleFilled(
+                                to,
+                                ImVec2(base.x + perp.x * ah * 0.55f, base.y + perp.y * ah * 0.55f),
+                                ImVec2(base.x - perp.x * ah * 0.55f, base.y - perp.y * ah * 0.55f),
+                                col);
+                        };
+                        if (i == 0) {
+                            // Mover: eixos X (vermelho), Y (verde), Z (azul).
+                            arrow(c, ImVec2(c.x + r, c.y), colX);
+                            arrow(c, ImVec2(c.x, c.y - r), colY);
+                            arrow(c, ImVec2(c.x - r * 0.72f, c.y + r * 0.72f), colZ);
+                            dl->AddCircleFilled(c, th * 0.9f, colW, 12);
+                        } else if (i == 1) {
+                            // Girar: seta circular.
+                            dl->PathArcTo(c, r * 0.82f, 0.6f, 5.5f, 28);
+                            dl->PathStroke(colW, 0, th);
+                            const ImVec2 tip(c.x + r * 0.82f * std::cos(0.6f),
+                                             c.y + r * 0.82f * std::sin(0.6f));
+                            dl->AddTriangleFilled(
+                                ImVec2(tip.x + r * 0.28f, tip.y - r * 0.10f),
+                                ImVec2(tip.x - r * 0.30f, tip.y - r * 0.34f),
+                                ImVec2(tip.x - r * 0.06f, tip.y + r * 0.38f),
+                                colY);
+                            dl->AddCircleFilled(c, th * 0.8f, colW, 12);
+                        } else {
+                            // Escala: quadrado com setas nos cantos.
+                            const float q = r * 0.58f;
+                            dl->AddRect(ImVec2(c.x - q, c.y - q), ImVec2(c.x + q, c.y + q),
+                                        colW, 2.0f * scale, 0, th);
+                            arrow(ImVec2(c.x + q * 0.4f, c.y - q * 0.4f),
+                                  ImVec2(c.x + r, c.y - r), colX);
+                            arrow(ImVec2(c.x - q * 0.4f, c.y + q * 0.4f),
+                                  ImVec2(c.x - r, c.y + r), colZ);
+                            dl->AddCircleFilled(c, th * 0.8f, colY, 12);
+                        }
+                        dl->PopClipRect();
                     }
                     x += btn + spacing;
                 }
