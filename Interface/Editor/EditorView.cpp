@@ -3892,18 +3892,27 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     }
 
                     ImGui::SetCursorScreenPos(cursorAfterTree);
-                    const float iconSize = (touchLayout ? 40.0f : 27.0f) * scale;
-                    const ImVec2 iconMin(treeLabelX + (touchLayout ? 12.0f : 10.0f) * scale,
+                    // Icone contido na linha: menor que a altura da
+                    // linha (com folga), para nao invadir o node de
+                    // cima/baixo. A linha de toque continua alta.
+                    const float rowHeight = rowMax.y - rowMin.y;
+                    const float iconSize = std::min(
+                        (touchLayout ? 26.0f : 20.0f) * scale,
+                        std::max(12.0f * scale, rowHeight - 10.0f * scale));
+                    const ImVec2 iconMin(treeLabelX + 6.0f * scale,
                                          rowCenter - iconSize * 0.5f);
                     const ImTextureID nodeIcon = iconForType(node->type);
                     if (nodeIcon != 0) {
-                        ImGui::GetWindowDrawList()->AddImageRounded(
+                        ImDrawList* iconDrawList = ImGui::GetWindowDrawList();
+                        iconDrawList->PushClipRect(rowMin, rowMax, true);
+                        iconDrawList->AddImageRounded(
                             nodeIcon, iconMin, ImVec2(iconMin.x + iconSize, iconMin.y + iconSize),
                             ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE,
-                            5.0f * scale);
+                            4.0f * scale);
+                        iconDrawList->PopClipRect();
                     }
                     ImGui::SetCursorScreenPos(cursorAfterTree);
-                    const ImVec2 textPos(iconMin.x + iconSize + (touchLayout ? 16.0f : 12.0f) * scale,
+                    const ImVec2 textPos(iconMin.x + iconSize + 10.0f * scale,
                                          rowCenter - ImGui::GetFontSize() * 0.5f);
                     ImDrawList* rowDrawList = ImGui::GetWindowDrawList();
                     rowDrawList->PushClipRect(rowMin, rowMax, true);
