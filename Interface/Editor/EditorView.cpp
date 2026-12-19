@@ -165,6 +165,158 @@ std::string GetFriendlyNodeTypeName(const std::string& type) {
     return type;
 }
 
+// Icones dos nodes desenhados em vetor (primitivas ImGui), sem
+// textura PNG/SVG: as texturas chegavam ao celular com o desenho
+// pequeno dentro do canvas e o icone virava um pontinho na arvore,
+// mesmo com recorte por alpha. Vetor preenche a caixa inteira
+// (min..min+size) sempre, em qualquer escala. Coordenadas no
+// espaco 64x64 do SVG original de cada node.
+void DrawNodeTypeIcon(ImDrawList* dl, const std::string& type,
+                      const ImVec2& min, float size) {
+    if (!dl || size <= 0.0f) return;
+    const float u = size / 64.0f;
+    const auto P = [&](float x, float y) {
+        return ImVec2(min.x + x * u, min.y + y * u);
+    };
+    const float th = std::max(2.0f, 4.5f * u);       // traco principal
+    const float th2 = std::max(1.5f, 3.0f * u);      // traco fino
+    const ImU32 silver = IM_COL32(235, 240, 248, 255);
+    const ImU32 blue = IM_COL32(37, 99, 235, 255);
+    const ImU32 light = IM_COL32(96, 165, 250, 255);
+    const ImU32 yellow = IM_COL32(250, 204, 21, 255);
+    const ImU32 cyan = IM_COL32(34, 211, 238, 255);
+    const ImU32 red = IM_COL32(242, 64, 64, 255);
+    const ImU32 green = IM_COL32(64, 214, 76, 255);
+    const auto diamond = [&](float cx, float cy, float r, ImU32 fill) {
+        dl->AddQuadFilled(P(cx, cy - r), P(cx + r, cy), P(cx, cy + r),
+                          P(cx - r, cy), fill);
+        dl->AddQuad(P(cx, cy - r), P(cx + r, cy), P(cx, cy + r),
+                    P(cx - r, cy), silver, th2);
+    };
+    const auto cube = [&](ImU32 edge, ImU32 face) {
+        // Cubo isometrico: face frontal + topo + lateral.
+        dl->AddQuadFilled(P(14, 24), P(40, 24), P(40, 52), P(14, 52), face);
+        dl->AddQuadFilled(P(14, 24), P(26, 12), P(52, 12), P(40, 24), light);
+        dl->AddQuadFilled(P(40, 24), P(52, 12), P(52, 40), P(40, 52), blue);
+        dl->AddQuad(P(14, 24), P(40, 24), P(40, 52), P(14, 52), edge, th2);
+        dl->AddLine(P(14, 24), P(26, 12), edge, th2);
+        dl->AddLine(P(26, 12), P(52, 12), edge, th2);
+        dl->AddLine(P(52, 12), P(52, 40), edge, th2);
+        dl->AddLine(P(52, 40), P(40, 52), edge, th2);
+        dl->AddLine(P(40, 24), P(52, 12), edge, th2);
+    };
+
+    if (type == "Animacao" || type == "Animation" ||
+        type == "AnimationPlayer" || type == "AnimationNode") {
+        // O desenho do Animation.svg em vetor: curva de movimento
+        // prata, 3 keyframes em losango azul e play prata embaixo.
+        const ImVec2 curve[] = {P(8, 40), P(18, 39), P(24, 24), P(34, 14),
+                                P(44, 22), P(56, 20)};
+        for (int i = 0; i + 1 < 6; ++i)
+            dl->AddLine(curve[i], curve[i + 1], silver, th);
+        diamond(12, 40, 9, blue);
+        diamond(34, 14, 9, blue);
+        diamond(50, 22, 9, light);
+        dl->AddTriangleFilled(P(24, 42), P(44, 53), P(24, 62), silver);
+    } else if (type == "Cena3D" || type == "Scene3D") {
+        cube(silver, blue);
+    } else if (type == "MeshInstance3D") {
+        cube(light, IM_COL32(30, 41, 59, 255));
+    } else if (type == "Node3D" || type == "Node2D") {
+        // Eixos X/Y/Z a partir do centro.
+        dl->AddLine(P(32, 32), P(56, 32), red, th);
+        dl->AddTriangleFilled(P(56, 26), P(56, 38), P(63, 32), red);
+        dl->AddLine(P(32, 32), P(32, 8), green, th);
+        dl->AddTriangleFilled(P(26, 8), P(38, 8), P(32, 1), green);
+        dl->AddLine(P(32, 32), P(12, 52), light, th);
+        dl->AddTriangleFilled(P(6, 46), P(18, 58), P(4, 60), light);
+        dl->AddCircleFilled(P(32, 32), 5.0f * u, silver, 16);
+    } else if (type == "Sky3D") {
+        // Nuvem: circulos + base reta.
+        dl->AddCircleFilled(P(24, 38), 13.0f * u, light, 24);
+        dl->AddCircleFilled(P(40, 30), 16.0f * u, silver, 24);
+        dl->AddRectFilled(P(12, 36), P(54, 50), silver, 6.0f * u);
+        dl->AddCircleFilled(P(50, 14), 7.0f * u, yellow, 20);
+    } else if (type == "Sun3D") {
+        for (int i = 0; i < 8; ++i) {
+            const float a = static_cast<float>(i) * 0.7853981f;
+            dl->AddLine(P(32 + 19 * std::cos(a), 32 + 19 * std::sin(a)),
+                        P(32 + 28 * std::cos(a), 32 + 28 * std::sin(a)),
+                        yellow, th);
+        }
+        dl->AddCircleFilled(P(32, 32), 15.0f * u, yellow, 28);
+        dl->AddCircle(P(32, 32), 15.0f * u, IM_COL32(217, 119, 6, 255), 28, th2);
+    } else if (type == "Water3D") {
+        for (int row = 0; row < 3; ++row) {
+            const float y = 20.0f + row * 14.0f;
+            ImVec2 prev = P(6, y);
+            for (int i = 1; i <= 12; ++i) {
+                const float x = 6.0f + i * (52.0f / 12.0f);
+                const ImVec2 pt = P(x, y + 5.0f * std::sin(i * 1.05f + row));
+                dl->AddLine(prev, pt, row == 1 ? cyan : light, th);
+                prev = pt;
+            }
+        }
+    } else if (type == "Camera3D" || type == "Camera2D") {
+        dl->AddRectFilled(P(6, 20), P(40, 48), silver, 5.0f * u);
+        dl->AddTriangleFilled(P(40, 28), P(58, 18), P(58, 50), blue);
+        dl->AddTriangleFilled(P(40, 28), P(40, 40), P(58, 50), blue);
+        dl->AddCircleFilled(P(23, 34), 9.0f * u, blue, 24);
+        dl->AddCircleFilled(P(23, 34), 4.5f * u, light, 16);
+        dl->AddRectFilled(P(14, 12), P(28, 20), light, 3.0f * u);
+    } else if (type == "Light3D" || type == "DirectionalLight") {
+        for (int i = 0; i < 5; ++i) {
+            const float a = -2.356f + i * 0.589f; // leque superior
+            dl->AddLine(P(32 + 22 * std::cos(a), 30 + 22 * std::sin(a)),
+                        P(32 + 29 * std::cos(a), 30 + 29 * std::sin(a)),
+                        yellow, th2);
+        }
+        dl->AddCircleFilled(P(32, 30), 17.0f * u, yellow, 28);
+        dl->AddCircle(P(32, 30), 17.0f * u, silver, 28, th2);
+        dl->AddRectFilled(P(24, 46), P(40, 52), silver, 2.0f * u);
+        dl->AddRectFilled(P(26, 54), P(38, 59), light, 2.0f * u);
+    } else if (type == "Sprite2D") {
+        dl->AddRectFilled(P(8, 12), P(56, 52), IM_COL32(30, 41, 59, 255), 4.0f * u);
+        dl->AddRect(P(8, 12), P(56, 52), silver, 4.0f * u, 0, th2);
+        dl->AddCircleFilled(P(44, 24), 6.0f * u, yellow, 18);
+        dl->AddTriangleFilled(P(10, 50), P(28, 30), P(40, 50), green);
+        dl->AddTriangleFilled(P(30, 50), P(44, 36), P(54, 50), light);
+    } else if (type == "RigidBody2D") {
+        dl->AddCircleFilled(P(32, 38), 18.0f * u, blue, 28);
+        dl->AddCircle(P(32, 38), 18.0f * u, silver, 28, th2);
+        dl->AddLine(P(32, 4), P(32, 16), red, th);
+        dl->AddTriangleFilled(P(25, 14), P(39, 14), P(32, 24), red);
+    } else if (type == "CollisionShape" || type == "CollisionShape2D") {
+        // Retangulo tracejado de colisao.
+        for (int i = 0; i < 4; ++i) {
+            const float x = 10.0f + i * 12.0f;
+            dl->AddLine(P(x, 14), P(x + 8, 14), green, th);
+            dl->AddLine(P(x, 50), P(x + 8, 50), green, th);
+            const float y = 14.0f + i * 10.0f;
+            dl->AddLine(P(10, y), P(10, y + 7), green, th);
+            dl->AddLine(P(54, y), P(54, y + 7), green, th);
+        }
+        dl->AddCircleFilled(P(32, 32), 6.0f * u, silver, 16);
+    } else if (type == "Control") {
+        dl->AddRectFilled(P(8, 12), P(56, 52), IM_COL32(30, 41, 59, 255), 5.0f * u);
+        dl->AddRect(P(8, 12), P(56, 52), silver, 5.0f * u, 0, th2);
+        dl->AddLine(P(16, 26), P(48, 26), light, th2);
+        dl->AddCircleFilled(P(38, 26), 6.0f * u, blue, 16);
+        dl->AddLine(P(16, 40), P(48, 40), light, th2);
+        dl->AddCircleFilled(P(24, 40), 6.0f * u, blue, 16);
+    } else if (type == "Label") {
+        dl->AddLine(P(14, 14), P(50, 14), silver, th);
+        dl->AddLine(P(32, 14), P(32, 52), silver, th);
+    } else if (type == "Button") {
+        dl->AddRectFilled(P(8, 18), P(56, 46), blue, 10.0f * u);
+        dl->AddRect(P(8, 18), P(56, 46), silver, 10.0f * u, 0, th2);
+        dl->AddTriangleFilled(P(27, 25), P(27, 39), P(40, 32), silver);
+    } else {
+        diamond(32, 32, 22, blue);
+        dl->AddCircleFilled(P(32, 32), 6.0f * u, silver, 16);
+    }
+}
+
 bool DecodeBase64(std::string_view encoded, std::vector<uint8_t>& decoded) {
     uint32_t buffer = 0;
     int bitCount = 0;
@@ -1801,19 +1953,40 @@ void EditorView::RenderEngineScene2D(int width, int height) {
             }
 
             if (child->type == "Animacao") {
-                // Marcador de keyframe (losango) + play, so no editor 2D.
-                const Renderer::Color kf(0.37f, 0.65f, 0.98f, 1.0f);
+                // Desenho do Animation.svg no viewport 2D: curva de
+                // movimento prata, 3 keyframes em losango azul e
+                // play prata embaixo. So no editor.
+                const Renderer::Color kf(0.15f, 0.39f, 0.92f, 1.0f);
+                const Renderer::Color kfLight(0.37f, 0.65f, 0.98f, 1.0f);
+                const Renderer::Color silver(0.92f, 0.94f, 0.97f, 1.0f);
                 const int cx = static_cast<int32_t>(posX);
                 const int cy = static_cast<int32_t>(posY);
-                const int r = 26;
-                m_SoftwareRenderer2D->DrawLine(cx, cy - r, cx + r, cy, kf);
-                m_SoftwareRenderer2D->DrawLine(cx + r, cy, cx, cy + r, kf);
-                m_SoftwareRenderer2D->DrawLine(cx, cy + r, cx - r, cy, kf);
-                m_SoftwareRenderer2D->DrawLine(cx - r, cy, cx, cy - r, kf);
-                const Renderer::Color play(0.92f, 0.94f, 0.97f, 1.0f);
-                m_SoftwareRenderer2D->DrawLine(cx - 8, cy - 11, cx - 8, cy + 11, play);
-                m_SoftwareRenderer2D->DrawLine(cx - 8, cy + 11, cx + 12, cy, play);
-                m_SoftwareRenderer2D->DrawLine(cx + 12, cy, cx - 8, cy - 11, play);
+                const int curve[6][2] = {{-28, 8}, {-16, 6}, {-8, -14},
+                                         {4, -26}, {16, -16}, {28, -20}};
+                for (int i = 0; i + 1 < 6; ++i)
+                    m_SoftwareRenderer2D->DrawLine(cx + curve[i][0], cy + curve[i][1],
+                                                  cx + curve[i + 1][0], cy + curve[i + 1][1],
+                                                  silver);
+                const int diamonds[3][2] = {{-24, 8}, {4, -26}, {22, -18}};
+                for (int d = 0; d < 3; ++d) {
+                    const int dx = cx + diamonds[d][0];
+                    const int dy = cy + diamonds[d][1];
+                    const int r = 10;
+                    const Renderer::Color col = d == 2 ? kfLight : kf;
+                    for (int t = -r; t <= r; ++t) {
+                        const int w = r - (t < 0 ? -t : t);
+                        m_SoftwareRenderer2D->DrawLine(dx - w, dy + t, dx + w, dy + t, col);
+                    }
+                    m_SoftwareRenderer2D->DrawLine(dx, dy - r, dx + r, dy, silver);
+                    m_SoftwareRenderer2D->DrawLine(dx + r, dy, dx, dy + r, silver);
+                    m_SoftwareRenderer2D->DrawLine(dx, dy + r, dx - r, dy, silver);
+                    m_SoftwareRenderer2D->DrawLine(dx - r, dy, dx, dy - r, silver);
+                }
+                for (int t = -12; t <= 12; ++t) {
+                    const int w = 20 - (t < 0 ? -t : t) * 20 / 12;
+                    m_SoftwareRenderer2D->DrawLine(cx - 10, cy + 18 + t,
+                                                  cx - 10 + w, cy + 18 + t, silver);
+                }
                 continue;
             }
             // DrawQuad takes the quad CENTER as position (keeps fill aligned with the wire outline)
@@ -2911,23 +3084,39 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             renderer->DrawLine3D(origin, axisY, camera, Renderer::Color(0.25f, 0.9f, 0.35f, 1.0f));
             renderer->DrawLine3D(origin, axisZ, camera, Renderer::Color(0.3f, 0.5f, 1.0f, 1.0f));
             if (marker->type == "Animacao") {
-                // Losango azul de keyframe + play prata (so editor).
+                // Desenho do Animation.svg no viewport 3D: curva de
+                // movimento prata, 3 keyframes em losango azul e
+                // play prata embaixo (so editor).
                 const Renderer::Color kfColor(0.15f, 0.39f, 0.92f, 1.0f);
-                const Math::Vector3 top = markerMatrix.MultiplyPoint(Math::Vector3(0.0f, 0.45f, 0.0f));
-                const Math::Vector3 bottom = markerMatrix.MultiplyPoint(Math::Vector3(0.0f, -0.45f, 0.0f));
-                const Math::Vector3 left = markerMatrix.MultiplyPoint(Math::Vector3(-0.45f, 0.0f, 0.0f));
-                const Math::Vector3 right = markerMatrix.MultiplyPoint(Math::Vector3(0.45f, 0.0f, 0.0f));
-                renderer->DrawLine3D(top, right, camera, kfColor);
-                renderer->DrawLine3D(right, bottom, camera, kfColor);
-                renderer->DrawLine3D(bottom, left, camera, kfColor);
-                renderer->DrawLine3D(left, top, camera, kfColor);
-                const Renderer::Color playColor(0.92f, 0.94f, 0.97f, 1.0f);
-                const Math::Vector3 p1 = markerMatrix.MultiplyPoint(Math::Vector3(-0.14f, 0.20f, 0.0f));
-                const Math::Vector3 p2 = markerMatrix.MultiplyPoint(Math::Vector3(-0.14f, -0.20f, 0.0f));
-                const Math::Vector3 p3 = markerMatrix.MultiplyPoint(Math::Vector3(0.22f, 0.0f, 0.0f));
-                renderer->DrawLine3D(p1, p2, camera, playColor);
-                renderer->DrawLine3D(p2, p3, camera, playColor);
-                renderer->DrawLine3D(p3, p1, camera, playColor);
+                const Renderer::Color kfLight(0.37f, 0.65f, 0.98f, 1.0f);
+                const Renderer::Color silver(0.92f, 0.94f, 0.97f, 1.0f);
+                const auto mp = [&](float x, float y) {
+                    return markerMatrix.MultiplyPoint(Math::Vector3(x, y, 0.0f));
+                };
+                const float curve[6][2] = {{-0.55f, 0.05f}, {-0.32f, 0.08f},
+                                           {-0.14f, 0.34f}, {0.06f, 0.52f},
+                                           {0.30f, 0.36f}, {0.55f, 0.42f}};
+                for (int i = 0; i + 1 < 6; ++i)
+                    renderer->DrawLine3D(mp(curve[i][0], curve[i][1]),
+                                         mp(curve[i + 1][0], curve[i + 1][1]),
+                                         camera, silver);
+                const float diamonds[3][2] = {{-0.45f, 0.05f}, {0.06f, 0.52f},
+                                              {0.42f, 0.40f}};
+                for (int d = 0; d < 3; ++d) {
+                    const float dx = diamonds[d][0];
+                    const float dy = diamonds[d][1];
+                    const float r = 0.18f;
+                    const Renderer::Color col = d == 2 ? kfLight : kfColor;
+                    renderer->DrawLine3D(mp(dx, dy + r), mp(dx + r, dy), camera, col);
+                    renderer->DrawLine3D(mp(dx + r, dy), mp(dx, dy - r), camera, col);
+                    renderer->DrawLine3D(mp(dx, dy - r), mp(dx - r, dy), camera, col);
+                    renderer->DrawLine3D(mp(dx - r, dy), mp(dx, dy + r), camera, col);
+                    renderer->DrawLine3D(mp(dx - r, dy), mp(dx + r, dy), camera, col);
+                    renderer->DrawLine3D(mp(dx, dy - r), mp(dx, dy + r), camera, col);
+                }
+                renderer->DrawLine3D(mp(-0.18f, -0.12f), mp(-0.18f, -0.48f), camera, silver);
+                renderer->DrawLine3D(mp(-0.18f, -0.48f), mp(0.22f, -0.30f), camera, silver);
+                renderer->DrawLine3D(mp(0.22f, -0.30f), mp(-0.18f, -0.12f), camera, silver);
             }
             if (marker->type == "Camera3D") {
                 // Corpo da camera + cone de visao (frente = -Z local).
@@ -3820,7 +4009,6 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
             auto root = m_Functions.GetRootNode();
             ImGui::Spacing();
             if (root) {
-                EnsureSceneNodeIcons();
                 enum class SceneNodeAction {
                     None,
                     Delete,
@@ -3871,40 +4059,6 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.039f, 0.067f, 0.133f, 0.72f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.055f, 0.086f, 0.165f, 0.82f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.145f, 0.388f, 0.922f, 0.95f));
-                const auto iconForType = [this](const std::string& type) {
-                    const char* iconKey = nullptr;
-                    if (type == Functions::EditorTools::kScene2DType ||
-                        type == "Sprite2D" || type == "Camera2D" ||
-                        type == "RigidBody2D" || type == "CollisionShape" ||
-                        type == "CollisionShape2D" || type == "Control" ||
-                        type == "Label" || type == "Button") {
-                        iconKey = "scene2D";
-                    } else if (type == Functions::EditorTools::kCena3DType ||
-                               type == Functions::EditorTools::kScene3DType ||
-                               type == "Node3D") {
-                        iconKey = "scene3D";
-                    } else if (type == Functions::EditorTools::kSky3DType) {
-                        iconKey = "sky";
-                    } else if (type == Functions::EditorTools::kWater3DType) {
-                        iconKey = "water";
-                    } else if (type == Functions::EditorTools::kSun3DType) {
-                        iconKey = "sun";
-                    } else if (type == "Camera3D") {
-                        iconKey = "camera";
-                    } else if (type == "Light3D" || type == "DirectionalLight") {
-                        iconKey = "light";
-                    } else if (type == "MeshInstance3D") {
-                        iconKey = "mesh";
-                    } else if (type == "AnimationPlayer" || type == "Animation" ||
-                               type == "AnimationNode" || type == "Animacao") {
-                        iconKey = "animacao";
-                    }
-                    if (iconKey) {
-                        const auto found = m_SceneNodeIconIDs.find(iconKey);
-                        if (found != m_SceneNodeIconIDs.end()) return found->second;
-                    }
-                    return m_Model3DIconID;
-                };
                 drawNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
                     if (!node) return;
                     if (!hasSearchMatch(node)) return;
@@ -3970,20 +4124,17 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     // linha (com folga), para nao invadir o node de
                     // cima/baixo. A linha de toque continua alta.
                     const float rowHeight = rowMax.y - rowMin.y;
-                    // Icone preenche ~72% da altura da linha (o
-                    // desenho ja vem recortado pelo alpha, sem
-                    // margem transparente escondida).
-                    const float iconSize = rowHeight * 0.72f;
+                    // Icone vetorial (primitivas ImGui) com 64% da
+                    // altura da linha: preenche a caixa sempre, sem
+                    // depender de textura PNG/SVG (que virava um
+                    // pontinho no celular).
+                    const float iconSize = rowHeight * 0.64f;
                     const ImVec2 iconMin(treeLabelX + 6.0f * scale,
                                          rowCenter - iconSize * 0.5f);
-                    const ImTextureID nodeIcon = iconForType(node->type);
-                    if (nodeIcon != 0) {
+                    {
                         ImDrawList* iconDrawList = ImGui::GetWindowDrawList();
                         iconDrawList->PushClipRect(rowMin, rowMax, true);
-                        iconDrawList->AddImageRounded(
-                            nodeIcon, iconMin, ImVec2(iconMin.x + iconSize, iconMin.y + iconSize),
-                            ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE,
-                            4.0f * scale);
+                        DrawNodeTypeIcon(iconDrawList, node->type, iconMin, iconSize);
                         iconDrawList->PopClipRect();
                     }
                     ImGui::SetCursorScreenPos(cursorAfterTree);
@@ -4049,7 +4200,6 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             m_SceneNodeRenameError.clear();
                         }
 
-                        const ImTextureID actionIcon = iconForType(actionNode->type);
                         ImGui::TextColored(ImVec4(0.145f, 0.388f, 0.922f, 1.0f), "Opções do Nó");
                         ImGui::SameLine(std::max(
                             ImGui::GetCursorPosX(),
@@ -4057,8 +4207,12 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         if (ImGui::Button("X", ImVec2(36.0f * scale, 32.0f * scale)))
                             ImGui::CloseCurrentPopup();
                         ImGui::Spacing();
-                        if (actionIcon != 0) {
-                            ImGui::Image(actionIcon, ImVec2(32.0f * scale, 32.0f * scale));
+                        {
+                            const float actIconSize = 48.0f * scale;
+                            const ImVec2 actIconPos = ImGui::GetCursorScreenPos();
+                            ImGui::Dummy(ImVec2(actIconSize, actIconSize));
+                            DrawNodeTypeIcon(ImGui::GetWindowDrawList(),
+                                             actionNode->type, actIconPos, actIconSize);
                             ImGui::SameLine();
                         }
                         ImGui::BeginGroup();
@@ -4227,14 +4381,11 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             const ImVec2 rowMin = ImGui::GetItemRectMin();
                             const ImVec2 rowMax = ImGui::GetItemRectMax();
                             const ImVec2 cursorAfterButton = ImGui::GetCursorScreenPos();
-                            const float optionIconSize = 38.0f * scale;
+                            const float optionIconSize = (rowMax.y - rowMin.y) * 0.64f;
                             const ImVec2 optionIconPos(rowMin.x + 12.0f * scale,
                                                        rowMin.y + (rowMax.y - rowMin.y - optionIconSize) * 0.5f);
-                            const ImTextureID optionIcon = iconForType(option.type);
-                            if (optionIcon != 0) {
-                                ImGui::SetCursorScreenPos(optionIconPos);
-                                ImGui::Image(optionIcon, ImVec2(optionIconSize, optionIconSize));
-                            }
+                            DrawNodeTypeIcon(ImGui::GetWindowDrawList(),
+                                             option.type, optionIconPos, optionIconSize);
                             ImGui::SetCursorScreenPos(cursorAfterButton);
 
                             const std::string optionLabel = option.name == option.type
@@ -4243,7 +4394,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 
                             ImDrawList* optionDrawList = ImGui::GetWindowDrawList();
                             optionDrawList->PushClipRect(rowMin, rowMax, true);
-                            const ImVec2 optionTextPos(rowMin.x + 60.0f * scale,
+                            const ImVec2 optionTextPos(optionIconPos.x + optionIconSize + 12.0f * scale,
                                                        rowMin.y + 12.0f * scale);
                             optionDrawList->AddText(optionTextPos,
                                 ImGui::GetColorU32(ImGuiCol_Text), optionLabel.c_str());
@@ -4389,42 +4540,15 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 ImGui::Spacing();
             };
             ImGui::Spacing();
-            EnsureSceneNodeIcons();
-            const char* iconKey = nullptr;
-            if (selected->type == Functions::EditorTools::kScene2DType ||
-                selected->type == "Sprite2D" || selected->type == "Camera2D" ||
-                selected->type == "RigidBody2D" || selected->type == "CollisionShape" ||
-                selected->type == "CollisionShape2D" || selected->type == "Control" ||
-                selected->type == "Label" || selected->type == "Button") {
-                iconKey = "scene2D";
-            } else if (selected->type == Functions::EditorTools::kCena3DType ||
-                       selected->type == Functions::EditorTools::kScene3DType ||
-                       selected->type == "Node3D") {
-                iconKey = "scene3D";
-            } else if (selected->type == Functions::EditorTools::kSky3DType) {
-                iconKey = "sky";
-            } else if (selected->type == Functions::EditorTools::kWater3DType) {
-                iconKey = "water";
-            } else if (selected->type == Functions::EditorTools::kSun3DType) {
-                iconKey = "sun";
-            } else if (selected->type == "Camera3D") {
-                iconKey = "camera";
-            } else if (selected->type == "Light3D" || selected->type == "DirectionalLight") {
-                iconKey = "light";
-            } else if (selected->type == "MeshInstance3D") {
-                iconKey = "mesh";
-            } else if (selected->type == "AnimationPlayer" ||
-                       selected->type == "Animation" ||
-                       selected->type == "AnimationNode" ||
-                       selected->type == "Animacao") {
-                iconKey = "animacao";
-            }
-            if (iconKey) {
-                const auto icon = m_SceneNodeIconIDs.find(iconKey);
-                if (icon != m_SceneNodeIconIDs.end() && icon->second != 0) {
-                    ImGui::Image(icon->second, ImVec2(56.0f * scale, 56.0f * scale));
-                    ImGui::SameLine();
-                }
+            // Icone vetorial grande do tipo (mesmo desenho da
+            // arvore; Animacao = curva + keyframes + play do SVG).
+            {
+                const float inspIconSize = 56.0f * scale;
+                const ImVec2 inspIconPos = ImGui::GetCursorScreenPos();
+                ImGui::Dummy(ImVec2(inspIconSize, inspIconSize));
+                DrawNodeTypeIcon(ImGui::GetWindowDrawList(), selected->type,
+                                 inspIconPos, inspIconSize);
+                ImGui::SameLine();
             }
             ImGui::BeginGroup();
             ImGui::PushTextWrapPos(0.0f);
@@ -4968,7 +5092,6 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
 
             if (has3DViewport && !m_PlayerMode) {
                 // 3D toolbar: translucent rounded bar with transform modes and quick actions.
-                EnsureSceneNodeIcons();
                 // Botões maiores no toque (52*scale em vez de 40*scale):
                 // no celular do Theo os 40*scale eram pequenos demais
                 // para o dedo e o ícone ficava apertado.
@@ -5726,17 +5849,28 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
             static bool s_AnimPlaying = false;
             static int s_SelectedKey = -1;
             static uint32_t s_AnimNodeId = 0;
-            auto selected = m_Functions.GetSelectedNode();
-            const bool animSelected = selected && selected->type == "Animacao";
-            // Duracao vem do node de Animacao selecionado.
-            const float kAnimDuration = animSelected
-                ? std::clamp(selected->animDuration, 0.1f, 120.0f) : 5.0f;
-            if (animSelected && selected->id != s_AnimNodeId) {
-                s_AnimNodeId = selected->id;
+            // Painel FIXO no ultimo node de Animacao selecionado:
+            // selecionar outros nodes nao troca nem fecha a
+            // timeline; so outro node de Animacao assume o painel.
+            // Mensagem so quando nenhum foi selecionado ainda ou o
+            // node ativo foi excluido (nao existe mais na cena).
+            auto currentSelected = m_Functions.GetSelectedNode();
+            if (currentSelected && currentSelected->type == "Animacao" &&
+                currentSelected->id != s_AnimNodeId) {
+                s_AnimNodeId = currentSelected->id;
                 s_SelectedKey = -1;
                 s_AnimTime = 0.0f;
                 s_AnimPlaying = false;
             }
+            auto animRoot = m_Functions.GetRootNode();
+            auto selected = (animRoot && s_AnimNodeId != 0)
+                ? animRoot->FindById(s_AnimNodeId) : nullptr;
+            if (selected && selected->type != "Animacao") selected = nullptr;
+            if (!selected) s_AnimNodeId = 0;
+            const bool animSelected = selected != nullptr;
+            // Duracao vem do node de Animacao ativo no painel.
+            const float kAnimDuration = animSelected
+                ? std::clamp(selected->animDuration, 0.1f, 120.0f) : 5.0f;
             auto animTarget = animSelected
                 ? Functions::AnimTargetOf(selected) : nullptr;
             if (s_AnimPlaying && animSelected) {
@@ -5760,8 +5894,8 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 s_AnimPlaying = false;
                 const ImVec2 avail = ImGui::GetContentRegionAvail();
                 const char* msg1 = "Selecione um node de Animação";
-                const char* msg2 = "Crie um node Animação na árvore (2D ou 3D)";
-                const char* msg3 = "e selecione ele para a timeline aparecer aqui.";
+                const char* msg2 = "Crie um node Animação na árvore (2D ou 3D) e selecione ele.";
+                const char* msg3 = "Ele fica ativo aqui até selecionar outro node de Animação.";
                 ImFont* font = ImGui::GetFont();
                 const float titleSize = ImGui::GetFontSize() * 1.7f;
                 const float subSize = ImGui::GetFontSize() * 1.1f;
@@ -5843,7 +5977,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                           s_AnimTime, kAnimDuration);
             ImGui::TextColored(kSilver, "%s", timeBuf);
             if (selected) {
-                ImGui::TextColored(kLightBlue, "%s", selected->name.c_str());
+                ImGui::TextColored(kLightBlue, "Animação ativa: %s", selected->name.c_str());
                 ImGui::SameLine(0.0f, 8.0f * scale);
                 ImGui::TextColored(kMuted, "anima: %s",
                     animTarget ? animTarget->name.c_str() : "-");
