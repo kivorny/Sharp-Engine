@@ -586,28 +586,49 @@ float cloudFbm(vec3 p) {
 }
 
 float cloudDensityAt(vec3 pos) {
-    float hFrac = clamp((pos.y - uCloudHeight) / max(uCloudThickness, 1.0), 0.0, 1.0);
-    vec3 p = (pos + uCloudOffset) * 0.008;
-    p.y *= 2.2; // achata na vertical: base plana, topo com volume
-    float shape = cloudFbm(p + vec3(0.0, uCloudEvolve, 0.0));
-    float detail = cloudFbm(p * 3.1 - vec3(uCloudEvolve * 0.7, 0.0, uCloudEvolve));
-    float d = shape * 0.75 + detail * 0.35;
-    float threshold = 0.88 - uCloudCoverage;
-    float density = smoothstep(threshold, threshold + 0.35, d);
-    // Perfil vertical: nasce na base, some no topo.
-    density *= smoothstep(0.0, 0.18, hFrac) * (1.0 - smoothstep(0.55, 1.0, hFrac));
+    // Cupula 360: a nuvem vive numa casca esferica em volta da camera,
+    // distribuida por DIRECAO (nao numa camada plana infinita). E isso
+    // que evita as faixas retas: nao existe plano para alinhar, os
+    // cumulos aparecem em volta de todo o horizonte e do topo, como
+    // referencia de ceu aberto. Agrupamentos (clusters) de baixa
+    // frequencia deixam grandes areas de ceu limpo entre os grupos.
+    vec3 rel = pos - uCameraPos;
+    float dist = length(rel);
+    vec3 dir = rel / max(dist, 0.001);
+    float inner = max(uCloudHeight, 40.0) * 5.0;
+    float outer = inner + max(uCloudThickness, 10.0) * 5.0;
+    float rFrac = clamp((dist - inner) / max(outer - inner, 1.0), 0.0, 1.0);
+    // Coordenadas na cupula + vento (deslocamento pre-computado).
+    vec3 p = dir * 4.2;
+    p.xz += uCloudOffset.xz * 0.004;
+    p.y += uCloudEvolve * 0.35;
+    // Domain warp: entorta o ruido, nenhum contorno fica reto.
+    vec3 warp = vec3(cloudFbm(p * 0.9 + vec3(0.0, uCloudEvolve, 0.0)),
+                     cloudFbm(p * 0.9 + vec3(5.2, 1.3, 2.8)),
+                     cloudFbm(p * 0.9 + vec3(1.7, 9.2, 4.1))) - 0.5;
+    // Cluster: so alguns grupos de cumulos, resto ceu limpo.
+    float cluster = cloudFbm(dir * 1.9 + warp * 0.8 + vec3(uCloudOffset.x * 0.0016, 0.0, uCloudOffset.z * 0.0016));
+    float clusterMask = smoothstep(0.54, 0.74, cluster);
+    if (clusterMask <= 0.001) return 0.0;
+    float shape = cloudFbm(p * 1.55 + warp * 1.6);
+    float detail = cloudFbm(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0));
+    float d = shape * 0.78 + detail * 0.34;
+    // Cobertura baixa por padrao (0.25): limiar alto, nuvens esparsas.
+    float threshold = 1.04 - uCloudCoverage * 0.62;
+    float density = smoothstep(threshold, threshold + 0.30, d);
+    density *= clusterMask;
+    // Perfil radial da casca: nasce e some suave, topo arredondado.
+    density *= sin(3.14159 * clamp(rFrac, 0.0, 1.0));
+    density = pow(density, 1.35);
     return density * uCloudDensity;
 }
 
 // Devolve rgb = cor da nuvem, a = cobertura (alpha) do raio.
 vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetFactor) {
-    if (uCloudsEnabled == 0 || rayDir.y < 0.015) return vec4(0.0);
-    float t0 = (uCloudHeight - uCameraPos.y) / rayDir.y;
-    float t1 = (uCloudHeight + uCloudThickness - uCameraPos.y) / rayDir.y;
-    if (t1 < 0.0) return vec4(0.0);
-    t0 = max(t0, 0.0);
-    t1 = min(t1, 4000.0);
-    if (t1 <= t0) return vec4(0.0);
+    if (uCloudsEnabled == 0 || rayDir.y < -0.02) return vec4(0.0);
+    // Casca esferica 360 em volta da camera (cupula), nao camada plana.
+    float t0 = max(uCloudHeight, 40.0) * 5.0;
+    float t1 = t0 + max(uCloudThickness, 10.0) * 5.0;
     int steps = clamp(uCloudSteps, 6, 40);
     float stepLen = (t1 - t0) / float(steps);
     // Jitter por pixel para esconder as faixas dos passos.
@@ -625,20 +646,20 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
         vec3 pos = uCameraPos + rayDir * t;
         float density = cloudDensityAt(pos);
         if (density > 0.001) {
-            float hFrac = clamp((pos.y - uCloudHeight) / max(uCloudThickness, 1.0), 0.0, 1.0);
+            float hFrac = clamp((length(pos - uCameraPos) - t0) / max(t1 - t0, 1.0), 0.0, 1.0);
             // Luz do sol atenuada pela profundidade + borda prateada
             // olhando em direcao ao sol; base mais escura que o topo.
             vec3 lit = ambient * (0.45 + 0.55 * hFrac)
                      + sunCol * (0.35 + silver) * dayFactor * (0.35 + 0.65 * hFrac);
             lit = mix(lit, lit * vec3(1.15, 0.72, 0.55), sunsetFactor * 0.7);
-            float a = 1.0 - exp(-density * stepLen * 0.055);
+            float a = 1.0 - exp(-density * stepLen * 0.030);
             scattered += transmittance * a * lit;
             transmittance *= 1.0 - a;
         }
     }
     float alpha = 1.0 - transmittance;
     // Some perto do horizonte para nao virar parede branca.
-    alpha *= smoothstep(0.015, 0.10, rayDir.y);
+    alpha *= smoothstep(-0.02, 0.055, rayDir.y);
     vec3 color = alpha > 0.001 ? scattered / max(alpha, 0.001) : vec3(0.0);
     return vec4(color, alpha);
 }

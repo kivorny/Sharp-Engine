@@ -186,15 +186,15 @@ float CloudFbm(Math::Vector3 p) {
 Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
                  const SkySettings& settings, float& outAlpha) {
     outAlpha = 0.0f;
-    if (!settings.enableClouds || dir.y < 0.015f) return Color(0, 0, 0, 0);
+    if (!settings.enableClouds || dir.y < -0.02f) return Color(0, 0, 0, 0);
     const float windRad = settings.cloudWindDirection * Pi / 180.0f;
     const Math::Vector3 wind(std::cos(windRad), 0.0f, std::sin(windRad));
     const Math::Vector3 offset = wind * (settings.time * 2.2f *
         std::clamp(settings.cloudWindSpeed, 0.0f, 4.0f));
     const float evolve = settings.time * 0.015f;
-    const float t0 = std::max(settings.cloudHeight / dir.y, 0.0f);
-    const float t1 = std::min((settings.cloudHeight + settings.cloudThickness) / dir.y, 4000.0f);
-    if (t1 <= t0) return Color(0, 0, 0, 0);
+    // Casca esferica 360 (cupula por direcao), igual ao shader GPU.
+    const float t0 = std::max(settings.cloudHeight, 40.0f) * 5.0f;
+    const float t1 = t0 + std::max(settings.cloudThickness, 10.0f) * 5.0f;
     const int steps = settings.cloudQuality <= 0 ? 8 : settings.cloudQuality == 1 ? 12 : 18;
     const float stepLen = (t1 - t0) / static_cast<float>(steps);
     const float day = Smoothstep(-0.12f, 0.12f, sun.y);
@@ -204,16 +204,24 @@ Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
     float transmittance = 1.0f;
     Color scattered(0, 0, 0, 0);
     for (int i = 0; i < steps && transmittance > 0.02f; ++i) {
-        const Math::Vector3 pos = dir * (t0 + (i + 0.5f) * stepLen);
-        const float hFrac = Clamp01((pos.y - settings.cloudHeight) /
-                                    std::max(settings.cloudThickness, 1.0f));
-        Math::Vector3 p = (pos + offset) * 0.008f;
-        p.y *= 2.2f;
-        const float shape = CloudFbm(p + Math::Vector3(0.0f, evolve, 0.0f));
-        const float detail = CloudFbm(p * 3.1f - Math::Vector3(evolve * 0.7f, 0.0f, evolve));
-        const float threshold = 0.88f - std::clamp(settings.cloudCoverage, 0.0f, 1.0f);
-        float density = Smoothstep(threshold, threshold + 0.35f, shape * 0.75f + detail * 0.35f);
-        density *= Smoothstep(0.0f, 0.18f, hFrac) * (1.0f - Smoothstep(0.55f, 1.0f, hFrac));
+        const float dist = t0 + (i + 0.5f) * stepLen;
+        const float hFrac = Clamp01((dist - t0) / std::max(t1 - t0, 1.0f));
+        Math::Vector3 p = dir * 4.2f;
+        p.x += offset.x * 0.004f; p.z += offset.z * 0.004f;
+        p.y += evolve * 0.35f;
+        const Math::Vector3 warp(CloudFbm(p * 0.9f + Math::Vector3(0.0f, evolve, 0.0f)) - 0.5f,
+                                 CloudFbm(p * 0.9f + Math::Vector3(5.2f, 1.3f, 2.8f)) - 0.5f,
+                                 CloudFbm(p * 0.9f + Math::Vector3(1.7f, 9.2f, 4.1f)) - 0.5f);
+        const float cluster = CloudFbm(dir * 1.9f + warp * 0.8f +
+            Math::Vector3(offset.x * 0.0016f, 0.0f, offset.z * 0.0016f));
+        const float clusterMask = Smoothstep(0.54f, 0.74f, cluster);
+        if (clusterMask <= 0.001f) continue;
+        const float shape = CloudFbm(p * 1.55f + warp * 1.6f);
+        const float detail = CloudFbm(p * 4.4f - warp * 2.0f - Math::Vector3(0.0f, evolve * 0.6f, 0.0f));
+        const float threshold = 1.04f - std::clamp(settings.cloudCoverage, 0.0f, 1.0f) * 0.62f;
+        float density = Smoothstep(threshold, threshold + 0.30f, shape * 0.78f + detail * 0.34f);
+        density *= clusterMask * std::sin(3.14159f * hFrac);
+        density = std::pow(density, 1.35f);
         density *= std::clamp(settings.cloudDensity, 0.0f, 3.0f);
         if (density <= 0.001f) continue;
         Color lit = ColorLerp(Color(0.10f, 0.12f, 0.20f, 1.0f),
@@ -224,11 +232,11 @@ Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
                                        Smoothstep(-0.05f, 0.35f, sun.y));
         lit = ColorAdd(lit, ColorScale(sunCol, (0.35f + silver) * day * (0.35f + 0.65f * hFrac)));
         lit = ColorLerp(lit, ColorMul(lit, Color(1.15f, 0.72f, 0.55f, 1.0f)), sunset * 0.7f);
-        const float a = 1.0f - std::exp(-density * stepLen * 0.055f);
+        const float a = 1.0f - std::exp(-density * stepLen * 0.030f);
         scattered = ColorAdd(scattered, ColorScale(lit, transmittance * a));
         transmittance *= 1.0f - a;
     }
-    outAlpha = (1.0f - transmittance) * Smoothstep(0.015f, 0.10f, dir.y);
+    outAlpha = (1.0f - transmittance) * Smoothstep(-0.02f, 0.055f, dir.y);
     if (outAlpha <= 0.001f) return Color(0, 0, 0, 0);
     return ColorScale(scattered, 1.0f / std::max(1.0f - transmittance, 0.001f));
 }
