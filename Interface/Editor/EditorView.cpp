@@ -5407,43 +5407,129 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             ImGui::EndChild();
             ImGui::PopStyleVar();
         } else if (m_WorkspaceMode == WorkspaceMode::Plugins) {
-            // Workspace Mode: Plugins
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * scale, 12.0f * scale));
+            // Workspace Mode: Plugins - grade de cards com abas de categoria.
+            // Interface apenas: nenhum plugin instala de verdade ainda.
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * scale, 12.0f * scale));
             ImGui::BeginChild("##PluginsWorkspaceView", contentSize, false);
-
-            ImGui::TextColored(ImVec4(0.145f, 0.388f, 0.922f, 1.0f), "Gerenciador de Plugins & Extensões");
-            ImGui::Separator();
-            ImGui::Spacing();
 
             struct PluginCard {
                 const char* name;
-                const char* version;
                 const char* desc;
-                bool installed;
+                const char* category; // "2D", "3D" ou "Ferramentas"
+                int motif;            // desenho vetorial do banner
             };
-            static PluginCard plugins[] = {
-                { "Sharp 2D Tilemap Editor", "v1.2.0", "Ferramentas completas de edição de tilemaps e autotiles 2D.", true },
-                { "Sharp 3D Material PBR", "v1.0.4", "Shaders e iluminação baseada em física (PBR) para o renderizador 3D.", true },
-                { "Sharp Audio Synthesis", "v0.9.1", "Sintetizador procedural de áudio para efeitos sonoros em jogos.", false },
-                { "Sharp Network Multiplayer", "v0.8.0", "Pacote de sincronização multiplayer via WebSockets / UDP.", false }
+            static const PluginCard plugins[] = {
+                { "Sharp 2D Tilemap", "Edicao de tilemaps e autotiles 2D.", "2D", 0 },
+                { "Sharp 3D Material PBR", "Materiais e iluminacao fisica para o 3D.", "3D", 1 },
+                { "Sharp Audio Synthesis", "Sintetizador procedural de efeitos sonoros.", "Ferramentas", 2 },
+                { "Sharp Network Multiplayer", "Sincronizacao multiplayer para jogos.", "Ferramentas", 3 },
+                { "Sharp Joystick", "Joystick virtual para jogos exportados.", "Ferramentas", 4 }
             };
+            const int pluginCount = 5;
 
-            for (int i = 0; i < 4; ++i) {
-                ImGui::PushID(i);
-                ImGui::TextColored(ImVec4(0.922f, 0.941f, 0.973f, 1.0f), "%s (%s)", plugins[i].name, plugins[i].version);
-                ImGui::TextDisabled("%s", plugins[i].desc);
-
-                if (plugins[i].installed) {
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.15f, 0.50f, 0.25f, 1.0f));
-                    ImGui::Button("Instalado");
-                    ImGui::PopStyleColor();
-                } else {
-                    if (ImGui::Button("Instalar")) {
-                        plugins[i].installed = true;
-                    }
+            static int s_PluginCategory = 0; // 0 Todos, 1 2D, 2 3D, 3 Ferramentas
+            const char* categories[] = { "Todos", "2D", "3D", "Ferramentas" };
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            for (int c = 0; c < 4; ++c) {
+                if (c > 0) ImGui::SameLine(0.0f, 28.0f * scale);
+                bool active = (s_PluginCategory == c);
+                ImVec2 tp = ImGui::GetCursorScreenPos();
+                ImGui::PushStyleColor(ImGuiCol_Text, active ? ImVec4(0.922f,0.941f,0.973f,1.0f)
+                                                             : ImVec4(0.50f,0.55f,0.64f,1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0,0,0,0));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0,0,0,0));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0,0,0,0));
+                ImVec2 tsz = ImGui::CalcTextSize(categories[c]);
+                if (ImGui::Button(categories[c], ImVec2(tsz.x + 8.0f*scale, 40.0f*scale)))
+                    s_PluginCategory = c;
+                ImGui::PopStyleColor(4);
+                if (active) {
+                    float uy = tp.y + 42.0f * scale;
+                    dl->AddRectFilled(ImVec2(tp.x + 4.0f*scale, uy),
+                                      ImVec2(tp.x + tsz.x + 4.0f*scale, uy + 3.0f*scale),
+                                      IM_COL32(37, 99, 235, 255), 2.0f*scale);
                 }
-                ImGui::Separator();
+            }
+            ImGui::Spacing(); ImGui::Spacing();
+
+            float availW = ImGui::GetContentRegionAvail().x;
+            int cols = (int)(availW / (300.0f * scale));
+            if (cols < 2) cols = 2; if (cols > 5) cols = 5;
+            float gap = 16.0f * scale;
+            float cardW = (availW - gap * (cols - 1)) / cols;
+            float bannerH = cardW * 0.46f;
+            float cardH = bannerH + 136.0f * scale;
+            int col = 0;
+            for (int i = 0; i < pluginCount; ++i) {
+                if (s_PluginCategory != 0 && std::string(plugins[i].category) != categories[s_PluginCategory])
+                    continue;
+                if (col > 0) ImGui::SameLine(0.0f, gap);
+                ImVec2 cp = ImGui::GetCursorScreenPos();
+                ImGui::PushID(i);
+                ImGui::BeginChild("##PluginCard", ImVec2(cardW, cardH), false,
+                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+                ImDrawList* cdl = ImGui::GetWindowDrawList();
+                ImVec2 cmin = cp, cmax(cp.x + cardW, cp.y + cardH);
+                cdl->AddRectFilled(cmin, cmax, IM_COL32(16, 19, 27, 255), 14.0f*scale);
+                cdl->AddRect(cmin, cmax, IM_COL32(52, 60, 78, 255), 14.0f*scale, 0, 1.5f*scale);
+                // Banner vetorial (identidade Sharp, sem imagem externa)
+                ImVec2 bmin = cmin, bmax(cp.x + cardW, cp.y + bannerH);
+                cdl->PushClipRect(bmin, bmax, true);
+                cdl->AddRectFilled(bmin, bmax, IM_COL32(8, 10, 16, 255));
+                cdl->AddCircleFilled(ImVec2(bmax.x - cardW*0.12f, bmin.y + bannerH*0.15f),
+                                     bannerH*0.85f, IM_COL32(37, 99, 235, 70));
+                cdl->AddCircleFilled(ImVec2(bmin.x + cardW*0.10f, bmax.y),
+                                     bannerH*0.55f, IM_COL32(96, 165, 250, 45));
+                ImVec2 ctr((bmin.x+bmax.x)*0.5f, (bmin.y+bmax.y)*0.5f);
+                float r = bannerH * 0.30f;
+                const ImU32 silver = IM_COL32(235, 240, 248, 255);
+                const ImU32 blue = IM_COL32(96, 165, 250, 255);
+                const ImU32 deep = IM_COL32(37, 99, 235, 255);
+                if (plugins[i].motif == 0) { // grade de tiles
+                    for (int gy = -1; gy <= 1; ++gy) for (int gx = -2; gx <= 2; ++gx) {
+                        ImVec2 t(ctr.x + gx*r*0.72f, ctr.y + gy*r*0.72f);
+                        cdl->AddRectFilled(ImVec2(t.x-r*0.30f,t.y-r*0.30f), ImVec2(t.x+r*0.30f,t.y+r*0.30f),
+                                           ((gx+gy)%2==0)?deep:IM_COL32(30,41,59,255), 4.0f*scale);
+                    }
+                } else if (plugins[i].motif == 1) { // esfera de material
+                    cdl->AddCircleFilled(ctr, r, IM_COL32(30,41,59,255));
+                    cdl->AddCircle(ctr, r, silver, 0, 3.0f*scale);
+                    cdl->AddCircleFilled(ImVec2(ctr.x-r*0.35f, ctr.y-r*0.35f), r*0.28f, blue);
+                    cdl->AddEllipse(ctr, ImVec2(r*1.25f, r*0.38f), blue, 0.0f, 0, 3.0f*scale);
+                } else if (plugins[i].motif == 2) { // onda de audio
+                    const float hs[] = {0.35f,0.7f,1.0f,0.55f,0.85f,0.4f,0.65f};
+                    for (int b = 0; b < 7; ++b) {
+                        float x = ctr.x + (b-3)*r*0.42f, h = r*hs[b];
+                        cdl->AddRectFilled(ImVec2(x-r*0.11f,ctr.y-h), ImVec2(x+r*0.11f,ctr.y+h),
+                                           b%2?silver:blue, r*0.11f);
+                    }
+                } else if (plugins[i].motif == 3) { // rede
+                    ImVec2 pts[] = {ctr, ImVec2(ctr.x-r*1.3f,ctr.y-r*0.7f), ImVec2(ctr.x+r*1.3f,ctr.y-r*0.7f),
+                                    ImVec2(ctr.x-r*1.1f,ctr.y+r*0.8f), ImVec2(ctr.x+r*1.1f,ctr.y+r*0.8f)};
+                    for (int k = 1; k < 5; ++k) cdl->AddLine(ctr, pts[k], blue, 3.0f*scale);
+                    for (int k = 0; k < 5; ++k) cdl->AddCircleFilled(pts[k], k?r*0.22f:r*0.30f, k?silver:deep);
+                } else { // joystick
+                    cdl->AddCircle(ctr, r*1.05f, silver, 0, 3.5f*scale);
+                    cdl->AddCircleFilled(ImVec2(ctr.x+r*0.25f, ctr.y-r*0.15f), r*0.42f, deep);
+                    cdl->AddCircleFilled(ImVec2(ctr.x+r*0.25f, ctr.y-r*0.15f), r*0.16f, blue);
+                }
+                cdl->PopClipRect();
+                // Nome, descricao e estado honesto
+                ImGui::SetCursorPos(ImVec2(14.0f*scale, bannerH + 10.0f*scale));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.922f,0.941f,0.973f,1.0f));
+                ImGui::TextUnformatted(plugins[i].name);
+                ImGui::PopStyleColor();
+                ImGui::SetCursorPosX(14.0f*scale);
+                ImGui::PushTextWrapPos(cardW - 14.0f*scale);
+                ImGui::TextDisabled("%s", plugins[i].desc);
+                ImGui::PopTextWrapPos();
+                ImGui::SetCursorPos(ImVec2(14.0f*scale, cardH - 42.0f*scale));
+                ImGui::BeginDisabled(true);
+                ImGui::Button("Em breve", ImVec2(110.0f*scale, 34.0f*scale));
+                ImGui::EndDisabled();
+                ImGui::EndChild();
                 ImGui::PopID();
+                if (++col >= cols) { col = 0; ImGui::Spacing(); }
             }
 
             ImGui::EndChild();
