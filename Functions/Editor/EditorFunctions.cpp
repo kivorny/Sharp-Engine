@@ -590,6 +590,12 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << node->waterFlow[2] << " " << node->waterFoamIntensity << " "
            << node->waterDensity << "\n";
     }
+    if (node->type == "Animacao") {
+        os << "ANIMACAO "
+           << node->animDuration << " "
+           << (node->animLoop ? 1 : 0) << " "
+           << (node->animAutoplay ? 1 : 0) << "\n";
+    }
     if (node->type == "Light3D") {
         os << "LIGHT "
            << node->lightType << " "
@@ -786,6 +792,9 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float lightColor[3]{1.0f, 0.85f, 0.65f};
         float lightRange = 8.0f;
         float lightConeAngle = 45.0f;
+        float animDuration = 5.0f;
+        bool animLoop = true;
+        bool animAutoplay = false;
     };
 
     std::vector<NodeData> rawNodes;
@@ -936,6 +945,13 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
                     nd.waterDensity = 1.0f;
                 }
             }
+        } else if (tag == "ANIMACAO" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            int loop = 1, autoplay = 0;
+            if (iss >> nd.animDuration >> loop >> autoplay) {
+                nd.animLoop = (loop != 0);
+                nd.animAutoplay = (autoplay != 0);
+            }
         } else if (tag == "LIGHT" && !rawNodes.empty()) {
             auto& nd = rawNodes.back();
             if (!(iss >> nd.lightType >> nd.lightIntensity
@@ -1013,6 +1029,9 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         for (int i = 0; i < 3; ++i) node->lightColor[i] = nd.lightColor[i];
         node->lightRange = nd.lightRange;
         node->lightConeAngle = nd.lightConeAngle;
+        node->animDuration = nd.animDuration;
+        node->animLoop = nd.animLoop;
+        node->animAutoplay = nd.animAutoplay;
         if (nd.hasSky) {
             node->hasSkySettings = true;
             node->skyEnabled = nd.skyEnabled;
