@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Logo/logo.png" alt="Sharp Engine" width="160">
+  <img src="Logo/logo.png" alt="Sharp Engine" width="180">
 </p>
 
 <h1 align="center">Sharp Engine</h1>
@@ -7,151 +7,205 @@
 <p align="center"><em>Precisão. Velocidade. Simplicidade.</em></p>
 
 <p align="center">
-  <a href="https://github.com/kivorny/Sharp-Engine/actions/workflows/desktop.yml">
-    <img src="https://github.com/kivorny/Sharp-Engine/actions/workflows/desktop.yml/badge.svg" alt="Desktop Build and Tests">
-  </a>
   <a href="https://github.com/kivorny/Sharp-Engine/actions/workflows/android.yml">
     <img src="https://github.com/kivorny/Sharp-Engine/actions/workflows/android.yml/badge.svg" alt="Android APK Build">
   </a>
 </p>
 
-Sharp Engine é uma engine de jogos C++20 com editor integrado, suporte a jogos
-2D e 3D e um núcleo Rust dedicado a operações paralelas. O projeto oferece
-renderização por software e OpenGL ES 3, scripting e ferramentas de exportação
-para desenvolver, testar e publicar projetos.
+A **Sharp Engine** é uma engine de jogos **2D e 3D** da **Kivorny**, feita em
+**C++20**, **Android-first** e pensada para criar o jogo inteiro no celular:
+criar o projeto, montar as cenas, escrever os scripts, testar e exportar o
+APK — tudo dentro da própria Engine, sem PC e sem ferramentas externas.
 
-## Índice
+A proposta é direta: **potência no nível das engines grandes, leveza e
+facilidade no uso, e Simplicidade em tudo**. Nada de editor complicado: o que
+você precisa está na tela, e o que não precisa não atrapalha.
 
-- [Recursos](#recursos)
-- [Plataformas](#plataformas)
-- [Pré-requisitos](#pré-requisitos)
-- [Compilação no Linux](#compilação-no-linux)
-- [Compilação no Android](#compilação-no-android)
-- [Executáveis](#executáveis)
-- [Testes](#testes)
-- [Estrutura do projeto](#estrutura-do-projeto)
-- [Status](#status)
+> **Status:** em desenvolvimento (`0.1.0-alpha`). Ainda não há lançamento
+> público. Quando houver, o público terá acesso ao **aplicativo instalável**
+> da Engine — não ao código-fonte.
 
-## Recursos
+## Identidade
 
-- **Jogos 2D e 3D:** matemática, transformações, física, colisão, cenas,
-  materiais, iluminação e modelos OBJ com MTL (`map_Kd`, `map_Pm`, `map_Pr`),
-  STL, PLY e glTF 2.0 (.gltf/.glb).
-- **Renderização:** renderizador por software e renderizador OpenGL ES 3,
-  framebuffer, texturas, profundidade e câmeras 2D/3D.
-- **Editor integrado:** Project Hub, hierarquia de cenas, inspetor, viewports,
-  console, gerenciamento de arquivos e Dear ImGui.
-- **World Streaming:** o viewport 3D divide o mundo em regiões de 128 unidades,
-  mantém uma área próxima e um cone à frente da câmera carregados, pré-carrega
-  regiões adiante e descarrega meshes CPU/GPU distantes depois de um período de
-  cache. A hierarquia da cena permanece intacta; o orçamento de 16–128 MiB
-  considera também os buffers GPU residentes. O streaming é usado pelo editor
-  e não é vinculado automaticamente aos projetos exportados.
-- **Ambiente 3D:** céu, sol, estrelas, luzes pontuais e água configurável.
-- **ShScripts:** linguagem de scripts com lexer, parser, AST, runtime C++ e
-  transpilação/exportação para C++.
-- **Projetos e assets:** projetos `project.sharp`, cenas `.shcn`, scripts
-  `.shscripts` e recursos em `Assets/`.
-- **Rust Core:** biblioteca estática construída pelo Cargo com suporte paralelo
-  baseado em Rayon.
+Tudo preto. Um grande **S** contornado funciona como a única janela da logo:
+dentro dele aparece uma **pantera prateada facetada**, com o **olho azul**.
+Essa identidade — preto, prata e azul — é a mesma da tela principal, dos hubs
+e do editor.
 
-## Plataformas
+A abertura da Engine segue a mesma ideia: em tela preta, as facetas da logo
+se montam até formar o S com a pantera, com um brilho azul, e o nome
+**SHARP ENGINE** aparece em prata e azul.
 
-- **Linux:** desktop e modo headless; X11 é detectado opcionalmente pelo CMake.
-- **Android:** NativeActivity, EGL, OpenGL ES 3 e ABI `arm64-v8a`.
-- **Windows:** planejado; a infraestrutura atual é voltada principalmente a Linux
-  e Android.
+## Como a Engine funciona
 
-## Pré-requisitos
+- **Landscape 16:9:** a Engine é um aplicativo em modo paisagem, do início ao
+  editor.
+- **Um projeto, 2D + 3D juntos:** não existem templates de projeto. Todo
+  projeto já nasce 2D + 3D, e você usa os dois no mesmo editor.
+- **Sem poluir a galeria:** ao criar um projeto, a Engine cria
+  automaticamente o arquivo `.nomedia` na pasta dele, para as imagens do
+  projeto não aparecerem na galeria do celular. Projetos antigos também
+  ganham o arquivo ao serem abertos.
 
-### Desktop
+### Arquivos do projeto
 
-- CMake 3.16 ou superior
-- Compilador C++20
-- Rust e Cargo
-- Acesso ao crates.io
+| Arquivo/pasta | O que é |
+| --- | --- |
+| `project.sharp` | Arquivo do projeto (nome, pacote, versão, permissões e opções do jogo) |
+| `Scenes/*.shcn` | Cenas do jogo |
+| `Scripts/*.shscripts` | Scripts em **ShScripts**, a linguagem da Engine |
+| `Assets/` | Recursos do jogo (modelos, imagens e outros arquivos) |
+| `icon.png` | Ícone do jogo, escolhido na criação do projeto |
 
-### Linux
+## Tela principal e hubs
 
-Dependências típicas em distribuições baseadas em Debian/Ubuntu:
+- **Tela principal** na identidade preto/prata/azul, com busca e engrenagem de
+  configurações ao lado.
+- **Criar Projeto:** nome do projeto e envio da logo do jogo direto da
+  galeria do celular. Sem escolha de template — todo projeto é 2D + 3D.
+- **Excluir:** você escolhe entre só tirar o projeto da lista ou excluir tudo
+  do disco. A opção segura já vem selecionada.
+- **Configurações:** tamanho da interface ajustável (de 0,70x a 1,50x, vale
+  para a Engine inteira), manutenção e informações sobre a Engine.
+- Os hubs ficam travados no centro da tela e foram feitos para o toque.
 
-```bash
-sudo apt-get update
-sudo apt-get install cmake build-essential rustc cargo libx11-dev
-```
+## Editor
 
-X11 é opcional. O binário pode ser compilado sem `libx11-dev`, quando disponível.
+O editor mantém o layout simples de sempre, com as cores da nova identidade:
 
-### Android
+- **Árvore de cena** com ícones por tipo de node, em tamanho confortável para
+  o dedo.
+- **Viewport 2D e 3D** no mesmo projeto, com ferramentas de transformação
+  (mover, girar e escala) e gizmos coloridos por eixo: X vermelho, Y verde e
+  Z azul.
+- **Inspetor** que só ativa quando um node é selecionado. Ao abrir ou criar
+  um projeto, nada vem selecionado.
+- **Painel inferior** com **Arquivos**, **Console** e **Animação**.
+- **Gerenciador de arquivos do projeto** com busca, caminho navegável,
+  alternância entre grade e lista e atalhos para Raiz, Assets, Scenes e
+  Scripts.
+- **Play** para testar o jogo dentro do editor, com joysticks de teste. Os
+  joysticks são só do teste no editor: **não vão no jogo exportado**.
 
-- JDK 17
-- Android SDK
-- Android NDK 25.2.9519653
-- CMake 3.22.1
-- Rust com o target `aarch64-linux-android`
+### Nodes
 
-## Compilação no Linux
+Entre os nodes disponíveis estão:
 
-```bash
-cmake -S . -B build
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-```
+- **Cena2D / Cena3D** e **Node2D / Node3D** para organizar a cena. No editor,
+  os nodes aparecem de verdade no viewport: o Node3D mostra os eixos X/Y/Z e
+  a Camera3D mostra o corpo e o cone de visão. Esses marcadores são só do
+  editor e não aparecem no jogo.
+- **Camera2D / Camera3D** — a câmera do jogo. No jogo exportado, a visão
+  parte da Camera3D da cena.
+- **Objeto 3D** — modelos importados (veja abaixo).
+- **Water3D** — água 3D com ondas, espuma, brilho do sol e interação no
+  Play: objetos geram ondulações e flutuam ou afundam conforme a massa.
+- **Sun** — o sol da cena, com disco, coroa e um feixe de luz volumétrico
+  localizado, como a luz entrando por uma abertura: parte iluminada e parte
+  em sombra bem separadas, sem clarear a tela inteira.
+- **Light3D** — luz pontual ou spot (até 8 luzes), visível no editor com
+  lâmpada e cone de direção. Ainda sem sombras.
+- **Animação** — node de animação disponível **tanto no 2D quanto no 3D**,
+  com duração, loop e autoplay configuráveis no inspetor e ícone próprio.
 
-Para gerar apenas um executável:
+### Importar modelos 3D
 
-```bash
-cmake --build build --target SharpEngineApp
-```
+Ao importar um modelo, ele entra na cena selecionada — e se ainda não houver
+cena, a Engine cria uma. O modelo começa como um node **Objeto 3D**, e suas
+partes viram nodes filhos dele; se o modelo tiver esqueleto, ele aparece ali
+também. Cancelar fecha a prévia sem mudar nada.
 
-O Rust Core é compilado automaticamente pelo CMake antes dos targets que dependem
-dele.
+### Painel de Animação
 
-## Compilação no Android
+O painel de Animação, na parte inferior do editor, é a timeline do node de
+Animação:
 
-```bash
-export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/25.2.9519653"
-./gradlew assembleRelease
-```
+- Com um **node de Animação selecionado**, ele mostra os controles de
+  play/pause/stop, o tempo, a régua da timeline com playhead arrastável e as
+  trilhas de Posição, Rotação e Escala. A duração e o loop vêm do próprio
+  node.
+- **Sem node de Animação selecionado**, a timeline some do painel e aparece
+  uma mensagem pedindo para selecionar um node de Animação.
+- Os keyframes em si ainda estão em desenvolvimento; o botão de keyframe
+  fica desabilitado até o sistema existir de verdade.
 
-O APK fica em `Platform/Android/build/outputs/apk/release/`.
+## Hub do Projeto
 
-## Executáveis
+No menu do editor, o hub **Projeto** reúne a identidade e as opções do jogo,
+em três abas:
 
-Após a compilação no Linux:
+- **Geral** — nome do app, nome do pacote, versão e código de versão.
+- **Permissões** — as permissões Android do jogo (31 opções). O jogo
+  exportado só pede as permissões que você marcar aqui; se não marcar
+  nenhuma, ele não pede nenhuma.
+- **Opções do jogo** — opções que o seu jogo pode usar. A primeira é o
+  **World Streaming**, que vem **desligado por padrão** e só funciona se você
+  ativar aqui: desligado, o jogo carrega tudo de uma vez; ligado, carrega
+  por partes conforme a câmera se move.
 
-- `build/SharpEngineApp` - aplicação principal da engine/editor.
-- `build/SharpEngineProjectHub` - gerenciador de projetos.
-- `build/SharpEngineSandbox2D` - sandbox para testes 2D.
+Tudo isso fica salvo no `project.sharp`.
 
-## Testes
+## Exportar o jogo
 
-Os testes desktop são registrados no CTest:
+O hub **Export** segue o fluxo: escolher a plataforma, escolher o formato,
+acompanhar o progresso com o terminal interno e salvar o arquivo onde
+quiser no celular.
 
-```bash
-ctest --test-dir build --output-on-failure
-```
+### Android (APK) — direto no celular
 
-O núcleo Rust pode ser testado separadamente:
+A exportação para Android funciona **só com a Engine instalada**: sem
+Termux, sem PC e sem nenhuma ferramenta externa. A Engine monta o APK do
+seu jogo por dentro, já com o ícone do projeto, o nome, o pacote e as
+permissões que você configurou. É só instalar e jogar: o jogo abre direto na
+sua cena, sem tela do editor, sem grade, sem marcadores e sem joysticks.
 
-```bash
-cargo test --manifest-path Engine/RustCore/Cargo.toml
-```
+- Formato atual no celular: **APK** (Android 7 ou mais novo).
+- **AAB ainda não é gerado dentro da Engine.** Por enquanto, exporte em APK;
+  a própria Engine avisa isso se você tentar o AAB.
 
-## Estrutura do projeto
+### Transpilação para C++
+
+A Sharp Engine também pega as **cenas e os scripts `.shscripts` e transforma
+em C++** (`GeneratedProject.cpp`), para compilar o jogo como código nativo
+nos builds de desktop/CI. É o caminho que mantém a Sharp diferente: no
+celular, o APK sai direto da Engine; no desktop/CI, o jogo vira código C++
+de verdade.
+
+## Planos
+
+Itens decididos, mas **ainda não lançados**:
+
+- **Versões Free e Pro**, com plugins pagos.
+- **AAB** gerado dentro da Engine.
+- **Keyframes** no sistema de animação.
+- Plugin de joystick para quem quiser controles prontos no jogo exportado.
+- Suporte a Windows.
+
+## Tecnologia
+
+- **C++20** como linguagem principal, com núcleo Rust para computação
+  paralela.
+- **Android** como plataforma principal (arm64-v8a, OpenGL ES 3), com builds
+  de desktop/Linux usados no desenvolvimento e nos testes.
+- Renderização por software e por GPU, física e colisão 2D/3D, materiais e
+  iluminação.
+- **ShScripts**, linguagem de scripts própria da Engine (arquivos
+  `.shscripts`).
+
+## Estrutura do repositório
 
 ```text
-.github/      Workflows de desktop e Android
 Engine/       Núcleo 2D/3D, cenas, scripting e Rust Core
-examples/     Aplicações e sandboxes de exemplo
 Functions/    Projetos, ferramentas do editor e exportação
-Interface/    Editor, Project Hub, renderização ImGui e Dear ImGui
+Interface/    Tela principal, hubs e editor
 Platform/     Integração Android
-tests/        Testes C++ e auxiliares
-Logo/         Identidade visual do projeto
+Logo/         Identidade visual (logo e ícones)
+examples/     Exemplos e sandboxes
+tests/        Testes
+.github/      Workflows de build (Android e desktop)
 ```
 
-## Status
+---
 
-**Alpha** (`0.1.0-alpha`). O núcleo principal permanece em C++20, com Rust
-integrado para computação paralela e novas interfaces e ferramentas em evolução.
+**Sharp Engine** é um projeto da **Kivorny** — *Precisão. Velocidade.
+Simplicidade.*
