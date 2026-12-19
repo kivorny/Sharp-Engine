@@ -913,6 +913,7 @@ void EditorView::EnsureSceneNodeIcons() {
         {"posicao", "Functions/Editor/Tools/images nodes/3D/Position.svg"},
         {"rotacao", "Functions/Editor/Tools/images nodes/3D/Rotation.svg"},
         {"escala", "Functions/Editor/Tools/images nodes/3D/Scale.svg"},
+        {"animacao", "Functions/Editor/Tools/images nodes/Animation.svg"},
     };
     for (const auto& icon : icons) {
         if (m_SceneNodeIconIDs.contains(icon.key)) continue;
@@ -3824,6 +3825,9 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         iconKey = "light";
                     } else if (type == "MeshInstance3D") {
                         iconKey = "mesh";
+                    } else if (type == "AnimationPlayer" || type == "Animation" ||
+                               type == "AnimationNode" || type == "Animacao") {
+                        iconKey = "animacao";
                     }
                     if (iconKey) {
                         const auto found = m_SceneNodeIconIDs.find(iconKey);
@@ -3892,18 +3896,27 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     }
 
                     ImGui::SetCursorScreenPos(cursorAfterTree);
-                    const float iconSize = (touchLayout ? 40.0f : 27.0f) * scale;
-                    const ImVec2 iconMin(treeLabelX + (touchLayout ? 12.0f : 10.0f) * scale,
+                    // Icone contido na linha: menor que a altura da
+                    // linha (com folga), para nao invadir o node de
+                    // cima/baixo. A linha de toque continua alta.
+                    const float rowHeight = rowMax.y - rowMin.y;
+                    const float iconSize = std::min(
+                        (touchLayout ? 26.0f : 20.0f) * scale,
+                        std::max(12.0f * scale, rowHeight - 10.0f * scale));
+                    const ImVec2 iconMin(treeLabelX + 6.0f * scale,
                                          rowCenter - iconSize * 0.5f);
                     const ImTextureID nodeIcon = iconForType(node->type);
                     if (nodeIcon != 0) {
-                        ImGui::GetWindowDrawList()->AddImageRounded(
+                        ImDrawList* iconDrawList = ImGui::GetWindowDrawList();
+                        iconDrawList->PushClipRect(rowMin, rowMax, true);
+                        iconDrawList->AddImageRounded(
                             nodeIcon, iconMin, ImVec2(iconMin.x + iconSize, iconMin.y + iconSize),
                             ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE,
-                            5.0f * scale);
+                            4.0f * scale);
+                        iconDrawList->PopClipRect();
                     }
                     ImGui::SetCursorScreenPos(cursorAfterTree);
-                    const ImVec2 textPos(iconMin.x + iconSize + (touchLayout ? 16.0f : 12.0f) * scale,
+                    const ImVec2 textPos(iconMin.x + iconSize + 10.0f * scale,
                                          rowCenter - ImGui::GetFontSize() * 0.5f);
                     ImDrawList* rowDrawList = ImGui::GetWindowDrawList();
                     rowDrawList->PushClipRect(rowMin, rowMax, true);
@@ -4327,6 +4340,11 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 iconKey = "light";
             } else if (selected->type == "MeshInstance3D") {
                 iconKey = "mesh";
+            } else if (selected->type == "AnimationPlayer" ||
+                       selected->type == "Animation" ||
+                       selected->type == "AnimationNode" ||
+                       selected->type == "Animacao") {
+                iconKey = "animacao";
             }
             if (iconKey) {
                 const auto icon = m_SceneNodeIconIDs.find(iconKey);
@@ -4891,15 +4909,64 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                         dl->AddRect(ImVec2(x, y), ImVec2(x + btn, y + btn),
                                     IM_COL32(255, 255, 255, 220), 8.0f * scale, 0,
                                     2.0f * scale);
-                    const auto icon = m_SceneNodeIconIDs.find(modes[i].icon);
-                    if (icon != m_SceneNodeIconIDs.end()) {
-                        const float inset = 7.0f * scale;
-                        dl->AddImage(icon->second, ImVec2(x + inset, y + inset),
-                                     ImVec2(x + btn - inset, y + btn - inset));
-                    } else {
-                        const ImVec2 ts = ImGui::CalcTextSize(modes[i].fallback);
-                        dl->AddText(ImVec2(x + (btn - ts.x) * 0.5f, y + (btn - ts.y) * 0.5f),
-                                    IM_COL32(255, 255, 255, 240), modes[i].fallback);
+                    // Icones desenhados em vetor, centrados no botao.
+                    // Os SVGs antigos tinham o desenho pequeno e
+                    // descentrado dentro da textura (print do Theo).
+                    {
+                        const ImVec2 c(x + btn * 0.5f, y + btn * 0.5f);
+                        const float r = btn * 0.30f;
+                        const float th = std::max(2.0f, 3.0f * scale);
+                        const ImU32 colX = IM_COL32(239, 68, 68, 255);
+                        const ImU32 colY = IM_COL32(34, 197, 94, 255);
+                        const ImU32 colZ = IM_COL32(59, 130, 246, 255);
+                        const ImU32 colW = IM_COL32(235, 240, 248, 255);
+                        dl->PushClipRect(ImVec2(x, y), ImVec2(x + btn, y + btn), true);
+                        auto arrow = [&](ImVec2 from, ImVec2 to, ImU32 col) {
+                            dl->AddLine(from, to, col, th);
+                            const float dx = to.x - from.x;
+                            const float dy = to.y - from.y;
+                            const float len = std::sqrt(dx * dx + dy * dy);
+                            if (len < 1.0f) return;
+                            const ImVec2 dir(dx / len, dy / len);
+                            const ImVec2 perp(-dir.y, dir.x);
+                            const float ah = r * 0.42f;
+                            const ImVec2 base(to.x - dir.x * ah, to.y - dir.y * ah);
+                            dl->AddTriangleFilled(
+                                to,
+                                ImVec2(base.x + perp.x * ah * 0.55f, base.y + perp.y * ah * 0.55f),
+                                ImVec2(base.x - perp.x * ah * 0.55f, base.y - perp.y * ah * 0.55f),
+                                col);
+                        };
+                        if (i == 0) {
+                            // Mover: eixos X (vermelho), Y (verde), Z (azul).
+                            arrow(c, ImVec2(c.x + r, c.y), colX);
+                            arrow(c, ImVec2(c.x, c.y - r), colY);
+                            arrow(c, ImVec2(c.x - r * 0.72f, c.y + r * 0.72f), colZ);
+                            dl->AddCircleFilled(c, th * 0.9f, colW, 12);
+                        } else if (i == 1) {
+                            // Girar: seta circular.
+                            dl->PathArcTo(c, r * 0.82f, 0.6f, 5.5f, 28);
+                            dl->PathStroke(colW, 0, th);
+                            const ImVec2 tip(c.x + r * 0.82f * std::cos(0.6f),
+                                             c.y + r * 0.82f * std::sin(0.6f));
+                            dl->AddTriangleFilled(
+                                ImVec2(tip.x + r * 0.28f, tip.y - r * 0.10f),
+                                ImVec2(tip.x - r * 0.30f, tip.y - r * 0.34f),
+                                ImVec2(tip.x - r * 0.06f, tip.y + r * 0.38f),
+                                colY);
+                            dl->AddCircleFilled(c, th * 0.8f, colW, 12);
+                        } else {
+                            // Escala: quadrado com setas nos cantos.
+                            const float q = r * 0.58f;
+                            dl->AddRect(ImVec2(c.x - q, c.y - q), ImVec2(c.x + q, c.y + q),
+                                        colW, 2.0f * scale, 0, th);
+                            arrow(ImVec2(c.x + q * 0.4f, c.y - q * 0.4f),
+                                  ImVec2(c.x + r, c.y - r), colX);
+                            arrow(ImVec2(c.x - q * 0.4f, c.y + q * 0.4f),
+                                  ImVec2(c.x - r, c.y + r), colZ);
+                            dl->AddCircleFilled(c, th * 0.8f, colY, 12);
+                        }
+                        dl->PopClipRect();
                     }
                     x += btn + spacing;
                 }
@@ -5541,10 +5608,193 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 }
             }
         } else if (m_ActiveBottomTab == BottomBarTab::Animation) {
-            ImGui::Text("Linha do Tempo de Animações");
-            ImGui::TextDisabled("Nenhum nó de animação selecionado na cena.");
-            static float currentFrame = 0.0f;
-            ImGui::SliderFloat("Frame", &currentFrame, 0.0f, 60.0f, "%.0f");
+            // Painel de Animação: ainda não existe sistema de animação
+            // (sem tracks/keyframes no modelo de dados). O painel mostra
+            // a timeline e o playhead funcionando localmente e estados
+            // vazios honestos - nada aqui finge salvar keyframe.
+            const ImVec4 kSilver(0.922f, 0.941f, 0.973f, 1.0f);
+            const ImVec4 kMuted(0.502f, 0.549f, 0.635f, 1.0f);
+            const ImVec4 kEyeBlue(0.145f, 0.388f, 0.922f, 1.0f);
+            const ImVec4 kLightBlue(0.376f, 0.647f, 0.980f, 1.0f);
+            static float s_AnimTime = 0.0f;      // segundos
+            static bool s_AnimPlaying = false;
+            constexpr float kAnimDuration = 5.0f; // segundos na regua
+            if (s_AnimPlaying) {
+                s_AnimTime += io.DeltaTime;
+                if (s_AnimTime >= kAnimDuration) {
+                    s_AnimTime = kAnimDuration;
+                    s_AnimPlaying = false;
+                }
+            }
+            auto selected = m_Functions.GetSelectedNode();
+
+            // Barra: play / pause / stop + tempo + node selecionado
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float btn = 48.0f * scale;
+            auto transportBtn = [&](const char* id, int kind, bool active) {
+                ImVec2 p = ImGui::GetCursorScreenPos();
+                bool clicked = ImGui::InvisibleButton(id, ImVec2(btn, btn));
+                bool hovered = ImGui::IsItemHovered();
+                dl->AddRectFilled(p, ImVec2(p.x + btn, p.y + btn),
+                    active ? IM_COL32(13, 27, 56, 255)
+                           : (hovered ? IM_COL32(18, 24, 38, 255) : IM_COL32(8, 10, 16, 255)),
+                    10.0f * scale);
+                dl->AddRect(p, ImVec2(p.x + btn, p.y + btn),
+                    active ? IM_COL32(37, 99, 235, 255) : IM_COL32(48, 58, 74, 200),
+                    10.0f * scale, 0, active ? 1.6f * scale : 1.0f * scale);
+                const ImVec2 c(p.x + btn * 0.5f, p.y + btn * 0.5f);
+                const float r = btn * 0.22f;
+                if (kind == 0) { // play: triangulo
+                    dl->AddTriangleFilled(ImVec2(c.x - r * 0.7f, c.y - r),
+                                          ImVec2(c.x - r * 0.7f, c.y + r),
+                                          ImVec2(c.x + r, c.y),
+                                          IM_COL32(96, 165, 250, 255));
+                } else if (kind == 1) { // pause: duas barras
+                    dl->AddRectFilled(ImVec2(c.x - r, c.y - r),
+                                      ImVec2(c.x - r * 0.25f, c.y + r),
+                                      IM_COL32(235, 240, 248, 255), 2.0f * scale);
+                    dl->AddRectFilled(ImVec2(c.x + r * 0.25f, c.y - r),
+                                      ImVec2(c.x + r, c.y + r),
+                                      IM_COL32(235, 240, 248, 255), 2.0f * scale);
+                } else { // stop: quadrado
+                    dl->AddRectFilled(ImVec2(c.x - r * 0.85f, c.y - r * 0.85f),
+                                      ImVec2(c.x + r * 0.85f, c.y + r * 0.85f),
+                                      IM_COL32(235, 240, 248, 255), 3.0f * scale);
+                }
+                return clicked;
+            };
+            if (transportBtn("##AnimPlay", 0, s_AnimPlaying)) {
+                if (s_AnimTime >= kAnimDuration) s_AnimTime = 0.0f;
+                s_AnimPlaying = true;
+            }
+            ImGui::SameLine(0.0f, 8.0f * scale);
+            if (transportBtn("##AnimPause", 1, !s_AnimPlaying && s_AnimTime > 0.0f))
+                s_AnimPlaying = false;
+            ImGui::SameLine(0.0f, 8.0f * scale);
+            if (transportBtn("##AnimStop", 2, false)) {
+                s_AnimPlaying = false;
+                s_AnimTime = 0.0f;
+            }
+            ImGui::SameLine(0.0f, 16.0f * scale);
+            ImGui::BeginGroup();
+            char timeBuf[64];
+            std::snprintf(timeBuf, sizeof(timeBuf), "%.2fs / %.2fs",
+                          s_AnimTime, kAnimDuration);
+            ImGui::TextColored(kSilver, "%s", timeBuf);
+            if (selected) {
+                ImGui::TextColored(kLightBlue, "%s", selected->name.c_str());
+                ImGui::SameLine(0.0f, 8.0f * scale);
+                ImGui::TextColored(kMuted, "%s", selected->type.c_str());
+            } else {
+                ImGui::TextColored(kMuted, "Selecione um node");
+            }
+            ImGui::EndGroup();
+
+            // Adicionar keyframe: sem sistema de animacao ainda, fica
+            // desabilitado de verdade (nao finge que salvou).
+            const float addW = 190.0f * scale;
+            ImGui::SameLine(std::max(ImGui::GetCursorPosX(),
+                ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - addW));
+            ImGui::BeginDisabled();
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+            ImGui::Button("+ Keyframe", ImVec2(addW, btn));
+            ImGui::PopStyleColor(2);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Keyframes ainda nao existem na Engine.");
+
+            ImGui::Spacing();
+
+            // Timeline: rotulos a esquerda, regua + tracks a direita.
+            const float labelW = 130.0f * scale;
+            const float rulerH = 30.0f * scale;
+            const float trackH = 36.0f * scale;
+            const char* trackNames[3] = {"Posição", "Rotação", "Escala"};
+            const ImVec2 tlPos = ImGui::GetCursorScreenPos();
+            const float tlW = ImGui::GetContentRegionAvail().x;
+            const float tlH = rulerH + trackH * 3.0f;
+            const float laneX = tlPos.x + labelW;
+            const float laneW = std::max(60.0f * scale, tlW - labelW);
+            auto timeToX = [&](float t) {
+                return laneX + laneW * (t / kAnimDuration);
+            };
+
+            // Fundo e separadores
+            dl->AddRectFilled(tlPos, ImVec2(tlPos.x + tlW, tlPos.y + tlH),
+                              IM_COL32(5, 7, 12, 255), 10.0f * scale);
+            dl->AddRect(tlPos, ImVec2(tlPos.x + tlW, tlPos.y + tlH),
+                        IM_COL32(48, 58, 74, 200), 10.0f * scale);
+            dl->AddLine(ImVec2(laneX, tlPos.y), ImVec2(laneX, tlPos.y + tlH),
+                        IM_COL32(48, 58, 74, 200), 1.0f * scale);
+            dl->AddLine(ImVec2(tlPos.x, tlPos.y + rulerH),
+                        ImVec2(tlPos.x + tlW, tlPos.y + rulerH),
+                        IM_COL32(48, 58, 74, 200), 1.0f * scale);
+            for (int i = 0; i < 3; ++i) {
+                const float y = tlPos.y + rulerH + trackH * static_cast<float>(i);
+                if (i > 0)
+                    dl->AddLine(ImVec2(tlPos.x, y), ImVec2(tlPos.x + tlW, y),
+                                IM_COL32(27, 34, 48, 255), 1.0f * scale);
+                const ImVec2 ts = ImGui::CalcTextSize(trackNames[i]);
+                dl->AddText(ImVec2(tlPos.x + 14.0f * scale,
+                                   y + (trackH - ts.y) * 0.5f),
+                            selected ? IM_COL32(235, 240, 248, 255)
+                                     : IM_COL32(128, 140, 162, 255),
+                            trackNames[i]);
+            }
+
+            // Regua: segundos inteiros com rotulo, meios segundos sem.
+            for (int half = 0; half <= 10; ++half) {
+                const float t = static_cast<float>(half) * 0.5f;
+                const float x = timeToX(t);
+                const bool whole = (half % 2 == 0);
+                dl->AddLine(ImVec2(x, tlPos.y + rulerH),
+                            ImVec2(x, tlPos.y + tlH),
+                            whole ? IM_COL32(27, 34, 48, 255)
+                                  : IM_COL32(16, 20, 30, 255),
+                            1.0f * scale);
+                dl->AddLine(ImVec2(x, tlPos.y + rulerH - (whole ? 10.0f : 6.0f) * scale),
+                            ImVec2(x, tlPos.y + rulerH),
+                            IM_COL32(128, 140, 162, 255), 1.0f * scale);
+                if (whole) {
+                    char secBuf[16];
+                    std::snprintf(secBuf, sizeof(secBuf), "%ds", half / 2);
+                    const ImVec2 ts = ImGui::CalcTextSize(secBuf);
+                    const float tx = std::clamp(x - ts.x * 0.5f, laneX + 2.0f * scale,
+                                                tlPos.x + tlW - ts.x - 2.0f * scale);
+                    dl->AddText(ImVec2(tx, tlPos.y + 4.0f * scale),
+                                IM_COL32(128, 140, 162, 255), secBuf);
+                }
+            }
+
+            // Estado vazio honesto no meio das tracks
+            const char* emptyText = selected ? "Sem keyframes"
+                                             : "Selecione um node";
+            const ImVec2 ets = ImGui::CalcTextSize(emptyText);
+            dl->AddText(ImVec2(laneX + (laneW - ets.x) * 0.5f,
+                               tlPos.y + rulerH + (trackH * 3.0f - ets.y) * 0.5f),
+                        IM_COL32(128, 140, 162, 255), emptyText);
+
+            // Playhead arrastavel (area de toque = regua + tracks)
+            ImGui::SetCursorScreenPos(ImVec2(laneX, tlPos.y));
+            ImGui::InvisibleButton("##AnimTimelineScrub", ImVec2(laneW, tlH));
+            if (ImGui::IsItemActive()) {
+                const float frac = std::clamp(
+                    (io.MousePos.x - laneX) / laneW, 0.0f, 1.0f);
+                s_AnimTime = frac * kAnimDuration;
+                s_AnimPlaying = false;
+            }
+            const float headX = timeToX(s_AnimTime);
+            dl->AddLine(ImVec2(headX, tlPos.y), ImVec2(headX, tlPos.y + tlH),
+                        IM_COL32(37, 99, 235, 255), 2.0f * scale);
+            dl->AddTriangleFilled(
+                ImVec2(headX - 7.0f * scale, tlPos.y),
+                ImVec2(headX + 7.0f * scale, tlPos.y),
+                ImVec2(headX, tlPos.y + 12.0f * scale),
+                IM_COL32(96, 165, 250, 255));
+            ImGui::SetCursorScreenPos(ImVec2(tlPos.x, tlPos.y + tlH + 6.0f * scale));
+            ImGui::Dummy(ImVec2(1.0f, 1.0f));
+            (void)kEyeBlue;
         }
     }
     ImGui::EndChild();

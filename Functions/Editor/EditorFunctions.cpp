@@ -1104,6 +1104,15 @@ bool EditorFunctions::LoadProject(const std::string& projectPath) {
     m_CurrentProject.path = m_ProjectPath;
     m_IsProjectLoaded = true;
 
+    // .nomedia: garante em projetos antigos tambem (idempotente).
+    {
+        std::error_code nomediaEc;
+        const fs::path nomediaPath = fs::path(m_ProjectPath) / ".nomedia";
+        if (!fs::exists(nomediaPath, nomediaEc)) {
+            std::ofstream nomedia(nomediaPath, std::ios::binary | std::ios::trunc);
+        }
+    }
+
     // Check if scene.sharp exists
     fs::path sceneFile = fs::path(m_ProjectPath) / "scene.sharp";
     if (fs::exists(sceneFile, ec)) {

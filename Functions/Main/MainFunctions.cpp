@@ -346,6 +346,11 @@ bool MainFunctions::CreateNewProject(
         fs::create_directories(projPath / "Scenes");
         fs::create_directories(projPath / "Scripts");
 
+        // .nomedia: imagens do projeto nao aparecem na galeria do usuario.
+        {
+            std::ofstream nomedia(projPath / ".nomedia", std::ios::binary | std::ios::trunc);
+        }
+
         // Create ProjectInfo - unified 2D & 3D (like Godot: both 2D and 3D are always natively available)
         ProjectInfo info;
         info.name = name;
