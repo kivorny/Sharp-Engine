@@ -595,6 +595,13 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << node->animDuration << " "
            << (node->animLoop ? 1 : 0) << " "
            << (node->animAutoplay ? 1 : 0) << "\n";
+        for (const auto& key : node->animKeyframes) {
+            os << "KEYFRAME " << key.time
+               << " " << key.position[0] << " " << key.position[1] << " " << key.position[2]
+               << " " << key.rotation[0] << " " << key.rotation[1] << " " << key.rotation[2]
+               << " " << key.scale[0] << " " << key.scale[1] << " " << key.scale[2]
+               << "\n";
+        }
     }
     if (node->type == "Light3D") {
         os << "LIGHT "
@@ -795,6 +802,7 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float animDuration = 5.0f;
         bool animLoop = true;
         bool animAutoplay = false;
+        std::vector<AnimKeyframe> animKeyframes;
     };
 
     std::vector<NodeData> rawNodes;
@@ -952,6 +960,15 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
                 nd.animLoop = (loop != 0);
                 nd.animAutoplay = (autoplay != 0);
             }
+        } else if (tag == "KEYFRAME" && !rawNodes.empty()) {
+            auto& nd = rawNodes.back();
+            AnimKeyframe key;
+            if (iss >> key.time
+                    >> key.position[0] >> key.position[1] >> key.position[2]
+                    >> key.rotation[0] >> key.rotation[1] >> key.rotation[2]
+                    >> key.scale[0] >> key.scale[1] >> key.scale[2]) {
+                nd.animKeyframes.push_back(key);
+            }
         } else if (tag == "LIGHT" && !rawNodes.empty()) {
             auto& nd = rawNodes.back();
             if (!(iss >> nd.lightType >> nd.lightIntensity
@@ -1032,6 +1049,11 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         node->animDuration = nd.animDuration;
         node->animLoop = nd.animLoop;
         node->animAutoplay = nd.animAutoplay;
+        node->animKeyframes = nd.animKeyframes;
+        std::sort(node->animKeyframes.begin(), node->animKeyframes.end(),
+                  [](const AnimKeyframe& a, const AnimKeyframe& b) {
+                      return a.time < b.time;
+                  });
         if (nd.hasSky) {
             node->hasSkySettings = true;
             node->skyEnabled = nd.skyEnabled;
@@ -1422,6 +1444,10 @@ std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
         for (int i = 0; i < 3; ++i) copy->lightColor[i] = node->lightColor[i];
         copy->lightRange = node->lightRange;
         copy->lightConeAngle = node->lightConeAngle;
+        copy->animDuration = node->animDuration;
+        copy->animLoop = node->animLoop;
+        copy->animAutoplay = node->animAutoplay;
+        copy->animKeyframes = node->animKeyframes;
         copy->hasSkySettings = node->hasSkySettings;
         copy->skyEnabled = node->skyEnabled;
         for (int i = 0; i < 3; ++i) copy->skySunDirection[i] = node->skySunDirection[i];
@@ -1464,7 +1490,14 @@ void EditorFunctions::SelectNode(uint32_t nodeId) {
 }
 
 void EditorFunctions::SetPlayState(EditorPlayState state) noexcept {
+    const bool enteringPlay =
+        state == EditorPlayState::Playing && m_PlayState != EditorPlayState::Playing;
     m_PlayState = state;
+    if (enteringPlay) {
+        // Autoplay: animacoes com autoplay comecam do zero no Play
+        // e no jogo exportado (player usa o mesmo caminho).
+        UpdateAnimations(m_RootNode, 0.0f, true);
+    }
     switch (m_PlayState) {
         case EditorPlayState::Playing:
             AddLog("[PLAY] Execução iniciada.");

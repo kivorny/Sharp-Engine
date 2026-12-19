@@ -195,6 +195,49 @@ bool DecodeBase64(std::string_view encoded, std::vector<uint8_t>& decoded) {
     return bitCount < 6 && !decoded.empty();
 }
 
+
+// Os icones dos nodes sao PNGs embutidos em SVG (ou vetor) com o
+// desenho pequeno no meio de um canvas transparente grande: desenhar
+// o canvas inteiro fazia o icone parecer um pontinho na arvore,
+// mesmo aumentando o tamanho. Aqui recorta pelo alpha e reescala
+// para o desenho preencher ~92% do canvas final.
+std::shared_ptr<Renderer::Texture2D> CropIconToContent(
+    const std::vector<uint8_t>& pixels, int width, int height) {
+    constexpr int kOut = 128;
+    int minX = width, minY = height, maxX = -1, maxY = -1;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const size_t i = static_cast<size_t>((y * width + x) * 4 + 3);
+            if (i < pixels.size() && pixels[i] > 8) {
+                minX = std::min(minX, x); maxX = std::max(maxX, x);
+                minY = std::min(minY, y); maxY = std::max(maxY, y);
+            }
+        }
+    }
+    std::vector<uint8_t> out(static_cast<size_t>(kOut * kOut * 4), 0);
+    if (maxX < minX || maxY < minY) {
+        return std::make_shared<Renderer::Texture2D>(kOut, kOut, std::move(out));
+    }
+    const int cropW = maxX - minX + 1;
+    const int cropH = maxY - minY + 1;
+    const float fit = (kOut * 0.92f) / static_cast<float>(std::max(cropW, cropH));
+    const int dstW = std::max(1, static_cast<int>(cropW * fit));
+    const int dstH = std::max(1, static_cast<int>(cropH * fit));
+    const int offX = (kOut - dstW) / 2;
+    const int offY = (kOut - dstH) / 2;
+    for (int y = 0; y < dstH; ++y) {
+        const int srcY = minY + y * cropH / dstH;
+        for (int x = 0; x < dstW; ++x) {
+            const int srcX = minX + x * cropW / dstW;
+            const size_t src = static_cast<size_t>((srcY * width + srcX) * 4);
+            const size_t dst = static_cast<size_t>(((y + offY) * kOut + x + offX) * 4);
+            if (src + 3 < pixels.size())
+                std::copy_n(pixels.begin() + src, 4, out.begin() + dst);
+        }
+    }
+    return std::make_shared<Renderer::Texture2D>(kOut, kOut, std::move(out));
+}
+
 std::shared_ptr<Renderer::Texture2D> LoadSvgTexture(const std::string& relativePath) {
     std::vector<uint8_t> svgBytes;
     std::string svgMarkup;
@@ -230,29 +273,8 @@ std::shared_ptr<Renderer::Texture2D> LoadSvgTexture(const std::string& relativeP
         auto source = Renderer::Texture2D::LoadFromMemory(pngBytes.data(), pngBytes.size());
         if (!source || !source->IsValid()) return nullptr;
 
-        constexpr int iconSize = 64;
-        const float scale = std::min(
-            static_cast<float>(iconSize) / source->GetWidth(),
-            static_cast<float>(iconSize) / source->GetHeight());
-        const int scaledWidth = std::max(1, static_cast<int>(source->GetWidth() * scale));
-        const int scaledHeight = std::max(1, static_cast<int>(source->GetHeight() * scale));
-        const int offsetX = (iconSize - scaledWidth) / 2;
-        const int offsetY = (iconSize - scaledHeight) / 2;
-        std::vector<uint8_t> pixels(static_cast<size_t>(iconSize * iconSize * 4), 0);
-        const auto& sourcePixels = source->GetPixelBuffer();
-        for (int y = 0; y < scaledHeight; ++y) {
-            const int sourceY = y * source->GetHeight() / scaledHeight;
-            for (int x = 0; x < scaledWidth; ++x) {
-                const int sourceX = x * source->GetWidth() / scaledWidth;
-                const size_t sourceIndex = static_cast<size_t>(
-                    (sourceY * source->GetWidth() + sourceX) * 4);
-                const size_t targetIndex = static_cast<size_t>(
-                    ((y + offsetY) * iconSize + x + offsetX) * 4);
-                std::copy_n(sourcePixels.begin() + sourceIndex, 4,
-                            pixels.begin() + targetIndex);
-            }
-        }
-        return std::make_shared<Renderer::Texture2D>(iconSize, iconSize, std::move(pixels));
+        return CropIconToContent(source->GetPixelBuffer(),
+                                 source->GetWidth(), source->GetHeight());
     }
 
     NSVGimage* image = nsvgParse(svgMarkup.data(), "px", 96.0f);
@@ -262,7 +284,7 @@ std::shared_ptr<Renderer::Texture2D> LoadSvgTexture(const std::string& relativeP
         return nullptr;
     }
 
-    constexpr int iconSize = 64;
+    constexpr int iconSize = 256;
     const float rasterScale = static_cast<float>(iconSize) / std::max(image->width, image->height);
     const float offsetX = (static_cast<float>(iconSize) - image->width * rasterScale) * 0.5f;
     const float offsetY = (static_cast<float>(iconSize) - image->height * rasterScale) * 0.5f;
@@ -291,7 +313,7 @@ std::shared_ptr<Renderer::Texture2D> LoadSvgTexture(const std::string& relativeP
             pixels[alphaIndex] = static_cast<uint8_t>(pixels[alphaIndex] * coverage);
         }
     }
-    return std::make_shared<Renderer::Texture2D>(iconSize, iconSize, std::move(pixels));
+    return CropIconToContent(pixels, iconSize, iconSize);
 }
 
 // Helper to render procedural 3-line hamburger icon inside a button
@@ -891,6 +913,11 @@ void EditorView::EnsureFileManagerIcons() {
     }
     if (m_Model3DIconID == 0 && s_Modelo3DIconPngSize > 0) {
         m_Model3DIconTexture = Renderer::Texture2D::LoadFromMemory(s_Modelo3DIconPngData, s_Modelo3DIconPngSize);
+        if (m_Model3DIconTexture && m_Model3DIconTexture->IsValid()) {
+            m_Model3DIconTexture = CropIconToContent(
+                m_Model3DIconTexture->GetPixelBuffer(),
+                m_Model3DIconTexture->GetWidth(), m_Model3DIconTexture->GetHeight());
+        }
         if (m_Model3DIconTexture && m_Model3DIconTexture->IsValid()) {
             m_Model3DIconID = ImGuiSoftwareRenderer::RegisterTexture(m_Model3DIconTexture);
         }
@@ -1661,6 +1688,9 @@ void EditorView::Update(float deltaTime) {
     // empurram a água; fora do Play nada é simulado e as posições
     // originais voltam (o que acontece no Play não é salvo na cena).
     if (IsPlaying()) {
+        // Animacoes autoplay (loop respeitado) no Play e no jogo
+        // exportado, que roda neste mesmo player.
+        Functions::UpdateAnimations(m_Functions.GetRootNode(), deltaTime, false);
         auto root = m_Functions.GetRootNode();
         if (!m_PlayPhysicsBuilt || m_PlayPhysicsRoot != root) BuildPlayPhysics();
         StepPlayPhysics(deltaTime);
@@ -3940,9 +3970,10 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     // linha (com folga), para nao invadir o node de
                     // cima/baixo. A linha de toque continua alta.
                     const float rowHeight = rowMax.y - rowMin.y;
-                    const float iconSize = std::min(
-                        (touchLayout ? 36.0f : 26.0f) * scale,
-                        std::max(12.0f * scale, rowHeight - 10.0f * scale));
+                    // Icone preenche ~72% da altura da linha (o
+                    // desenho ja vem recortado pelo alpha, sem
+                    // margem transparente escondida).
+                    const float iconSize = rowHeight * 0.72f;
                     const ImVec2 iconMin(treeLabelX + 6.0f * scale,
                                          rowCenter - iconSize * 0.5f);
                     const ImTextureID nodeIcon = iconForType(node->type);
@@ -4391,7 +4422,7 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
             if (iconKey) {
                 const auto icon = m_SceneNodeIconIDs.find(iconKey);
                 if (icon != m_SceneNodeIconIDs.end() && icon->second != 0) {
-                    ImGui::Image(icon->second, ImVec2(40.0f * scale, 40.0f * scale));
+                    ImGui::Image(icon->second, ImVec2(56.0f * scale, 56.0f * scale));
                     ImGui::SameLine();
                 }
             }
@@ -4703,8 +4734,8 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 }
                 endInspectorCard();
             }
-            // Node de Animacao: duracao/loop/autoplay salvam na cena
-            // (registro ANIMACAO). Keyframes ainda nao existem.
+            // Node de Animacao: duracao/loop/autoplay/keyframes
+            // salvam na cena (registros ANIMACAO e KEYFRAME).
             if (selected->type == "Animacao") {
                 if (beginInspectorCard("##InspectorAnimacaoCard")) {
                     ImGui::TextDisabled("Animação");
@@ -4722,6 +4753,15 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                     if (ImGui::Checkbox("Autoplay (tocar ao iniciar)", &autoplay)) {
                         selected->animAutoplay = autoplay;
                         selectedChanged = true;
+                    }
+                    {
+                        auto target = Functions::AnimTargetOf(selected);
+                        ImGui::TextDisabled("Anima: %s",
+                            target ? target->name.c_str() : "-");
+                        ImGui::TextDisabled(
+                            "Coloque este node como filho do objeto que deve se mover.");
+                        ImGui::TextDisabled("Keyframes: %d",
+                            static_cast<int>(selected->animKeyframes.size()));
                     }
                     ImGui::TextDisabled("Abra a aba Animação embaixo para a timeline.");
                 }
@@ -5674,21 +5714,31 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 }
             }
         } else if (m_ActiveBottomTab == BottomBarTab::Animation) {
-            // Painel de Animação: ainda não existe sistema de animação
-            // (sem tracks/keyframes no modelo de dados). O painel mostra
-            // a timeline e o playhead funcionando localmente e estados
-            // vazios honestos - nada aqui finge salvar keyframe.
+            // Painel de Animação: keyframes reais no node Animacao
+            // (salvam no .shcn como KEYFRAME). O node anima o pai
+            // dele; scrub e play aplicam a transformacao interpolada
+            // no alvo aqui no editor.
             const ImVec4 kSilver(0.922f, 0.941f, 0.973f, 1.0f);
             const ImVec4 kMuted(0.502f, 0.549f, 0.635f, 1.0f);
             const ImVec4 kEyeBlue(0.145f, 0.388f, 0.922f, 1.0f);
             const ImVec4 kLightBlue(0.376f, 0.647f, 0.980f, 1.0f);
             static float s_AnimTime = 0.0f;      // segundos
             static bool s_AnimPlaying = false;
+            static int s_SelectedKey = -1;
+            static uint32_t s_AnimNodeId = 0;
             auto selected = m_Functions.GetSelectedNode();
             const bool animSelected = selected && selected->type == "Animacao";
             // Duracao vem do node de Animacao selecionado.
             const float kAnimDuration = animSelected
                 ? std::clamp(selected->animDuration, 0.1f, 120.0f) : 5.0f;
+            if (animSelected && selected->id != s_AnimNodeId) {
+                s_AnimNodeId = selected->id;
+                s_SelectedKey = -1;
+                s_AnimTime = 0.0f;
+                s_AnimPlaying = false;
+            }
+            auto animTarget = animSelected
+                ? Functions::AnimTargetOf(selected) : nullptr;
             if (s_AnimPlaying && animSelected) {
                 s_AnimTime += io.DeltaTime;
                 if (s_AnimTime >= kAnimDuration) {
@@ -5700,6 +5750,8 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                     }
                 }
             }
+            if (s_AnimPlaying && animSelected)
+                Functions::ApplyAnimationAt(selected, s_AnimTime);
             if (!animSelected) {
                 // Mesmo painel de Animacao, conteudo trocado: sem node de
                 // Animacao selecionado a timeline/transporte/tracks somem
@@ -5782,6 +5834,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
             if (transportBtn("##AnimStop", 2, false)) {
                 s_AnimPlaying = false;
                 s_AnimTime = 0.0f;
+                Functions::ApplyAnimationAt(selected, 0.0f);
             }
             ImGui::SameLine(0.0f, 16.0f * scale);
             ImGui::BeginGroup();
@@ -5792,25 +5845,62 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
             if (selected) {
                 ImGui::TextColored(kLightBlue, "%s", selected->name.c_str());
                 ImGui::SameLine(0.0f, 8.0f * scale);
-                ImGui::TextColored(kMuted, "%s", selected->type.c_str());
+                ImGui::TextColored(kMuted, "anima: %s",
+                    animTarget ? animTarget->name.c_str() : "-");
             } else {
                 ImGui::TextColored(kMuted, "Selecione um node");
             }
             ImGui::EndGroup();
 
-            // Adicionar keyframe: sem sistema de animacao ainda, fica
-            // desabilitado de verdade (nao finge que salvou).
-            const float addW = 190.0f * scale;
+            // + Keyframe captura a transformacao atual do alvo no
+            // tempo do playhead. Excluir remove o keyframe
+            // selecionado (losango clicado na timeline).
+            const float addW = 170.0f * scale;
+            const float delW = 190.0f * scale;
             ImGui::SameLine(std::max(ImGui::GetCursorPosX(),
-                ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - addW));
-            ImGui::BeginDisabled();
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
-            ImGui::Button("+ Keyframe", ImVec2(addW, btn));
-            ImGui::PopStyleColor(2);
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("Keyframes ainda nao existem na Engine.");
+                ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - addW - delW - 8.0f * scale));
+            if (ImGui::Button("+ Keyframe", ImVec2(addW, btn)) && animTarget) {
+                Functions::AnimKeyframe key;
+                key.time = s_AnimTime;
+                for (int i = 0; i < 3; ++i) {
+                    key.position[i] = animTarget->position[i];
+                    key.rotation[i] = animTarget->rotation[i];
+                    key.scale[i] = animTarget->scale[i];
+                }
+                auto& keys = selected->animKeyframes;
+                auto existing = std::find_if(keys.begin(), keys.end(),
+                    [&](const Functions::AnimKeyframe& k) {
+                        return std::abs(k.time - key.time) < 0.01f;
+                    });
+                if (existing != keys.end()) {
+                    *existing = key;
+                    s_SelectedKey = static_cast<int>(existing - keys.begin());
+                } else {
+                    keys.push_back(key);
+                    std::sort(keys.begin(), keys.end(),
+                        [](const Functions::AnimKeyframe& a,
+                           const Functions::AnimKeyframe& b) {
+                            return a.time < b.time;
+                        });
+                    s_SelectedKey = static_cast<int>(
+                        std::find_if(keys.begin(), keys.end(),
+                            [&](const Functions::AnimKeyframe& k) {
+                                return std::abs(k.time - key.time) < 0.01f;
+                            }) - keys.begin());
+                }
+                m_IsModified = true;
+            }
+            ImGui::SameLine(0.0f, 8.0f * scale);
+            const bool hasSelectedKey = s_SelectedKey >= 0 &&
+                s_SelectedKey < static_cast<int>(selected->animKeyframes.size());
+            if (!hasSelectedKey) ImGui::BeginDisabled();
+            if (ImGui::Button("Excluir keyframe", ImVec2(delW, btn)) && hasSelectedKey) {
+                selected->animKeyframes.erase(
+                    selected->animKeyframes.begin() + s_SelectedKey);
+                s_SelectedKey = -1;
+                m_IsModified = true;
+            }
+            if (!hasSelectedKey) ImGui::EndDisabled();
 
             ImGui::Spacing();
 
@@ -5875,21 +5965,58 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 }
             }
 
-            // Estado vazio honesto no meio das tracks
-            const char* emptyText = "Sem keyframes";
-            const ImVec2 ets = ImGui::CalcTextSize(emptyText);
-            dl->AddText(ImVec2(laneX + (laneW - ets.x) * 0.5f,
-                               tlPos.y + rulerH + (trackH * 3.0f - ets.y) * 0.5f),
-                        IM_COL32(128, 140, 162, 255), emptyText);
+            if (selected->animKeyframes.empty()) {
+                const char* emptyText = "Sem keyframes - posicione o alvo e toque em + Keyframe";
+                const ImVec2 ets = ImGui::CalcTextSize(emptyText);
+                dl->AddText(ImVec2(laneX + (laneW - ets.x) * 0.5f,
+                                   tlPos.y + rulerH + (trackH * 3.0f - ets.y) * 0.5f),
+                            IM_COL32(128, 140, 162, 255), emptyText);
+            }
+            // Losangos dos keyframes nas tres tracks (o keyframe
+            // guarda posicao+rotacao+escala juntas).
+            for (int ki = 0; ki < static_cast<int>(selected->animKeyframes.size()); ++ki) {
+                const float kx = timeToX(selected->animKeyframes[ki].time);
+                const bool isSel = ki == s_SelectedKey;
+                const float r = (isSel ? 11.0f : 8.0f) * scale;
+                for (int tr = 0; tr < 3; ++tr) {
+                    const float cy = tlPos.y + rulerH + trackH * (tr + 0.5f);
+                    dl->AddQuadFilled(ImVec2(kx, cy - r), ImVec2(kx + r, cy),
+                                      ImVec2(kx, cy + r), ImVec2(kx - r, cy),
+                                      isSel ? IM_COL32(96, 165, 250, 255)
+                                            : IM_COL32(37, 99, 235, 255));
+                    if (isSel)
+                        dl->AddQuad(ImVec2(kx, cy - r), ImVec2(kx + r, cy),
+                                    ImVec2(kx, cy + r), ImVec2(kx - r, cy),
+                                    IM_COL32(235, 240, 248, 255), 2.0f * scale);
+                }
+            }
 
             // Playhead arrastavel (area de toque = regua + tracks)
             ImGui::SetCursorScreenPos(ImVec2(laneX, tlPos.y));
             ImGui::InvisibleButton("##AnimTimelineScrub", ImVec2(laneW, tlH));
-            if (ImGui::IsItemActive()) {
+            if (ImGui::IsItemClicked()) {
+                // Toque perto de um losango seleciona o keyframe e
+                // pula o playhead para o tempo dele.
+                int nearest = -1;
+                float nearestDist = 24.0f * scale;
+                for (int ki = 0; ki < static_cast<int>(selected->animKeyframes.size()); ++ki) {
+                    const float dist = std::abs(
+                        timeToX(selected->animKeyframes[ki].time) - io.MousePos.x);
+                    if (dist < nearestDist) { nearestDist = dist; nearest = ki; }
+                }
+                if (nearest >= 0) {
+                    s_SelectedKey = nearest;
+                    s_AnimTime = selected->animKeyframes[nearest].time;
+                    s_AnimPlaying = false;
+                    Functions::ApplyAnimationAt(selected, s_AnimTime);
+                }
+            }
+            if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
                 const float frac = std::clamp(
                     (io.MousePos.x - laneX) / laneW, 0.0f, 1.0f);
                 s_AnimTime = frac * kAnimDuration;
                 s_AnimPlaying = false;
+                Functions::ApplyAnimationAt(selected, s_AnimTime);
             }
             const float headX = timeToX(s_AnimTime);
             dl->AddLine(ImVec2(headX, tlPos.y), ImVec2(headX, tlPos.y + tlH),

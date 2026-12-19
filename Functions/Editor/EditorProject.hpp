@@ -5,6 +5,7 @@
 #include <vector>
 #include <memory>
 #include <algorithm>
+#include <cmath>
 
 namespace Sharp::Functions {
 
@@ -36,6 +37,17 @@ enum class PhysicsBodyType {
     Static,
     Dynamic,
     Kinematic
+};
+
+// Um keyframe da timeline do node de Animacao: no tempo `time`
+// (segundos), o node alvo fica exatamente nesta transformacao.
+// Entre dois keyframes a Engine interpola linearmente; antes do
+// primeiro e depois do ultimo, segura o valor da ponta (clamp).
+struct AnimKeyframe {
+    float time = 0.0f;
+    float position[3] = {0.0f, 0.0f, 0.0f};
+    float rotation[3] = {0.0f, 0.0f, 0.0f};
+    float scale[3]    = {1.0f, 1.0f, 1.0f};
 };
 
 struct SceneNode : public std::enable_shared_from_this<SceneNode> {
@@ -124,12 +136,19 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float lightRange = 8.0f;
     float lightConeAngle = 45.0f; // graus, só vale para o cone
 
-    // Node de Animacao (2D e 3D): duracao da timeline, loop e
-    // autoplay. Keyframes ainda nao existem; o painel inferior so
-    // abre a timeline com um node destes selecionado.
+    // Node de Animacao (2D e 3D): duracao da timeline, loop,
+    // autoplay e os keyframes (registro KEYFRAME no .shcn). Regra
+    // do alvo: o node Animacao anima o PAI dele - coloque ele como
+    // filho do objeto que deve se mover. Se o pai for a cena/raiz,
+    // ele anima ele mesmo. O painel inferior so abre a timeline
+    // com um node destes selecionado.
     float animDuration = 5.0f; // segundos
     bool animLoop = true;
     bool animAutoplay = false;
+    std::vector<AnimKeyframe> animKeyframes; // ordenados por time
+    // Estado de execucao (nao salva): tempo atual no Play/jogo.
+    float animRuntimeTime = 0.0f;
+    bool animRuntimePlaying = false;
 
     // Hierarchy
     std::weak_ptr<SceneNode> parent;
@@ -169,5 +188,84 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
         return nullptr;
     }
 };
+
+// Alvo de um node de Animacao: o pai, exceto quando o pai e a
+// cena/raiz (Cena3D/Scene3D ou node sem pai) - ai anima ele mesmo.
+inline std::shared_ptr<SceneNode> AnimTargetOf(const std::shared_ptr<SceneNode>& anim) {
+    if (!anim) return nullptr;
+    auto parent = anim->parent.lock();
+    if (!parent) return anim;
+    if (parent->type == "Cena3D" || parent->type == "Scene3D" ||
+        parent->parent.expired()) {
+        // Pai e a raiz da cena (2D: Node2D raiz; 3D: Cena3D). Se o
+        // pai for a raiz mas nao for cena (objeto na raiz), anima o
+        // pai mesmo assim - so a cena fica de fora.
+        if (parent->type == "Cena3D" || parent->type == "Scene3D" ||
+            parent->type == "Node2D") {
+            return anim;
+        }
+    }
+    return parent;
+}
+
+// Aplica no alvo a transformacao interpolada no tempo t.
+inline void ApplyAnimationAt(const std::shared_ptr<SceneNode>& anim, float t) {
+    if (!anim || anim->animKeyframes.empty()) return;
+    auto target = AnimTargetOf(anim);
+    if (!target) return;
+    const auto& keys = anim->animKeyframes;
+    const AnimKeyframe* a = &keys.front();
+    const AnimKeyframe* b = &keys.back();
+    float frac = 0.0f;
+    if (t <= keys.front().time) {
+        a = b = &keys.front();
+    } else if (t >= keys.back().time) {
+        a = b = &keys.back();
+    } else {
+        for (size_t i = 1; i < keys.size(); ++i) {
+            if (t <= keys[i].time) {
+                a = &keys[i - 1];
+                b = &keys[i];
+                const float span = b->time - a->time;
+                frac = span > 0.0f ? (t - a->time) / span : 0.0f;
+                break;
+            }
+        }
+    }
+    auto mix = [frac](float x, float y) { return x + (y - x) * frac; };
+    for (int i = 0; i < 3; ++i) {
+        target->position[i] = mix(a->position[i], b->position[i]);
+        target->rotation[i] = mix(a->rotation[i], b->rotation[i]);
+        target->scale[i]    = mix(a->scale[i], b->scale[i]);
+    }
+}
+
+// Avanca todas as animacoes autoplay da arvore (Play e jogo
+// exportado). Chamar uma vez ao entrar no Play com reset=true.
+inline void UpdateAnimations(const std::shared_ptr<SceneNode>& node,
+                             float deltaTime, bool reset) {
+    if (!node) return;
+    if (node->type == "Animacao" && !node->animKeyframes.empty()) {
+        if (reset) {
+            node->animRuntimeTime = 0.0f;
+            node->animRuntimePlaying = node->animAutoplay;
+            if (node->animRuntimePlaying) ApplyAnimationAt(node, 0.0f);
+        } else if (node->animRuntimePlaying) {
+            const float duration = std::max(node->animDuration, 0.01f);
+            node->animRuntimeTime += std::max(deltaTime, 0.0f);
+            if (node->animRuntimeTime >= duration) {
+                if (node->animLoop) {
+                    node->animRuntimeTime =
+                        std::fmod(node->animRuntimeTime, duration);
+                } else {
+                    node->animRuntimeTime = duration;
+                    node->animRuntimePlaying = false;
+                }
+            }
+            ApplyAnimationAt(node, node->animRuntimeTime);
+        }
+    }
+    for (const auto& child : node->children) UpdateAnimations(child, deltaTime, reset);
+}
 
 } // namespace Sharp::Functions
