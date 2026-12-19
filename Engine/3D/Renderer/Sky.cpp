@@ -174,9 +174,9 @@ float CloudNoise(const Math::Vector3& p) {
     return Mix(Mix(Mix(n(0,0,0), n(1,0,0), fx), Mix(n(0,1,0), n(1,1,0), fx), fy),
                Mix(Mix(n(0,0,1), n(1,0,1), fx), Mix(n(0,1,1), n(1,1,1), fx), fy), fz);
 }
-float CloudFbm(Math::Vector3 p) {
+float CloudFbm(Math::Vector3 p, int octaves = 2) {
     float v = 0.0f, amp = 0.55f;
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < octaves; ++i) {
         v += amp * CloudNoise(p);
         p = p * 2.13f + Math::Vector3(11.7f, 5.3f, 7.9f);
         amp *= 0.5f;
@@ -198,7 +198,8 @@ Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
     // Casca esferica 360 (cupula por direcao), igual ao shader GPU.
     const float t0 = std::max(settings.cloudHeight, 40.0f) * 5.0f;
     const float t1 = t0 + std::max(settings.cloudThickness, 10.0f) * 5.0f;
-    const int steps = settings.cloudQuality <= 0 ? 8 : settings.cloudQuality == 1 ? 12 : 18;
+    const int steps = settings.cloudQuality <= 0 ? 8 : settings.cloudQuality == 1 ? 16 : 28;
+    const int octaves = settings.cloudQuality <= 0 ? 2 : settings.cloudQuality == 1 ? 3 : 4;
     const float stepLen = (t1 - t0) / static_cast<float>(steps);
     const float day = Smoothstep(-0.12f, 0.12f, sun.y);
     const float sunset = (1.0f - Smoothstep(0.0f, 0.45f, std::abs(sun.y))) * day;
@@ -214,12 +215,18 @@ Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
         p.y += evolve * 0.35f;
         const float w = CloudNoise(p * 0.9f + Math::Vector3(0.0f, evolve, 3.7f)) - 0.5f;
         const Math::Vector3 warp(w, w * 0.6f, -w);
-        const float shape = CloudFbm(p * 1.55f + warp * 1.6f);
-        const float detail = CloudNoise(p * 4.4f - warp * 2.0f - Math::Vector3(0.0f, evolve * 0.6f, 0.0f));
+        const float warpAmt = settings.cloudQuality <= 0 ? 0.9f : settings.cloudQuality == 1 ? 1.6f : 2.6f;
+        const float shape = CloudFbm(p * 1.55f + warp * warpAmt, octaves);
+        float detail = 0.0f;
+        if (settings.cloudQuality == 1)
+            detail = CloudNoise(p * 4.4f - warp * 2.0f - Math::Vector3(0.0f, evolve * 0.6f, 0.0f)) * 0.30f;
+        else if (settings.cloudQuality >= 2)
+            detail = CloudNoise(p * 7.5f - warp * 3.0f - Math::Vector3(0.0f, evolve * 0.6f, 0.0f)) * 0.42f;
         const float threshold = 1.04f - std::clamp(settings.cloudCoverage, 0.0f, 1.0f) * 0.62f;
-        float density = Smoothstep(threshold, threshold + 0.30f, shape * 0.78f + detail * 0.34f);
+        const float edge = settings.cloudQuality <= 0 ? 0.34f : settings.cloudQuality == 1 ? 0.26f : 0.17f;
+        float density = Smoothstep(threshold, threshold + edge, shape * 0.78f + detail);
         density *= clusterMask * std::sin(3.14159f * hFrac);
-        density = std::pow(density, 1.35f);
+        density = std::pow(density, settings.cloudQuality >= 2 ? 1.6f : 1.35f);
         density *= std::clamp(settings.cloudDensity, 0.0f, 3.0f);
         if (density <= 0.001f) continue;
         Color lit = ColorLerp(Color(0.10f, 0.12f, 0.20f, 1.0f),
