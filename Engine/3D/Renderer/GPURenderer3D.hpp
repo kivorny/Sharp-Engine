@@ -359,6 +359,7 @@ private:
     GLint m_sCloudHeight    = -1;
     GLint m_sCloudThickness = -1;
     GLint m_sCloudSteps     = -1;
+    GLint m_sCloudQuality   = -1;
     // ── Water uniforms / geometry ────────────────────────────
     GLint m_wVP             = -1;
     GLint m_wPosition       = -1;
