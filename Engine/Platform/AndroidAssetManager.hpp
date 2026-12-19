@@ -47,6 +47,10 @@ public:
     // while still picking.
     static std::string PollPickedImagePath(bool& finished);
 
+    // Baixa texto de uma URL https (catalogo de plugins). Vazio se falhar.
+    // Chamar fora da thread de UI: pode bloquear ate o timeout.
+    static std::string FetchUrlText(const std::string& url);
+
 private:
 #if defined(__ANDROID__)
     inline static AAssetManager* s_AssetManager = nullptr;

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sharp Engine — Kivorny</title>
+<meta name="description" content="Sharp Engine: potência de engine AAA, leveza e simplicidade. Crie jogos 2D e 3D direto no celular e exporte o APK sem PC.">
+<style>
+:root{--bg:#000;--panel:#10131b;--panel2:#080a10;--silver:#ebf0f8;--muted:#808ca2;--blue:#2563eb;--lblue:#60a5fa;--border:#343c4e}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--silver);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.55}
+a{color:var(--lblue);text-decoration:none}
+.wrap{max-width:1100px;margin:0 auto;padding:0 20px}
+header{position:sticky;top:0;background:rgba(0,0,0,.88);backdrop-filter:blur(8px);border-bottom:1px solid #1b2130;z-index:10}
+header .wrap{display:flex;align-items:center;gap:14px;padding-top:12px;padding-bottom:12px}
+header img{width:40px;height:40px;border-radius:10px}
+header .brand{font-weight:800;letter-spacing:.14em}
+header .brand span{color:var(--lblue)}
+nav{margin-left:auto;display:flex;gap:22px;font-size:.95rem}
+nav a{color:var(--muted)}nav a:hover{color:var(--silver)}
+.hero{text-align:center;padding:84px 20px 64px;background:radial-gradient(720px 360px at 50% -60px,rgba(37,99,235,.28),transparent 70%)}
+.hero img{width:168px;height:168px;border-radius:34px;box-shadow:0 24px 70px rgba(37,99,235,.35)}
+.hero h1{font-size:clamp(2.4rem,7vw,4.2rem);letter-spacing:.1em;margin-top:26px}
+.hero h1 span{color:var(--lblue)}
+.hero p.lead{color:var(--muted);font-size:clamp(1.02rem,2.6vw,1.25rem);max-width:680px;margin:16px auto 0}
+.pillars{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:30px}
+.pillars div{border:1px solid var(--border);background:var(--panel);border-radius:999px;padding:9px 20px;font-weight:700}
+.pillars b{color:var(--lblue)}
+.cta{display:inline-block;margin-top:34px;background:var(--blue);color:#fff;font-weight:800;padding:14px 34px;border-radius:14px}
+.cta.ghost{background:transparent;border:1px solid var(--border);color:var(--silver);margin-left:10px}
+.status{margin-top:18px;color:var(--muted);font-size:.92rem}
+section{padding:64px 0 8px}
+section h2{font-size:clamp(1.6rem,4vw,2.2rem);letter-spacing:.04em}
+section h2 span{color:var(--lblue)}
+section .sub{color:var(--muted);margin:8px 0 30px;max-width:720px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid #232b3d;border-radius:18px;padding:24px}
+.card .ico{font-size:1.7rem;color:var(--lblue)}
+.card h3{margin:10px 0 6px}
+.card p{color:var(--muted);font-size:.96rem}
+.tabs{display:flex;gap:26px;border-bottom:1px solid #232b3d;margin-bottom:26px;flex-wrap:wrap}
+.tabs button{background:none;border:0;color:var(--muted);font:inherit;font-weight:700;padding:10px 2px;cursor:pointer;border-bottom:3px solid transparent}
+.tabs button.on{color:var(--silver);border-bottom-color:var(--blue)}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.plugin{background:var(--panel);border:1px solid #232b3d;border-radius:18px;overflow:hidden}
+.banner{height:118px;background:radial-gradient(220px 130px at 85% 0%,rgba(37,99,235,.55),transparent 70%),radial-gradient(180px 120px at 8% 110%,rgba(96,165,250,.35),transparent 70%),var(--panel2);display:flex;align-items:center;justify-content:center;font-size:2.6rem;color:var(--silver)}
+.plugin .body{padding:16px 18px 18px}
+.plugin h3{font-size:1.05rem}
+.plugin p{color:var(--muted);font-size:.92rem;min-height:2.7em;margin:4px 0 12px}
+.meta{display:flex;align-items:center;gap:10px}
+.chip{font-size:.78rem;font-weight:700;color:var(--lblue);border:1px solid var(--border);border-radius:999px;padding:3px 10px}
+.ver{color:var(--muted);font-size:.82rem}
+.btn{margin-left:auto;background:var(--blue);color:#fff;border:0;border-radius:10px;padding:8px 16px;font-weight:700;font:inherit}
+.btn[disabled]{background:#1b2130;color:var(--muted);cursor:default}
+.note{color:var(--muted);font-size:.92rem;margin-top:18px}
+footer{margin-top:80px;border-top:1px solid #1b2130;padding:34px 0 44px;color:var(--muted);text-align:center}
+footer b{color:var(--silver);letter-spacing:.14em}
+@media(max-width:560px){nav{display:none}.cta.ghost{margin-left:0;margin-top:12px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<img src="https://raw.githubusercontent.com/kivorny/Sharp-Engine/main/Logo/logo.png" alt="Logo da Sharp Engine">
+<div class="brand">SHARP <span>ENGINE</span></div>
+<nav><a href="#recursos">Recursos</a><a href="#plugins">Plugins</a><a href="#download">Download</a></nav>
+</div></header>
+
+<div class="hero">
+<img src="https://raw.githubusercontent.com/kivorny/Sharp-Engine/main/Logo/logo.png" alt="S contornado revelando uma pantera prateada de olho azul">
+<h1>SHARP <span>ENGINE</span></h1>
+<p class="lead">Potência de engine AAA, leveza de engine simples — e melhor que as duas. Crie jogos 2D e 3D direto no celular, sem PC.</p>
+<div class="pillars"><div><b>Potência</b> tipo Unreal</div><div><b>Leveza</b> tipo Godot</div><div><b>Simplicidade</b> em tudo</div></div>
+<div><a class="cta" href="#download">Baixar a Engine</a><a class="cta ghost" href="#plugins">Ver plugins</a></div>
+<p class="status">Versão alpha em desenvolvimento pela Kivorny. Ainda sem lançamento público.</p>
+</div>
+
+<section id="recursos" class="wrap">
+<h2>Feita para criar <span>no celular</span></h2>
+<p class="sub">Editor completo em paisagem, pensado para o toque. Um projeto só, 2D e 3D juntos — sem templates, sem complicação.</p>
+<div class="grid">
+<div class="card"><div class="ico">▦</div><h3>Editor 2D + 3D</h3><p>Árvore de cena, inspetor, gizmos de mover, girar e escalar, e Play para testar na hora — tudo no mesmo projeto.</p></div>
+<div class="card"><div class="ico">◆</div><h3>Nodes prontos</h3><p>Câmera, Objeto 3D com importação de modelos, Water3D com água realista, Sol com feixe de luz volumétrico e Light3D.</p></div>
+<div class="card"><div class="ico">▶</div><h3>Animação com keyframes</h3><p>Node de Animação no 2D e no 3D, timeline com playhead, keyframes de posição, rotação e escala, loop e autoplay.</p></div>
+<div class="card"><div class="ico">⬇</div><h3>Exporta APK sozinha</h3><p>O jogo sai em APK direto da Engine, sem Termux, sem PC e sem ferramentas externas. Instala e joga.</p></div>
+<div class="card"><div class="ico">✎</div><h3>ShScripts</h3><p>Linguagem de script própria da Sharp, com cenas e scripts transpilados para C++ nos builds desktop.</p></div>
+<div class="card"><div class="ico">⚙</div><h3>Hubs simples</h3><p>Projeto com permissões do Android e opções do jogo, exportação guiada e gerenciador de arquivos do projeto.</p></div>
+</div>
+</section>
+
+<section id="plugins" class="wrap">
+<h2>Plugins <span>da Sharp</span></h2>
+<p class="sub">Este catálogo é o mesmo que a Engine lê na aba Plugins. Quando um plugin ficar pronto, o download aparece aqui e dentro da Engine.</p>
+<div class="tabs" id="tabs"></div>
+<div class="pgrid" id="pgrid"><p class="note">Carregando catálogo…</p></div>
+<p class="note">Plugins em desenvolvimento: por enquanto nenhum instala de verdade — o botão fica “Em breve” até o download existir.</p>
+</section>
+
+<section id="download" class="wrap">
+<h2>Download</h2>
+<p class="sub">A Sharp Engine está em alpha e ainda não foi lançada publicamente. Quando abrir, o público recebe o app instalável para Android — é só instalar e criar.</p>
+<div class="grid">
+<div class="card"><div class="ico">⬇</div><h3>Android</h3><p>App instalável, Android 7 ou mais novo. Download em breve.</p></div>
+<div class="card"><div class="ico">◇</div><h3>Free e Pro</h3><p>Versão gratuita e versão Pro com plugins pagos, planejadas para o lançamento.</p></div>
+</div>
+</section>
+
+<footer><div class="wrap"><b>KIVORNY</b><br>Precisão. Velocidade. Simplicidade.<br>Sharp Engine © Kivorny</div></footer>
+
+<script>
+const icons={"2D":"▦","3D":"◆","Ferramentas":"⚙"};
+let plugins=[],cat="Todos";
+function renderTabs(){
+  const cats=["Todos",...new Set(plugins.map(p=>p.category))];
+  document.getElementById("tabs").innerHTML=cats.map(c=>
+    `<button class="${c===cat?"on":""}" onclick="cat='${c}';renderTabs();render()">${c}</button>`).join("");
+}
+function render(){
+  const list=plugins.filter(p=>cat==="Todos"||p.category===cat);
+  document.getElementById("pgrid").innerHTML=list.length?list.map(p=>`
+    <div class="plugin"><div class="banner">${icons[p.category]||"◆"}</div>
+    <div class="body"><h3>${p.name}</h3><p>${p.description}</p>
+    <div class="meta"><span class="chip">${p.category}</span><span class="ver">v${p.version}</span>
+    ${p.downloadUrl?`<a class="btn" href="${p.downloadUrl}">Baixar</a>`:`<button class="btn" disabled>Em breve</button>`}
+    </div></div></div>`).join(""):'<p class="note">Nenhum plugin nesta categoria ainda.</p>';
+}
+fetch("plugins.json").then(r=>r.json()).then(d=>{plugins=d.plugins||[];renderTabs();render();})
+.catch(()=>{document.getElementById("pgrid").innerHTML='<p class="note">Não foi possível carregar o catálogo agora.</p>';});
+</script>
+</body>
+</html>

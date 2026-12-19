@@ -37,6 +37,9 @@
 #include <optional>
 #include <string_view>
 #include <unordered_map>
+#include <atomic>
+#include <mutex>
+#include <thread>
 #include <vector>
 #if defined(__linux__) || defined(__ANDROID__)
 #include <unistd.h>
@@ -5413,19 +5416,90 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             ImGui::BeginChild("##PluginsWorkspaceView", contentSize, false);
 
             struct PluginCard {
-                const char* name;
-                const char* desc;
-                const char* category; // "2D", "3D" ou "Ferramentas"
+                std::string name;
+                std::string desc;
+                std::string category; // "2D", "3D" ou "Ferramentas"
+                std::string version;
+                std::string downloadUrl;
                 int motif;            // desenho vetorial do banner
             };
-            static const PluginCard plugins[] = {
-                { "Sharp 2D Tilemap", "Edicao de tilemaps e autotiles 2D.", "2D", 0 },
-                { "Sharp 3D Material PBR", "Materiais e iluminacao fisica para o 3D.", "3D", 1 },
-                { "Sharp Audio Synthesis", "Sintetizador procedural de efeitos sonoros.", "Ferramentas", 2 },
-                { "Sharp Network Multiplayer", "Sincronizacao multiplayer para jogos.", "Ferramentas", 3 },
-                { "Sharp Joystick", "Joystick virtual para jogos exportados.", "Ferramentas", 4 }
+            // Catalogo online: a Engine le o plugins.json do site da Sharp.
+            // Offline ou erro: usa a lista embutida abaixo.
+            static const char* kPluginsCatalogUrl =
+                "https://kivorny.github.io/Sharp-Engine/plugins.json";
+            static std::vector<PluginCard> s_OnlinePlugins;
+            static std::mutex s_PluginsMutex;
+            static std::atomic<int> s_PluginsState{0}; // 0 nao buscou, 1 buscando, 2 online, 3 offline
+            auto startFetch = []() {
+                int expected = s_PluginsState.load();
+                if (expected == 1) return;
+                s_PluginsState.store(1);
+                std::thread([]() {
+                    std::string json = Platform::AndroidAssetManager::FetchUrlText(kPluginsCatalogUrl);
+                    std::vector<PluginCard> parsed;
+                    auto field = [](const std::string& obj, const char* key) -> std::string {
+                        std::string pat = std::string("\"") + key + "\"";
+                        size_t k = obj.find(pat);
+                        if (k == std::string::npos) return {};
+                        size_t colon = obj.find(':', k + pat.size());
+                        if (colon == std::string::npos) return {};
+                        size_t q1 = obj.find('"', colon);
+                        if (q1 == std::string::npos) return {};
+                        std::string out;
+                        for (size_t i = q1 + 1; i < obj.size(); ++i) {
+                            if (obj[i] == '\\' && i + 1 < obj.size()) { out += obj[i + 1]; ++i; continue; }
+                            if (obj[i] == '"') break;
+                            out += obj[i];
+                        }
+                        return out;
+                    };
+                    size_t pos = json.find("\"plugins\"");
+                    if (pos == std::string::npos) pos = 0;
+                    while (true) {
+                        size_t open = json.find('{', pos);
+                        if (open == std::string::npos) break;
+                        size_t close = json.find('}', open);
+                        if (close == std::string::npos) break;
+                        std::string obj = json.substr(open, close - open + 1);
+                        pos = close + 1;
+                        PluginCard card;
+                        card.name = field(obj, "name");
+                        if (card.name.empty()) continue;
+                        card.desc = field(obj, "description");
+                        card.category = field(obj, "category");
+                        card.version = field(obj, "version");
+                        card.downloadUrl = field(obj, "downloadUrl");
+                        card.motif = card.category == "2D" ? 0 : card.category == "3D" ? 1
+                                   : (int)(parsed.size() % 3) + 2;
+                        parsed.push_back(card);
+                    }
+                    if (!parsed.empty()) {
+                        std::lock_guard<std::mutex> lock(s_PluginsMutex);
+                        s_OnlinePlugins = parsed;
+                        s_PluginsState.store(2);
+                    } else {
+                        s_PluginsState.store(3);
+                    }
+                }).detach();
             };
-            const int pluginCount = 5;
+            if (s_PluginsState.load() == 0) startFetch();
+
+            static const PluginCard builtinPlugins[] = {
+                { "Sharp 2D Tilemap", "Edicao de tilemaps e autotiles 2D.", "2D", "0.1.0", "", 0 },
+                { "Sharp 3D Material PBR", "Materiais e iluminacao fisica para o 3D.", "3D", "0.1.0", "", 1 },
+                { "Sharp Audio Synthesis", "Sintetizador procedural de efeitos sonoros.", "Ferramentas", "0.1.0", "", 2 },
+                { "Sharp Network Multiplayer", "Sincronizacao multiplayer para jogos.", "Ferramentas", "0.1.0", "", 3 },
+                { "Sharp Joystick", "Joystick virtual para jogos exportados.", "Ferramentas", "0.1.0", "", 4 }
+            };
+            std::vector<PluginCard> plugins;
+            {
+                std::lock_guard<std::mutex> lock(s_PluginsMutex);
+                if (s_PluginsState.load() == 2 && !s_OnlinePlugins.empty())
+                    plugins = s_OnlinePlugins;
+            }
+            if (plugins.empty())
+                plugins.assign(builtinPlugins, builtinPlugins + 5);
+            const int pluginCount = (int)plugins.size();
 
             static int s_PluginCategory = 0; // 0 Todos, 1 2D, 2 3D, 3 Ferramentas
             const char* categories[] = { "Todos", "2D", "3D", "Ferramentas" };
@@ -5450,7 +5524,16 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                                       IM_COL32(37, 99, 235, 255), 2.0f*scale);
                 }
             }
-            ImGui::Spacing(); ImGui::Spacing();
+            ImGui::Spacing();
+            {
+                int st = s_PluginsState.load();
+                ImGui::TextDisabled("%s", st == 2 ? "Catalogo online do site da Sharp Engine"
+                                        : st == 1 ? "Carregando catalogo do site..."
+                                                  : "Sem conexao: mostrando catalogo embutido");
+                ImGui::SameLine(0.0f, 18.0f * scale);
+                if (ImGui::SmallButton("Atualizar")) startFetch();
+            }
+            ImGui::Spacing();
 
             float availW = ImGui::GetContentRegionAvail().x;
             int cols = (int)(availW / (300.0f * scale));
@@ -5461,7 +5544,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             float cardH = bannerH + 136.0f * scale;
             int col = 0;
             for (int i = 0; i < pluginCount; ++i) {
-                if (s_PluginCategory != 0 && std::string(plugins[i].category) != categories[s_PluginCategory])
+                if (s_PluginCategory != 0 && plugins[i].category != categories[s_PluginCategory])
                     continue;
                 if (col > 0) ImGui::SameLine(0.0f, gap);
                 ImVec2 cp = ImGui::GetCursorScreenPos();
@@ -5517,11 +5600,11 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 // Nome, descricao e estado honesto
                 ImGui::SetCursorPos(ImVec2(14.0f*scale, bannerH + 10.0f*scale));
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.922f,0.941f,0.973f,1.0f));
-                ImGui::TextUnformatted(plugins[i].name);
+                ImGui::TextUnformatted(plugins[i].name.c_str());
                 ImGui::PopStyleColor();
                 ImGui::SetCursorPosX(14.0f*scale);
                 ImGui::PushTextWrapPos(cardW - 14.0f*scale);
-                ImGui::TextDisabled("%s", plugins[i].desc);
+                ImGui::TextDisabled("%s", plugins[i].desc.c_str());
                 ImGui::PopTextWrapPos();
                 ImGui::SetCursorPos(ImVec2(14.0f*scale, cardH - 42.0f*scale));
                 ImGui::BeginDisabled(true);
