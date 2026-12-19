@@ -169,6 +169,10 @@ bool ParseScene(std::istream& input, SceneData& scene, std::string& error) {
                 if (!(row >> node.skyShadowStrength)) node.skyShadowStrength = 1.0f;
             }
             node.hasSky = true;
+        } else if (tag == "ANIMACAO" || tag == "WATER" || tag == "LIGHT" ||
+                   tag == "MESHPART") {
+            // Records do editor (animacao/agua/luz/parte de mesh): o
+            // jogo gerado le a cena dos assets; aqui so aceita.
         } else {
             error = "Registro de cena desconhecido: " + tag;
             return false;

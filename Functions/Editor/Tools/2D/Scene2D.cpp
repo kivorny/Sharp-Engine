@@ -13,7 +13,8 @@ bool IsEditorNodeType2D(const std::string& type) {
            type == "CollisionShape2D" ||
            type == "Control" ||
            type == "Label" ||
-           type == "Button";
+           type == "Button" ||
+           type == "Animacao";
 }
 
 } // namespace
@@ -28,6 +29,7 @@ std::vector<EditorNodeTemplate> GetEditorNodeTemplates2D() {
         {"Control", "Control"},
         {"Label", "Label"},
         {"Button", "Button"},
+        {"Animação", "Animacao"},
     };
 }
 

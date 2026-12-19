@@ -35,6 +35,7 @@ std::vector<EditorNodeTemplate3D> GetEditorNodeTemplates3D() {
         {"Sky3D", kSky3DType, "Controla o céu e a iluminação do ambiente."},
         {"Water3D", kWater3DType, "Cria uma superfície de água."},
         {"Sun3D", kSun3DType, "Representa o sol associado ao céu."},
+        {"Animação", "Animacao", "Anima nodes da cena (2D e 3D)."},
     };
 }
 
@@ -55,18 +56,21 @@ bool CanAddEditorNode3D(
             return true;
         }
         return type == kWater3DType || type == "MeshInstance3D" ||
-             type == "Camera3D" || isDirectionalLight || type == "Node3D";
+             type == "Camera3D" || isDirectionalLight || type == "Node3D" ||
+             type == "Animacao";
     }
     if (parent->type == kSky3DType) {
         return type == kSun3DType;
     }
     if (parent->type == "Water3D" || parent->type == "MeshInstance3D" ||
         parent->type == "Camera3D" || parent->type == "Light3D") {
-        return type == "Node3D" || type == "MeshInstance3D";
+        return type == "Node3D" || type == "MeshInstance3D" ||
+               type == "Animacao";
     }
     if (parent->type == "Node3D") {
         return type == "Node3D" || type == "MeshInstance3D" ||
-               type == "Camera3D" || isDirectionalLight || type == kWater3DType;
+               type == "Camera3D" || isDirectionalLight || type == kWater3DType ||
+               type == "Animacao";
     }
     return false;
 }
@@ -104,7 +108,8 @@ std::shared_ptr<SceneNode> CreateEditorNode3D(
     }
     if (type == kSun3DType ||
         type == "Node3D" || type == "MeshInstance3D" ||
-        type == "Camera3D" || type == "Light3D" || type == "DirectionalLight") {
+        type == "Camera3D" || type == "Light3D" || type == "DirectionalLight" ||
+        type == "Animacao") {
         const char* nodeName = name.c_str();
         if (type == "DirectionalLight") nodeName = "DirectionalLight";
         const std::string nodeType = type == "DirectionalLight" ? "Light3D" : type;
