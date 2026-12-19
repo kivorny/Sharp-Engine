@@ -129,6 +129,7 @@ bool ReadFlag(std::istream& input, bool& value) {
 
             node.hasSky = true;
         } else if (tag == "WATER" || tag == "LIGHT" || tag == "MESHPART" ||
+                   tag == "ANIMACAO" ||
                    tag == "SKY2") {
             // Records written by the editor for Water3D/Light3D/mesh parts
             // and the current sky format. The generated game reads the
