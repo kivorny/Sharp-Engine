@@ -118,7 +118,7 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float skyCloudWindSpeed = 1.0f;
     float skyCloudHeight = 120.0f;
     float skyCloudThickness = 60.0f;
-    int skyCloudQuality = 1;
+    int skyCloudQuality = 0;
 
     // Water3D surface configuration.
     float waterColor[4] = {0.10f, 0.58f, 0.62f, 0.50f};

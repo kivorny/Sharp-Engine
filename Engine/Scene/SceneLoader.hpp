@@ -61,7 +61,7 @@ struct SceneNodeData {
     float skyCloudWindSpeed = 1.0f;
     float skyCloudHeight = 120.0f;
     float skyCloudThickness = 60.0f;
-    int skyCloudQuality = 1;
+    int skyCloudQuality = 0;
 };
 
 struct SceneData {
