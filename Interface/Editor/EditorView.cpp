@@ -913,6 +913,7 @@ void EditorView::EnsureSceneNodeIcons() {
         {"posicao", "Functions/Editor/Tools/images nodes/3D/Position.svg"},
         {"rotacao", "Functions/Editor/Tools/images nodes/3D/Rotation.svg"},
         {"escala", "Functions/Editor/Tools/images nodes/3D/Scale.svg"},
+        {"animacao", "Functions/Editor/Tools/images nodes/Animation.svg"},
     };
     for (const auto& icon : icons) {
         if (m_SceneNodeIconIDs.contains(icon.key)) continue;
@@ -3824,6 +3825,9 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         iconKey = "light";
                     } else if (type == "MeshInstance3D") {
                         iconKey = "mesh";
+                    } else if (type == "AnimationPlayer" || type == "Animation" ||
+                               type == "AnimationNode" || type == "Animacao") {
+                        iconKey = "animacao";
                     }
                     if (iconKey) {
                         const auto found = m_SceneNodeIconIDs.find(iconKey);
@@ -4336,6 +4340,11 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                 iconKey = "light";
             } else if (selected->type == "MeshInstance3D") {
                 iconKey = "mesh";
+            } else if (selected->type == "AnimationPlayer" ||
+                       selected->type == "Animation" ||
+                       selected->type == "AnimationNode" ||
+                       selected->type == "Animacao") {
+                iconKey = "animacao";
             }
             if (iconKey) {
                 const auto icon = m_SceneNodeIconIDs.find(iconKey);
