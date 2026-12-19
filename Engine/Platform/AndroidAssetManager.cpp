@@ -1,4 +1,5 @@
 #include "Engine/Platform/AndroidAssetManager.hpp"
+#include <cstdio>
 
 #if defined(__ANDROID__)
 #include <android/log.h>
@@ -272,6 +273,71 @@ std::vector<std::string> AndroidAssetManager::ListAssetsRecursive(
     (void)directory;
 #endif
     return files;
+}
+
+
+std::string AndroidAssetManager::FetchUrlText(const std::string& url) {
+#if defined(__ANDROID__)
+    if (!s_Activity || !s_Activity->vm) return {};
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (s_Activity->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (s_Activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return {};
+        attached = true;
+    }
+    std::string result;
+    auto clearExc = [&]() { if (env->ExceptionCheck()) env->ExceptionClear(); };
+    jclass urlClass = env->FindClass("java/net/URL");
+    jmethodID urlCtor = urlClass ? env->GetMethodID(urlClass, "<init>", "(Ljava/lang/String;)V") : nullptr;
+    jstring jurl = env->NewStringUTF(url.c_str());
+    jobject urlObj = (urlCtor && jurl) ? env->NewObject(urlClass, urlCtor, jurl) : nullptr;
+    clearExc();
+    jmethodID openConn = urlClass ? env->GetMethodID(urlClass, "openConnection", "()Ljava/net/URLConnection;") : nullptr;
+    jobject conn = (urlObj && openConn) ? env->CallObjectMethod(urlObj, openConn) : nullptr;
+    clearExc();
+    if (conn) {
+        jclass connClass = env->GetObjectClass(conn);
+        jmethodID setConnect = env->GetMethodID(connClass, "setConnectTimeout", "(I)V");
+        jmethodID setRead = env->GetMethodID(connClass, "setReadTimeout", "(I)V");
+        if (setConnect) env->CallVoidMethod(conn, setConnect, 8000);
+        if (setRead) env->CallVoidMethod(conn, setRead, 8000);
+        jmethodID getStream = env->GetMethodID(connClass, "getInputStream", "()Ljava/io/InputStream;");
+        jobject stream = getStream ? env->CallObjectMethod(conn, getStream) : nullptr;
+        clearExc();
+        if (stream) {
+            jclass streamClass = env->GetObjectClass(stream);
+            jmethodID read = env->GetMethodID(streamClass, "read", "([B)I");
+            jbyteArray buf = env->NewByteArray(8192);
+            while (read && buf) {
+                jint n = env->CallIntMethod(stream, read, buf);
+                if (env->ExceptionCheck()) { clearExc(); break; }
+                if (n <= 0) break;
+                jbyte* bytes = env->GetByteArrayElements(buf, nullptr);
+                result.append(reinterpret_cast<const char*>(bytes), static_cast<size_t>(n));
+                env->ReleaseByteArrayElements(buf, bytes, JNI_ABORT);
+                if (result.size() > 1048576) break;
+            }
+            jmethodID close = env->GetMethodID(streamClass, "close", "()V");
+            if (close) env->CallVoidMethod(stream, close);
+            clearExc();
+        }
+    }
+    if (attached) s_Activity->vm->DetachCurrentThread();
+    return result;
+#else
+    std::string cmd = "curl -sL --max-time 8 '" + url + "' 2>/dev/null";
+    FILE* pipe = popen(cmd.c_str(), "r");
+    if (!pipe) return {};
+    std::string result;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), pipe)) > 0) {
+        result.append(buf, n);
+        if (result.size() > 1048576) break;
+    }
+    pclose(pipe);
+    return result;
+#endif
 }
 
 } // namespace Sharp::Platform
