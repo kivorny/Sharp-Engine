@@ -49,7 +49,7 @@ struct SkySettings {
     // cloudHeight + cloudThickness). Vento em graus (0 = +X, 90 = +Z)
     // e velocidade relativa (1 = brisa normal).
     bool enableClouds = true;
-    float cloudCoverage = 0.45f;   // 0..1 quanto do ceu cobre
+    float cloudCoverage = 0.25f;   // 0..1 quanto do ceu cobre
     float cloudDensity = 1.0f;     // espessura optica
     float cloudWindDirection = 35.0f;
     float cloudWindSpeed = 1.0f;

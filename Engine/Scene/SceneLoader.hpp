@@ -55,7 +55,7 @@ struct SceneNodeData {
     float skyHorizonColor[4] = {0.66f, 0.80f, 0.94f, 1.0f};
     float skyGroundColor[4] = {0.36f, 0.43f, 0.52f, 0.55f};
     bool skyEnableClouds = true;
-    float skyCloudCoverage = 0.45f;
+    float skyCloudCoverage = 0.25f;
     float skyCloudDensity = 1.0f;
     float skyCloudWindDirection = 35.0f;
     float skyCloudWindSpeed = 1.0f;
