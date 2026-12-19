@@ -557,6 +557,7 @@ uniform float uCloudDensity;
 uniform float uCloudHeight;
 uniform float uCloudThickness;
 uniform int uCloudSteps;
+uniform int uCloudQuality; // 0 Leve, 1 Media, 2 Alta
 
 float cloudNoise(vec3 p) {
     vec3 i = floor(p);
@@ -575,9 +576,13 @@ float cloudNoise(vec3 p) {
 }
 
 float cloudFbm(vec3 p) {
+    // Oitavas por qualidade: Leve 2, Media 3, Alta 4. E aqui que a
+    // diferenca visual nasce (contorno mais fino e detalhado).
+    int octaves = uCloudQuality <= 0 ? 2 : uCloudQuality == 1 ? 3 : 4;
     float v = 0.0;
     float amp = 0.55;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 4; i++) {
+        if (i >= octaves) break;
         v += amp * cloudNoise(p);
         p = p * 2.13 + vec3(11.7, 5.3, 7.9);
         amp *= 0.5;
@@ -602,18 +607,25 @@ float cloudDensityAt(vec3 pos) {
     vec3 p = dir * 4.2;
     p.xz += uCloudOffset.xz * 0.004;
     p.y += uCloudEvolve * 0.35;
-    // Warp barato: 1 noise so (antes eram 3 FBM por passo - travava).
+    // Warp: Leve fraco, Alta forte (contornos mais organicos).
+    float warpAmt = uCloudQuality <= 0 ? 0.9 : uCloudQuality == 1 ? 1.6 : 2.6;
     float w = cloudNoise(p * 0.9 + vec3(0.0, uCloudEvolve, 3.7)) - 0.5;
     vec3 warp = vec3(w, w * 0.6, -w);
-    float shape = cloudFbm(p * 1.55 + warp * 1.6);
-    float detail = cloudNoise(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0));
-    float d = shape * 0.78 + detail * 0.34;
+    float shape = cloudFbm(p * 1.55 + warp * warpAmt);
+    // Detalhe fino: Leve sem, Media medio, Alta forte e mais fino.
+    float detail = 0.0;
+    if (uCloudQuality == 1)
+        detail = cloudNoise(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) * 0.30;
+    else if (uCloudQuality >= 2)
+        detail = cloudNoise(p * 7.5 - warp * 3.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) * 0.42;
+    float d = shape * 0.78 + detail;
     // Cobertura baixa por padrao (0.25): limiar alto, nuvens esparsas.
     float threshold = 1.04 - uCloudCoverage * 0.62;
-    float density = smoothstep(threshold, threshold + 0.30, d);
+    float edge = uCloudQuality <= 0 ? 0.34 : uCloudQuality == 1 ? 0.26 : 0.17;
+    float density = smoothstep(threshold, threshold + edge, d);
     // Perfil radial da casca: nasce e some suave, topo arredondado.
     density *= sin(3.14159 * clamp(rFrac, 0.0, 1.0));
-    density = pow(density, 1.35);
+    density = pow(density, uCloudQuality >= 2 ? 1.6 : 1.35);
     return density * uCloudDensity;
 }
 
@@ -627,7 +639,7 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
     // Casca esferica 360 em volta da camera (cupula), nao camada plana.
     float t0 = max(uCloudHeight, 40.0) * 5.0;
     float t1 = t0 + max(uCloudThickness, 10.0) * 5.0;
-    int steps = clamp(uCloudSteps, 6, 24);
+    int steps = clamp(uCloudSteps, 6, 28);
     float stepLen = (t1 - t0) / float(steps);
     // Jitter por pixel para esconder as faixas dos passos.
     float jitter = hash31(vec3(gl_FragCoord.xy, 7.0));
@@ -638,7 +650,7 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
     float cosT = dot(rayDir, sunDirection);
     float silver = pow(max(cosT, 0.0), 8.0) * 0.9 + pow(max(cosT, 0.0), 64.0) * 1.6;
     vec3 ambient = mix(vec3(0.10, 0.12, 0.20), vec3(0.55, 0.65, 0.85), dayFactor);
-    for (int i = 0; i < 24; i++) {
+    for (int i = 0; i < 28; i++) {
         if (i >= steps || transmittance < 0.02) break;
         float t = t0 + (float(i) + jitter) * stepLen;
         vec3 pos = uCameraPos + rayDir * t;
@@ -1653,6 +1665,7 @@ bool GPURenderer3D::CompileShaders() {
         m_sCloudHeight = glGetUniformLocation(m_SkyProg, "uCloudHeight");
         m_sCloudThickness = glGetUniformLocation(m_SkyProg, "uCloudThickness");
         m_sCloudSteps = glGetUniformLocation(m_SkyProg, "uCloudSteps");
+        m_sCloudQuality = glGetUniformLocation(m_SkyProg, "uCloudQuality");
     }
 
     {
@@ -1936,7 +1949,7 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     const CloudWaveState cloudWave =
         m_CloudPrecompute.Update(m_Time, m_SkySettings);
     const int cloudSteps = m_SkySettings.cloudQuality <= 0 ? 8
-                         : m_SkySettings.cloudQuality == 1 ? 14 : 24;
+                         : m_SkySettings.cloudQuality == 1 ? 16 : 28;
     glUniform1i(m_sCloudsEnabled, m_SkySettings.enableClouds ? 1 : 0);
     glUniform3f(m_sCameraPos, camera.position.x, camera.position.y, camera.position.z);
     glUniform3f(m_sCloudOffset, cloudWave.offset.x, cloudWave.offset.y, cloudWave.offset.z);
@@ -1947,6 +1960,7 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     glUniform1f(m_sCloudHeight, m_SkySettings.cloudHeight);
     glUniform1f(m_sCloudThickness, std::max(m_SkySettings.cloudThickness, 1.0f));
     glUniform1i(m_sCloudSteps, cloudSteps);
+    glUniform1i(m_sCloudQuality, std::clamp(m_SkySettings.cloudQuality, 0, 2));
 
     glBindVertexArray(m_QuadVAO);
     glDrawArrays(GL_TRIANGLES, 0, 3);
