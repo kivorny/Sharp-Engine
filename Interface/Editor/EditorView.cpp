@@ -5426,7 +5426,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             // Catalogo online: a Engine le o plugins.json do site da Sharp.
             // Offline ou erro: usa a lista embutida abaixo.
             static const char* kPluginsCatalogUrl =
-                "https://kivorny.github.io/Sharp-Engine/plugins.json";
+                "https://kivorny.github.io/sharpengine/plugins.json";
             static std::vector<PluginCard> s_OnlinePlugins;
             static std::mutex s_PluginsMutex;
             static std::atomic<int> s_PluginsState{0}; // 0 nao buscou, 1 buscando, 2 online, 3 offline
