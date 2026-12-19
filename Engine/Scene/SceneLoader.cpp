@@ -115,6 +115,16 @@ bool ParseScene(std::istream& input, SceneData& scene, std::string& error) {
                     ReadFloat(row, node.skyGodRaysIntensity);
             for (float& value : node.skySunColor) valid = valid && ReadFloat(row, value);
             valid = valid && ReadFloat(row, node.skyShadowStrength);
+            // Nuvens (opcional: cenas antigas nao tem estes campos).
+            if (valid && ReadFlag(row, node.skyEnableClouds)) {
+                ReadFloat(row, node.skyCloudCoverage);
+                ReadFloat(row, node.skyCloudDensity);
+                ReadFloat(row, node.skyCloudWindDirection);
+                ReadFloat(row, node.skyCloudWindSpeed);
+                ReadFloat(row, node.skyCloudHeight);
+                ReadFloat(row, node.skyCloudThickness);
+                row >> node.skyCloudQuality;
+            }
             node.hasSky = true;
         } else if (tag == "SKY") {
             bool unusedFlag = false;
