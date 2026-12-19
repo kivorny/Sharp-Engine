@@ -1,0 +1,1 @@
+{"category":"Ferramentas","description":"Plugin C++ de exemplo da Sharp Engine.","id":"plugin-exemplo","library":"libplugin-exemplo.so","name":"Plugin Exemplo","nodes":["ExemploNode"],"version":"0.1.0"}

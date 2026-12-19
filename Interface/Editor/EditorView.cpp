@@ -19,6 +19,7 @@
 #include "Functions/Export/CppProjectExporter.hpp"
 #include "Functions/Export/ApkPackager.hpp"
 #include "Engine/Platform/AndroidAssetManager.hpp"
+#include "Functions/Plugins/PluginManager.hpp"
 #define NANOSVG_IMPLEMENTATION
 #include <nanosvg.h>
 #define NANOSVGRAST_IMPLEMENTATION
@@ -5411,11 +5412,12 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             ImGui::PopStyleVar();
         } else if (m_WorkspaceMode == WorkspaceMode::Plugins) {
             // Workspace Mode: Plugins - grade de cards com abas de categoria.
-            // Interface apenas: nenhum plugin instala de verdade ainda.
+            // Plugin = pacote .zip com plugin.json + .so C++ (arm64-v8a).
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * scale, 12.0f * scale));
             ImGui::BeginChild("##PluginsWorkspaceView", contentSize, false);
 
             struct PluginCard {
+                std::string id;
                 std::string name;
                 std::string desc;
                 std::string category; // "2D", "3D" ou "Ferramentas"
@@ -5463,6 +5465,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                         std::string obj = json.substr(open, close - open + 1);
                         pos = close + 1;
                         PluginCard card;
+                        card.id = field(obj, "id");
                         card.name = field(obj, "name");
                         if (card.name.empty()) continue;
                         card.desc = field(obj, "description");
@@ -5485,11 +5488,11 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             if (s_PluginsState.load() == 0) startFetch();
 
             static const PluginCard builtinPlugins[] = {
-                { "Sharp 2D Tilemap", "Edicao de tilemaps e autotiles 2D.", "2D", "0.1.0", "", 0 },
-                { "Sharp 3D Material PBR", "Materiais e iluminacao fisica para o 3D.", "3D", "0.1.0", "", 1 },
-                { "Sharp Audio Synthesis", "Sintetizador procedural de efeitos sonoros.", "Ferramentas", "0.1.0", "", 2 },
-                { "Sharp Network Multiplayer", "Sincronizacao multiplayer para jogos.", "Ferramentas", "0.1.0", "", 3 },
-                { "Sharp Joystick", "Joystick virtual para jogos exportados.", "Ferramentas", "0.1.0", "", 4 }
+                { "sharp-2d-tilemap", "Sharp 2D Tilemap", "Edicao de tilemaps e autotiles 2D.", "2D", "0.1.0", "", 0 },
+                { "sharp-3d-material-pbr", "Sharp 3D Material PBR", "Materiais e iluminacao fisica para o 3D.", "3D", "0.1.0", "", 1 },
+                { "sharp-audio-synthesis", "Sharp Audio Synthesis", "Sintetizador procedural de efeitos sonoros.", "Ferramentas", "0.1.0", "", 2 },
+                { "sharp-network-multiplayer", "Sharp Network Multiplayer", "Sincronizacao multiplayer para jogos.", "Ferramentas", "0.1.0", "", 3 },
+                { "sharp-joystick", "Sharp Joystick", "Joystick virtual para jogos exportados.", "Ferramentas", "0.1.0", "", 4 }
             };
             std::vector<PluginCard> plugins;
             {
@@ -5501,6 +5504,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 plugins.assign(builtinPlugins, builtinPlugins + 5);
             const int pluginCount = (int)plugins.size();
 
+            static bool s_InstalledScanned = false;
             static int s_PluginCategory = 0; // 0 Todos, 1 2D, 2 3D, 3 Ferramentas
             const char* categories[] = { "Todos", "2D", "3D", "Ferramentas" };
             ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -5531,9 +5535,25 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                                         : st == 1 ? "Carregando catalogo do site..."
                                                   : "Sem conexao: mostrando catalogo embutido");
                 ImGui::SameLine(0.0f, 18.0f * scale);
-                if (ImGui::SmallButton("Atualizar")) startFetch();
+                if (ImGui::SmallButton("Atualizar")) { startFetch(); s_InstalledScanned = false; }
             }
             ImGui::Spacing();
+
+            // Plugins instalados no projeto (pasta plugins/) e estado da instalacao.
+            static std::vector<Plugins::InstalledPlugin> s_Installed;
+            static std::string s_PluginStatus;
+            static std::atomic<int> s_InstallState{0}; // 0 livre, 1 baixando
+            auto rescanInstalled = [&]() {
+                s_Installed = Plugins::ScanInstalled(m_CurrentProjectPath);
+                for (auto& ip : s_Installed)
+                    if (ip.enabled && !ip.loaded) Plugins::Load(ip);
+                s_InstalledScanned = true;
+            };
+            if (!s_InstalledScanned) rescanInstalled();
+            if (!s_PluginStatus.empty()) {
+                ImGui::TextWrapped("%s", s_PluginStatus.c_str());
+                ImGui::Spacing();
+            }
 
             float availW = ImGui::GetContentRegionAvail().x;
             int cols = (int)(availW / (300.0f * scale));
@@ -5607,9 +5627,55 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 ImGui::TextDisabled("%s", plugins[i].desc.c_str());
                 ImGui::PopTextWrapPos();
                 ImGui::SetCursorPos(ImVec2(14.0f*scale, cardH - 42.0f*scale));
-                ImGui::BeginDisabled(true);
-                ImGui::Button("Em breve", ImVec2(110.0f*scale, 34.0f*scale));
-                ImGui::EndDisabled();
+                Plugins::InstalledPlugin* inst = nullptr;
+                for (auto& ip : s_Installed)
+                    if (ip.id == plugins[i].id) { inst = &ip; break; }
+                if (inst) {
+                    ImGui::TextColored(inst->loaded ? ImVec4(0.35f,0.9f,0.5f,1.0f)
+                                                    : ImVec4(0.96f,0.65f,0.35f,1.0f),
+                                       "%s", inst->loaded ? "Instalado - Ativo" : "Instalado");
+                    ImGui::SameLine(0.0f, 10.0f*scale);
+                    if (ImGui::Button(inst->enabled ? "Desativar" : "Ativar",
+                                      ImVec2(100.0f*scale, 34.0f*scale))) {
+                        bool en = !inst->enabled;
+                        Plugins::SetEnabled(*inst, en);
+                        if (en) Plugins::Load(*inst);
+                        rescanInstalled();
+                    }
+                    if (!inst->loadError.empty())
+                        ImGui::TextDisabled("%s", inst->loadError.c_str());
+                } else if (!plugins[i].downloadUrl.empty()) {
+                    bool busy = s_InstallState.load() == 1;
+                    ImGui::BeginDisabled(busy);
+                    if (ImGui::Button(busy ? "Baixando..." : "Baixar",
+                                      ImVec2(110.0f*scale, 34.0f*scale))) {
+                        s_InstallState.store(1);
+                        s_PluginStatus = "Baixando " + plugins[i].name + "...";
+                        std::string url = plugins[i].downloadUrl;
+                        std::string proj = m_CurrentProjectPath;
+                        std::thread([url, proj]() {
+                            auto bytes = Platform::AndroidAssetManager::FetchUrlBytes(url);
+                            std::string id;
+                            std::string err = bytes.empty() ? "download falhou"
+                                : Plugins::InstallFromZip(proj, bytes, id);
+                            if (err.empty()) {
+                                auto list = Plugins::ScanInstalled(proj);
+                                for (auto& ip : list)
+                                    if (ip.id == id) Plugins::Load(ip);
+                                s_PluginStatus = "Plugin instalado e ativo. Toque em Atualizar.";
+                            } else {
+                                s_PluginStatus = "Erro ao instalar: " + err;
+                            }
+                            s_InstalledScanned = false;
+                            s_InstallState.store(0);
+                        }).detach();
+                    }
+                    ImGui::EndDisabled();
+                } else {
+                    ImGui::BeginDisabled(true);
+                    ImGui::Button("Em breve", ImVec2(110.0f*scale, 34.0f*scale));
+                    ImGui::EndDisabled();
+                }
                 ImGui::EndChild();
                 ImGui::PopID();
                 if (++col >= cols) { col = 0; ImGui::Spacing(); }
