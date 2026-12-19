@@ -167,6 +167,14 @@ void ApplySkySettingsToNode(SceneNode& node, const Renderer::SkySettings& settin
     node.skyStarIntensity = settings.starIntensity;
     node.skyZenithColor[0] = settings.zenithColor.r; node.skyZenithColor[1] = settings.zenithColor.g; node.skyZenithColor[2] = settings.zenithColor.b; node.skyZenithColor[3] = settings.zenithColor.a;
     node.skyHorizonColor[0] = settings.horizonColor.r; node.skyHorizonColor[1] = settings.horizonColor.g; node.skyHorizonColor[2] = settings.horizonColor.b; node.skyHorizonColor[3] = settings.horizonColor.a;
+    node.skyEnableClouds = settings.enableClouds;
+    node.skyCloudCoverage = settings.cloudCoverage;
+    node.skyCloudDensity = settings.cloudDensity;
+    node.skyCloudWindDirection = settings.cloudWindDirection;
+    node.skyCloudWindSpeed = settings.cloudWindSpeed;
+    node.skyCloudHeight = settings.cloudHeight;
+    node.skyCloudThickness = settings.cloudThickness;
+    node.skyCloudQuality = settings.cloudQuality;
     node.skyGroundColor[0] = settings.groundColor.r; node.skyGroundColor[1] = settings.groundColor.g; node.skyGroundColor[2] = settings.groundColor.b; node.skyGroundColor[3] = settings.groundColor.a;
 }
 
@@ -193,6 +201,14 @@ Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
     settings.starIntensity = node.skyStarIntensity;
     settings.zenithColor = Renderer::Color(node.skyZenithColor[0], node.skyZenithColor[1], node.skyZenithColor[2], node.skyZenithColor[3]);
     settings.horizonColor = Renderer::Color(node.skyHorizonColor[0], node.skyHorizonColor[1], node.skyHorizonColor[2], node.skyHorizonColor[3]);
+    settings.enableClouds = node.skyEnableClouds;
+    settings.cloudCoverage = node.skyCloudCoverage;
+    settings.cloudDensity = node.skyCloudDensity;
+    settings.cloudWindDirection = node.skyCloudWindDirection;
+    settings.cloudWindSpeed = node.skyCloudWindSpeed;
+    settings.cloudHeight = node.skyCloudHeight;
+    settings.cloudThickness = node.skyCloudThickness;
+    settings.cloudQuality = node.skyCloudQuality;
     settings.groundColor = Renderer::Color(node.skyGroundColor[0], node.skyGroundColor[1], node.skyGroundColor[2], node.skyGroundColor[3]);
     return settings;
 }
