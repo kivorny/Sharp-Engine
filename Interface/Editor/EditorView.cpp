@@ -5701,21 +5701,38 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 }
             }
             if (!animSelected) {
-                // Sem node de Animacao selecionado: so a mensagem.
+                // Mesmo painel de Animacao, conteudo trocado: sem node de
+                // Animacao selecionado a timeline/transporte/tracks somem
+                // e aparece SO esta mensagem, centrada na area do painel.
+                // Nenhum painel/hub novo e criado.
                 s_AnimPlaying = false;
                 const ImVec2 avail = ImGui::GetContentRegionAvail();
                 const char* msg1 = "Selecione um node de Animação";
-                const char* msg2 = "Crie um node Animação na árvore (2D ou 3D) e selecione ele para abrir a timeline aqui.";
-                const ImVec2 ts1 = ImGui::CalcTextSize(msg1);
+                const char* msg2 = "Crie um node Animação na árvore (2D ou 3D)";
+                const char* msg3 = "e selecione ele para a timeline aparecer aqui.";
+                ImFont* font = ImGui::GetFont();
+                const float titleSize = ImGui::GetFontSize() * 1.7f;
+                const float subSize = ImGui::GetFontSize() * 1.1f;
+                const ImVec2 ts1 = font->CalcTextSizeA(titleSize, 1000000.0f, 0.0f, msg1);
+                const ImVec2 ts2 = font->CalcTextSizeA(subSize, 1000000.0f, 0.0f, msg2);
+                const ImVec2 ts3 = font->CalcTextSizeA(subSize, 1000000.0f, 0.0f, msg3);
+                const float gap = 14.0f * scale;
+                const float lineGap = 6.0f * scale;
+                const float totalH = ts1.y + gap + ts2.y + lineGap + ts3.y;
                 const ImVec2 start = ImGui::GetCursorScreenPos();
+                const float topY = start.y + std::max(0.0f, (avail.y - totalH) * 0.5f);
                 ImDrawList* msgDl = ImGui::GetWindowDrawList();
-                msgDl->AddText(ImVec2(start.x + (avail.x - ts1.x) * 0.5f,
-                                      start.y + avail.y * 0.32f),
+                msgDl->AddText(font, titleSize,
+                               ImVec2(start.x + std::max(0.0f, (avail.x - ts1.x) * 0.5f), topY),
                                IM_COL32(235, 240, 248, 255), msg1);
-                const ImVec2 ts2 = ImGui::CalcTextSize(msg2);
-                msgDl->AddText(ImVec2(start.x + std::max(0.0f, (avail.x - ts2.x) * 0.5f),
-                                      start.y + avail.y * 0.32f + ts1.y + 10.0f * scale),
+                msgDl->AddText(font, subSize,
+                               ImVec2(start.x + std::max(0.0f, (avail.x - ts2.x) * 0.5f),
+                                      topY + ts1.y + gap),
                                IM_COL32(128, 140, 162, 255), msg2);
+                msgDl->AddText(font, subSize,
+                               ImVec2(start.x + std::max(0.0f, (avail.x - ts3.x) * 0.5f),
+                                      topY + ts1.y + gap + ts2.y + lineGap),
+                               IM_COL32(128, 140, 162, 255), msg3);
                 ImGui::Dummy(avail);
             } else {
 
