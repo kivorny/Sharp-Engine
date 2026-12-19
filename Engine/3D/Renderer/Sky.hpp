@@ -55,7 +55,7 @@ struct SkySettings {
     float cloudWindSpeed = 1.0f;
     float cloudHeight = 120.0f;
     float cloudThickness = 60.0f;
-    int cloudQuality = 1;          // 0 leve, 1 medio, 2 alto
+    int cloudQuality = 0;          // 0 leve, 1 medio, 2 alto
 
     // Night / extras
     bool enableStars = true;

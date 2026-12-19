@@ -577,7 +577,7 @@ float cloudNoise(vec3 p) {
 float cloudFbm(vec3 p) {
     float v = 0.0;
     float amp = 0.55;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 2; i++) {
         v += amp * cloudNoise(p);
         p = p * 2.13 + vec3(11.7, 5.3, 7.9);
         amp *= 0.5;
@@ -602,21 +602,15 @@ float cloudDensityAt(vec3 pos) {
     vec3 p = dir * 4.2;
     p.xz += uCloudOffset.xz * 0.004;
     p.y += uCloudEvolve * 0.35;
-    // Domain warp: entorta o ruido, nenhum contorno fica reto.
-    vec3 warp = vec3(cloudFbm(p * 0.9 + vec3(0.0, uCloudEvolve, 0.0)),
-                     cloudFbm(p * 0.9 + vec3(5.2, 1.3, 2.8)),
-                     cloudFbm(p * 0.9 + vec3(1.7, 9.2, 4.1))) - 0.5;
-    // Cluster: so alguns grupos de cumulos, resto ceu limpo.
-    float cluster = cloudFbm(dir * 1.9 + warp * 0.8 + vec3(uCloudOffset.x * 0.0016, 0.0, uCloudOffset.z * 0.0016));
-    float clusterMask = smoothstep(0.54, 0.74, cluster);
-    if (clusterMask <= 0.001) return 0.0;
+    // Warp barato: 1 noise so (antes eram 3 FBM por passo - travava).
+    float w = cloudNoise(p * 0.9 + vec3(0.0, uCloudEvolve, 3.7)) - 0.5;
+    vec3 warp = vec3(w, w * 0.6, -w);
     float shape = cloudFbm(p * 1.55 + warp * 1.6);
-    float detail = cloudFbm(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0));
+    float detail = cloudNoise(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0));
     float d = shape * 0.78 + detail * 0.34;
     // Cobertura baixa por padrao (0.25): limiar alto, nuvens esparsas.
     float threshold = 1.04 - uCloudCoverage * 0.62;
     float density = smoothstep(threshold, threshold + 0.30, d);
-    density *= clusterMask;
     // Perfil radial da casca: nasce e some suave, topo arredondado.
     density *= sin(3.14159 * clamp(rFrac, 0.0, 1.0));
     density = pow(density, 1.35);
@@ -625,11 +619,15 @@ float cloudDensityAt(vec3 pos) {
 
 // Devolve rgb = cor da nuvem, a = cobertura (alpha) do raio.
 vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetFactor) {
-    if (uCloudsEnabled == 0 || rayDir.y < -0.02) return vec4(0.0);
+    if (uCloudsEnabled == 0 || rayDir.y < 0.01) return vec4(0.0);
+    // Pre-check barato 1x por raio: ceu limpo nao entra no raymarch.
+    float cluster = cloudFbm(rayDir * 1.9 + vec3(uCloudOffset.x * 0.0016, 0.0, uCloudOffset.z * 0.0016));
+    float clusterMask = smoothstep(0.52, 0.72, cluster);
+    if (clusterMask <= 0.01) return vec4(0.0);
     // Casca esferica 360 em volta da camera (cupula), nao camada plana.
     float t0 = max(uCloudHeight, 40.0) * 5.0;
     float t1 = t0 + max(uCloudThickness, 10.0) * 5.0;
-    int steps = clamp(uCloudSteps, 6, 40);
+    int steps = clamp(uCloudSteps, 6, 24);
     float stepLen = (t1 - t0) / float(steps);
     // Jitter por pixel para esconder as faixas dos passos.
     float jitter = hash31(vec3(gl_FragCoord.xy, 7.0));
@@ -640,11 +638,11 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
     float cosT = dot(rayDir, sunDirection);
     float silver = pow(max(cosT, 0.0), 8.0) * 0.9 + pow(max(cosT, 0.0), 64.0) * 1.6;
     vec3 ambient = mix(vec3(0.10, 0.12, 0.20), vec3(0.55, 0.65, 0.85), dayFactor);
-    for (int i = 0; i < 40; i++) {
+    for (int i = 0; i < 24; i++) {
         if (i >= steps || transmittance < 0.02) break;
         float t = t0 + (float(i) + jitter) * stepLen;
         vec3 pos = uCameraPos + rayDir * t;
-        float density = cloudDensityAt(pos);
+        float density = cloudDensityAt(pos) * clusterMask;
         if (density > 0.001) {
             float hFrac = clamp((length(pos - uCameraPos) - t0) / max(t1 - t0, 1.0), 0.0, 1.0);
             // Luz do sol atenuada pela profundidade + borda prateada
@@ -1937,8 +1935,8 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     // aqui so lemos o estado interpolado da onda atual.
     const CloudWaveState cloudWave =
         m_CloudPrecompute.Update(m_Time, m_SkySettings);
-    const int cloudSteps = m_SkySettings.cloudQuality <= 0 ? 12
-                         : m_SkySettings.cloudQuality == 1 ? 20 : 32;
+    const int cloudSteps = m_SkySettings.cloudQuality <= 0 ? 8
+                         : m_SkySettings.cloudQuality == 1 ? 14 : 24;
     glUniform1i(m_sCloudsEnabled, m_SkySettings.enableClouds ? 1 : 0);
     glUniform3f(m_sCameraPos, camera.position.x, camera.position.y, camera.position.z);
     glUniform3f(m_sCloudOffset, cloudWave.offset.x, cloudWave.offset.y, cloudWave.offset.z);

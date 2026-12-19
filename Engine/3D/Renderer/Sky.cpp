@@ -176,7 +176,7 @@ float CloudNoise(const Math::Vector3& p) {
 }
 float CloudFbm(Math::Vector3 p) {
     float v = 0.0f, amp = 0.55f;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 2; ++i) {
         v += amp * CloudNoise(p);
         p = p * 2.13f + Math::Vector3(11.7f, 5.3f, 7.9f);
         amp *= 0.5f;
@@ -186,12 +186,15 @@ float CloudFbm(Math::Vector3 p) {
 Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
                  const SkySettings& settings, float& outAlpha) {
     outAlpha = 0.0f;
-    if (!settings.enableClouds || dir.y < -0.02f) return Color(0, 0, 0, 0);
+    if (!settings.enableClouds || dir.y < 0.01f) return Color(0, 0, 0, 0);
     const float windRad = settings.cloudWindDirection * Pi / 180.0f;
     const Math::Vector3 wind(std::cos(windRad), 0.0f, std::sin(windRad));
     const Math::Vector3 offset = wind * (settings.time * 2.2f *
         std::clamp(settings.cloudWindSpeed, 0.0f, 4.0f));
     const float evolve = settings.time * 0.015f;
+    const float clusterMask = Smoothstep(0.52f, 0.72f, CloudFbm(dir * 1.9f +
+        Math::Vector3(offset.x * 0.0016f, 0.0f, offset.z * 0.0016f)));
+    if (clusterMask <= 0.01f) return Color(0, 0, 0, 0);
     // Casca esferica 360 (cupula por direcao), igual ao shader GPU.
     const float t0 = std::max(settings.cloudHeight, 40.0f) * 5.0f;
     const float t1 = t0 + std::max(settings.cloudThickness, 10.0f) * 5.0f;
@@ -209,15 +212,10 @@ Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
         Math::Vector3 p = dir * 4.2f;
         p.x += offset.x * 0.004f; p.z += offset.z * 0.004f;
         p.y += evolve * 0.35f;
-        const Math::Vector3 warp(CloudFbm(p * 0.9f + Math::Vector3(0.0f, evolve, 0.0f)) - 0.5f,
-                                 CloudFbm(p * 0.9f + Math::Vector3(5.2f, 1.3f, 2.8f)) - 0.5f,
-                                 CloudFbm(p * 0.9f + Math::Vector3(1.7f, 9.2f, 4.1f)) - 0.5f);
-        const float cluster = CloudFbm(dir * 1.9f + warp * 0.8f +
-            Math::Vector3(offset.x * 0.0016f, 0.0f, offset.z * 0.0016f));
-        const float clusterMask = Smoothstep(0.54f, 0.74f, cluster);
-        if (clusterMask <= 0.001f) continue;
+        const float w = CloudNoise(p * 0.9f + Math::Vector3(0.0f, evolve, 3.7f)) - 0.5f;
+        const Math::Vector3 warp(w, w * 0.6f, -w);
         const float shape = CloudFbm(p * 1.55f + warp * 1.6f);
-        const float detail = CloudFbm(p * 4.4f - warp * 2.0f - Math::Vector3(0.0f, evolve * 0.6f, 0.0f));
+        const float detail = CloudNoise(p * 4.4f - warp * 2.0f - Math::Vector3(0.0f, evolve * 0.6f, 0.0f));
         const float threshold = 1.04f - std::clamp(settings.cloudCoverage, 0.0f, 1.0f) * 0.62f;
         float density = Smoothstep(threshold, threshold + 0.30f, shape * 0.78f + detail * 0.34f);
         density *= clusterMask * std::sin(3.14159f * hFrac);

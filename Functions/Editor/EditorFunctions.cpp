@@ -790,7 +790,7 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float skyCloudCoverage = 0.25f, skyCloudDensity = 1.0f;
         float skyCloudWindDirection = 35.0f, skyCloudWindSpeed = 1.0f;
         float skyCloudHeight = 120.0f, skyCloudThickness = 60.0f;
-        int skyCloudQuality = 1;
+        int skyCloudQuality = 0;
         float waterColor[4]{0.10f, 0.58f, 0.62f, 0.50f};
         float waterShallowColor[4]{0.14f, 0.77f, 0.73f, 0.38f};
         float waterDeepColor[4]{0.015f, 0.09f, 0.24f, 0.78f};
