@@ -124,6 +124,13 @@ bool ParseScene(std::istream& input, SceneData& scene, std::string& error) {
                 ReadFloat(row, node.skyCloudHeight);
                 ReadFloat(row, node.skyCloudThickness);
                 row >> node.skyCloudQuality;
+                node.skyCloudCoverage = std::clamp(node.skyCloudCoverage, 0.0f, 1.0f);
+                node.skyCloudDensity = std::clamp(node.skyCloudDensity, 0.2f, 2.0f);
+                node.skyCloudWindDirection = std::clamp(node.skyCloudWindDirection, 0.0f, 360.0f);
+                node.skyCloudWindSpeed = std::clamp(node.skyCloudWindSpeed, 0.0f, 5.0f);
+                node.skyCloudHeight = std::clamp(node.skyCloudHeight, 60.0f, 300.0f);
+                node.skyCloudThickness = std::clamp(node.skyCloudThickness, 20.0f, 150.0f);
+                node.skyCloudQuality = std::clamp(node.skyCloudQuality, 0, 2);
             }
             node.hasSky = true;
         } else if (tag == "SKY") {

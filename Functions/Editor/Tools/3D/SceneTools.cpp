@@ -202,13 +202,13 @@ Renderer::SkySettings SkySettingsFromNode(const SceneNode& node) {
     settings.zenithColor = Renderer::Color(node.skyZenithColor[0], node.skyZenithColor[1], node.skyZenithColor[2], node.skyZenithColor[3]);
     settings.horizonColor = Renderer::Color(node.skyHorizonColor[0], node.skyHorizonColor[1], node.skyHorizonColor[2], node.skyHorizonColor[3]);
     settings.enableClouds = node.skyEnableClouds;
-    settings.cloudCoverage = node.skyCloudCoverage;
-    settings.cloudDensity = node.skyCloudDensity;
-    settings.cloudWindDirection = node.skyCloudWindDirection;
-    settings.cloudWindSpeed = node.skyCloudWindSpeed;
-    settings.cloudHeight = node.skyCloudHeight;
-    settings.cloudThickness = node.skyCloudThickness;
-    settings.cloudQuality = node.skyCloudQuality;
+    settings.cloudCoverage = std::clamp(node.skyCloudCoverage, 0.0f, 1.0f);
+    settings.cloudDensity = std::clamp(node.skyCloudDensity, 0.2f, 2.0f);
+    settings.cloudWindDirection = std::clamp(node.skyCloudWindDirection, 0.0f, 360.0f);
+    settings.cloudWindSpeed = std::clamp(node.skyCloudWindSpeed, 0.0f, 5.0f);
+    settings.cloudHeight = std::clamp(node.skyCloudHeight, 60.0f, 300.0f);
+    settings.cloudThickness = std::clamp(node.skyCloudThickness, 20.0f, 150.0f);
+    settings.cloudQuality = std::clamp(node.skyCloudQuality, 0, 2);
     settings.groundColor = Renderer::Color(node.skyGroundColor[0], node.skyGroundColor[1], node.skyGroundColor[2], node.skyGroundColor[3]);
     return settings;
 }
