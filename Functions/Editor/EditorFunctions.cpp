@@ -626,11 +626,6 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << (node->skyEnableGodRays ? 1 : 0) << " " << node->skyGodRaysIntensity << " "
            << node->skySunColor[0] << " " << node->skySunColor[1] << " " << node->skySunColor[2] << " "
            << node->skyShadowStrength << " "
-           << (node->skyEnableClouds ? 1 : 0) << " "
-           << node->skyCloudCoverage << " " << node->skyCloudDensity << " "
-           << node->skyCloudWindDirection << " " << node->skyCloudWindSpeed << " "
-           << node->skyCloudHeight << " " << node->skyCloudThickness << " "
-           << node->skyCloudQuality
            << "\n";
     }
 
@@ -786,11 +781,6 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         float skyZenithColor[4]{0.06f, 0.22f, 0.72f, 1.0f};
         float skyHorizonColor[4]{0.66f, 0.80f, 0.94f, 1.0f};
         float skyGroundColor[4]{0.36f, 0.43f, 0.52f, 0.55f};
-        bool skyEnableClouds = true;
-        float skyCloudCoverage = 0.25f, skyCloudDensity = 1.0f;
-        float skyCloudWindDirection = 35.0f, skyCloudWindSpeed = 1.0f;
-        float skyCloudHeight = 120.0f, skyCloudThickness = 60.0f;
-        int skyCloudQuality = 0;
         float waterColor[4]{0.10f, 0.58f, 0.62f, 0.50f};
         float waterShallowColor[4]{0.14f, 0.77f, 0.73f, 0.38f};
         float waterDeepColor[4]{0.015f, 0.09f, 0.24f, 0.78f};
@@ -889,21 +879,15 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
                 >> nd.skyGodRaysIntensity
                 >> nd.skySunColor[0] >> nd.skySunColor[1] >> nd.skySunColor[2]
                 >> nd.skyShadowStrength;
-            int clouds = 1;
-            if (iss >> clouds) {
-                nd.skyEnableClouds = (clouds != 0);
-                iss >> nd.skyCloudCoverage >> nd.skyCloudDensity
-                    >> nd.skyCloudWindDirection >> nd.skyCloudWindSpeed
-                    >> nd.skyCloudHeight >> nd.skyCloudThickness
-                    >> nd.skyCloudQuality;
-                // Cenas antigas podem ter valores fora da faixa nova.
-                nd.skyCloudCoverage = std::clamp(nd.skyCloudCoverage, 0.0f, 1.0f);
-                nd.skyCloudDensity = std::clamp(nd.skyCloudDensity, 0.2f, 2.0f);
-                nd.skyCloudWindDirection = std::clamp(nd.skyCloudWindDirection, 0.0f, 360.0f);
-                nd.skyCloudWindSpeed = std::clamp(nd.skyCloudWindSpeed, 0.0f, 5.0f);
-                nd.skyCloudHeight = std::clamp(nd.skyCloudHeight, 60.0f, 300.0f);
-                nd.skyCloudThickness = std::clamp(nd.skyCloudThickness, 20.0f, 150.0f);
-                nd.skyCloudQuality = std::clamp(nd.skyCloudQuality, 0, 2);
+            // Campos legados no fim do SKY2 (cenas antigas): le e ignora.
+            {
+                int legacyFlag = 0;
+                float legacyValue = 0.0f;
+                int legacyInt = 0;
+                if (iss >> legacyFlag) {
+                    for (int i = 0; i < 6; ++i) iss >> legacyValue;
+                    iss >> legacyInt;
+                }
             }
             nd.hasSky = true;
             nd.skyEnabled = (en != 0);
@@ -1101,14 +1085,6 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             node->skyEnableSunDisc = nd.skyEnableSunDisc;
             node->skyEnableStars = nd.skyEnableStars;
             node->skyStarIntensity = nd.skyStarIntensity;
-            node->skyEnableClouds = nd.skyEnableClouds;
-            node->skyCloudCoverage = nd.skyCloudCoverage;
-            node->skyCloudDensity = nd.skyCloudDensity;
-            node->skyCloudWindDirection = nd.skyCloudWindDirection;
-            node->skyCloudWindSpeed = nd.skyCloudWindSpeed;
-            node->skyCloudHeight = nd.skyCloudHeight;
-            node->skyCloudThickness = nd.skyCloudThickness;
-            node->skyCloudQuality = nd.skyCloudQuality;
             for (int i = 0; i < 4; ++i) {
                 node->skyZenithColor[i] = nd.skyZenithColor[i];
                 node->skyHorizonColor[i] = nd.skyHorizonColor[i];
@@ -1497,14 +1473,6 @@ std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
         copy->skySunDiscSize = node->skySunDiscSize;
         copy->skySunGlare = node->skySunGlare;
         copy->skyEnableGodRays = node->skyEnableGodRays;
-        copy->skyEnableClouds = node->skyEnableClouds;
-        copy->skyCloudCoverage = node->skyCloudCoverage;
-        copy->skyCloudDensity = node->skyCloudDensity;
-        copy->skyCloudWindDirection = node->skyCloudWindDirection;
-        copy->skyCloudWindSpeed = node->skyCloudWindSpeed;
-        copy->skyCloudHeight = node->skyCloudHeight;
-        copy->skyCloudThickness = node->skyCloudThickness;
-        copy->skyCloudQuality = node->skyCloudQuality;
         copy->skyGodRaysIntensity = node->skyGodRaysIntensity;
         copy->skyAmbientIntensity = node->skyAmbientIntensity;
         copy->skyEnableSunDisc = node->skyEnableSunDisc;
