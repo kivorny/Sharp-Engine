@@ -618,14 +618,23 @@ float cloudDensityAt(vec3 pos) {
         detail = cloudNoise(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) * 0.30;
     else if (uCloudQuality >= 2)
         detail = cloudNoise(p * 7.5 - warp * 3.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) * 0.42;
-    float d = shape * 0.78 + detail;
+    // Billow: dobra o FBM para virar cumulos fofos (topos redondos,
+    // vales entre eles) em vez de mancha de ruido generica.
+    float billow = 1.0 - abs(2.0 * clamp(shape, 0.0, 1.0) - 1.0);
+    float d = mix(shape, billow, 0.55) * 0.82 + detail;
     // Cobertura baixa por padrao (0.25): limiar alto, nuvens esparsas.
-    float threshold = 1.04 - uCloudCoverage * 0.62;
-    float edge = uCloudQuality <= 0 ? 0.34 : uCloudQuality == 1 ? 0.26 : 0.17;
+    // O limiar SOBE com a altura: base larga e mais plana, topo
+    // estreito e arredondado, como cumulo de verdade.
+    float threshold = 1.02 - uCloudCoverage * 0.60
+                    + smoothstep(0.30, 1.0, rFrac) * 0.20;
+    float edge = uCloudQuality <= 0 ? 0.40 : uCloudQuality == 1 ? 0.30 : 0.20;
     float density = smoothstep(threshold, threshold + edge, d);
-    // Perfil radial da casca: nasce e some suave, topo arredondado.
-    density *= sin(3.14159 * clamp(rFrac, 0.0, 1.0));
-    density = pow(density, uCloudQuality >= 2 ? 1.6 : 1.35);
+    // Perfil vertical: base definida mas suave, corpo cheio no meio,
+    // topo dissolvendo. Sem corte reto embaixo nem em cima.
+    float baseProfile = smoothstep(0.0, 0.16, rFrac);
+    float topProfile = 1.0 - smoothstep(0.55, 1.0, rFrac);
+    density *= baseProfile * (0.35 + 0.65 * topProfile);
+    density = pow(density, uCloudQuality >= 2 ? 1.45 : 1.25);
     return density * uCloudDensity;
 }
 
@@ -633,8 +642,12 @@ float cloudDensityAt(vec3 pos) {
 vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetFactor) {
     if (uCloudsEnabled == 0 || rayDir.y < 0.01) return vec4(0.0);
     // Pre-check barato 1x por raio: ceu limpo nao entra no raymarch.
-    float cluster = cloudFbm(rayDir * 1.9 + vec3(uCloudOffset.x * 0.0016, 0.0, uCloudOffset.z * 0.0016));
-    float clusterMask = smoothstep(0.52, 0.72, cluster);
+    // Dois tamanhos de agrupamento (1x por raio, barato): grupos
+    // grandes raros + grupos menores, para variar o tamanho das
+    // nuvens em vez de tudo do mesmo tamanho.
+    vec3 clusterP = rayDir * 1.9 + vec3(uCloudOffset.x * 0.0016, 0.0, uCloudOffset.z * 0.0016);
+    float cluster = cloudFbm(clusterP) * 0.72 + cloudFbm(clusterP * 2.7 + 4.3) * 0.28;
+    float clusterMask = smoothstep(0.50, 0.74, cluster);
     if (clusterMask <= 0.01) return vec4(0.0);
     // Casca esferica 360 em volta da camera (cupula), nao camada plana.
     float t0 = max(uCloudHeight, 40.0) * 5.0;
@@ -642,7 +655,10 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
     int steps = clamp(uCloudSteps, 6, 28);
     float stepLen = (t1 - t0) / float(steps);
     // Jitter por pixel para esconder as faixas dos passos.
-    float jitter = hash31(vec3(gl_FragCoord.xy, 7.0));
+    // Jitter tipo blue-noise (interleaved gradient): quebra as faixas
+    // dos 8 passos da Leve sem virar grao de ruido branco.
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy,
+                                                 vec2(0.06711056, 0.00583715))));
     float transmittance = 1.0;
     vec3 scattered = vec3(0.0);
     vec3 sunCol = mix(vec3(1.0, 0.55, 0.30), vec3(1.0, 0.95, 0.88),
@@ -657,11 +673,24 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
         float density = cloudDensityAt(pos) * clusterMask;
         if (density > 0.001) {
             float hFrac = clamp((length(pos - uCameraPos) - t0) / max(t1 - t0, 1.0), 0.0, 1.0);
-            // Luz do sol atenuada pela profundidade + borda prateada
-            // olhando em direcao ao sol; base mais escura que o topo.
-            vec3 lit = ambient * (0.45 + 0.55 * hFrac)
-                     + sunCol * (0.35 + silver) * dayFactor * (0.35 + 0.65 * hFrac);
-            lit = mix(lit, lit * vec3(1.15, 0.72, 0.55), sunsetFactor * 0.7);
+            // Auto-sombra: nucleo denso e base ficam escuros (cinza
+            // azulado), topo e bordas finas pegam luz. E o gradiente
+            // que da volume sem custo extra de raymarch de luz.
+            float selfShadow = exp(-density * 1.15);
+            float heightLight = 0.30 + 0.70 * smoothstep(0.05, 0.85, hFrac);
+            vec3 shadowCol = mix(vec3(0.16, 0.19, 0.28), vec3(0.42, 0.50, 0.66), dayFactor);
+            vec3 litCol = mix(vec3(0.55, 0.62, 0.78), vec3(1.08, 1.06, 1.02), dayFactor);
+            vec3 lit = mix(shadowCol, litCol, heightLight * (0.35 + 0.65 * selfShadow));
+            lit += ambient * 0.18;
+            // Borda prateada: forte onde a nuvem e fina (borda) e o
+            // raio olha para o sol; fraca no nucleo opaco.
+            float edgeGlow = (1.0 - clamp(density, 0.0, 1.0)) * silver;
+            lit += sunCol * (0.22 * heightLight + edgeGlow) * dayFactor;
+            // Por do sol: topo rosado/dourado, base roxa.
+            vec3 sunsetCol = mix(vec3(0.38, 0.30, 0.48), vec3(1.20, 0.62, 0.42), heightLight);
+            lit = mix(lit, sunsetCol * (0.45 + 0.55 * selfShadow), sunsetFactor * 0.75);
+            // Noite: azul escuro, nunca preto chapado.
+            lit = mix(vec3(0.05, 0.07, 0.13), lit, clamp(dayFactor + sunsetFactor, 0.0, 1.0));
             float a = 1.0 - exp(-density * stepLen * 0.030);
             scattered += transmittance * a * lit;
             transmittance *= 1.0 - a;
@@ -671,6 +700,12 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
     // Some perto do horizonte para nao virar parede branca.
     alpha *= smoothstep(-0.02, 0.055, rayDir.y);
     vec3 color = alpha > 0.001 ? scattered / max(alpha, 0.001) : vec3(0.0);
+    // Perspectiva atmosferica: nuvem longe/perto do horizonte ganha
+    // a cor do ar (azul leitoso de dia, quente no por do sol).
+    float aerial = 1.0 - smoothstep(0.02, 0.38, rayDir.y);
+    vec3 airCol = mix(vec3(0.72, 0.80, 0.92), vec3(1.05, 0.68, 0.50), sunsetFactor);
+    airCol *= mix(0.12, 1.0, dayFactor);
+    color = mix(color, airCol, aerial * 0.55);
     return vec4(color, alpha);
 }
 
