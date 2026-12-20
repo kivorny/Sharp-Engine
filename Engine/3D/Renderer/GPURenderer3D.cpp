@@ -817,12 +817,16 @@ void main() {
     vec3 tangent = vec3(1.0, 0.0, 0.0);
     vec3 binormal = vec3(0.0, 0.0, 1.0);
     float cell = max(uSize.x, uSize.y) / 128.0;
+    // Swell longo (camada de fundo): ondulacao larga tipo mar aberto,
+    // por cima dela as camadas menores quebram o desenho.
+    gerstner(vec2( 0.85,  0.52), 23.0 / scale, steep * 0.55, H * 0.16, 0.82, world, cell, offset, tangent, binormal);
     gerstner(vec2( 1.00,  0.25), 14.0 / scale, steep, H * 0.42, 1.00, world, cell, offset, tangent, binormal);
     gerstner(vec2( 0.70,  0.80), 9.0  / scale, steep, H * 0.26, 1.07, world, cell, offset, tangent, binormal);
     gerstner(vec2(-0.35,  1.00), 6.3  / scale, steep, H * 0.16, 0.93, world, cell, offset, tangent, binormal);
     gerstner(vec2( 0.95, -0.55), 4.1  / scale, steep, H * 0.10, 1.15, world, cell, offset, tangent, binormal);
     gerstner(vec2(-0.80,  0.35), 2.7  / scale, steep, H * 0.06, 1.21, world, cell, offset, tangent, binormal);
     gerstner(vec2( 0.20, -1.00), 1.8  / scale, steep, H * 0.035, 1.33, world, cell, offset, tangent, binormal);
+    gerstner(vec2(-0.55, -0.83), 3.4  / scale, steep, H * 0.05, 1.09, world, cell, offset, tangent, binormal);
     vec2 rim = 0.5 - abs(grid);
     offset *= smoothstep(0.0, 0.14, min(rim.x, rim.y));
     // Ondulacoes de impacto: deslocam a malha de verdade (a grade tem
@@ -843,7 +847,7 @@ void main() {
     vec3 nrm = cross(binormal, tangent) + vec3(-radialSlope.x, 0.0, -radialSlope.y);
     nrm.y = max(nrm.y, 0.25);
     vNormal = normalize(nrm);
-    vCrest = clamp((offset.y / max(H, 0.0001)) * 1.4 + 0.15, 0.0, 1.0);
+    vCrest = clamp((offset.y / max(H, 0.0001)) * 1.15 + 0.12, 0.0, 1.0);
     gl_Position = uVP * vec4(worldPos, 1.0);
 }
 )GLSL";
@@ -941,6 +945,9 @@ vec3 skyColor(vec3 dir, vec3 L) {
     float s = max(dot(dir, L), 0.0);
     float day = smoothstep(-0.1, 0.1, L.y);
     c += uLightColor * vec3(1.0, 0.85, 0.65) * (pow(s, 8.0) * 0.30 + pow(s, 64.0) * 0.5) * day;
+    // Disco do sol no reflexo: nucleo pequeno e quente que as ondinhas
+    // quebram em cintilas ao longo do caminho de brilho.
+    c += uLightColor * vec3(1.0, 0.92, 0.78) * pow(s, 420.0) * 2.6 * day;
     // Halo Mie do sol refletido (mesmo modelo do ceu): o reflexo do sol
     // na agua ganha a aureola quente que o ceu mostra em volta dele.
     float g = 0.82;
@@ -1121,13 +1128,27 @@ void main() {
     float wrap = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
     // Absorcao por profundidade (Beer-Lambert): vermelho some primeiro,
     // raso turquesa transparente, fundo azul profundo opaco.
-    float depthPath = clamp(thickness * (0.35 + 0.65 * (1.0 - lookDown)), 0.0, 12.0);
+    // Refracao falsa: a inclinacao da superficie desloca a profundidade
+    // aparente, entao o fundo "danca" atras das ondinhas sem precisar
+    // de textura da cena (custo zero de passe extra no celular).
+    float refrShift = dot(slope, V.xz) * 0.9 + (vnoise(currentP * 2.3 - uTime * 0.35) - 0.5) * 0.35;
+    float depthPath = clamp(thickness * (0.35 + 0.65 * (1.0 - lookDown)) + refrShift * detail, 0.0, 12.0);
     vec3 absorb = exp(-depthPath * vec3(0.55, 0.22, 0.10));
     float depthMix = 1.0 - exp(-depthPath * 0.45);
-    vec3 body = mix(uShallowColor.rgb, uDeepColor.rgb, clamp(0.15 + 0.75 * depthMix, 0.0, 1.0));
+    // Gradiente em tres paradas: raso claro -> turquesa -> azul fundo,
+    // como agua tropical de jogo AAA (nunca um degrade chapado de 2 cores).
+    vec3 turquoise = mix(uShallowColor.rgb, uDeepColor.rgb, 0.45) * vec3(0.72, 1.10, 1.04);
+    float dm = clamp(0.12 + 0.78 * depthMix, 0.0, 1.0);
+    vec3 body = dm < 0.5 ? mix(uShallowColor.rgb, turquoise, dm * 2.0)
+                         : mix(turquoise, uDeepColor.rgb, dm * 2.0 - 1.0);
     body *= mix(vec3(1.0), absorb * 1.6, 0.55);
     body = mix(body, uShallowColor.rgb * 1.15, clamp(vCrest,0.0,1.0) * 0.18);
     body *= (0.45 + 0.65 * wrap) * mix(0.25, 1.0, day);
+    // Causticas falsas: rede de luz tremulando no raso, some com a
+    // profundidade e com o angulo rasante (so aparece olhando p/ baixo).
+    float caustic = pow(vnoise(currentP * 3.7 + vec2(uTime * 0.55, uTime * 0.38)) *
+                        vnoise(currentP * 5.3 - vec2(uTime * 0.42, -uTime * 0.30)), 2.2);
+    body += uLightColor * caustic * 1.5 * (1.0 - depthMix) * lookDown * day * detail;
 
     // Sombreado da ondulacao: e o que mostra o relevo mesmo sem reflexo.
     vec2 sunXZ = normalize(L.xz + vec2(1e-4));
@@ -1167,7 +1188,9 @@ void main() {
     // (luz espalhada pelas ondas maiores), como o mar de verdade.
     float aW = 0.22 * 0.22;
     float dWide = aW / (3.14159 * pow(nDotH * nDotH * (aW - 1.0) + 1.0, 2.0));
-    float spec = (dGGX * sparkle + dWide * 0.15) * nDotL * 0.6;
+    float pathBoost = 1.0 + 1.6 * pow(max(dot(normalize(vec3(-V.x, 0.0, -V.z) + vec3(1e-4)),
+                                               normalize(vec3(L.x, 0.0, L.z) + vec3(1e-4))), 0.0), 6.0);
+    float spec = (dGGX * sparkle + dWide * 0.22) * nDotL * 0.6 * pathBoost;
     float sunAbove = smoothstep(-0.05, 0.08, L.y);
     vec3 sunTint = mix(vec3(1.0, 0.55, 0.28), vec3(1.0, 0.96, 0.9), smoothstep(0.0, 0.4, L.y));
     vec3 sunSpec = uLightColor * sunTint * min(spec, 60.0) * max(uSpecularIntensity, 0.0) * sunAbove;
@@ -1224,6 +1247,10 @@ void main() {
     if (foamRaw > 0.02) {
         float speck = vnoise(currentP * 7.0 + vec2(uTime * 0.3, -uTime * 0.2)) * 0.6 +
                       vnoise(currentP * 17.0 - uTime * 0.25) * 0.4;
+        // Renda de espuma: filamentos finos onde o ruido cruza o meio,
+        // como a rede de bolhas que fica depois que a onda quebra.
+        float lace = 1.0 - smoothstep(0.0, 0.09, abs(vnoise(currentP * 11.0 + uTime * 0.18) - 0.5));
+        speck = clamp(speck + lace * 0.45, 0.0, 1.3);
         float speckAA = 1.0 - smoothstep(0.05, 0.16, footprintFoam);
         float foamTex = mix(0.7, smoothstep(0.25, 0.75, speck) * 1.3, speckAA);
         foam = clamp(foamRaw * foamTex, 0.0, 0.85);
@@ -1253,7 +1280,9 @@ void main() {
     float facing = pow(max(dot(N, normalize(L + V)), 0.0), 60.0);
     color += uLightColor * smoothstep(0.45, 0.75, spark) * facing * 0.9 * day * detail;
     color = mix(color, volume, fill * 0.12 * (1.0 - clamp(foam, 0.0, 1.0)));
+    float clearShallow = (1.0 - depthMix) * lookDown * (1.0 - fresnel);
     alpha = max(alpha, mix(0.38, 0.94, clamp(depthMix + fill * 0.35, 0.0, 1.0)));
+    alpha = clamp(alpha - clearShallow * 0.30 * (1.0 - foam), 0.22, 1.0);
     fragColor = vec4(color, alpha);
 }
 )GLSL";
