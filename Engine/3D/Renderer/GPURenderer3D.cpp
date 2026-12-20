@@ -581,13 +581,17 @@ float cloudFbm(vec3 p) {
     int octaves = uCloudQuality <= 0 ? 2 : uCloudQuality == 1 ? 3 : 4;
     float v = 0.0;
     float amp = 0.55;
+    float ampSum = 0.0;
     for (int i = 0; i < 4; i++) {
         if (i >= octaves) break;
         v += amp * cloudNoise(p);
+        ampSum += amp;
         p = p * 2.13 + vec3(11.7, 5.3, 7.9);
         amp *= 0.5;
     }
-    return v;
+    // Normaliza pela soma das amplitudes: qualidade muda so o detalhe,
+    // nunca a cobertura/densidade/tamanho da nuvem.
+    return v / max(ampSum, 0.001) * 0.82;
 }
 
 float cloudDensityAt(vec3 pos) {
@@ -607,17 +611,18 @@ float cloudDensityAt(vec3 pos) {
     vec3 p = dir * 4.2;
     p.xz += uCloudOffset.xz * 0.004;
     p.y += uCloudEvolve * 0.35;
-    // Warp: Leve fraco, Alta forte (contornos mais organicos).
-    float warpAmt = uCloudQuality <= 0 ? 0.9 : uCloudQuality == 1 ? 1.6 : 2.6;
+    // Warp igual em toda qualidade (qualidade nao muda a forma).
+    float warpAmt = 1.6;
     float w = cloudNoise(p * 0.9 + vec3(0.0, uCloudEvolve, 3.7)) - 0.5;
     vec3 warp = vec3(w, w * 0.6, -w);
     float shape = cloudFbm(p * 1.55 + warp * warpAmt);
     // Detalhe fino: Leve sem, Media medio, Alta forte e mais fino.
     float detail = 0.0;
+    // Detalhe centrado em zero: esculpe a borda sem inflar a nuvem.
     if (uCloudQuality == 1)
-        detail = cloudNoise(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) * 0.30;
+        detail = (cloudNoise(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) - 0.5) * 0.30;
     else if (uCloudQuality >= 2)
-        detail = cloudNoise(p * 7.5 - warp * 3.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) * 0.42;
+        detail = (cloudNoise(p * 7.5 - warp * 3.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) - 0.5) * 0.42;
     // Billow: dobra o FBM para virar cumulos fofos (topos redondos,
     // vales entre eles) em vez de mancha de ruido generica.
     float billow = 1.0 - abs(2.0 * clamp(shape, 0.0, 1.0) - 1.0);
@@ -627,14 +632,14 @@ float cloudDensityAt(vec3 pos) {
     // estreito e arredondado, como cumulo de verdade.
     float threshold = 1.02 - uCloudCoverage * 0.60
                     + smoothstep(0.30, 1.0, rFrac) * 0.20;
-    float edge = uCloudQuality <= 0 ? 0.40 : uCloudQuality == 1 ? 0.30 : 0.20;
+    float edge = 0.32; // igual em toda qualidade
     float density = smoothstep(threshold, threshold + edge, d);
     // Perfil vertical: base definida mas suave, corpo cheio no meio,
     // topo dissolvendo. Sem corte reto embaixo nem em cima.
     float baseProfile = smoothstep(0.0, 0.16, rFrac);
     float topProfile = 1.0 - smoothstep(0.55, 1.0, rFrac);
     density *= baseProfile * (0.35 + 0.65 * topProfile);
-    density = pow(density, uCloudQuality >= 2 ? 1.45 : 1.25);
+    density = pow(density, 1.35); // igual em toda qualidade
     return density * uCloudDensity;
 }
 
@@ -1991,9 +1996,9 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     glUniform1f(m_sCloudEvolve, cloudWave.evolve);
     glUniform1f(m_sCloudCoverage, std::clamp(m_SkySettings.cloudCoverage, 0.0f, 1.0f));
     glUniform1f(m_sCloudDensity,
-                std::clamp(m_SkySettings.cloudDensity, 0.0f, 3.0f) * cloudWave.densityScale);
-    glUniform1f(m_sCloudHeight, m_SkySettings.cloudHeight);
-    glUniform1f(m_sCloudThickness, std::max(m_SkySettings.cloudThickness, 1.0f));
+                std::clamp(m_SkySettings.cloudDensity, 0.2f, 2.0f) * cloudWave.densityScale);
+    glUniform1f(m_sCloudHeight, std::clamp(m_SkySettings.cloudHeight, 60.0f, 300.0f));
+    glUniform1f(m_sCloudThickness, std::clamp(m_SkySettings.cloudThickness, 20.0f, 150.0f));
     glUniform1i(m_sCloudSteps, cloudSteps);
     glUniform1i(m_sCloudQuality, std::clamp(m_SkySettings.cloudQuality, 0, 2));
 
