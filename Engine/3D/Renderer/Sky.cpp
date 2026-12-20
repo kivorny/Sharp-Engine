@@ -221,7 +221,7 @@ Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
     const float day = Smoothstep(-0.12f, 0.12f, sun.y);
     const float sunset = (1.0f - Smoothstep(0.0f, 0.45f, std::abs(sun.y))) * day;
     const float cosT = std::max(dir.Dot(sun), 0.0f);
-    const float silver = std::pow(cosT, 8.0f) * 0.9f + std::pow(cosT, 64.0f) * 1.6f;
+    const float silver = std::pow(cosT, 8.0f) * 0.16f + std::pow(cosT, 64.0f) * 0.38f; // rim sutil
     float transmittance = 1.0f;
     Color scattered(0, 0, 0, 0);
     for (int i = 0; i < steps && transmittance > 0.02f; ++i) {
@@ -232,40 +232,46 @@ Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
         p.y += evolve * 0.35f;
         const float w = CloudNoise(p * 0.9f + Math::Vector3(0.0f, evolve, 3.7f)) - 0.5f;
         const Math::Vector3 warp(w, w * 0.6f, -w);
-        const float warpAmt = 1.6f; // igual em toda qualidade
-        const float shape = CloudFbm(p * 1.55f + warp * warpAmt, octaves);
+        const float warpAmt = 0.65f; // warp baixo: blobs redondos, sem ameba
+        const float shape = CloudFbm(p * 1.18f + warp * warpAmt, octaves);
         float detail = 0.0f;
         if (settings.cloudQuality == 1)
             detail = (CloudNoise(p * 4.4f - warp * 2.0f - Math::Vector3(0.0f, evolve * 0.6f, 0.0f)) - 0.5f) * 0.30f;
         else if (settings.cloudQuality >= 2)
             detail = (CloudNoise(p * 7.5f - warp * 3.0f - Math::Vector3(0.0f, evolve * 0.6f, 0.0f)) - 0.5f) * 0.42f;
-        const float billow = 1.0f - std::abs(2.0f * Clamp01(shape) - 1.0f);
-        const float threshold = 0.94f - std::clamp(settings.cloudCoverage, 0.0f, 1.0f) * 0.38f
+        // Interior opaco: billow antigo so valia no contorno (nuvem
+        // oca). FBM normalizado satura no meio do blob.
+        const float puff = Smoothstep(0.32f, 0.82f, Clamp01(shape / 0.82f));
+        const float threshold = 0.60f - std::clamp(settings.cloudCoverage, 0.0f, 1.0f) * 0.36f
                               + Smoothstep(0.25f, 1.0f, hFrac) * 0.30f;
-        const float edge = 0.32f; // igual em toda qualidade
-        float density = Smoothstep(threshold, threshold + edge,
-                                   (shape * 0.45f + billow * 0.55f) * 0.82f + detail);
+        const float edge = 0.20f; // igual em toda qualidade
+        float density = Smoothstep(threshold, threshold + edge, puff + detail * 0.55f);
         density *= clusterMask * Smoothstep(0.0f, 0.07f, hFrac) *
                    (0.35f + 0.65f * (1.0f - Smoothstep(0.42f, 1.0f, hFrac)));
-        density = std::pow(density, 1.35f); // igual em toda qualidade
+        density = std::pow(density, 0.72f); // interior cheio, nao oco
         density *= std::clamp(settings.cloudDensity, 0.2f, 2.0f);
         if (density <= 0.001f) continue;
-        const float selfShadow = std::exp(-density * 1.15f);
-        const float heightLight = 0.12f + 0.88f * Smoothstep(0.02f, 0.85f, hFrac);
+        const float selfShadow = std::exp(-density * 0.85f);
+        const float heightLight = 0.42f + 0.58f * Smoothstep(0.02f, 0.85f, hFrac);
         Color lit = ColorLerp(ColorLerp(Color(0.16f, 0.19f, 0.28f, 1.0f),
-                                        Color(0.42f, 0.50f, 0.66f, 1.0f), day),
+                                        Color(0.52f, 0.60f, 0.74f, 1.0f), day),
                               ColorLerp(Color(0.55f, 0.62f, 0.78f, 1.0f),
                                         Color(1.08f, 1.06f, 1.02f, 1.0f), day),
-                              heightLight * (0.35f + 0.65f * selfShadow));
+                              heightLight * (0.45f + 0.55f * selfShadow));
         const Color sunCol = ColorLerp(Color(1.0f, 0.55f, 0.30f, 1.0f),
                                        Color(1.0f, 0.95f, 0.88f, 1.0f),
                                        Smoothstep(-0.05f, 0.35f, sun.y));
-        const float thinEdge = Smoothstep(0.02f, 0.16f, density) *
-                               (1.0f - Smoothstep(0.32f, 0.72f, density));
-        lit = ColorAdd(lit, ColorScale(sunCol, (0.22f * heightLight + thinEdge * silver) * day));
+        const float core = Smoothstep(0.35f, 1.30f, density);
+        lit = ColorLerp(lit, ColorLerp(ColorLerp(Color(0.16f, 0.19f, 0.28f, 1.0f),
+            Color(0.52f, 0.60f, 0.74f, 1.0f), day),
+            ColorLerp(Color(0.55f, 0.62f, 0.78f, 1.0f), Color(1.08f, 1.06f, 1.02f, 1.0f), day),
+            heightLight * 0.72f), core * 0.55f);
+        const float thinEdge = Smoothstep(0.03f, 0.12f, density) *
+                               (1.0f - Smoothstep(0.22f, 0.50f, density));
+        lit = ColorAdd(lit, ColorScale(sunCol, (0.22f * heightLight + thinEdge * silver * 0.55f) * day));
         lit = ColorLerp(lit, ColorScale(ColorLerp(Color(0.38f, 0.30f, 0.48f, 1.0f),
             Color(1.20f, 0.62f, 0.42f, 1.0f), heightLight), 0.45f + 0.55f * selfShadow), sunset * 0.75f);
-        const float a = 1.0f - std::exp(-density * stepLen * 0.030f);
+        const float a = 1.0f - std::exp(-density * stepLen * 0.024f);
         scattered = ColorAdd(scattered, ColorScale(lit, transmittance * a));
         transmittance *= 1.0f - a;
     }
