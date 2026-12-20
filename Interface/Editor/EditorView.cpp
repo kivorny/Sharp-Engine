@@ -4717,7 +4717,7 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                         ImGui::TextDisabled("Densidade");
                         ImGui::SetNextItemWidth(-1.0f);
                         selectedChanged |= ImGui::DragFloat("##cloudDensity", &selected->skyCloudDensity,
-                            0.01f, 0.0f, 3.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                            0.01f, 0.2f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                         ImGui::TextDisabled("Direcao do vento");
                         ImGui::SetNextItemWidth(-1.0f);
                         selectedChanged |= ImGui::DragFloat("##cloudWindDir", &selected->skyCloudWindDirection,
@@ -4725,15 +4725,15 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                         ImGui::TextDisabled("Velocidade do vento");
                         ImGui::SetNextItemWidth(-1.0f);
                         selectedChanged |= ImGui::DragFloat("##cloudWindSpeed", &selected->skyCloudWindSpeed,
-                            0.01f, 0.0f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                            0.01f, 0.0f, 5.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                         ImGui::TextDisabled("Altura das nuvens");
                         ImGui::SetNextItemWidth(-1.0f);
                         selectedChanged |= ImGui::DragFloat("##cloudHeight", &selected->skyCloudHeight,
-                            1.0f, 20.0f, 600.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+                            1.0f, 60.0f, 300.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
                         ImGui::TextDisabled("Espessura");
                         ImGui::SetNextItemWidth(-1.0f);
                         selectedChanged |= ImGui::DragFloat("##cloudThickness", &selected->skyCloudThickness,
-                            1.0f, 5.0f, 300.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+                            1.0f, 20.0f, 150.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
                         ImGui::TextDisabled("Qualidade");
                         const char* cloudQualityLabels[] = {"Leve", "Media", "Alta"};
                         int cloudQualityIndex = std::clamp(selected->skyCloudQuality, 0, 2);
