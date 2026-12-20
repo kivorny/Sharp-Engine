@@ -191,12 +191,25 @@ Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
     if (!settings.enableClouds || dir.y < 0.01f) return Color(0, 0, 0, 0);
     const float windRad = settings.cloudWindDirection * Pi / 180.0f;
     const Math::Vector3 wind(std::cos(windRad), 0.0f, std::sin(windRad));
-    const Math::Vector3 offset = wind * (settings.time * 2.2f *
-        std::clamp(settings.cloudWindSpeed, 0.0f, 5.0f));
+    // Vento acumulado na CPU: integra velocidade no tempo, entao mudar
+    // a velocidade nao teleporta as nuvens (igual ao precompute da GPU).
+    static float s_LastTime = -1.0f;
+    static Math::Vector3 s_Offset{0.0f, 0.0f, 0.0f};
+    if (s_LastTime < 0.0f || settings.time < s_LastTime ||
+        settings.time - s_LastTime > 2.0f) {
+        s_Offset = wind * (settings.time * 2.2f *
+            std::clamp(settings.cloudWindSpeed, 0.0f, 5.0f));
+    } else {
+        s_Offset = s_Offset + wind * ((settings.time - s_LastTime) * 2.2f *
+            std::clamp(settings.cloudWindSpeed, 0.0f, 5.0f));
+    }
+    s_LastTime = settings.time;
+    const Math::Vector3 offset = s_Offset;
     const float evolve = settings.time * 0.015f;
     const Math::Vector3 clusterP = dir * 1.9f +
         Math::Vector3(offset.x * 0.0016f, 0.0f, offset.z * 0.0016f);
-    const float clusterMask = Smoothstep(0.50f, 0.74f,
+    const float islandLo = 0.68f - std::clamp(settings.cloudCoverage, 0.0f, 1.0f) * 0.42f;
+    const float clusterMask = Smoothstep(islandLo, islandLo + 0.20f,
         CloudFbm(clusterP) * 0.72f + CloudFbm(clusterP * 2.7f + Math::Vector3(4.3f, 4.3f, 4.3f)) * 0.28f);
     if (clusterMask <= 0.01f) return Color(0, 0, 0, 0);
     // Casca esferica 360 (cupula por direcao), igual ao shader GPU.
@@ -227,18 +240,18 @@ Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
         else if (settings.cloudQuality >= 2)
             detail = (CloudNoise(p * 7.5f - warp * 3.0f - Math::Vector3(0.0f, evolve * 0.6f, 0.0f)) - 0.5f) * 0.42f;
         const float billow = 1.0f - std::abs(2.0f * Clamp01(shape) - 1.0f);
-        const float threshold = 1.02f - std::clamp(settings.cloudCoverage, 0.0f, 1.0f) * 0.60f
-                              + Smoothstep(0.30f, 1.0f, hFrac) * 0.20f;
+        const float threshold = 0.94f - std::clamp(settings.cloudCoverage, 0.0f, 1.0f) * 0.38f
+                              + Smoothstep(0.25f, 1.0f, hFrac) * 0.30f;
         const float edge = 0.32f; // igual em toda qualidade
         float density = Smoothstep(threshold, threshold + edge,
                                    (shape * 0.45f + billow * 0.55f) * 0.82f + detail);
-        density *= clusterMask * Smoothstep(0.0f, 0.16f, hFrac) *
-                   (0.35f + 0.65f * (1.0f - Smoothstep(0.55f, 1.0f, hFrac)));
+        density *= clusterMask * Smoothstep(0.0f, 0.07f, hFrac) *
+                   (0.35f + 0.65f * (1.0f - Smoothstep(0.42f, 1.0f, hFrac)));
         density = std::pow(density, 1.35f); // igual em toda qualidade
         density *= std::clamp(settings.cloudDensity, 0.2f, 2.0f);
         if (density <= 0.001f) continue;
         const float selfShadow = std::exp(-density * 1.15f);
-        const float heightLight = 0.30f + 0.70f * Smoothstep(0.05f, 0.85f, hFrac);
+        const float heightLight = 0.12f + 0.88f * Smoothstep(0.02f, 0.85f, hFrac);
         Color lit = ColorLerp(ColorLerp(Color(0.16f, 0.19f, 0.28f, 1.0f),
                                         Color(0.42f, 0.50f, 0.66f, 1.0f), day),
                               ColorLerp(Color(0.55f, 0.62f, 0.78f, 1.0f),
@@ -247,7 +260,9 @@ Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
         const Color sunCol = ColorLerp(Color(1.0f, 0.55f, 0.30f, 1.0f),
                                        Color(1.0f, 0.95f, 0.88f, 1.0f),
                                        Smoothstep(-0.05f, 0.35f, sun.y));
-        lit = ColorAdd(lit, ColorScale(sunCol, (0.22f * heightLight + (1.0f - Clamp01(density)) * silver) * day));
+        const float thinEdge = Smoothstep(0.02f, 0.16f, density) *
+                               (1.0f - Smoothstep(0.32f, 0.72f, density));
+        lit = ColorAdd(lit, ColorScale(sunCol, (0.22f * heightLight + thinEdge * silver) * day));
         lit = ColorLerp(lit, ColorScale(ColorLerp(Color(0.38f, 0.30f, 0.48f, 1.0f),
             Color(1.20f, 0.62f, 0.42f, 1.0f), heightLight), 0.45f + 0.55f * selfShadow), sunset * 0.75f);
         const float a = 1.0f - std::exp(-density * stepLen * 0.030f);
