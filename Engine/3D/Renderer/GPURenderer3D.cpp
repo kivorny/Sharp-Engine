@@ -252,6 +252,8 @@ uniform int uSunShadowEnabled;
 uniform int uSpotShadowEnabled;
 uniform float uShadowStrength;
 uniform int uShadowedPointLightIndex;
+uniform mat4 uLightVP;
+uniform float uSunCloudAttenuation;
 
 out vec4 fragColor;
 
@@ -270,18 +272,27 @@ float shadowVisibility(vec4 shadowCoord, sampler2D shadowMap,
         projected.x <= 0.0 || projected.x >= 1.0 ||
         projected.y <= 0.0 || projected.y >= 1.0) return 1.0;
 
-    float bias = max(0.00025 * (1.0 - max(dot(normal, lightDirection), 0.0)),
-                     0.00008);
+    float bias = max(0.00035 * (1.0 - max(dot(normal, lightDirection), 0.0)),
+                     0.00010);
     vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));
+    // Penumbra cresce com a distancia ao bloqueador: contato nitido,
+    // sombra distante mais suave, sem custo alem dos mesmos 9 taps.
+    float centerDepth = texture(shadowMap, projected.xy).r;
+    float blockerGap = max(projected.z - bias - centerDepth, 0.0);
+    float radius = clamp(0.7 + blockerGap * 55.0, 0.7, 2.4);
     float visibility = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             float closestDepth = texture(shadowMap,
-                projected.xy + vec2(float(x), float(y)) * texel).r;
+                projected.xy + vec2(float(x), float(y)) * texel * radius).r;
             visibility += projected.z - bias <= closestDepth ? 1.0 : 0.0;
         }
     }
-    return visibility / 9.0;
+    visibility /= 9.0;
+    // Some na borda do mapa em vez de cortar a sombra numa linha reta.
+    vec2 border = smoothstep(vec2(0.0), vec2(0.035), projected.xy) *
+                  smoothstep(vec2(0.0), vec2(0.035), 1.0 - projected.xy);
+    return mix(1.0, visibility, border.x * border.y);
 }
 
 void main() {
@@ -344,12 +355,21 @@ void main() {
     vec3 groundAmbient = vec3(0.10, 0.09, 0.07);
     vec3 hemisphere = mix(groundAmbient, skyAmbient, hemiWeight);
     vec3 ambient = base.rgb * uAmbient * hemisphere * 1.22 * ao;
+    // Normal offset: empurra a amostra para fora da superficie ao longo
+    // da normal, matando acne sem descolar a sombra do contato.
+    vec4 sunCoord = uLightVP * vec4(vWorldPos + N * 0.045, 1.0);
     float sunVisibility = uSunShadowEnabled != 0
-        ? shadowVisibility(vSunShadowCoord, uShadowMap, N, L) : 1.0;
+        ? shadowVisibility(sunCoord, uShadowMap, N, L) : 1.0;
     sunVisibility = mix(1.0, sunVisibility,
                         clamp(uShadowStrength, 0.0, 1.0));
+    // Sol some no horizonte e nuvens densas abafam a luz direta.
+    float sunHeightFade = smoothstep(-0.03, 0.10, L.y);
     vec3 direct = (diffuse + specular * uSpecStr) *
-                  nDotL * uDiffuse * uLightColor * sunVisibility;
+                  nDotL * uDiffuse * uLightColor * sunVisibility *
+                  sunHeightFade * clamp(uSunCloudAttenuation, 0.35, 1.0);
+    // Contato: dentro da sombra o ambiente tambem cai um pouco,
+    // assentando o objeto no chao em vez de flutuar iluminado.
+    ambient *= mix(0.80, 1.0, sunVisibility);
     vec3 rim = base.rgb * pow(1.0 - nDotV, 3.0) *
                hemisphere * uAmbient * 0.18;
     // Luzes de ponto/cone dos Light3D: difusa + brilho de Blinn, com
@@ -930,7 +950,7 @@ void main() {
         float bloom = exp(-pow(angle / (sunR * 2.2), 2.0)) * 0.9 +
                       exp(-angle / (sunR * 8.0)) * 0.16 +
                       exp(-angle / (sunR * 18.0)) * 0.04;
-        sky += uSunColor * sunTint * bloom * (0.35 + uSunGlare * 0.5) * dayFactor;
+        sky += uSunColor * sunTint * bloom * (0.35 + uSunGlare * 0.5) * dayFactor * cloudOcclusion;
         sky = mix(sky, discColor, disc * smoothstep(-0.03, 0.01, rayDir.y) * cloudOcclusion);
     }
 
@@ -1701,6 +1721,8 @@ bool GPURenderer3D::CompileShaders() {
         m_uShadowStrength = glGetUniformLocation(m_MeshProg, "uShadowStrength");
         m_uShadowedPointLightIndex =
             glGetUniformLocation(m_MeshProg, "uShadowedPointLightIndex");
+        m_uSunCloudAttenuation =
+            glGetUniformLocation(m_MeshProg, "uSunCloudAttenuation");
         m_uPointLightCount = glGetUniformLocation(m_MeshProg, "uPointLightCount");
         m_uPointLightPos = glGetUniformLocation(m_MeshProg, "uPointLightPos[0]");
         m_uPointLightColor = glGetUniformLocation(m_MeshProg, "uPointLightColor[0]");
@@ -2495,7 +2517,25 @@ void GPURenderer3D::RenderShadowMaps(
 
     constexpr float sunRadius = 60.0f;
     const Math::Vector3 cameraForward = camera.GetForward();
-    const Math::Vector3 center = camera.position + cameraForward * 30.0f;
+    Math::Vector3 center = camera.position + cameraForward * 30.0f;
+    // Trava o centro na grade de texels do mapa: a sombra para de
+    // tremer/cintilar quando a camera anda devagar.
+    {
+        const Math::Vector3 lightDir = m_LightDirection.Normalized();
+        const Math::Vector3 upHint =
+            std::abs(lightDir.y) > 0.95f ? Math::Vector3(0.0f, 0.0f, 1.0f)
+                                         : Math::Vector3::Up;
+        const Math::Vector3 right = upHint.Cross(lightDir).Normalized();
+        const Math::Vector3 lightUpAxis = lightDir.Cross(right);
+        const float texelWorld = (sunRadius * 2.0f) /
+                                 static_cast<float>(kSunShadowResolution);
+        const float snappedRight =
+            std::floor(center.Dot(right) / texelWorld) * texelWorld;
+        const float snappedUp =
+            std::floor(center.Dot(lightUpAxis) / texelWorld) * texelWorld;
+        center = center + right * (snappedRight - center.Dot(right)) +
+                 lightUpAxis * (snappedUp - center.Dot(lightUpAxis));
+    }
     const Math::Vector3 lightUp =
         std::abs(Math::Vector3::Dot(m_LightDirection, Math::Vector3::Up)) > 0.95f
             ? Math::Vector3(0.0f, 0.0f, 1.0f)
@@ -2505,16 +2545,24 @@ void GPURenderer3D::RenderShadowMaps(
         Math::Matrix4x4::Orthographic(-sunRadius, sunRadius, -sunRadius, sunRadius,
                                       0.1f, sunRadius * 4.0f) *
         Math::Matrix4x4::LookAt(sunEye, center, lightUp);
-    if (EnsureShadowMap(m_SunShadowFBO, m_SunShadowTexture,
-                        kSunShadowResolution)) {
-        if (!hadSunShadow || castersChanged ||
-            m_SunLightVP.m != m_LastSunLightVP.m) {
-            RenderShadowDepthPass(casters, m_SunLightVP, m_SunShadowFBO,
-                                  kSunShadowResolution);
+    // Sem objetos ou sol abaixo do horizonte: sem passe, sem custo.
+    // Se o mapa de 1024 falhar no aparelho, tenta 512 e 256 antes de
+    // desistir; se tudo falhar, a cena segue sem sombra (fallback).
+    m_SunShadowReady = false;
+    if (!casters.empty() && m_LightDirection.y < 0.03f) {
+        for (const int resolution :
+             {kSunShadowResolution, 512, 256}) {
+            if (EnsureShadowMap(m_SunShadowFBO, m_SunShadowTexture,
+                                resolution)) {
+                if (!hadSunShadow || castersChanged ||
+                    m_SunLightVP.m != m_LastSunLightVP.m) {
+                    RenderShadowDepthPass(casters, m_SunLightVP,
+                                          m_SunShadowFBO, resolution);
+                }
+                m_SunShadowReady = true;
+                break;
+            }
         }
-        m_SunShadowReady = true;
-    } else {
-        m_SunShadowReady = false;
     }
 
     m_SpotShadowReady = false;
@@ -2584,6 +2632,8 @@ void GPURenderer3D::RenderShadowDepthPass(
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.5f, 2.0f);
     glClear(GL_DEPTH_BUFFER_BIT);
     glUseProgram(m_ShadowProg);
 
@@ -2620,6 +2670,8 @@ void GPURenderer3D::RenderShadowDepthPass(
         }
     }
     glBindVertexArray(0);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(0.0f, 0.0f);
 
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFramebuffer));
     glViewport(previousViewport[0], previousViewport[1],
@@ -2671,6 +2723,12 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniform1i(m_uSunShadowEnabled, m_SunShadowReady ? 1 : 0);
     glUniform1i(m_uSpotShadowEnabled, m_SpotShadowReady ? 1 : 0);
     glUniform1f(m_uShadowStrength, m_ShadowStrength);
+    const float cloudAttenuation = m_SkyEnabled && m_SkySettings.enableClouds
+        ? std::clamp(1.0f - m_SkySettings.cloudCoverage *
+                                m_SkySettings.cloudDensity * 0.28f,
+                     0.55f, 1.0f)
+        : 1.0f;
+    glUniform1f(m_uSunCloudAttenuation, cloudAttenuation);
     glUniform1i(m_uShadowedPointLightIndex, m_ShadowedPointLightIndex);
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D, m_SunShadowReady ? m_SunShadowTexture : 0);
