@@ -1119,8 +1119,14 @@ void main() {
     // So a propria agua: o fundo e o que a cena tiver embaixo, visto
     // pela transparencia.
     float wrap = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
-    vec3 body = mix(uDeepColor.rgb, uShallowColor.rgb,
-                    0.12 + 0.20 * lookDown + 0.08 * clamp(vCrest, 0.0, 1.0));
+    // Absorcao por profundidade (Beer-Lambert): vermelho some primeiro,
+    // raso turquesa transparente, fundo azul profundo opaco.
+    float depthPath = clamp(thickness * (0.35 + 0.65 * (1.0 - lookDown)), 0.0, 12.0);
+    vec3 absorb = exp(-depthPath * vec3(0.55, 0.22, 0.10));
+    float depthMix = 1.0 - exp(-depthPath * 0.45);
+    vec3 body = mix(uShallowColor.rgb, uDeepColor.rgb, clamp(0.15 + 0.75 * depthMix, 0.0, 1.0));
+    body *= mix(vec3(1.0), absorb * 1.6, 0.55);
+    body = mix(body, uShallowColor.rgb * 1.15, clamp(vCrest,0.0,1.0) * 0.18);
     body *= (0.45 + 0.65 * wrap) * mix(0.25, 1.0, day);
 
     // Sombreado da ondulacao: e o que mostra o relevo mesmo sem reflexo.
@@ -1178,6 +1184,9 @@ void main() {
     float facet = clamp(0.5 + (slope.x * V.x + slope.y * V.z) * 1.6, 0.0, 1.0);
     float mirror = clamp(fresnel * 1.2 + facet * facet * 0.09, 0.0, 0.7);
     vec3 color = mix(body, reflTinted, mirror) + fresnel * sunSpec + sunSpec * 0.025;
+    // Translucidez na crista contra o sol (subsurface barato).
+    float backlit = pow(max(dot(-V, L), 0.0), 3.0);
+    color += uShallowColor.rgb * backlit * clamp(vCrest,0.0,1.0) * 0.35 * day;
 
     // Espuma organica nas cristas (com textura de ruido, nao faixas).
     // Ela aparece nas cristas altas E nas faces ingremes das ondas,
@@ -1200,7 +1209,13 @@ void main() {
                       0.35 * foamEnergy * (0.3 + 0.7 * detail);
     float currentBand = pow(max(0.0, 1.0 - abs(sin(dot(currentP, normalize(uFlow + vec2(0.001))) * 0.42))),
                             18.0) * min(length(uFlow) * 0.08, 0.25) * foamNoise;
-    float foamRaw = (crestFoam + splashFoam + currentBand + contactFoam) * uFoamIntensity;
+    // Espuma de margem: faixa animada onde a agua encontra a borda,
+    // quebrando com ruido (nunca linha reta branca).
+    float shoreDist = edgeDistance * min(uSize.x, uSize.y);
+    float shoreWave = 0.5 + 0.5 * sin(shoreDist * 2.4 - uTime * 1.6 + foamNoise * 4.0);
+    float shoreFoam = (1.0 - smoothstep(0.0, 1.6, shoreDist)) *
+                      smoothstep(0.35, 0.85, shoreWave * 0.6 + foamNoise * 0.55) * 0.55;
+    float foamRaw = (crestFoam + splashFoam + currentBand + contactFoam + shoreFoam) * uFoamIntensity;
     // Textura de bolhas: espuma densa fica solida, a rala vira rede de
     // filamentos que se desfaz (cellEdge animado em duas escalas).
     // Worley e caro: so roda onde existe espuma, em uma unica escala.
@@ -1238,7 +1253,7 @@ void main() {
     float facing = pow(max(dot(N, normalize(L + V)), 0.0), 60.0);
     color += uLightColor * smoothstep(0.45, 0.75, spark) * facing * 0.9 * day * detail;
     color = mix(color, volume, fill * 0.12 * (1.0 - clamp(foam, 0.0, 1.0)));
-    alpha = max(alpha, mix(0.45, 0.9, fill));
+    alpha = max(alpha, mix(0.38, 0.94, clamp(depthMix + fill * 0.35, 0.0, 1.0)));
     fragColor = vec4(color, alpha);
 }
 )GLSL";
