@@ -613,10 +613,10 @@ float cloudDensityAt(vec3 pos) {
     p.xz += uCloudOffset.xz * 0.004;
     p.y += uCloudEvolve * 0.35;
     // Warp igual em toda qualidade (qualidade nao muda a forma).
-    float warpAmt = 1.6;
+    float warpAmt = 0.65; // warp baixo: blobs redondos, sem tentaculos de ameba
     float w = cloudNoise(p * 0.9 + vec3(0.0, uCloudEvolve, 3.7)) - 0.5;
     vec3 warp = vec3(w, w * 0.6, -w);
-    float shape = cloudFbm(p * 1.55 + warp * warpAmt);
+    float shape = cloudFbm(p * 1.18 + warp * warpAmt); // frequencia baixa = cumulos grandes e redondos
     // Detalhe fino: Leve sem, Media medio, Alta forte e mais fino.
     float detail = 0.0;
     // Detalhe centrado em zero: esculpe a borda sem inflar a nuvem.
@@ -624,26 +624,29 @@ float cloudDensityAt(vec3 pos) {
         detail = (cloudNoise(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) - 0.5) * 0.30;
     else if (uCloudQuality >= 2)
         detail = (cloudNoise(p * 7.5 - warp * 3.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) - 0.5) * 0.42;
-    // Billow: dobra o FBM para virar cumulos fofos (topos redondos,
-    // vales entre eles) em vez de mancha de ruido generica.
-    float billow = 1.0 - abs(2.0 * clamp(shape, 0.0, 1.0) - 1.0);
-    float d = mix(shape, billow, 0.55) * 0.82 + detail;
+    // Interior OPACO: o billow antigo (1-abs(2x-1)) so tinha valor
+    // alto no contorno x=0.5 e caia no meio -> nuvem oca, so a borda
+    // aparecia (celulas/ameba). Agora o FBM normalizado satura no
+    // interior do blob: meio cheio e fofo, borda suave.
+    float shapeN = clamp(shape / 0.82, 0.0, 1.0);
+    float puff = smoothstep(0.32, 0.82, shapeN);
+    float d = puff + detail * 0.55;
     // Cobertura baixa por padrao (0.25): limiar alto, nuvens esparsas.
     // O limiar SOBE com a altura: base larga e mais plana, topo
     // estreito e arredondado, como cumulo de verdade.
     // Cobertura age mais nas ilhas (mascara) e menos aqui, para nao
     // virar mancha: limiar sobe forte no topo (topo redondo/estreito)
     // e quase nao sobe na base (base larga e plana).
-    float threshold = 0.94 - uCloudCoverage * 0.38
+    float threshold = 0.60 - uCloudCoverage * 0.36
                     + smoothstep(0.25, 1.0, rFrac) * 0.30;
-    float edge = 0.32; // igual em toda qualidade
+    float edge = 0.20; // igual em toda qualidade; interior satura em 1
     float density = smoothstep(threshold, threshold + edge, d);
     // Perfil vertical: base definida mas suave, corpo cheio no meio,
     // topo dissolvendo. Sem corte reto embaixo nem em cima.
     float baseProfile = smoothstep(0.0, 0.07, rFrac); // base plana definida
     float topProfile = 1.0 - smoothstep(0.42, 1.0, rFrac); // topo dissolve
     density *= baseProfile * (0.35 + 0.65 * topProfile);
-    density = pow(density, 1.35); // igual em toda qualidade
+    density = pow(density, 0.72); // levanta o meio: interior cheio, nao oco
     return density * uCloudDensity;
 }
 
@@ -677,7 +680,7 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
     vec3 sunCol = mix(vec3(1.0, 0.55, 0.30), vec3(1.0, 0.95, 0.88),
                       smoothstep(-0.05, 0.35, sunDirection.y));
     float cosT = dot(rayDir, sunDirection);
-    float silver = pow(max(cosT, 0.0), 8.0) * 0.9 + pow(max(cosT, 0.0), 64.0) * 1.6;
+    float silver = pow(max(cosT, 0.0), 8.0) * 0.16 + pow(max(cosT, 0.0), 64.0) * 0.38; // rim sutil
     vec3 ambient = mix(vec3(0.10, 0.12, 0.20), vec3(0.55, 0.65, 0.85), dayFactor);
     for (int i = 0; i < 28; i++) {
         if (i >= steps || transmittance < 0.02) break;
@@ -689,26 +692,30 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
             // Auto-sombra: nucleo denso e base ficam escuros (cinza
             // azulado), topo e bordas finas pegam luz. E o gradiente
             // que da volume sem custo extra de raymarch de luz.
-            float selfShadow = exp(-density * 1.15);
-            float heightLight = 0.12 + 0.88 * smoothstep(0.02, 0.85, hFrac); // base plana sombreada
-            vec3 shadowCol = mix(vec3(0.16, 0.19, 0.28), vec3(0.42, 0.50, 0.66), dayFactor);
+            float selfShadow = exp(-density * 0.85);
+            float heightLight = 0.42 + 0.58 * smoothstep(0.02, 0.85, hFrac); // base sombreada, topo claro
+            vec3 shadowCol = mix(vec3(0.16, 0.19, 0.28), vec3(0.52, 0.60, 0.74), dayFactor);
             vec3 litCol = mix(vec3(0.55, 0.62, 0.78), vec3(1.08, 1.06, 1.02), dayFactor);
-            vec3 lit = mix(shadowCol, litCol, heightLight * (0.35 + 0.65 * selfShadow));
+            vec3 lit = mix(shadowCol, litCol, heightLight * (0.45 + 0.55 * selfShadow));
+            // Nucleo denso um pouco mais cinza-azulado que a borda fina
+            // clara: volume de cumulo sem precisar de raymarch de luz.
+            float core = smoothstep(0.35, 1.30, density);
+            lit = mix(lit, mix(shadowCol, litCol, heightLight * 0.72), core * 0.55);
             lit += ambient * 0.18;
             // Borda prateada: forte onde a nuvem e fina (borda) e o
             // raio olha para o sol; fraca no nucleo opaco.
             // Rim prateado so na faixa fina da borda: some no nucleo
             // opaco e tambem onde quase nao ha nuvem.
-            float thinEdge = smoothstep(0.02, 0.16, density) *
-                             (1.0 - smoothstep(0.32, 0.72, density));
-            float edgeGlow = thinEdge * silver;
+            float thinEdge = smoothstep(0.03, 0.12, density) *
+                             (1.0 - smoothstep(0.22, 0.50, density));
+            float edgeGlow = thinEdge * silver * 0.55;
             lit += sunCol * (0.22 * heightLight + edgeGlow) * dayFactor;
             // Por do sol: topo rosado/dourado, base roxa.
             vec3 sunsetCol = mix(vec3(0.38, 0.30, 0.48), vec3(1.20, 0.62, 0.42), heightLight);
             lit = mix(lit, sunsetCol * (0.45 + 0.55 * selfShadow), sunsetFactor * 0.75);
             // Noite: azul escuro, nunca preto chapado.
             lit = mix(vec3(0.05, 0.07, 0.13), lit, clamp(dayFactor + sunsetFactor, 0.0, 1.0));
-            float a = 1.0 - exp(-density * stepLen * 0.030);
+            float a = 1.0 - exp(-density * stepLen * 0.024); // acumula opaco no interior
             scattered += transmittance * a * lit;
             transmittance *= 1.0 - a;
         }
