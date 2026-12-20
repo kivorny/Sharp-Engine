@@ -302,7 +302,6 @@ private:
     GLint m_uSpotShadowEnabled = -1;
     GLint m_uShadowStrength = -1;
     GLint m_uShadowedPointLightIndex = -1;
-    GLint m_uSunCloudAttenuation = -1;
     GLint m_shadowModel     = -1;
     GLint m_shadowLightVP   = -1;
     GLint m_uPointLightCount    = -1;
@@ -351,16 +350,6 @@ private:
     GLint m_sStarsEnabled   = -1;
     GLint m_sStarIntensity  = -1;
     GLint m_sTime           = -1;
-    GLint m_sCloudsEnabled  = -1;
-    GLint m_sCameraPos      = -1;
-    GLint m_sCloudOffset    = -1;
-    GLint m_sCloudEvolve    = -1;
-    GLint m_sCloudCoverage  = -1;
-    GLint m_sCloudDensity   = -1;
-    GLint m_sCloudHeight    = -1;
-    GLint m_sCloudThickness = -1;
-    GLint m_sCloudSteps     = -1;
-    GLint m_sCloudQuality   = -1;
     // ── Water uniforms / geometry ────────────────────────────
     GLint m_wVP             = -1;
     GLint m_wPosition       = -1;
@@ -458,7 +447,6 @@ private:
     // ── Sky state ─────────────────────────────────────────────
     bool        m_SkyEnabled  = false;
     SkySettings m_SkySettings;
-    CloudPrecompute m_CloudPrecompute;
     float       m_Time        = 0.0f;
 
     // ── Current frame size ────────────────────────────────────

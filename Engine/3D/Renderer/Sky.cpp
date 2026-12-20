@@ -155,173 +155,6 @@ bool SameColor(const Color& a, const Color& b) {
 }
 
 
-// ── Nuvens volumetricas (caminho CPU/desktop, mesma ideia do shader
-// da GPU: raymarch curto na camada, FBM 3D, luz do sol + borda
-// prateada). Roda so na atualizacao da LUT, nao por pixel da tela.
-float CloudNoise(const Math::Vector3& p) {
-    const int ix = static_cast<int>(std::floor(p.x));
-    const int iy = static_cast<int>(std::floor(p.y));
-    const int iz = static_cast<int>(std::floor(p.z));
-    float fx = p.x - std::floor(p.x);
-    float fy = p.y - std::floor(p.y);
-    float fz = p.z - std::floor(p.z);
-    fx = fx * fx * (3.0f - 2.0f * fx);
-    fy = fy * fy * (3.0f - 2.0f * fy);
-    fz = fz * fz * (3.0f - 2.0f * fz);
-    auto n = [&](int dx, int dy, int dz) {
-        return RandomCell(ix + dx, iy + dy, iz + dz);
-    };
-    return Mix(Mix(Mix(n(0,0,0), n(1,0,0), fx), Mix(n(0,1,0), n(1,1,0), fx), fy),
-               Mix(Mix(n(0,0,1), n(1,0,1), fx), Mix(n(0,1,1), n(1,1,1), fx), fy), fz);
-}
-float CloudFbm(Math::Vector3 p, int octaves = 2) {
-    float v = 0.0f, amp = 0.55f, ampSum = 0.0f;
-    for (int i = 0; i < octaves; ++i) {
-        v += amp * CloudNoise(p);
-        ampSum += amp;
-        p = p * 2.13f + Math::Vector3(11.7f, 5.3f, 7.9f);
-        amp *= 0.5f;
-    }
-    // Normalizado: qualidade = detalhe, nunca cobertura/densidade.
-    return v / std::max(ampSum, 0.001f) * 0.82f;
-}
-Color CloudLayer(const Math::Vector3& dir, const Math::Vector3& sun,
-                 const SkySettings& settings, float& outAlpha) {
-    outAlpha = 0.0f;
-    if (!settings.enableClouds || dir.y < 0.01f) return Color(0, 0, 0, 0);
-    const float windRad = settings.cloudWindDirection * Pi / 180.0f;
-    const Math::Vector3 wind(std::cos(windRad), 0.0f, std::sin(windRad));
-    // Vento acumulado na CPU: integra velocidade no tempo, entao mudar
-    // a velocidade nao teleporta as nuvens (igual ao precompute da GPU).
-    static float s_LastTime = -1.0f;
-    static Math::Vector3 s_Offset{0.0f, 0.0f, 0.0f};
-    if (s_LastTime < 0.0f || settings.time < s_LastTime ||
-        settings.time - s_LastTime > 2.0f) {
-        s_Offset = wind * (settings.time * 2.2f *
-            std::clamp(settings.cloudWindSpeed, 0.0f, 5.0f));
-    } else {
-        s_Offset = s_Offset + wind * ((settings.time - s_LastTime) * 2.2f *
-            std::clamp(settings.cloudWindSpeed, 0.0f, 5.0f));
-    }
-    s_LastTime = settings.time;
-    const Math::Vector3 offset = s_Offset;
-    const float evolve = settings.time * 0.015f;
-    const Math::Vector3 clusterP = dir * 1.9f +
-        Math::Vector3(offset.x * 0.0016f, 0.0f, offset.z * 0.0016f);
-    const float islandLo = 0.68f - std::clamp(settings.cloudCoverage, 0.0f, 1.0f) * 0.42f;
-    const float clusterMask = Smoothstep(islandLo, islandLo + 0.20f,
-        CloudFbm(clusterP) * 0.72f + CloudFbm(clusterP * 2.7f + Math::Vector3(4.3f, 4.3f, 4.3f)) * 0.28f);
-    if (clusterMask <= 0.01f) return Color(0, 0, 0, 0);
-    // Casca esferica 360 (cupula por direcao), igual ao shader GPU.
-    const float t0 = std::max(settings.cloudHeight, 40.0f) * 5.0f;
-    const float t1 = t0 + std::max(settings.cloudThickness, 10.0f) * 5.0f;
-    const int steps = settings.cloudQuality <= 0 ? 8 : settings.cloudQuality == 1 ? 16 : 28;
-    const int octaves = settings.cloudQuality <= 0 ? 2 : settings.cloudQuality == 1 ? 3 : 4;
-    const float stepLen = (t1 - t0) / static_cast<float>(steps);
-    const float day = Smoothstep(-0.12f, 0.12f, sun.y);
-    const float sunset = (1.0f - Smoothstep(0.0f, 0.45f, std::abs(sun.y))) * day;
-    const float cosT = std::max(dir.Dot(sun), 0.0f);
-    const float silver = std::pow(cosT, 8.0f) * 0.16f + std::pow(cosT, 64.0f) * 0.38f; // rim sutil
-    // Densidade numa direcao/altura da cupula. coarse=true: 1 oitava,
-    // sem detalhe, limiar conservador (Media/Alta) para pular vazio e
-    // amostrar rumo ao sol; na Leve a sonda e a densidade final.
-    auto densityAt = [&](const Math::Vector3& sampleDir, float hFrac, bool coarse) {
-        Math::Vector3 p = sampleDir * 4.2f;
-        p.x += offset.x * 0.004f; p.z += offset.z * 0.004f;
-        p.y += evolve * 0.35f;
-        const float w = CloudNoise(p * 0.9f + Math::Vector3(0.0f, evolve, 3.7f)) - 0.5f;
-        const Math::Vector3 warp(w, w * 0.6f, -w);
-        const float warpAmt = 0.65f; // warp baixo: blobs redondos, sem ameba
-        const float shape = coarse ? CloudFbm(p * 1.18f + warp * warpAmt, 1)
-                                   : CloudFbm(p * 1.18f + warp * warpAmt, octaves);
-        float detail = 0.0f;
-        if (!coarse && settings.cloudQuality == 1)
-            detail = (CloudNoise(p * 4.4f - warp * 2.0f - Math::Vector3(0.0f, evolve * 0.6f, 0.0f)) - 0.5f) * 0.30f;
-        else if (!coarse && settings.cloudQuality >= 2)
-            detail = (CloudNoise(p * 7.5f - warp * 3.0f - Math::Vector3(0.0f, evolve * 0.6f, 0.0f)) - 0.5f) * 0.42f;
-        // Interior opaco: FBM normalizado satura no meio do blob.
-        const float puff = Smoothstep(0.32f, 0.82f, Clamp01(shape / 0.82f));
-        const float threshold = 0.60f - std::clamp(settings.cloudCoverage, 0.0f, 1.0f) * 0.36f
-                              + Smoothstep(0.25f, 1.0f, hFrac) * 0.30f
-                              - ((coarse && settings.cloudQuality > 0) ? 0.14f : 0.0f);
-        float density = Smoothstep(threshold, threshold + 0.20f, puff + detail * 0.55f);
-        density *= clusterMask * Smoothstep(0.0f, 0.07f, hFrac) *
-                   (0.35f + 0.65f * (1.0f - Smoothstep(0.42f, 1.0f, hFrac)));
-        density = std::pow(density, 0.72f); // interior cheio, nao oco
-        return density * std::clamp(settings.cloudDensity, 0.2f, 2.0f);
-    };
-    // Luz do sol que atravessa a propria nuvem: Media 2 amostras
-    // grossas rumo ao sol, Alta 3; Leve aproximacao local barata.
-    auto sunReach = [&](float hFrac, float localDensity) {
-        if (settings.cloudQuality <= 0)
-            return std::exp(-localDensity * 0.85f);
-        const int taps = settings.cloudQuality == 1 ? 2 : 3;
-        float optical = localDensity * 0.35f;
-        float lift = 0.10f;
-        for (int k = 0; k < taps; ++k) {
-            Math::Vector3 probeDir = dir + sun * lift;
-            probeDir = probeDir.Normalized();
-            const float probeH = Clamp01(hFrac + lift * 0.55f);
-            optical += densityAt(probeDir, probeH, true) * (0.55f + 0.30f * k);
-            lift *= 1.9f;
-        }
-        return std::exp(-optical * 1.15f);
-    };
-    float transmittance = 1.0f;
-    Color scattered(0, 0, 0, 0);
-    float weightedDist = 0.0f;
-    float marchDist = t0 + 0.5f * stepLen;
-    for (int i = 0; i < steps && transmittance > 0.02f && marchDist <= t1; ++i) {
-        const float dist = marchDist;
-        const float hFrac = Clamp01((dist - t0) / std::max(t1 - t0, 1.0f));
-        const float coarseDensity = densityAt(dir, hFrac, true);
-        if (coarseDensity <= 0.001f) { // espaco vazio: avanca o dobro
-            marchDist += stepLen * 2.0f;
-            continue;
-        }
-        marchDist += stepLen;
-        const float density = settings.cloudQuality <= 0 ? coarseDensity
-                                                         : densityAt(dir, hFrac, false);
-        if (density <= 0.001f) continue;
-        const float selfShadow = sunReach(hFrac, density);
-        const float heightLight = 0.42f + 0.58f * Smoothstep(0.02f, 0.85f, hFrac);
-        Color lit = ColorLerp(ColorLerp(Color(0.16f, 0.19f, 0.28f, 1.0f),
-                                        Color(0.52f, 0.60f, 0.74f, 1.0f), day),
-                              ColorLerp(Color(0.55f, 0.62f, 0.78f, 1.0f),
-                                        Color(1.08f, 1.06f, 1.02f, 1.0f), day),
-                              heightLight * (0.45f + 0.55f * selfShadow));
-        const Color sunCol = ColorLerp(Color(1.0f, 0.55f, 0.30f, 1.0f),
-                                       Color(1.0f, 0.95f, 0.88f, 1.0f),
-                                       Smoothstep(-0.05f, 0.35f, sun.y));
-        const float core = Smoothstep(0.35f, 1.30f, density);
-        lit = ColorLerp(lit, ColorLerp(ColorLerp(Color(0.16f, 0.19f, 0.28f, 1.0f),
-            Color(0.52f, 0.60f, 0.74f, 1.0f), day),
-            ColorLerp(Color(0.55f, 0.62f, 0.78f, 1.0f), Color(1.08f, 1.06f, 1.02f, 1.0f), day),
-            heightLight * 0.72f), core * 0.55f);
-        const float thinEdge = Smoothstep(0.03f, 0.12f, density) *
-                               (1.0f - Smoothstep(0.22f, 0.50f, density));
-        lit = ColorAdd(lit, ColorScale(sunCol, (0.22f * heightLight + thinEdge * silver * 0.55f) * day));
-        lit = ColorLerp(lit, ColorScale(ColorLerp(Color(0.38f, 0.30f, 0.48f, 1.0f),
-            Color(1.20f, 0.62f, 0.42f, 1.0f), heightLight), 0.45f + 0.55f * selfShadow), sunset * 0.75f);
-        const float a = 1.0f - std::exp(-density * stepLen * 0.024f);
-        scattered = ColorAdd(scattered, ColorScale(lit, transmittance * a));
-        weightedDist += transmittance * a * dist;
-        transmittance *= 1.0f - a;
-    }
-    const float rawAlpha = 1.0f - transmittance;
-    outAlpha = rawAlpha * Smoothstep(-0.02f, 0.055f, dir.y);
-    if (outAlpha <= 0.001f) return Color(0, 0, 0, 0);
-    Color color = ColorScale(scattered, 1.0f / std::max(rawAlpha, 0.001f));
-    // Perspectiva aerea: distancia media + horizonte ganham cor do ar.
-    const float meanDist = weightedDist / std::max(rawAlpha, 0.001f);
-    const float aerial = Clamp01((1.0f - Smoothstep(0.02f, 0.38f, dir.y)) * 0.75f +
-                                 Smoothstep(t0 * 0.9f, t1 * 1.6f, meanDist) * 0.35f);
-    Color airCol = ColorLerp(Color(0.72f, 0.80f, 0.92f, 1.0f),
-                             Color(1.05f, 0.68f, 0.50f, 1.0f), sunset);
-    airCol = ColorScale(airCol, Mix(0.12f, 1.0f, day));
-    return ColorLerp(color, airCol, aerial * 0.60f);
-}
-
 Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings) {
     Math::Vector3 dir = direction.Normalized();
     if (dir.LengthSquared() < 0.5f) {
@@ -335,12 +168,6 @@ Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings) {
 
     Color color = Atmosphere(dir, sun, settings);
     color = ColorAdd(color, StarLayer(dir, settings));
-    float cloudAlpha = 0.0f;
-    const Color cloudColor = CloudLayer(dir, sun, settings, cloudAlpha);
-    if (cloudAlpha > 0.001f) {
-        color = ColorLerp(color, cloudColor, cloudAlpha);
-    }
-    const float cloudOcclusion = 1.0f - cloudAlpha * 0.92f;
 
     if (dir.y < 0.0f) {
         const float below = Smoothstep(0.0f, 0.85f, -dir.y);
@@ -396,7 +223,7 @@ Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings) {
 
         // Trava de seguranca: o feixe nunca soma mais que 0.45, nao
         // importa o valor do slider — sem whiteout.
-        const float rayMask = cloudOcclusion * std::min(
+        const float rayMask = std::min(
             (streaks * 0.85f + dust) * inShaft * startFade * horizonFade *
                 sunFade * alongFade *
                 std::clamp(settings.godRaysIntensity, 0.0f, 2.0f),
@@ -419,9 +246,9 @@ Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings) {
         const float corona = std::exp(-std::pow(angle / (discSize * 2.8f), 2.0f));
         const Color core = Color(1.0f, 0.78f, 0.48f, 1.0f);
         const Color solar = ColorScale(core, disc * settings.sunDiscIntensity *
-                                             limbDarkening * cloudOcclusion);
+                                             limbDarkening);
         const Color halo = ColorScale(Color(1.0f, 0.55f, 0.28f, 1.0f),
-                                      corona * settings.sunGlare * 0.22f * cloudOcclusion);
+                                      corona * settings.sunGlare * 0.22f);
         color = ColorAdd(ColorAdd(color, solar), halo);
     }
     return color;
@@ -459,10 +286,6 @@ bool SkyRenderer::LutNeedsUpdate(const SkySettings& settings) const {
     const bool animatedStars = settings.enableStars && settings.starIntensity > 0.001f;
     const bool animatedGodRays =
         settings.enableGodRays && settings.godRaysIntensity > 0.001f;
-    const bool animatedClouds = settings.enableClouds && settings.cloudCoverage > 0.001f;
-    if (animatedClouds && std::abs(settings.time - m_LutTime) > 0.5f) {
-        return true;
-    }
     if ((animatedStars || animatedGodRays) &&
         std::abs(settings.time - m_LutTime) > 1.0f) {
         return true;
@@ -491,15 +314,7 @@ bool SkyRenderer::LutNeedsUpdate(const SkySettings& settings) const {
            !NearlyEqual(settings.starIntensity, old.starIntensity) ||
            !SameColor(settings.zenithColor, old.zenithColor) ||
            !SameColor(settings.horizonColor, old.horizonColor) ||
-           !SameColor(settings.groundColor, old.groundColor) ||
-           settings.enableClouds != old.enableClouds ||
-           !NearlyEqual(settings.cloudCoverage, old.cloudCoverage) ||
-           !NearlyEqual(settings.cloudDensity, old.cloudDensity) ||
-           !NearlyEqual(settings.cloudWindDirection, old.cloudWindDirection) ||
-           !NearlyEqual(settings.cloudWindSpeed, old.cloudWindSpeed) ||
-           !NearlyEqual(settings.cloudHeight, old.cloudHeight) ||
-           !NearlyEqual(settings.cloudThickness, old.cloudThickness) ||
-           settings.cloudQuality != old.cloudQuality;
+           !SameColor(settings.groundColor, old.groundColor);
 }
 
 void SkyRenderer::UpdateLut(const SkySettings& settings) const {

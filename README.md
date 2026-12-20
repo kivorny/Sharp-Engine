@@ -103,12 +103,9 @@ Entre os nodes disponíveis estão:
 - **Sun** — o sol da cena, com disco, coroa e um feixe de luz volumétrico
   localizado, como a luz entrando por uma abertura: parte iluminada e parte
   em sombra bem separadas, sem clarear a tela inteira.
-- **Sky3D / Nuvens 3D** — céu com sol e nuvens volumétricas de verdade
-  (raymarch em camada 3D, não imagem plana): formatos e densidades variados,
-  movimentação contínua com vento configurável (direção e velocidade),
-  cobertura, densidade, altura, espessura e qualidade no inspetor. A CPU
-  pré-computa ondas de movimentação com 7 segundos de antecedência e guarda
-  na RAM; a GPU só renderiza, o que mantém o custo baixo no celular.
+- **Sky3D** — céu atmosférico com sol, disco solar, feixe de luz e
+  estrelas, configurável no inspetor. Sem nuvens: custo baixo e estável
+  no celular.
 - **Light3D** — luz pontual ou spot (até 8 luzes), visível no editor com
   lâmpada e cone de direção. Ainda sem sombras.
 - **Animação** — node de animação disponível **tanto no 2D quanto no 3D**,
