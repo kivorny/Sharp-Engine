@@ -252,6 +252,8 @@ uniform int uSunShadowEnabled;
 uniform int uSpotShadowEnabled;
 uniform float uShadowStrength;
 uniform int uShadowedPointLightIndex;
+uniform mat4 uLightVP;
+uniform float uSunCloudAttenuation;
 
 out vec4 fragColor;
 
@@ -270,18 +272,27 @@ float shadowVisibility(vec4 shadowCoord, sampler2D shadowMap,
         projected.x <= 0.0 || projected.x >= 1.0 ||
         projected.y <= 0.0 || projected.y >= 1.0) return 1.0;
 
-    float bias = max(0.00025 * (1.0 - max(dot(normal, lightDirection), 0.0)),
-                     0.00008);
+    float bias = max(0.00035 * (1.0 - max(dot(normal, lightDirection), 0.0)),
+                     0.00010);
     vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));
+    // Penumbra cresce com a distancia ao bloqueador: contato nitido,
+    // sombra distante mais suave, sem custo alem dos mesmos 9 taps.
+    float centerDepth = texture(shadowMap, projected.xy).r;
+    float blockerGap = max(projected.z - bias - centerDepth, 0.0);
+    float radius = clamp(0.7 + blockerGap * 55.0, 0.7, 2.4);
     float visibility = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             float closestDepth = texture(shadowMap,
-                projected.xy + vec2(float(x), float(y)) * texel).r;
+                projected.xy + vec2(float(x), float(y)) * texel * radius).r;
             visibility += projected.z - bias <= closestDepth ? 1.0 : 0.0;
         }
     }
-    return visibility / 9.0;
+    visibility /= 9.0;
+    // Some na borda do mapa em vez de cortar a sombra numa linha reta.
+    vec2 border = smoothstep(vec2(0.0), vec2(0.035), projected.xy) *
+                  smoothstep(vec2(0.0), vec2(0.035), 1.0 - projected.xy);
+    return mix(1.0, visibility, border.x * border.y);
 }
 
 void main() {
@@ -344,12 +355,21 @@ void main() {
     vec3 groundAmbient = vec3(0.10, 0.09, 0.07);
     vec3 hemisphere = mix(groundAmbient, skyAmbient, hemiWeight);
     vec3 ambient = base.rgb * uAmbient * hemisphere * 1.22 * ao;
+    // Normal offset: empurra a amostra para fora da superficie ao longo
+    // da normal, matando acne sem descolar a sombra do contato.
+    vec4 sunCoord = uLightVP * vec4(vWorldPos + N * 0.045, 1.0);
     float sunVisibility = uSunShadowEnabled != 0
-        ? shadowVisibility(vSunShadowCoord, uShadowMap, N, L) : 1.0;
+        ? shadowVisibility(sunCoord, uShadowMap, N, L) : 1.0;
     sunVisibility = mix(1.0, sunVisibility,
                         clamp(uShadowStrength, 0.0, 1.0));
+    // Sol some no horizonte e nuvens densas abafam a luz direta.
+    float sunHeightFade = smoothstep(-0.03, 0.10, L.y);
     vec3 direct = (diffuse + specular * uSpecStr) *
-                  nDotL * uDiffuse * uLightColor * sunVisibility;
+                  nDotL * uDiffuse * uLightColor * sunVisibility *
+                  sunHeightFade * clamp(uSunCloudAttenuation, 0.35, 1.0);
+    // Contato: dentro da sombra o ambiente tambem cai um pouco,
+    // assentando o objeto no chao em vez de flutuar iluminado.
+    ambient *= mix(0.80, 1.0, sunVisibility);
     vec3 rim = base.rgb * pow(1.0 - nDotV, 3.0) *
                hemisphere * uAmbient * 0.18;
     // Luzes de ponto/cone dos Light3D: difusa + brilho de Blinn, com
@@ -595,7 +615,10 @@ float cloudFbm(vec3 p) {
     return cloudFbmOct(p, uCloudQuality <= 0 ? 2 : uCloudQuality == 1 ? 3 : 4);
 }
 
-float cloudDensityAt(vec3 pos) {
+// coarse=true: versao barata (1 oitava, sem detalhe, limiar mais
+// baixo/conservador) usada para pular espaco vazio e para amostrar
+// em direcao ao sol (na Leve ela tambem e a densidade final).
+float cloudDensityAt(vec3 pos, bool coarse) {
     // Cupula 360: a nuvem vive numa casca esferica em volta da camera,
     // distribuida por DIRECAO (nao numa camada plana infinita). E isso
     // que evita as faixas retas: nao existe plano para alinhar, os
@@ -613,38 +636,65 @@ float cloudDensityAt(vec3 pos) {
     p.xz += uCloudOffset.xz * 0.004;
     p.y += uCloudEvolve * 0.35;
     // Warp igual em toda qualidade (qualidade nao muda a forma).
-    float warpAmt = 1.6;
+    float warpAmt = 0.65; // warp baixo: blobs redondos, sem tentaculos de ameba
     float w = cloudNoise(p * 0.9 + vec3(0.0, uCloudEvolve, 3.7)) - 0.5;
     vec3 warp = vec3(w, w * 0.6, -w);
-    float shape = cloudFbm(p * 1.55 + warp * warpAmt);
+    float shape = coarse ? cloudFbmOct(p * 1.18 + warp * warpAmt, 1)
+                         : cloudFbm(p * 1.18 + warp * warpAmt); // cumulos grandes e redondos
     // Detalhe fino: Leve sem, Media medio, Alta forte e mais fino.
     float detail = 0.0;
     // Detalhe centrado em zero: esculpe a borda sem inflar a nuvem.
-    if (uCloudQuality == 1)
+    if (!coarse && uCloudQuality == 1)
         detail = (cloudNoise(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) - 0.5) * 0.30;
-    else if (uCloudQuality >= 2)
+    else if (!coarse && uCloudQuality >= 2)
         detail = (cloudNoise(p * 7.5 - warp * 3.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) - 0.5) * 0.42;
-    // Billow: dobra o FBM para virar cumulos fofos (topos redondos,
-    // vales entre eles) em vez de mancha de ruido generica.
-    float billow = 1.0 - abs(2.0 * clamp(shape, 0.0, 1.0) - 1.0);
-    float d = mix(shape, billow, 0.55) * 0.82 + detail;
+    // Interior OPACO: o billow antigo (1-abs(2x-1)) so tinha valor
+    // alto no contorno x=0.5 e caia no meio -> nuvem oca, so a borda
+    // aparecia (celulas/ameba). Agora o FBM normalizado satura no
+    // interior do blob: meio cheio e fofo, borda suave.
+    float shapeN = clamp(shape / 0.82, 0.0, 1.0);
+    float puff = smoothstep(0.32, 0.82, shapeN);
+    float d = puff + detail * 0.55;
     // Cobertura baixa por padrao (0.25): limiar alto, nuvens esparsas.
     // O limiar SOBE com a altura: base larga e mais plana, topo
     // estreito e arredondado, como cumulo de verdade.
     // Cobertura age mais nas ilhas (mascara) e menos aqui, para nao
     // virar mancha: limiar sobe forte no topo (topo redondo/estreito)
     // e quase nao sobe na base (base larga e plana).
-    float threshold = 0.94 - uCloudCoverage * 0.38
-                    + smoothstep(0.25, 1.0, rFrac) * 0.30;
-    float edge = 0.32; // igual em toda qualidade
+    float threshold = 0.60 - uCloudCoverage * 0.36
+                    + smoothstep(0.25, 1.0, rFrac) * 0.30
+                    // Sonda conservadora (Media/Alta): perto de nuvem nao
+                    // pula. Na Leve a sonda vira a densidade, entao sem
+                    // desconto: qualidade nao muda o tamanho da nuvem.
+                    - ((coarse && uCloudQuality > 0) ? 0.14 : 0.0);
+    float edge = 0.20; // igual em toda qualidade; interior satura em 1
     float density = smoothstep(threshold, threshold + edge, d);
     // Perfil vertical: base definida mas suave, corpo cheio no meio,
     // topo dissolvendo. Sem corte reto embaixo nem em cima.
     float baseProfile = smoothstep(0.0, 0.07, rFrac); // base plana definida
     float topProfile = 1.0 - smoothstep(0.42, 1.0, rFrac); // topo dissolve
     density *= baseProfile * (0.35 + 0.65 * topProfile);
-    density = pow(density, 1.35); // igual em toda qualidade
+    density = pow(density, 0.72); // levanta o meio: interior cheio, nao oco
     return density * uCloudDensity;
+}
+
+// Quanto da luz do sol chega neste ponto atravessando a propria
+// nuvem: poucas amostras grossas em direcao ao sol (Media 2, Alta 3).
+// Na Leve nao amostra: usa a aproximacao barata pela densidade local.
+float cloudSunReach(vec3 pos, vec3 sunDirection, float stepLen,
+                    float localDensity, float clusterMask) {
+    if (uCloudQuality <= 0)
+        return exp(-localDensity * 0.85);
+    int taps = uCloudQuality == 1 ? 2 : 3;
+    float optical = localDensity * 0.35;
+    float reach = stepLen * 0.9;
+    for (int k = 0; k < 3; k++) {
+        if (k >= taps) break;
+        vec3 probe = pos + sunDirection * reach;
+        optical += cloudDensityAt(probe, true) * clusterMask * (0.55 + 0.30 * float(k));
+        reach *= 1.9; // amostras cada vez mais longe, custo fixo
+    }
+    return exp(-optical * 1.15);
 }
 
 // Devolve rgb = cor da nuvem, a = cobertura (alpha) do raio.
@@ -674,42 +724,64 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
                                                  vec2(0.06711056, 0.00583715))));
     float transmittance = 1.0;
     vec3 scattered = vec3(0.0);
+    float weightedDist = 0.0; // distancia media da nuvem (perspectiva aerea)
+    float marchT = t0 + jitter * stepLen;
     vec3 sunCol = mix(vec3(1.0, 0.55, 0.30), vec3(1.0, 0.95, 0.88),
                       smoothstep(-0.05, 0.35, sunDirection.y));
     float cosT = dot(rayDir, sunDirection);
-    float silver = pow(max(cosT, 0.0), 8.0) * 0.9 + pow(max(cosT, 0.0), 64.0) * 1.6;
+    float silver = pow(max(cosT, 0.0), 8.0) * 0.16 + pow(max(cosT, 0.0), 64.0) * 0.38; // rim sutil
     vec3 ambient = mix(vec3(0.10, 0.12, 0.20), vec3(0.55, 0.65, 0.85), dayFactor);
     for (int i = 0; i < 28; i++) {
-        if (i >= steps || transmittance < 0.02) break;
-        float t = t0 + (float(i) + jitter) * stepLen;
+        if (i >= steps || transmittance < 0.02 || marchT > t1) break;
+        float t = marchT;
         vec3 pos = uCameraPos + rayDir * t;
-        float density = cloudDensityAt(pos) * clusterMask;
+        // Pular espaco vazio: sonda grossa primeiro; se esta vazio,
+        // avanca o dobro sem pagar o FBM completo. Perto de nuvem a
+        // sonda conservadora nao deixa pular por cima dela.
+        float coarseDensity = cloudDensityAt(pos, true) * clusterMask;
+        if (coarseDensity <= 0.001) {
+            marchT += stepLen * 2.0;
+            continue;
+        }
+        marchT += stepLen;
+        // Leve reaproveita a sonda como densidade (forma mais lisa,
+        // custo menor que antes); Media/Alta pagam o FBM completo.
+        float density = uCloudQuality <= 0 ? coarseDensity
+                        : cloudDensityAt(pos, false) * clusterMask;
         if (density > 0.001) {
             float hFrac = clamp((length(pos - uCameraPos) - t0) / max(t1 - t0, 1.0), 0.0, 1.0);
             // Auto-sombra: nucleo denso e base ficam escuros (cinza
             // azulado), topo e bordas finas pegam luz. E o gradiente
             // que da volume sem custo extra de raymarch de luz.
-            float selfShadow = exp(-density * 1.15);
-            float heightLight = 0.12 + 0.88 * smoothstep(0.02, 0.85, hFrac); // base plana sombreada
-            vec3 shadowCol = mix(vec3(0.16, 0.19, 0.28), vec3(0.42, 0.50, 0.66), dayFactor);
+            // Auto-sombra de verdade (Media/Alta): luz que atravessa
+            // a nuvem ate aqui. Leve: aproximacao local barata.
+            float selfShadow = cloudSunReach(pos, sunDirection, stepLen,
+                                             density, clusterMask);
+            float heightLight = 0.42 + 0.58 * smoothstep(0.02, 0.85, hFrac); // base sombreada, topo claro
+            vec3 shadowCol = mix(vec3(0.16, 0.19, 0.28), vec3(0.52, 0.60, 0.74), dayFactor);
             vec3 litCol = mix(vec3(0.55, 0.62, 0.78), vec3(1.08, 1.06, 1.02), dayFactor);
-            vec3 lit = mix(shadowCol, litCol, heightLight * (0.35 + 0.65 * selfShadow));
+            vec3 lit = mix(shadowCol, litCol, heightLight * (0.45 + 0.55 * selfShadow));
+            // Nucleo denso um pouco mais cinza-azulado que a borda fina
+            // clara: volume de cumulo sem precisar de raymarch de luz.
+            float core = smoothstep(0.35, 1.30, density);
+            lit = mix(lit, mix(shadowCol, litCol, heightLight * 0.72), core * 0.55);
             lit += ambient * 0.18;
             // Borda prateada: forte onde a nuvem e fina (borda) e o
             // raio olha para o sol; fraca no nucleo opaco.
             // Rim prateado so na faixa fina da borda: some no nucleo
             // opaco e tambem onde quase nao ha nuvem.
-            float thinEdge = smoothstep(0.02, 0.16, density) *
-                             (1.0 - smoothstep(0.32, 0.72, density));
-            float edgeGlow = thinEdge * silver;
+            float thinEdge = smoothstep(0.03, 0.12, density) *
+                             (1.0 - smoothstep(0.22, 0.50, density));
+            float edgeGlow = thinEdge * silver * 0.55;
             lit += sunCol * (0.22 * heightLight + edgeGlow) * dayFactor;
             // Por do sol: topo rosado/dourado, base roxa.
             vec3 sunsetCol = mix(vec3(0.38, 0.30, 0.48), vec3(1.20, 0.62, 0.42), heightLight);
             lit = mix(lit, sunsetCol * (0.45 + 0.55 * selfShadow), sunsetFactor * 0.75);
             // Noite: azul escuro, nunca preto chapado.
             lit = mix(vec3(0.05, 0.07, 0.13), lit, clamp(dayFactor + sunsetFactor, 0.0, 1.0));
-            float a = 1.0 - exp(-density * stepLen * 0.030);
+            float a = 1.0 - exp(-density * stepLen * 0.024); // acumula opaco no interior
             scattered += transmittance * a * lit;
+            weightedDist += transmittance * a * t;
             transmittance *= 1.0 - a;
         }
     }
@@ -719,10 +791,13 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
     vec3 color = alpha > 0.001 ? scattered / max(alpha, 0.001) : vec3(0.0);
     // Perspectiva atmosferica: nuvem longe/perto do horizonte ganha
     // a cor do ar (azul leitoso de dia, quente no por do sol).
-    float aerial = 1.0 - smoothstep(0.02, 0.38, rayDir.y);
+    float meanDist = alpha > 0.001 ? weightedDist / max(alpha, 0.001) : t0;
+    float distFade = smoothstep(t0 * 0.9, t1 * 1.6, meanDist);
+    float aerial = clamp((1.0 - smoothstep(0.02, 0.38, rayDir.y)) * 0.75
+                         + distFade * 0.35, 0.0, 1.0);
     vec3 airCol = mix(vec3(0.72, 0.80, 0.92), vec3(1.05, 0.68, 0.50), sunsetFactor);
     airCol *= mix(0.12, 1.0, dayFactor);
-    color = mix(color, airCol, aerial * 0.55);
+    color = mix(color, airCol, aerial * 0.60);
     return vec4(color, alpha);
 }
 
@@ -875,7 +950,7 @@ void main() {
         float bloom = exp(-pow(angle / (sunR * 2.2), 2.0)) * 0.9 +
                       exp(-angle / (sunR * 8.0)) * 0.16 +
                       exp(-angle / (sunR * 18.0)) * 0.04;
-        sky += uSunColor * sunTint * bloom * (0.35 + uSunGlare * 0.5) * dayFactor;
+        sky += uSunColor * sunTint * bloom * (0.35 + uSunGlare * 0.5) * dayFactor * cloudOcclusion;
         sky = mix(sky, discColor, disc * smoothstep(-0.03, 0.01, rayDir.y) * cloudOcclusion);
     }
 
@@ -1646,6 +1721,8 @@ bool GPURenderer3D::CompileShaders() {
         m_uShadowStrength = glGetUniformLocation(m_MeshProg, "uShadowStrength");
         m_uShadowedPointLightIndex =
             glGetUniformLocation(m_MeshProg, "uShadowedPointLightIndex");
+        m_uSunCloudAttenuation =
+            glGetUniformLocation(m_MeshProg, "uSunCloudAttenuation");
         m_uPointLightCount = glGetUniformLocation(m_MeshProg, "uPointLightCount");
         m_uPointLightPos = glGetUniformLocation(m_MeshProg, "uPointLightPos[0]");
         m_uPointLightColor = glGetUniformLocation(m_MeshProg, "uPointLightColor[0]");
@@ -2440,7 +2517,25 @@ void GPURenderer3D::RenderShadowMaps(
 
     constexpr float sunRadius = 60.0f;
     const Math::Vector3 cameraForward = camera.GetForward();
-    const Math::Vector3 center = camera.position + cameraForward * 30.0f;
+    Math::Vector3 center = camera.position + cameraForward * 30.0f;
+    // Trava o centro na grade de texels do mapa: a sombra para de
+    // tremer/cintilar quando a camera anda devagar.
+    {
+        const Math::Vector3 lightDir = m_LightDirection.Normalized();
+        const Math::Vector3 upHint =
+            std::abs(lightDir.y) > 0.95f ? Math::Vector3(0.0f, 0.0f, 1.0f)
+                                         : Math::Vector3::Up;
+        const Math::Vector3 right = upHint.Cross(lightDir).Normalized();
+        const Math::Vector3 lightUpAxis = lightDir.Cross(right);
+        const float texelWorld = (sunRadius * 2.0f) /
+                                 static_cast<float>(kSunShadowResolution);
+        const float snappedRight =
+            std::floor(center.Dot(right) / texelWorld) * texelWorld;
+        const float snappedUp =
+            std::floor(center.Dot(lightUpAxis) / texelWorld) * texelWorld;
+        center = center + right * (snappedRight - center.Dot(right)) +
+                 lightUpAxis * (snappedUp - center.Dot(lightUpAxis));
+    }
     const Math::Vector3 lightUp =
         std::abs(Math::Vector3::Dot(m_LightDirection, Math::Vector3::Up)) > 0.95f
             ? Math::Vector3(0.0f, 0.0f, 1.0f)
@@ -2450,16 +2545,24 @@ void GPURenderer3D::RenderShadowMaps(
         Math::Matrix4x4::Orthographic(-sunRadius, sunRadius, -sunRadius, sunRadius,
                                       0.1f, sunRadius * 4.0f) *
         Math::Matrix4x4::LookAt(sunEye, center, lightUp);
-    if (EnsureShadowMap(m_SunShadowFBO, m_SunShadowTexture,
-                        kSunShadowResolution)) {
-        if (!hadSunShadow || castersChanged ||
-            m_SunLightVP.m != m_LastSunLightVP.m) {
-            RenderShadowDepthPass(casters, m_SunLightVP, m_SunShadowFBO,
-                                  kSunShadowResolution);
+    // Sem objetos ou sol abaixo do horizonte: sem passe, sem custo.
+    // Se o mapa de 1024 falhar no aparelho, tenta 512 e 256 antes de
+    // desistir; se tudo falhar, a cena segue sem sombra (fallback).
+    m_SunShadowReady = false;
+    if (!casters.empty() && m_LightDirection.y < 0.03f) {
+        for (const int resolution :
+             {kSunShadowResolution, 512, 256}) {
+            if (EnsureShadowMap(m_SunShadowFBO, m_SunShadowTexture,
+                                resolution)) {
+                if (!hadSunShadow || castersChanged ||
+                    m_SunLightVP.m != m_LastSunLightVP.m) {
+                    RenderShadowDepthPass(casters, m_SunLightVP,
+                                          m_SunShadowFBO, resolution);
+                }
+                m_SunShadowReady = true;
+                break;
+            }
         }
-        m_SunShadowReady = true;
-    } else {
-        m_SunShadowReady = false;
     }
 
     m_SpotShadowReady = false;
@@ -2529,6 +2632,8 @@ void GPURenderer3D::RenderShadowDepthPass(
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.5f, 2.0f);
     glClear(GL_DEPTH_BUFFER_BIT);
     glUseProgram(m_ShadowProg);
 
@@ -2565,6 +2670,8 @@ void GPURenderer3D::RenderShadowDepthPass(
         }
     }
     glBindVertexArray(0);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(0.0f, 0.0f);
 
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFramebuffer));
     glViewport(previousViewport[0], previousViewport[1],
@@ -2616,6 +2723,12 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniform1i(m_uSunShadowEnabled, m_SunShadowReady ? 1 : 0);
     glUniform1i(m_uSpotShadowEnabled, m_SpotShadowReady ? 1 : 0);
     glUniform1f(m_uShadowStrength, m_ShadowStrength);
+    const float cloudAttenuation = m_SkyEnabled && m_SkySettings.enableClouds
+        ? std::clamp(1.0f - m_SkySettings.cloudCoverage *
+                                m_SkySettings.cloudDensity * 0.28f,
+                     0.55f, 1.0f)
+        : 1.0f;
+    glUniform1f(m_uSunCloudAttenuation, cloudAttenuation);
     glUniform1i(m_uShadowedPointLightIndex, m_ShadowedPointLightIndex);
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D, m_SunShadowReady ? m_SunShadowTexture : 0);

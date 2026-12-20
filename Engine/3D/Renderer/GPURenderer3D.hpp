@@ -302,6 +302,7 @@ private:
     GLint m_uSpotShadowEnabled = -1;
     GLint m_uShadowStrength = -1;
     GLint m_uShadowedPointLightIndex = -1;
+    GLint m_uSunCloudAttenuation = -1;
     GLint m_shadowModel     = -1;
     GLint m_shadowLightVP   = -1;
     GLint m_uPointLightCount    = -1;
