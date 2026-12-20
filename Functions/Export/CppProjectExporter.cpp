@@ -100,8 +100,8 @@ bool ReadFlag(std::istream& input, bool& value) {
             valid = static_cast<bool>(row >> node.scriptPath);
             if (node.scriptPath == "-") node.scriptPath.clear();
         } else if (tag == "SKY") {
-            bool legacyCloudFlag = false;
-            float legacyCloudValue = 0.0f;
+            bool legacySkyFlag = false;
+            float legacySkyValue = 0.0f;
             valid = ReadFlag(row, node.skyEnabled);
             for (float& value : node.skySunDirection) valid = valid && ReadFloat(row, value);
             valid = valid &&
@@ -114,13 +114,13 @@ bool ReadFlag(std::istream& input, bool& value) {
                     ReadFloat(row, node.skySunDiscIntensity) &&
                     ReadFloat(row, node.skyAmbientIntensity) &&
                     ReadFlag(row, node.skyEnableSunDisc) &&
-                    ReadFlag(row, legacyCloudFlag) &&
-                    ReadFloat(row, legacyCloudValue) &&
-                    ReadFloat(row, legacyCloudValue) &&
-                    ReadFloat(row, legacyCloudValue) &&
-                    ReadFloat(row, legacyCloudValue) &&
-                    ReadFloat(row, legacyCloudValue) &&
-                    ReadFloat(row, legacyCloudValue) &&
+                    ReadFlag(row, legacySkyFlag) &&
+                    ReadFloat(row, legacySkyValue) &&
+                    ReadFloat(row, legacySkyValue) &&
+                    ReadFloat(row, legacySkyValue) &&
+                    ReadFloat(row, legacySkyValue) &&
+                    ReadFloat(row, legacySkyValue) &&
+                    ReadFloat(row, legacySkyValue) &&
                     ReadFlag(row, node.skyEnableStars) &&
                     ReadFloat(row, node.skyStarIntensity);
             for (float& value : node.skyZenithColor) valid = valid && ReadFloat(row, value);
