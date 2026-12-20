@@ -595,7 +595,10 @@ float cloudFbm(vec3 p) {
     return cloudFbmOct(p, uCloudQuality <= 0 ? 2 : uCloudQuality == 1 ? 3 : 4);
 }
 
-float cloudDensityAt(vec3 pos) {
+// coarse=true: versao barata (1 oitava, sem detalhe, limiar mais
+// baixo/conservador) usada para pular espaco vazio e para amostrar
+// em direcao ao sol (na Leve ela tambem e a densidade final).
+float cloudDensityAt(vec3 pos, bool coarse) {
     // Cupula 360: a nuvem vive numa casca esferica em volta da camera,
     // distribuida por DIRECAO (nao numa camada plana infinita). E isso
     // que evita as faixas retas: nao existe plano para alinhar, os
@@ -616,13 +619,14 @@ float cloudDensityAt(vec3 pos) {
     float warpAmt = 0.65; // warp baixo: blobs redondos, sem tentaculos de ameba
     float w = cloudNoise(p * 0.9 + vec3(0.0, uCloudEvolve, 3.7)) - 0.5;
     vec3 warp = vec3(w, w * 0.6, -w);
-    float shape = cloudFbm(p * 1.18 + warp * warpAmt); // frequencia baixa = cumulos grandes e redondos
+    float shape = coarse ? cloudFbmOct(p * 1.18 + warp * warpAmt, 1)
+                         : cloudFbm(p * 1.18 + warp * warpAmt); // cumulos grandes e redondos
     // Detalhe fino: Leve sem, Media medio, Alta forte e mais fino.
     float detail = 0.0;
     // Detalhe centrado em zero: esculpe a borda sem inflar a nuvem.
-    if (uCloudQuality == 1)
+    if (!coarse && uCloudQuality == 1)
         detail = (cloudNoise(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) - 0.5) * 0.30;
-    else if (uCloudQuality >= 2)
+    else if (!coarse && uCloudQuality >= 2)
         detail = (cloudNoise(p * 7.5 - warp * 3.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) - 0.5) * 0.42;
     // Interior OPACO: o billow antigo (1-abs(2x-1)) so tinha valor
     // alto no contorno x=0.5 e caia no meio -> nuvem oca, so a borda
@@ -638,7 +642,11 @@ float cloudDensityAt(vec3 pos) {
     // virar mancha: limiar sobe forte no topo (topo redondo/estreito)
     // e quase nao sobe na base (base larga e plana).
     float threshold = 0.60 - uCloudCoverage * 0.36
-                    + smoothstep(0.25, 1.0, rFrac) * 0.30;
+                    + smoothstep(0.25, 1.0, rFrac) * 0.30
+                    // Sonda conservadora (Media/Alta): perto de nuvem nao
+                    // pula. Na Leve a sonda vira a densidade, entao sem
+                    // desconto: qualidade nao muda o tamanho da nuvem.
+                    - ((coarse && uCloudQuality > 0) ? 0.14 : 0.0);
     float edge = 0.20; // igual em toda qualidade; interior satura em 1
     float density = smoothstep(threshold, threshold + edge, d);
     // Perfil vertical: base definida mas suave, corpo cheio no meio,
@@ -648,6 +656,25 @@ float cloudDensityAt(vec3 pos) {
     density *= baseProfile * (0.35 + 0.65 * topProfile);
     density = pow(density, 0.72); // levanta o meio: interior cheio, nao oco
     return density * uCloudDensity;
+}
+
+// Quanto da luz do sol chega neste ponto atravessando a propria
+// nuvem: poucas amostras grossas em direcao ao sol (Media 2, Alta 3).
+// Na Leve nao amostra: usa a aproximacao barata pela densidade local.
+float cloudSunReach(vec3 pos, vec3 sunDirection, float stepLen,
+                    float localDensity, float clusterMask) {
+    if (uCloudQuality <= 0)
+        return exp(-localDensity * 0.85);
+    int taps = uCloudQuality == 1 ? 2 : 3;
+    float optical = localDensity * 0.35;
+    float reach = stepLen * 0.9;
+    for (int k = 0; k < 3; k++) {
+        if (k >= taps) break;
+        vec3 probe = pos + sunDirection * reach;
+        optical += cloudDensityAt(probe, true) * clusterMask * (0.55 + 0.30 * float(k));
+        reach *= 1.9; // amostras cada vez mais longe, custo fixo
+    }
+    return exp(-optical * 1.15);
 }
 
 // Devolve rgb = cor da nuvem, a = cobertura (alpha) do raio.
@@ -677,22 +704,39 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
                                                  vec2(0.06711056, 0.00583715))));
     float transmittance = 1.0;
     vec3 scattered = vec3(0.0);
+    float weightedDist = 0.0; // distancia media da nuvem (perspectiva aerea)
+    float marchT = t0 + jitter * stepLen;
     vec3 sunCol = mix(vec3(1.0, 0.55, 0.30), vec3(1.0, 0.95, 0.88),
                       smoothstep(-0.05, 0.35, sunDirection.y));
     float cosT = dot(rayDir, sunDirection);
     float silver = pow(max(cosT, 0.0), 8.0) * 0.16 + pow(max(cosT, 0.0), 64.0) * 0.38; // rim sutil
     vec3 ambient = mix(vec3(0.10, 0.12, 0.20), vec3(0.55, 0.65, 0.85), dayFactor);
     for (int i = 0; i < 28; i++) {
-        if (i >= steps || transmittance < 0.02) break;
-        float t = t0 + (float(i) + jitter) * stepLen;
+        if (i >= steps || transmittance < 0.02 || marchT > t1) break;
+        float t = marchT;
         vec3 pos = uCameraPos + rayDir * t;
-        float density = cloudDensityAt(pos) * clusterMask;
+        // Pular espaco vazio: sonda grossa primeiro; se esta vazio,
+        // avanca o dobro sem pagar o FBM completo. Perto de nuvem a
+        // sonda conservadora nao deixa pular por cima dela.
+        float coarseDensity = cloudDensityAt(pos, true) * clusterMask;
+        if (coarseDensity <= 0.001) {
+            marchT += stepLen * 2.0;
+            continue;
+        }
+        marchT += stepLen;
+        // Leve reaproveita a sonda como densidade (forma mais lisa,
+        // custo menor que antes); Media/Alta pagam o FBM completo.
+        float density = uCloudQuality <= 0 ? coarseDensity
+                        : cloudDensityAt(pos, false) * clusterMask;
         if (density > 0.001) {
             float hFrac = clamp((length(pos - uCameraPos) - t0) / max(t1 - t0, 1.0), 0.0, 1.0);
             // Auto-sombra: nucleo denso e base ficam escuros (cinza
             // azulado), topo e bordas finas pegam luz. E o gradiente
             // que da volume sem custo extra de raymarch de luz.
-            float selfShadow = exp(-density * 0.85);
+            // Auto-sombra de verdade (Media/Alta): luz que atravessa
+            // a nuvem ate aqui. Leve: aproximacao local barata.
+            float selfShadow = cloudSunReach(pos, sunDirection, stepLen,
+                                             density, clusterMask);
             float heightLight = 0.42 + 0.58 * smoothstep(0.02, 0.85, hFrac); // base sombreada, topo claro
             vec3 shadowCol = mix(vec3(0.16, 0.19, 0.28), vec3(0.52, 0.60, 0.74), dayFactor);
             vec3 litCol = mix(vec3(0.55, 0.62, 0.78), vec3(1.08, 1.06, 1.02), dayFactor);
@@ -717,6 +761,7 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
             lit = mix(vec3(0.05, 0.07, 0.13), lit, clamp(dayFactor + sunsetFactor, 0.0, 1.0));
             float a = 1.0 - exp(-density * stepLen * 0.024); // acumula opaco no interior
             scattered += transmittance * a * lit;
+            weightedDist += transmittance * a * t;
             transmittance *= 1.0 - a;
         }
     }
@@ -726,10 +771,13 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
     vec3 color = alpha > 0.001 ? scattered / max(alpha, 0.001) : vec3(0.0);
     // Perspectiva atmosferica: nuvem longe/perto do horizonte ganha
     // a cor do ar (azul leitoso de dia, quente no por do sol).
-    float aerial = 1.0 - smoothstep(0.02, 0.38, rayDir.y);
+    float meanDist = alpha > 0.001 ? weightedDist / max(alpha, 0.001) : t0;
+    float distFade = smoothstep(t0 * 0.9, t1 * 1.6, meanDist);
+    float aerial = clamp((1.0 - smoothstep(0.02, 0.38, rayDir.y)) * 0.75
+                         + distFade * 0.35, 0.0, 1.0);
     vec3 airCol = mix(vec3(0.72, 0.80, 0.92), vec3(1.05, 0.68, 0.50), sunsetFactor);
     airCol *= mix(0.12, 1.0, dayFactor);
-    color = mix(color, airCol, aerial * 0.55);
+    color = mix(color, airCol, aerial * 0.60);
     return vec4(color, alpha);
 }
 
