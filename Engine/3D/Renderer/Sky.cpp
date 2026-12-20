@@ -421,7 +421,7 @@ Color SampleSkyAt(const Math::Vector3& direction, const SkySettings& settings) {
         const Color solar = ColorScale(core, disc * settings.sunDiscIntensity *
                                              limbDarkening * cloudOcclusion);
         const Color halo = ColorScale(Color(1.0f, 0.55f, 0.28f, 1.0f),
-                                      corona * settings.sunGlare * 0.22f);
+                                      corona * settings.sunGlare * 0.22f * cloudOcclusion);
         color = ColorAdd(ColorAdd(color, solar), halo);
     }
     return color;
