@@ -896,6 +896,14 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
                     >> nd.skyCloudWindDirection >> nd.skyCloudWindSpeed
                     >> nd.skyCloudHeight >> nd.skyCloudThickness
                     >> nd.skyCloudQuality;
+                // Cenas antigas podem ter valores fora da faixa nova.
+                nd.skyCloudCoverage = std::clamp(nd.skyCloudCoverage, 0.0f, 1.0f);
+                nd.skyCloudDensity = std::clamp(nd.skyCloudDensity, 0.2f, 2.0f);
+                nd.skyCloudWindDirection = std::clamp(nd.skyCloudWindDirection, 0.0f, 360.0f);
+                nd.skyCloudWindSpeed = std::clamp(nd.skyCloudWindSpeed, 0.0f, 5.0f);
+                nd.skyCloudHeight = std::clamp(nd.skyCloudHeight, 60.0f, 300.0f);
+                nd.skyCloudThickness = std::clamp(nd.skyCloudThickness, 20.0f, 150.0f);
+                nd.skyCloudQuality = std::clamp(nd.skyCloudQuality, 0, 2);
             }
             nd.hasSky = true;
             nd.skyEnabled = (en != 0);
