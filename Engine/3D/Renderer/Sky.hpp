@@ -118,7 +118,7 @@ public:
         // Prepara ate cobrir a janela de 7 s a frente.
         while (m_PreparedUntil < time + kPrepareWindow && m_Count < kRingSize) {
             Wave& w = m_Waves[(m_Head + m_Count) % kRingSize];
-            const float speed = std::clamp(s.cloudWindSpeed, 0.0f, 4.0f);
+            const float speed = std::clamp(s.cloudWindSpeed, 0.0f, 5.0f);
             w.start = m_PreparedUntil;
             w.duration = std::clamp(5.0f - speed * 0.9f, 2.5f, 5.0f);
             w.offsetA = m_NextOffset;
@@ -156,7 +156,7 @@ private:
     };
     static Math::Vector3 WindVector(const SkySettings& s) {
         const float rad = s.cloudWindDirection * 3.14159265f / 180.0f;
-        const float speed = std::clamp(s.cloudWindSpeed, 0.0f, 4.0f);
+        const float speed = std::clamp(s.cloudWindSpeed, 0.0f, 5.0f);
         return Math::Vector3(std::cos(rad) * speed, 0.0f, std::sin(rad) * speed);
     }
     Wave m_Waves[kRingSize];

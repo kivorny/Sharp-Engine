@@ -575,19 +575,24 @@ float cloudNoise(vec3 p) {
                mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
 }
 
-float cloudFbm(vec3 p) {
-    // Oitavas por qualidade: Leve 2, Media 3, Alta 4. E aqui que a
-    // diferenca visual nasce (contorno mais fino e detalhado).
-    int octaves = uCloudQuality <= 0 ? 2 : uCloudQuality == 1 ? 3 : 4;
+float cloudFbmOct(vec3 p, int octaves) {
     float v = 0.0;
     float amp = 0.55;
+    float ampSum = 0.0;
     for (int i = 0; i < 4; i++) {
         if (i >= octaves) break;
         v += amp * cloudNoise(p);
+        ampSum += amp;
         p = p * 2.13 + vec3(11.7, 5.3, 7.9);
         amp *= 0.5;
     }
-    return v;
+    // Normaliza pela soma das amplitudes: qualidade muda so o detalhe,
+    // nunca a cobertura/densidade/tamanho da nuvem.
+    return v / max(ampSum, 0.001) * 0.82;
+}
+float cloudFbm(vec3 p) {
+    // Oitavas por qualidade: Leve 2, Media 3, Alta 4. So detalhe.
+    return cloudFbmOct(p, uCloudQuality <= 0 ? 2 : uCloudQuality == 1 ? 3 : 4);
 }
 
 float cloudDensityAt(vec3 pos) {
@@ -607,17 +612,18 @@ float cloudDensityAt(vec3 pos) {
     vec3 p = dir * 4.2;
     p.xz += uCloudOffset.xz * 0.004;
     p.y += uCloudEvolve * 0.35;
-    // Warp: Leve fraco, Alta forte (contornos mais organicos).
-    float warpAmt = uCloudQuality <= 0 ? 0.9 : uCloudQuality == 1 ? 1.6 : 2.6;
+    // Warp igual em toda qualidade (qualidade nao muda a forma).
+    float warpAmt = 1.6;
     float w = cloudNoise(p * 0.9 + vec3(0.0, uCloudEvolve, 3.7)) - 0.5;
     vec3 warp = vec3(w, w * 0.6, -w);
     float shape = cloudFbm(p * 1.55 + warp * warpAmt);
     // Detalhe fino: Leve sem, Media medio, Alta forte e mais fino.
     float detail = 0.0;
+    // Detalhe centrado em zero: esculpe a borda sem inflar a nuvem.
     if (uCloudQuality == 1)
-        detail = cloudNoise(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) * 0.30;
+        detail = (cloudNoise(p * 4.4 - warp * 2.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) - 0.5) * 0.30;
     else if (uCloudQuality >= 2)
-        detail = cloudNoise(p * 7.5 - warp * 3.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) * 0.42;
+        detail = (cloudNoise(p * 7.5 - warp * 3.0 - vec3(0.0, uCloudEvolve * 0.6, 0.0)) - 0.5) * 0.42;
     // Billow: dobra o FBM para virar cumulos fofos (topos redondos,
     // vales entre eles) em vez de mancha de ruido generica.
     float billow = 1.0 - abs(2.0 * clamp(shape, 0.0, 1.0) - 1.0);
@@ -625,16 +631,19 @@ float cloudDensityAt(vec3 pos) {
     // Cobertura baixa por padrao (0.25): limiar alto, nuvens esparsas.
     // O limiar SOBE com a altura: base larga e mais plana, topo
     // estreito e arredondado, como cumulo de verdade.
-    float threshold = 1.02 - uCloudCoverage * 0.60
-                    + smoothstep(0.30, 1.0, rFrac) * 0.20;
-    float edge = uCloudQuality <= 0 ? 0.40 : uCloudQuality == 1 ? 0.30 : 0.20;
+    // Cobertura age mais nas ilhas (mascara) e menos aqui, para nao
+    // virar mancha: limiar sobe forte no topo (topo redondo/estreito)
+    // e quase nao sobe na base (base larga e plana).
+    float threshold = 0.94 - uCloudCoverage * 0.38
+                    + smoothstep(0.25, 1.0, rFrac) * 0.30;
+    float edge = 0.32; // igual em toda qualidade
     float density = smoothstep(threshold, threshold + edge, d);
     // Perfil vertical: base definida mas suave, corpo cheio no meio,
     // topo dissolvendo. Sem corte reto embaixo nem em cima.
-    float baseProfile = smoothstep(0.0, 0.16, rFrac);
-    float topProfile = 1.0 - smoothstep(0.55, 1.0, rFrac);
+    float baseProfile = smoothstep(0.0, 0.07, rFrac); // base plana definida
+    float topProfile = 1.0 - smoothstep(0.42, 1.0, rFrac); // topo dissolve
     density *= baseProfile * (0.35 + 0.65 * topProfile);
-    density = pow(density, uCloudQuality >= 2 ? 1.45 : 1.25);
+    density = pow(density, 1.35); // igual em toda qualidade
     return density * uCloudDensity;
 }
 
@@ -646,8 +655,12 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
     // grandes raros + grupos menores, para variar o tamanho das
     // nuvens em vez de tudo do mesmo tamanho.
     vec3 clusterP = rayDir * 1.9 + vec3(uCloudOffset.x * 0.0016, 0.0, uCloudOffset.z * 0.0016);
-    float cluster = cloudFbm(clusterP) * 0.72 + cloudFbm(clusterP * 2.7 + 4.3) * 0.28;
-    float clusterMask = smoothstep(0.50, 0.74, cluster);
+    // Ilhas de baixa frequencia: cobertura desloca o limiar da mascara
+    // (mais ilhas), nao infla cada nuvem. Oitavas fixas: qualidade
+    // nao pode redesenhar onde as nuvens ficam.
+    float cluster = cloudFbmOct(clusterP, 2) * 0.72 + cloudFbmOct(clusterP * 2.7 + 4.3, 2) * 0.28;
+    float islandLo = 0.68 - uCloudCoverage * 0.42;
+    float clusterMask = smoothstep(islandLo, islandLo + 0.20, cluster);
     if (clusterMask <= 0.01) return vec4(0.0);
     // Casca esferica 360 em volta da camera (cupula), nao camada plana.
     float t0 = max(uCloudHeight, 40.0) * 5.0;
@@ -677,14 +690,18 @@ vec4 renderClouds(vec3 rayDir, vec3 sunDirection, float dayFactor, float sunsetF
             // azulado), topo e bordas finas pegam luz. E o gradiente
             // que da volume sem custo extra de raymarch de luz.
             float selfShadow = exp(-density * 1.15);
-            float heightLight = 0.30 + 0.70 * smoothstep(0.05, 0.85, hFrac);
+            float heightLight = 0.12 + 0.88 * smoothstep(0.02, 0.85, hFrac); // base plana sombreada
             vec3 shadowCol = mix(vec3(0.16, 0.19, 0.28), vec3(0.42, 0.50, 0.66), dayFactor);
             vec3 litCol = mix(vec3(0.55, 0.62, 0.78), vec3(1.08, 1.06, 1.02), dayFactor);
             vec3 lit = mix(shadowCol, litCol, heightLight * (0.35 + 0.65 * selfShadow));
             lit += ambient * 0.18;
             // Borda prateada: forte onde a nuvem e fina (borda) e o
             // raio olha para o sol; fraca no nucleo opaco.
-            float edgeGlow = (1.0 - clamp(density, 0.0, 1.0)) * silver;
+            // Rim prateado so na faixa fina da borda: some no nucleo
+            // opaco e tambem onde quase nao ha nuvem.
+            float thinEdge = smoothstep(0.02, 0.16, density) *
+                             (1.0 - smoothstep(0.32, 0.72, density));
+            float edgeGlow = thinEdge * silver;
             lit += sunCol * (0.22 * heightLight + edgeGlow) * dayFactor;
             // Por do sol: topo rosado/dourado, base roxa.
             vec3 sunsetCol = mix(vec3(0.38, 0.30, 0.48), vec3(1.20, 0.62, 0.42), heightLight);
@@ -1991,9 +2008,9 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
     glUniform1f(m_sCloudEvolve, cloudWave.evolve);
     glUniform1f(m_sCloudCoverage, std::clamp(m_SkySettings.cloudCoverage, 0.0f, 1.0f));
     glUniform1f(m_sCloudDensity,
-                std::clamp(m_SkySettings.cloudDensity, 0.0f, 3.0f) * cloudWave.densityScale);
-    glUniform1f(m_sCloudHeight, m_SkySettings.cloudHeight);
-    glUniform1f(m_sCloudThickness, std::max(m_SkySettings.cloudThickness, 1.0f));
+                std::clamp(m_SkySettings.cloudDensity, 0.2f, 2.0f) * cloudWave.densityScale);
+    glUniform1f(m_sCloudHeight, std::clamp(m_SkySettings.cloudHeight, 60.0f, 300.0f));
+    glUniform1f(m_sCloudThickness, std::clamp(m_SkySettings.cloudThickness, 20.0f, 150.0f));
     glUniform1i(m_sCloudSteps, cloudSteps);
     glUniform1i(m_sCloudQuality, std::clamp(m_SkySettings.cloudQuality, 0, 2));
 
