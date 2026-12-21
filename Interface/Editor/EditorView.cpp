@@ -1605,8 +1605,36 @@ void EditorView::BuildPlayPhysics() {
             waterWorldScale = Math::Vector3(axis(0), axis(1), axis(2));
         }
 
+        // Plataforma/objeto comum (sem corpo rigido, ou estatico) vira
+        // caixa estatica: antes so corpo rigido colidia e o personagem
+        // dinamico atravessava a plataforma ate cair na agua.
+        if (node->type == "MeshInstance3D" &&
+            node->meshPartIndex != Functions::kMeshPartGroupOnly &&
+            !(node->isRigidBody &&
+              node->bodyType != Functions::PhysicsBodyType::Static)) {
+            Math::Vector3 extent{1.0f, 1.0f, 1.0f};
+            Math::Vector3 center{0.0f, 0.0f, 0.0f};
+            if (!node->meshPath.empty()) {
+                const auto it = m_MeshCache.find(node->meshPath);
+                if (it != m_MeshCache.end()) {
+                    const auto bounds = it->second->mesh.ComputeBounds();
+                    if (bounds.valid) { extent = bounds.extent; center = bounds.center; }
+                }
+            }
+            const auto axisLen = [&](int c) {
+                return Math::Vector3(worldMatrix(0, c), worldMatrix(1, c),
+                                     worldMatrix(2, c)).Length();
+            };
+            Collision::AABBCollider3D box;
+            box.center = worldMatrix.MultiplyPoint(center);
+            box.halfExtents = {std::max(extent.x * axisLen(0) * 0.5f, 0.01f),
+                               std::max(extent.y * axisLen(1) * 0.5f, 0.01f),
+                               std::max(extent.z * axisLen(2) * 0.5f, 0.01f)};
+            m_PlayPhysics.AddStaticBox(box);
+        }
         if ((node->type == "MeshInstance3D" || node->type == "Node3D") &&
-            node->isRigidBody) {
+            node->isRigidBody &&
+            node->bodyType != Functions::PhysicsBodyType::Static) {
             const Physics::BodyType3D bodyType =
                 node->bodyType == Functions::PhysicsBodyType::Static
                     ? Physics::BodyType3D::Static
