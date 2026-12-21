@@ -925,9 +925,11 @@ void main() {
 )GLSL";
 
 static const char* kWaterFrag = R"GLSL(#version 300 es
-// highp igual ao vertex: mediump misturado com varyings/uniforms
-// highp quebra o link em alguns drivers Mali e derrubava o Begin
-// inteiro (viewport preta, sem ceu). Os cortes de custo ficam.
+// highp igual ao vertex (uniforms/varyings compartilhados precisam da
+// mesma precisao nos dois estagios). O qualificador de precisao vem
+// depois do de armazenamento e antes do tipo; a ordem invertida e
+// erro de sintaxe em driver estrito (Mali) e jogava a agua no fallback
+// quadriculado. Como o padrao aqui ja e highp, ele e omitido.
 precision highp float;
 uniform vec4 uShallowColor;
 uniform vec4 uDeepColor;
@@ -937,41 +939,41 @@ uniform vec3 uLightDir;
 uniform vec3 uLightColor;
 uniform vec3 uCameraPos;
 uniform float uSpecularIntensity;
-highp uniform vec2 uSize;
-highp uniform vec3 uPosition;
-highp uniform float uWaveSpeed;
-highp uniform float uWaveHeight;
-highp uniform float uWaveScale;
-highp uniform float uChoppiness;
-highp uniform float uTime;
-highp uniform vec2 uFlow;
+uniform vec2 uSize;
+uniform vec3 uPosition;
+uniform float uWaveSpeed;
+uniform float uWaveHeight;
+uniform float uWaveScale;
+uniform float uChoppiness;
+uniform float uTime;
+uniform vec2 uFlow;
 uniform float uFoamIntensity;
-highp uniform vec4 uRipples[8];
+uniform vec4 uRipples[8];
 uniform highp int uRippleCount;
 // Objetos na agua: xyz = centro, w = raio.
 uniform vec4 uBodies[4];
 uniform highp int uBodyCount;
 uniform float uBodyFoam[4];
-highp in vec3 vWorldPos;
-highp in vec2 vPlaneUv;
-highp in float vCrest;
-highp in vec3 vNormal;
-highp in float vSide;
+in vec3 vWorldPos;
+in vec2 vPlaneUv;
+in float vCrest;
+in vec3 vNormal;
+in float vSide;
 out vec4 fragColor;
-highp uniform float uDepth;
+uniform float uDepth;
 // Reflexo planar dos objetos (textura da cena espelhada).
-uniform sampler2D uReflectionTex;
-highp uniform mat4 uReflectionVP;
+uniform mediump sampler2D uReflectionTex;
+uniform mat4 uReflectionVP;
 uniform int uReflectionEnabled;
 
-float hash12(highp vec2 p) {
+float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
     return fract((p3.x + p3.y) * p3.z);
 }
 
-float vnoise(highp vec2 p) {
-    highp vec2 i = floor(p), f = fract(p);
+float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     float a = hash12(i), b = hash12(i + vec2(1.0, 0.0));
     float c = hash12(i + vec2(0.0, 1.0)), d = hash12(i + vec2(1.0, 1.0));
@@ -983,8 +985,8 @@ float vnoise(highp vec2 p) {
 
 
 // Ruido com derivada analitica: relevo organico, sem grade nem listras.
-vec3 noiseD(highp vec2 p) {
-    highp vec2 i = floor(p), f = fract(p);
+vec3 noiseD(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f);
     float a = hash12(i), b = hash12(i + vec2(1.0, 0.0));
     float c = hash12(i + vec2(0.0, 1.0)), d = hash12(i + vec2(1.0, 1.0));
@@ -995,7 +997,7 @@ vec3 noiseD(highp vec2 p) {
 
 // Ondinhas em 4 camadas correndo em direcoes diferentes. Cada camada
 // some quando fica menor que o pixel (sem serrilhado ao longe).
-vec2 detailSlope(highp vec2 p, highp float t, float detail) {
+vec2 detailSlope(vec2 p, float t, float detail) {
     vec2 slope = vec2(0.0);
     float footprint = max(length(fwidth(p)), 1e-4);
     float freq = 0.75 * uWaveScale;
@@ -1416,25 +1418,52 @@ uniform vec3 uPosition;
 uniform vec2 uSize;
 uniform float uDepth;
 uniform float uWaveHeight;
+uniform float uWaveScale;
 uniform float uTime;
+uniform vec2 uFlow;
 out vec3 vWorldPos;
 out vec2 vPlaneUv;
 out float vCrest;
 out vec3 vNormal;
 out float vSide;
+
+// Soma de ondas direcionais suaves (nunca sin(x)*sin(z), que vira
+// tabuleiro de xadrez). Devolve altura e gradiente analitico.
+float fallbackWave(vec2 p, out vec2 grad) {
+    float scale = max(uWaveScale, 0.05);
+    float t = uTime;
+    vec2 q = p - uFlow * t * 0.02;
+    vec2 d1 = normalize(vec2(1.0, 0.25));
+    vec2 d2 = normalize(vec2(0.70, 0.80));
+    vec2 d3 = normalize(vec2(-0.35, 1.0));
+    float k1 = 0.45 * scale, k2 = 0.80 * scale, k3 = 1.35 * scale;
+    float a1 = 0.45, a2 = 0.28, a3 = 0.14;
+    float p1 = dot(d1, q) * k1 - t * 0.9;
+    float p2 = dot(d2, q) * k2 - t * 1.25;
+    float p3 = dot(d3, q) * k3 - t * 1.7;
+    grad = d1 * (a1 * k1 * cos(p1)) + d2 * (a2 * k2 * cos(p2)) +
+           d3 * (a3 * k3 * cos(p3));
+    return a1 * sin(p1) + a2 * sin(p2) + a3 * sin(p3);
+}
+
 void main() {
     bool isBottom = aPosition.x > 2.0;
     bool isFloor = aPosition.x > 6.0;
     vec2 grid = isBottom ? aPosition - vec2(isFloor ? 8.0 : 4.0, 0.0) : aPosition;
     vec2 p = grid * uSize;
     float depth = uDepth > 0.0 ? uDepth : 2.0;
-    float wave = isBottom ? -depth
-        : sin(p.x * 1.7 + uTime * 1.6) * cos(p.y * 1.4 - uTime * 1.2) * uWaveHeight * 0.35;
-    vec3 worldPos = uPosition + vec3(p.x, wave, p.y);
+    vec2 grad = vec2(0.0);
+    float wave = fallbackWave(uPosition.xz + p, grad) * uWaveHeight * 0.55;
+    vec2 rim = 0.5 - abs(grid);
+    float edge = smoothstep(0.0, 0.14, min(rim.x, rim.y));
+    wave *= edge;
+    grad *= uWaveHeight * 0.55 * edge;
+    vec3 worldPos = uPosition + vec3(p.x, isBottom ? -depth : wave, p.y);
     vWorldPos = worldPos;
     vPlaneUv = grid + 0.5;
-    vCrest = 0.5;
-    vNormal = vec3(0.0, 1.0, 0.0);
+    vCrest = clamp(wave / max(uWaveHeight, 0.0001) * 0.9 + 0.35, 0.0, 1.0);
+    vNormal = isBottom ? vec3(0.0, 1.0, 0.0)
+                       : normalize(vec3(-grad.x, 1.0, -grad.y));
     vSide = isFloor ? 2.0 : (isBottom ? 1.0 : 0.0);
     gl_Position = uVP * vec4(worldPos, 1.0);
 }
@@ -1443,18 +1472,74 @@ static const char* kWaterFallbackFrag = R"GLSL(#version 300 es
 precision highp float;
 uniform vec4 uShallowColor;
 uniform vec4 uDeepColor;
+uniform vec4 uSkyHorizonColor;
+uniform vec4 uSkyZenithColor;
+uniform vec3 uLightDir;
+uniform vec3 uLightColor;
+uniform vec3 uCameraPos;
+uniform vec2 uSize;
 uniform float uTime;
+uniform vec2 uFlow;
+uniform float uFoamIntensity;
 in vec3 vWorldPos;
 in vec2 vPlaneUv;
 in float vCrest;
 in vec3 vNormal;
 in float vSide;
 out vec4 fragColor;
+
+float fbHash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float fbNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = fbHash(i), b = fbHash(i + vec2(1.0, 0.0));
+    float c = fbHash(i + vec2(0.0, 1.0)), d = fbHash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 void main() {
-    float ripple = 0.5 + 0.5 * sin(vWorldPos.x * 3.1 + uTime * 1.8)
-                         * sin(vWorldPos.z * 2.7 - uTime * 1.4);
-    vec3 color = mix(uDeepColor.rgb, uShallowColor.rgb, 0.35 + 0.45 * ripple);
-    fragColor = vec4(color, vSide > 0.001 ? 0.85 : 0.78);
+    vec3 V = normalize(uCameraPos - vWorldPos);
+    vec3 L = length(uLightDir) > 0.0001 ? normalize(uLightDir)
+                                        : vec3(0.35, 0.62, 0.42);
+    float day = mix(0.25, 1.0, smoothstep(-0.1, 0.1, L.y));
+    vec2 p = vWorldPos.xz - uFlow * uTime * 0.025;
+    float n1 = fbNoise(p * 0.55 + vec2(uTime * 0.10, uTime * 0.06));
+    float n2 = fbNoise(p * 1.65 + vec2(-uTime * 0.16, uTime * 0.11));
+    vec2 slope = vec2(n1 - 0.5, n2 - 0.5) * 0.35;
+    vec3 N = normalize(normalize(vNormal) + vec3(-slope.x, 0.0, -slope.y));
+    float edgeDist = min(min(vPlaneUv.x, 1.0 - vPlaneUv.x),
+                         min(vPlaneUv.y, 1.0 - vPlaneUv.y));
+    float shore = 1.0 - smoothstep(0.0, 0.08, edgeDist);
+    vec3 body = mix(uDeepColor.rgb, uShallowColor.rgb,
+                    clamp(0.25 + 0.45 * n1 + 0.30 * vCrest + 0.25 * shore,
+                          0.0, 1.0));
+    body *= (0.55 + 0.55 * clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0)) * day;
+    vec3 R = reflect(-V, N);
+    R.y = abs(R.y);
+    vec3 sky = mix(uSkyHorizonColor.rgb, uSkyZenithColor.rgb,
+                   pow(clamp(R.y, 0.0, 1.0), 0.42));
+    float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
+    vec3 color = mix(body, sky * day, clamp(fresnel * 1.15, 0.0, 0.68));
+    vec3 H = normalize(L + V);
+    float ndh = max(dot(N, H), 0.0);
+    float spec = pow(ndh, 240.0) * 1.4 + pow(ndh, 36.0) * 0.18;
+    color += uLightColor * spec * day;
+    float foamNoise = fbNoise(p * 3.4 + uTime * 0.18);
+    float foam = (smoothstep(0.72, 0.95, vCrest + (foamNoise - 0.5) * 0.25) * 0.35 +
+                  shore * smoothstep(0.35, 0.8, foamNoise) * 0.45) *
+                 clamp(uFoamIntensity, 0.0, 2.0);
+    color = mix(color, mix(uShallowColor.rgb, vec3(0.92, 0.96, 0.98), 0.65),
+                clamp(foam, 0.0, 0.8));
+    color = clamp((color * (2.51 * color + 0.03)) /
+                  (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
+    float alpha = vSide > 0.001 ? 0.88
+                                : clamp(0.72 + fresnel * 0.25 + foam, 0.0, 0.97);
+    fragColor = vec4(color, alpha);
 }
 )GLSL";
 
@@ -1469,7 +1554,7 @@ GLuint GPURenderer3D::CompileShader(GLenum type, const char* src) {
     GLint ok = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
     if (!ok) {
-        char log[512];
+        char log[4096];
         glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
         LOGE("Shader compile error: %s", log);
         glDeleteShader(shader);
@@ -1487,7 +1572,7 @@ GLuint GPURenderer3D::LinkProgram(GLuint vert, GLuint frag) {
     GLint ok = 0;
     glGetProgramiv(prog, GL_LINK_STATUS, &ok);
     if (!ok) {
-        char log[512];
+        char log[4096];
         glGetProgramInfoLog(prog, sizeof(log), nullptr, log);
         LOGE("Program link error: %s", log);
         glDeleteProgram(prog);
