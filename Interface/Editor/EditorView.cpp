@@ -2700,6 +2700,9 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
                 m_GizmoDragStartScale = Math::Vector3(selected->scale[0],
                                                       selected->scale[1],
                                                       selected->scale[2]);
+                m_GizmoDragStartCenterWorld = center;
+                m_GizmoDragStartLength = gizmoLength;
+                m_GizmoDragStartWorldPerPixel = worldPerPixel;
                 m_GizmoDragParentRotation = GetSelectedNodeParentWorldRotation();
                 m_GizmoDragParentWorldInverse = GetSelectedNodeParentWorldMatrix().Inversed();
                 const Math::Vector3 axisVec = GizmoAxisVector(bestAxis);
@@ -2759,13 +2762,16 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
         bool haveDelta = false;
         if (m_GizmoDragUsePlane) {
             float t = 0.0f;
-            if (IntersectRayPlane(mouseRay, center, m_GizmoDragPlaneNormal, t)) {
+            if (IntersectRayPlane(mouseRay, m_GizmoDragStartCenterWorld,
+                                  m_GizmoDragPlaneNormal, t)) {
                 const Math::Vector3 hit = mouseRay.origin + mouseRay.direction * t;
-                axisDelta = AxisParameter(hit, center, axisVec) - m_GizmoDragStartAxisT;
+                axisDelta = AxisParameter(hit, m_GizmoDragStartCenterWorld, axisVec) -
+                            m_GizmoDragStartAxisT;
                 haveDelta = true;
             }
         } else {
-            axisDelta = (mouse.y - m_GizmoDragStartMouse.y) * worldPerPixel *
+            axisDelta = (mouse.y - m_GizmoDragStartMouse.y) *
+                        m_GizmoDragStartWorldPerPixel *
                         m_GizmoDragFallbackSign;
             haveDelta = true;
         }
@@ -2781,7 +2787,7 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
                 selected->position[2] = m_GizmoDragStartPosition.z + localDelta.z;
                 changed = true;
             } else {
-                const float factor = std::clamp(1.0f + axisDelta / gizmoLength, 0.05f, 20.0f);
+                const float factor = std::clamp(1.0f + axisDelta / m_GizmoDragStartLength, 0.05f, 20.0f);
                 // Eixo local dominante (o pai pode estar rotacionado).
                 const Math::Vector3 localDir =
                     m_GizmoDragParentRotation.Inversed() * axisVec;
@@ -2804,9 +2810,9 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
         // plano do anel, medido no plano do anel. O anel gira junto
         // com o dedo, no sentido certo e no eixo certo.
         float t = 0.0f;
-        if (IntersectRayPlane(mouseRay, center, axisVec, t)) {
+        if (IntersectRayPlane(mouseRay, m_GizmoDragStartCenterWorld, axisVec, t)) {
             const Math::Vector3 hit = mouseRay.origin + mouseRay.direction * t;
-            const float angleNow = RingAngle(hit, center, axisVec);
+            const float angleNow = RingAngle(hit, m_GizmoDragStartCenterWorld, axisVec);
             float delta = angleNow - m_GizmoDragStartAngle;
             constexpr float kPi = 3.14159265358979323846f;
             while (delta > kPi) delta -= 2.0f * kPi;
@@ -2833,6 +2839,28 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
     if (changed) {
         SetModified(true);
         SyncSunNodeAfterTransform(selected, m_GizmoDragMode);
+        // O desenho do gizmo usa o snapshot tirado no começo desta
+        // função (antes do arraste mexer no nó): sem atualizar aqui, o
+        // gizmo desenhava um frame atrás do objeto. Recalcula centro e
+        // pontas já com a posição nova, no mesmo frame.
+        const Math::Matrix4x4 newWorld = GetSelectedNodeWorldMatrix();
+        const Math::Vector3 newCenter(newWorld(0, 3), newWorld(1, 3), newWorld(2, 3));
+        const GizmoScreenPoint newScreen = ProjectWorldToViewport(
+            newCenter, viewProjection, contentSize.x, contentSize.y);
+        if (!newScreen.behind) {
+            m_LastGizmoCenterWorld = newCenter;
+            m_LastGizmoCenter = ImVec2(viewportPos.x + newScreen.x,
+                                       viewportPos.y + newScreen.y);
+            for (int a = 0; a < 3; ++a) {
+                const Math::Vector3 tipWorld =
+                    newCenter + GizmoAxisVector(a) * m_LastGizmoLength;
+                const GizmoScreenPoint tip = ProjectWorldToViewport(
+                    tipWorld, viewProjection, contentSize.x, contentSize.y);
+                m_LastGizmoTips[a] = tip.behind
+                    ? ImVec2(0.0f, 0.0f)
+                    : ImVec2(viewportPos.x + tip.x, viewportPos.y + tip.y);
+            }
+        }
     }
 }
 
@@ -5473,12 +5501,23 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
 
                 if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
 #if SHARP_EDITOR_HAS_GPU_3D
+                    // Arrastando o gizmo ou um campo de posição/eixo: a
+                    // cena NÃO renderiza aqui (antes do gizmo atualizar
+                    // o nó — era o objeto um passo atrás, o fantasma) e
+                    // sem o limite de 30 fps. Renderiza depois do
+                    // UpdateTransformGizmo, no mesmo frame; a textura é
+                    // amostrada só na apresentação, então a imagem já
+                    // mostra a posição nova.
+                    const bool deferSceneRender =
+                        !m_PlayerMode &&
+                        (m_GizmoDragging || ImGui::IsAnyItemActive());
                     m_Mobile3DRenderAccumulator += m_FrameDeltaTime;
                     // Player: render the first frame immediately instead
                     // of waiting for the 30 fps accumulator to fill.
-                    if (m_Mobile3DRenderAccumulator >= (1.0f / 30.0f) ||
-                        (m_PlayerMode && (!m_GPURenderer3D ||
-                                          m_GPURenderer3D->GetOutputTexture() == 0))) {
+                    if (!deferSceneRender &&
+                        (m_Mobile3DRenderAccumulator >= (1.0f / 30.0f) ||
+                         (m_PlayerMode && (!m_GPURenderer3D ||
+                                           m_GPURenderer3D->GetOutputTexture() == 0)))) {
                         m_Mobile3DRenderAccumulator = 0.0f;
                         RenderEngineScene3D(vpW, vpH);
                     }
@@ -5788,6 +5827,12 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 // Gizmo de transformar sobre o nó selecionado (setas /
                 // anéis / quadradinhos coloridos, arrastáveis com o dedo).
                 UpdateTransformGizmo(viewportPos, contentSize, scale);
+#if SHARP_EDITOR_HAS_GPU_3D
+                if (m_GizmoDragging || ImGui::IsAnyItemActive()) {
+                    RenderEngineScene3D(vpW, vpH);
+                    m_Mobile3DRenderAccumulator = 1.0f / 30.0f;
+                }
+#endif
                 DrawTransformGizmo(dl, viewportPos, contentSize, scale);
 
                 DrawVirtualJoystick(dl, leftJoystickCenter, joystickOuterRadius,
