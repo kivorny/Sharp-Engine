@@ -1335,7 +1335,7 @@ void EditorView::TriggerPlayToggle() {
         };
         bool loaded = false;
         if (m_Functions.HasMainScene())
-            loaded = tryLoadScene(m_Functions.GetMainScene()) && treeHas3D();
+            loaded = tryLoadScene(m_Functions.GetMainScene());
         if (!loaded) {
             for (const auto& scene : m_Functions.GetAvailableScenes()) {
                 if (tryLoadScene(scene) && treeHas3D()) { loaded = true; break; }
@@ -1439,6 +1439,9 @@ void EditorView::TriggerPlayToggle() {
         }
         SetWorkspaceMode(is3D ? WorkspaceMode::Mode3D : WorkspaceMode::Mode2D);
         m_Functions.SetPlayState(Functions::EditorPlayState::Playing);
+        // Jogo exportado: animacao com keyframes roda sozinha,
+        // mesmo se o autoplay ficou desligado no editor.
+        Functions::UpdateAnimations(m_Functions.GetRootNode(), 0.0f, true, true);
         return;
     }
 
@@ -1844,12 +1847,12 @@ void EditorView::Update(float deltaTime) {
     // empurram a água; fora do Play nada é simulado e as posições
     // originais voltam (o que acontece no Play não é salvo na cena).
     if (IsPlaying()) {
-        // Animacoes autoplay (loop respeitado) no Play e no jogo
-        // exportado, que roda neste mesmo player.
-        Functions::UpdateAnimations(m_Functions.GetRootNode(), deltaTime, false);
         auto root = m_Functions.GetRootNode();
         if (!m_PlayPhysicsBuilt || m_PlayPhysicsRoot != root) BuildPlayPhysics();
         StepPlayPhysics(deltaTime);
+        // Animacoes depois da fisica, senao o corpo sobrescreve a
+        // posicao animada. No APK roda mesmo sem autoplay.
+        Functions::UpdateAnimations(root, deltaTime, false, m_PlayerMode);
     } else if (m_PlayPhysicsBuilt) {
         ClearPlayPhysics(true);
     }
