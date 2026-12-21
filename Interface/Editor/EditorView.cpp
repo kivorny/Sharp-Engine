@@ -3710,136 +3710,218 @@ void EditorView::RenderEngineScene3D(int width, int height) {
 #endif
     }
 
-    // Coroa do splash: folha de agua em anel subindo e abrindo,
-    // borda ondulada (pontas desiguais igual aos videos), depois
+    // Coroa do splash: lamina de agua de verdade (GL_TRIANGLE_STRIP,
+    // nao linhas), em anel subindo e abrindo, borda ondulada (pontas
+    // desiguais igual aos videos), espumando na crista, depois
     // desmancha enquanto as gotas da borda voam.
-    for (const auto& crown : m_SplashCrowns) {
-        const float t = std::clamp(
-            crown.age / std::max(crown.life, 0.01f), 0.0f, 1.0f);
-        const float rise = std::pow(
-            std::sin(3.14159265f * std::min(t * 1.12f, 1.0f)), 0.75f);
-        const float height = crown.height * rise;
-        const float radius = crown.radius0 +
-            (crown.radius1 - crown.radius0) *
-                (1.0f - std::exp(-3.2f * t));
-        const float fade = std::clamp(
-            (1.0f - t) * 1.6f, 0.0f, 1.0f) *
-            std::clamp(t * 8.0f, 0.0f, 1.0f);
-        const int segments = static_cast<int>(std::clamp(
-            18.0f + crown.strength * 14.0f, 18.0f, 32.0f));
-        Math::Vector3 prevTop, prevMid;
-        bool havePrev = false;
-        for (int i = 0; i <= segments; ++i) {
-            const float angle = crown.seed + 6.2831853f *
-                static_cast<float>(i % segments) /
-                static_cast<float>(segments);
-            const float scallop = 0.78f + 0.30f * std::sin(
-                angle * 7.0f + crown.seed * 3.0f) +
-                0.10f * std::sin(angle * 13.0f - crown.seed);
-            const float ca = std::cos(angle);
-            const float sa = std::sin(angle);
-            const Math::Vector3 base(
-                crown.center.x + ca * radius * 0.82f,
-                crown.surfaceY + 0.02f,
-                crown.center.z + sa * radius * 0.82f);
-            const Math::Vector3 mid(
-                crown.center.x + ca * radius * 0.97f,
-                crown.surfaceY + height * scallop * 0.55f,
-                crown.center.z + sa * radius * 0.97f);
-            const Math::Vector3 top(
-                crown.center.x + ca * radius * 1.04f,
-                crown.surfaceY + height * scallop,
-                crown.center.z + sa * radius * 1.04f);
-            if (i < segments) {
-                renderer->DrawLine3D(
-                    base, mid, camera,
-                    Renderer::Color(0.72f, 0.90f, 1.0f, 0.34f * fade));
-                renderer->DrawLine3D(
-                    mid, top, camera,
-                    Renderer::Color(0.88f, 0.97f, 1.0f, 0.55f * fade));
+    {
+        std::vector<Renderer::GPURenderer3D::SplashSheetVertex> band;
+        for (const auto& crown : m_SplashCrowns) {
+            const float t = std::clamp(
+                crown.age / std::max(crown.life, 0.01f), 0.0f, 1.0f);
+            const float rise = std::pow(
+                std::sin(3.14159265f * std::min(t * 1.12f, 1.0f)), 0.75f);
+            const float height = crown.height * rise;
+            const float radius = crown.radius0 +
+                (crown.radius1 - crown.radius0) *
+                    (1.0f - std::exp(-3.2f * t));
+            const float fade = std::clamp(
+                (1.0f - t) * 1.6f, 0.0f, 1.0f) *
+                std::clamp(t * 8.0f, 0.0f, 1.0f);
+            if (fade <= 0.004f) continue;
+            const int segments = static_cast<int>(std::clamp(
+                18.0f + crown.strength * 14.0f, 18.0f, 32.0f));
+            // Banda base->mid e banda mid->top: duas tiras de
+            // triangulos que juntas formam o perfil curvo da
+            // coroa (igual as duas duplas de DrawLine3D de antes,
+            // so que agora preenchidas, nao so a borda).
+            band.clear();
+            band.reserve(static_cast<size_t>(segments + 1) * 2);
+            for (int i = 0; i <= segments; ++i) {
+                const float angle = crown.seed + 6.2831853f *
+                    static_cast<float>(i % segments) /
+                    static_cast<float>(segments);
+                const float scallop = 0.78f + 0.30f * std::sin(
+                    angle * 7.0f + crown.seed * 3.0f) +
+                    0.10f * std::sin(angle * 13.0f - crown.seed);
+                const float ca = std::cos(angle);
+                const float sa = std::sin(angle);
+                const Math::Vector3 base(
+                    crown.center.x + ca * radius * 0.82f,
+                    crown.surfaceY + 0.02f,
+                    crown.center.z + sa * radius * 0.82f);
+                const Math::Vector3 mid(
+                    crown.center.x + ca * radius * 0.97f,
+                    crown.surfaceY + height * scallop * 0.55f,
+                    crown.center.z + sa * radius * 0.97f);
+                const float ring = static_cast<float>(i) /
+                                   static_cast<float>(segments);
+                Renderer::GPURenderer3D::SplashSheetVertex vBase;
+                vBase.x = base.x; vBase.y = base.y; vBase.z = base.z;
+                vBase.u = ring; vBase.v = 0.0f;
+                vBase.r = 0.72f; vBase.g = 0.90f; vBase.b = 1.0f;
+                vBase.a = 0.34f * fade;
+                Renderer::GPURenderer3D::SplashSheetVertex vMid;
+                vMid.x = mid.x; vMid.y = mid.y; vMid.z = mid.z;
+                vMid.u = ring; vMid.v = 0.55f;
+                vMid.r = 0.88f; vMid.g = 0.97f; vMid.b = 1.0f;
+                vMid.a = 0.62f * fade;
+                band.push_back(vBase);
+                band.push_back(vMid);
             }
-            if (havePrev) {
-                renderer->DrawLine3D(
-                    prevTop, top, camera,
-                    Renderer::Color(0.95f, 0.99f, 1.0f, 0.80f * fade));
-                renderer->DrawLine3D(
-                    prevMid, mid, camera,
-                    Renderer::Color(0.78f, 0.93f, 1.0f, 0.30f * fade));
+            if (band.size() >= 4) {
+                renderer->DrawSplashSheet(band.data(),
+                    static_cast<int>(band.size()), camera);
             }
-            prevTop = top;
-            prevMid = mid;
-            havePrev = true;
+            band.clear();
+            band.reserve(static_cast<size_t>(segments + 1) * 2);
+            for (int i = 0; i <= segments; ++i) {
+                const float angle = crown.seed + 6.2831853f *
+                    static_cast<float>(i % segments) /
+                    static_cast<float>(segments);
+                const float scallop = 0.78f + 0.30f * std::sin(
+                    angle * 7.0f + crown.seed * 3.0f) +
+                    0.10f * std::sin(angle * 13.0f - crown.seed);
+                const float ca = std::cos(angle);
+                const float sa = std::sin(angle);
+                const Math::Vector3 mid(
+                    crown.center.x + ca * radius * 0.97f,
+                    crown.surfaceY + height * scallop * 0.55f,
+                    crown.center.z + sa * radius * 0.97f);
+                const Math::Vector3 top(
+                    crown.center.x + ca * radius * 1.04f,
+                    crown.surfaceY + height * scallop,
+                    crown.center.z + sa * radius * 1.04f);
+                const float ring = static_cast<float>(i) /
+                                   static_cast<float>(segments);
+                Renderer::GPURenderer3D::SplashSheetVertex vMid;
+                vMid.x = mid.x; vMid.y = mid.y; vMid.z = mid.z;
+                vMid.u = ring; vMid.v = 0.55f;
+                vMid.r = 0.88f; vMid.g = 0.97f; vMid.b = 1.0f;
+                vMid.a = 0.62f * fade;
+                Renderer::GPURenderer3D::SplashSheetVertex vTop;
+                vTop.x = top.x; vTop.y = top.y; vTop.z = top.z;
+                vTop.u = ring; vTop.v = 1.0f;
+                vTop.r = 0.95f; vTop.g = 0.99f; vTop.b = 1.0f;
+                vTop.a = 0.85f * fade;
+                band.push_back(vMid);
+                band.push_back(vTop);
+            }
+            if (band.size() >= 4) {
+                renderer->DrawSplashSheet(band.data(),
+                    static_cast<int>(band.size()), camera);
+            }
         }
     }
-    // Jato central de rebote: coluna fina no meio subindo depois
-    // da coroa, com topo arredondado, depois cai.
-    for (const auto& jet : m_SplashJets) {
-        if (jet.age < jet.delay) continue;
-        const float u = std::clamp(
-            (jet.age - jet.delay) / std::max(jet.life, 0.01f),
-            0.0f, 1.0f);
-        const float height = jet.height * std::pow(
-            std::sin(3.14159265f * u), 0.7f);
-        if (height < 0.03f) continue;
-        const float fade = std::clamp(
-            std::sin(3.14159265f * u) * 1.8f, 0.0f, 1.0f);
-        const float rTop = jet.radius * (1.15f - 0.45f * u);
-        const int segments = 10;
-        Math::Vector3 prevTop;
-        bool havePrev = false;
-        for (int i = 0; i <= segments; ++i) {
-            const float angle = 6.2831853f *
-                static_cast<float>(i % segments) /
-                static_cast<float>(segments);
-            const float ca = std::cos(angle);
-            const float sa = std::sin(angle);
-            const Math::Vector3 base(
-                jet.center.x + ca * jet.radius * 1.25f,
-                jet.surfaceY + 0.02f,
-                jet.center.z + sa * jet.radius * 1.25f);
-            const Math::Vector3 mid(
-                jet.center.x + ca * jet.radius * 0.82f,
-                jet.surfaceY + height * 0.55f,
-                jet.center.z + sa * jet.radius * 0.82f);
-            const Math::Vector3 top(
-                jet.center.x + ca * rTop,
-                jet.surfaceY + height,
-                jet.center.z + sa * rTop);
-            if (i < segments) {
-                renderer->DrawLine3D(
-                    base, mid, camera,
-                    Renderer::Color(0.75f, 0.92f, 1.0f, 0.42f * fade));
-                renderer->DrawLine3D(
-                    mid, top, camera,
-                    Renderer::Color(0.90f, 0.98f, 1.0f, 0.65f * fade));
+    // Jato central de rebote: coluna fina (lamina de agua de
+    // verdade, nao linhas) no meio subindo depois da coroa, com
+    // topo arredondado e afunilado, depois cai e quebra em gotas.
+    {
+        std::vector<Renderer::GPURenderer3D::SplashSheetVertex> band;
+        for (const auto& jet : m_SplashJets) {
+            if (jet.age < jet.delay) continue;
+            const float u = std::clamp(
+                (jet.age - jet.delay) / std::max(jet.life, 0.01f),
+                0.0f, 1.0f);
+            const float height = jet.height * std::pow(
+                std::sin(3.14159265f * u), 0.7f);
+            if (height < 0.03f) continue;
+            const float fade = std::clamp(
+                std::sin(3.14159265f * u) * 1.8f, 0.0f, 1.0f);
+            if (fade <= 0.004f) continue;
+            const float rTop = jet.radius * (1.15f - 0.45f * u);
+            const int segments = 10;
+            band.clear();
+            band.reserve(static_cast<size_t>(segments + 1) * 2);
+            for (int i = 0; i <= segments; ++i) {
+                const float angle = 6.2831853f *
+                    static_cast<float>(i % segments) /
+                    static_cast<float>(segments);
+                const float ca = std::cos(angle);
+                const float sa = std::sin(angle);
+                const Math::Vector3 base(
+                    jet.center.x + ca * jet.radius * 1.25f,
+                    jet.surfaceY + 0.02f,
+                    jet.center.z + sa * jet.radius * 1.25f);
+                const Math::Vector3 mid(
+                    jet.center.x + ca * jet.radius * 0.82f,
+                    jet.surfaceY + height * 0.55f,
+                    jet.center.z + sa * jet.radius * 0.82f);
+                const float ring = static_cast<float>(i) /
+                                   static_cast<float>(segments);
+                Renderer::GPURenderer3D::SplashSheetVertex vBase;
+                vBase.x = base.x; vBase.y = base.y; vBase.z = base.z;
+                vBase.u = ring; vBase.v = 0.0f;
+                vBase.r = 0.75f; vBase.g = 0.92f; vBase.b = 1.0f;
+                vBase.a = 0.42f * fade;
+                Renderer::GPURenderer3D::SplashSheetVertex vMid;
+                vMid.x = mid.x; vMid.y = mid.y; vMid.z = mid.z;
+                vMid.u = ring; vMid.v = 0.55f;
+                vMid.r = 0.90f; vMid.g = 0.98f; vMid.b = 1.0f;
+                vMid.a = 0.70f * fade;
+                band.push_back(vBase);
+                band.push_back(vMid);
             }
-            if (havePrev) {
-                renderer->DrawLine3D(
-                    prevTop, top, camera,
-                    Renderer::Color(0.96f, 0.99f, 1.0f, 0.85f * fade));
+            if (band.size() >= 4) {
+                renderer->DrawSplashSheet(band.data(),
+                    static_cast<int>(band.size()), camera);
             }
-            prevTop = top;
-            havePrev = true;
+            band.clear();
+            band.reserve(static_cast<size_t>(segments + 1) * 2);
+            for (int i = 0; i <= segments; ++i) {
+                const float angle = 6.2831853f *
+                    static_cast<float>(i % segments) /
+                    static_cast<float>(segments);
+                const float ca = std::cos(angle);
+                const float sa = std::sin(angle);
+                const Math::Vector3 mid(
+                    jet.center.x + ca * jet.radius * 0.82f,
+                    jet.surfaceY + height * 0.55f,
+                    jet.center.z + sa * jet.radius * 0.82f);
+                const Math::Vector3 top(
+                    jet.center.x + ca * rTop,
+                    jet.surfaceY + height,
+                    jet.center.z + sa * rTop);
+                const float ring = static_cast<float>(i) /
+                                   static_cast<float>(segments);
+                Renderer::GPURenderer3D::SplashSheetVertex vMid;
+                vMid.x = mid.x; vMid.y = mid.y; vMid.z = mid.z;
+                vMid.u = ring; vMid.v = 0.55f;
+                vMid.r = 0.90f; vMid.g = 0.98f; vMid.b = 1.0f;
+                vMid.a = 0.70f * fade;
+                Renderer::GPURenderer3D::SplashSheetVertex vTop;
+                vTop.x = top.x; vTop.y = top.y; vTop.z = top.z;
+                vTop.u = ring; vTop.v = 1.0f;
+                vTop.r = 0.96f; vTop.g = 0.99f; vTop.b = 1.0f;
+                vTop.a = 0.90f * fade;
+                band.push_back(vMid);
+                band.push_back(vTop);
+            }
+            if (band.size() >= 4) {
+                renderer->DrawSplashSheet(band.data(),
+                    static_cast<int>(band.size()), camera);
+            }
         }
-        renderer->DrawLine3D(
-            Math::Vector3(jet.center.x, jet.surfaceY + 0.02f,
-                          jet.center.z),
-            Math::Vector3(jet.center.x, jet.surfaceY + height,
-                          jet.center.z),
-            camera,
-            Renderer::Color(0.92f, 0.98f, 1.0f, 0.55f * fade));
     }
-    // Gotas do splash por cima da agua: risquinho na direcao do
-    // movimento (esticado pela velocidade), branco-azulado com
-    // fade no fim da vida.
-    for (const auto& d : m_SplashDroplets) {
-        const float fade = std::clamp(1.0f - d.age / d.life, 0.0f, 1.0f);
-        const Math::Vector3 tail =
-            d.position - d.velocity * 0.035f -
-            Math::Vector3(0.0f, d.size, 0.0f);
-        renderer->DrawLine3D(
-            d.position, tail, camera,
-            Renderer::Color(0.85f, 0.95f, 1.0f, 0.25f + 0.65f * fade));
+    // Gotas do splash por cima da agua: gotas de verdade (billboard
+    // esferico instanciado, com fresnel e brilho), esticadas na
+    // direcao do movimento, branco-azuladas com fade no fim da
+    // vida. Um unico draw call para todas (ate 240 vivas).
+    if (!m_SplashDroplets.empty()) {
+        std::vector<Renderer::GPURenderer3D::SplashDropletInstance> instances;
+        instances.reserve(m_SplashDroplets.size());
+        for (const auto& d : m_SplashDroplets) {
+            const float fade = std::clamp(1.0f - d.age / d.life, 0.0f, 1.0f);
+            Renderer::GPURenderer3D::SplashDropletInstance inst;
+            inst.x = d.position.x; inst.y = d.position.y; inst.z = d.position.z;
+            inst.vx = d.velocity.x; inst.vy = d.velocity.y; inst.vz = d.velocity.z;
+            inst.size = d.size;
+            inst.r = 0.80f; inst.g = 0.92f; inst.b = 1.0f;
+            inst.a = 0.25f + 0.65f * fade;
+            instances.push_back(inst);
+        }
+        renderer->DrawSplashDroplets(instances.data(),
+            static_cast<int>(instances.size()), camera);
     }
 
     // ── Marcadores Node3D/Camera3D (só no editor) ────────────────
