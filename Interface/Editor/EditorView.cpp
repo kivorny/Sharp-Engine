@@ -1698,6 +1698,93 @@ void EditorView::BuildPlayPhysics() {
             // abaixo de 1 o corpo flutua, acima de 1 ele afunda.
             body->density = std::clamp(node->mass, 0.1f, 2.0f);
             body->friction = std::clamp(node->friction, 0.0f, 1.0f);
+            // Contorno real do personagem: amostra vertices do mesh
+            // dele (e das partes filhas) p/ colisao seguir a silhueta
+            // - pe, cabeca, braco - nao caixa/capsula por cima.
+            {
+                std::vector<Math::Vector3> samples;
+                std::function<void(const std::shared_ptr<Functions::SceneNode>&,
+                                   const Math::Matrix4x4&)> collect =
+                    [&](const std::shared_ptr<Functions::SceneNode>& n,
+                        const Math::Matrix4x4& parentM) {
+                    if (!n || !n->visible) return;
+                    Math::Matrix4x4 localM = Math::Matrix4x4::Identity();
+                    if (n != node &&
+                        (n->type == "MeshInstance3D" || n->type == "Node3D")) {
+                        const Math::Transform3D t(
+                            Math::Vector3(n->position[0], n->position[1], n->position[2]),
+                            Math::Quaternion::FromEuler(n->rotation[0] * kDegToRad,
+                                                        n->rotation[1] * kDegToRad,
+                                                        n->rotation[2] * kDegToRad),
+                            Math::Vector3(n->scale[0], n->scale[1], n->scale[2]));
+                        localM = t.GetWorldMatrix();
+                    }
+                    const Math::Matrix4x4 worldM = parentM * localM;
+                    if (n->type == "MeshInstance3D" &&
+                        n->meshPartIndex != Functions::kMeshPartGroupOnly) {
+                        const Geometry::Mesh3D* mesh = nullptr;
+                        if (!n->meshPath.empty()) {
+                            const auto it = m_MeshCache.find(n->meshPath);
+                            if (it != m_MeshCache.end() && it->second)
+                                mesh = &it->second->mesh;
+                        } else if (m_EditorMeshesInitialized) {
+                            mesh = &m_CubeMesh;
+                        }
+                        if (mesh && !mesh->vertices.empty()) {
+                            // So vertices usados pela parte (ou todos).
+                            std::vector<uint32_t> ids;
+                            if (n->meshPartIndex >= 0 &&
+                                n->meshPartIndex < static_cast<int>(mesh->parts.size()) &&
+                                !mesh->indices.empty()) {
+                                const auto& part = mesh->parts[static_cast<size_t>(n->meshPartIndex)];
+                                const size_t start = std::min<size_t>(part.indexStart, mesh->indices.size());
+                                const size_t count = std::min<size_t>(part.indexCount, mesh->indices.size() - start);
+                                ids.reserve(count);
+                                for (size_t i = start; i < start + count; ++i)
+                                    ids.push_back(mesh->indices[i]);
+                            }
+                            const size_t total = ids.empty() ? mesh->vertices.size() : ids.size();
+                            // Teto mobile: ~256 pontos por parte.
+                            const size_t stride = std::max<size_t>(1, total / 256);
+                            Math::Vector3 lo{1e30f,1e30f,1e30f}, hi{-1e30f,-1e30f,-1e30f};
+                            std::array<Math::Vector3,6> extremes{};
+                            for (size_t i = 0; i < total; ++i) {
+                                const uint32_t id = ids.empty() ? static_cast<uint32_t>(i) : ids[i];
+                                if (id >= mesh->vertices.size()) continue;
+                                const Math::Vector3 w =
+                                    worldM.MultiplyPoint(mesh->vertices[id].position) - body->position;
+                                if (w.x < lo.x) { lo.x = w.x; extremes[0] = w; }
+                                if (w.x > hi.x) { hi.x = w.x; extremes[1] = w; }
+                                if (w.y < lo.y) { lo.y = w.y; extremes[2] = w; }
+                                if (w.y > hi.y) { hi.y = w.y; extremes[3] = w; }
+                                if (w.z < lo.z) { lo.z = w.z; extremes[4] = w; }
+                                if (w.z > hi.z) { hi.z = w.z; extremes[5] = w; }
+                                if (i % stride == 0) samples.push_back(w);
+                            }
+                            for (const auto& e : extremes) samples.push_back(e);
+                        }
+                    }
+                    for (const auto& child : n->children) collect(child, worldM);
+                };
+                collect(node, worldMatrix);
+                if (samples.size() > 512) {
+                    // Mantem os pes (menores Y) + amostra uniforme do resto.
+                    std::sort(samples.begin(), samples.end(),
+                              [](const Math::Vector3& a, const Math::Vector3& b){ return a.y < b.y; });
+                    std::vector<Math::Vector3> capped(samples.begin(), samples.begin() + 64);
+                    const size_t stride = (samples.size() - 64) / 448 + 1;
+                    for (size_t i = 64; i < samples.size() && capped.size() < 512; i += stride)
+                        capped.push_back(samples[i]);
+                    samples = std::move(capped);
+                }
+                // Sem mesh de verdade (so cubo padrao sem caminho e
+                // grupo vazio) mantem capsula: amostras so se houver
+                // geometria importada ou parte de modelo.
+                const bool hasRealMesh = !node->meshPath.empty() ||
+                    node->meshPartIndex == Functions::kMeshPartGroupOnly;
+                if (hasRealMesh && samples.size() >= 4)
+                    body->collisionSamples = std::move(samples);
+            }
             body->restitution = std::clamp(node->bounce, 0.0f, 1.0f);
             m_PlayBodies[node->id] = PlayBodyInfo{
                 node, body, parentMatrix.Inversed(), -100.0f};
