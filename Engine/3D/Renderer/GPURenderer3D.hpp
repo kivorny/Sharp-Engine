@@ -221,6 +221,33 @@ public:
                     const Camera3D& camera,
                     const Color& color);
 
+    // ── Splash effects (gotas / coroa / jato) ─────────────────
+    // Lamina fina de agua (coroa do splash, jato central): uma
+    // tira de triangulos (GL_TRIANGLE_STRIP) com cor e fade já
+    // calculados por vértice na CPU. uv.y = 0 na base, 1 no topo
+    // (usado no shader para a crista espumar/clarear).
+    struct SplashSheetVertex {
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        float u = 0.0f, v = 0.0f;
+        float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
+    };
+    // Um unico draw call por tira (até ~96 vértices: coroa ou jato).
+    void DrawSplashSheet(const SplashSheetVertex* vertices, int vertexCount,
+                         const Camera3D& camera);
+
+    // Gota de verdade (nao risco/linha): billboard instanciado,
+    // sombreada como uma mini-esfera com fresnel e brilho, esticada
+    // na direção da velocidade (efeito de gota em voo/queda). Todas
+    // as gotas vivas (até 240) saem num único draw call instanciado.
+    struct SplashDropletInstance {
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        float vx = 0.0f, vy = 0.0f, vz = 0.0f;
+        float size = 0.05f;
+        float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
+    };
+    void DrawSplashDroplets(const SplashDropletInstance* drops, int count,
+                            const Camera3D& camera);
+
 private:
     // ── Internal helpers ──────────────────────────────────────
     bool EnsureFBO(int width, int height);
@@ -265,6 +292,8 @@ private:
     GLuint m_SkyProg    = 0;   // Fullscreen sky gradient program
     GLuint m_WaterProg  = 0;   // Animated transparent water surface
     GLuint m_BillboardProg = 0; // Textured camera-facing quad (lamp icon)
+    GLuint m_SplashSheetProg = 0;   // Lamina de agua (coroa/jato do splash)
+    GLuint m_SplashDropProg  = 0;   // Gota instanciada (billboard esferico)
 
     bool   m_ShadersReady = false;
 
@@ -350,6 +379,25 @@ private:
     GLint m_gCameraPos      = -1;
     GLint m_gFadeStart      = -1;
     GLint m_gFadeEnd        = -1;
+
+    // ── Splash sheet (coroa/jato) uniform locations / buffers ──
+    GLint m_ssVP = -1;
+    GLuint m_SplashSheetVAO = 0;
+    GLuint m_SplashSheetVBO = 0;
+    int    m_SplashSheetVBOCapacity = 0; // em vértices
+    void   EnsureSplashSheetBuffer(int vertexCount);
+
+    // ── Splash droplet (gota) uniform locations / buffers ──────
+    GLint m_sdVP          = -1;
+    GLint m_sdCameraRight = -1;
+    GLint m_sdCameraUp    = -1;
+    GLuint m_SplashDropQuadVAO = 0;  // quad base (corner + uv)
+    GLuint m_SplashDropQuadVBO = 0;
+    GLuint m_SplashDropInstanceVBO = 0;
+    int    m_SplashDropInstanceCapacity = 0; // em instâncias
+    bool   m_SplashDropGeometryReady = false;
+    void   EnsureSplashDropletGeometry();
+    void   EnsureSplashDropletInstanceBuffer(int count);
 
     // ── Sky uniform locations ─────────────────────────────────
     GLint m_sInvVP          = -1;
