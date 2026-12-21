@@ -150,6 +150,45 @@ Value ShRuntime::GetGlobal(const std::string& name) const {
     return m_globals->Get(name, SourceLocation{});
 }
 
+void ShRuntime::SetGlobal(std::string name, Value value) {
+    m_globals->Define(std::move(name), std::move(value));
+}
+
+bool ShRuntime::HasGlobal(const std::string& name) const {
+    try {
+        (void)m_globals->Get(name, SourceLocation{});
+        return true;
+    } catch (const RuntimeError&) {
+        return false;
+    }
+}
+
+bool ShRuntime::CallGlobal(const std::string& name,
+                           const std::vector<Value>& arguments) {
+    Value callee;
+    try {
+        callee = m_globals->Get(name, SourceLocation{});
+    } catch (const RuntimeError&) {
+        return false; // funcao opcional: nao existe, nada a chamar
+    }
+    if (!callee.IsCallable()) return false;
+    m_diagnostics.Clear();
+    Evaluator evaluator(m_globals);
+    try {
+        evaluator.CallValue(callee, arguments, SourceLocation{});
+    } catch (const RuntimeError& error) {
+        std::string message = error.what();
+        const auto& stack = error.StackTrace();
+        for (auto frame = stack.rbegin(); frame != stack.rend(); ++frame) {
+            message += "\n  at " + frame->first + " (" +
+                       frame->second.ToString() + ")";
+        }
+        m_diagnostics.ReportError(error.Location(), std::move(message));
+        return false;
+    }
+    return !m_diagnostics.HasErrors();
+}
+
 void ShRuntime::SetOutput(Output output) {
     if (!output) throw std::invalid_argument("output callback cannot be empty");
     m_output = std::move(output);

@@ -24,6 +24,13 @@ public:
     float radius = 0.5f;
     // Meia altura usada na flutuacao (0 = usa o raio de colisao).
     float buoyancyHalfHeight = 0.0f;
+    // Fundo/topo reais em relacao a origem do corpo. Modelo importado
+    // costuma ter origem nos pes (fundo ~0, topo = altura), nao no
+    // centro: tratar a origem como centro fazia o empuxo segurar o
+    // personagem no ar, com os pes fora da agua. 0/0 = nao definido
+    // (usa +-buoyancyHalfHeight, ou as amostras de colisao).
+    float buoyancyBottomOffset = 0.0f;
+    float buoyancyTopOffset = 0.0f;
     float restitution = 0.0f;
     float friction = 0.5f;
     float linearDamping = 0.0f;

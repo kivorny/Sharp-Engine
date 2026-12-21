@@ -12,6 +12,8 @@
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include "Interface/Editor/WorldStreaming.hpp"
+#include "Functions/Editor/ScriptNodeBindings.hpp"
+#include "Engine/Scripting/ShScripts/Runtime/ShRuntime.hpp"
 
 #include "Engine/3D/Geometry/Mesh3D.hpp"
 #include "Engine/3D/Loaders/OBJLoader.hpp"
@@ -428,6 +430,16 @@ private:
     bool m_GizmoDragUsePlane = true;
     float m_GizmoDragFallbackSign = 1.0f;
     float m_GizmoDragStartAngle = 0.0f;
+    // Centro do nó no MUNDO no início do arraste + tamanho do gizmo e
+    // metros/pixel daquele instante. O delta do arraste TEM que ser
+    // medido a partir daqui, nunca do centro atual: o centro atual se
+    // move junto com o objeto, então medir dele fazia o delta virar
+    // (delta verdadeiro - delta do frame anterior) e o objeto oscilava
+    // entre a posição nova e a antiga a cada frame — o "fantasma um
+    // passo atrás" e os controles doidos que o Theo viu.
+    Math::Vector3 m_GizmoDragStartCenterWorld{0.0f, 0.0f, 0.0f};
+    float m_GizmoDragStartLength = 1.0f;
+    float m_GizmoDragStartWorldPerPixel = 0.001f;
     int m_LastGizmoHandleCount = 0;
     ImVec2 m_LastGizmoCenter{0.0f, 0.0f};
     // Frame do gizmo calculado no Update e usado pelo desenho (e pelos
@@ -474,8 +486,42 @@ private:
         float time = 0.0f;
     };
     std::vector<PendingRipple> m_PendingRipples;
+    // Gotas do splash: sobem no impacto com a agua. Quantidade,
+    // espalhamento e tamanho crescem com o peso (massa) do corpo;
+    // altura/velocidade de subida crescem com a velocidade do
+    // impacto (ou seja, com a altura de onde ele caiu). Teto
+    // mobile de gotas vivas; gravidade derruba e some na agua.
+    struct SplashDroplet {
+        Math::Vector3 position{0.0f, 0.0f, 0.0f};
+        Math::Vector3 velocity{0.0f, 0.0f, 0.0f};
+        float surfaceY = 0.0f;
+        float age = 0.0f;
+        float life = 1.0f;
+        float size = 0.05f;
+    };
+    std::vector<SplashDroplet> m_SplashDroplets;
+    std::uint32_t m_SplashRng = 0x9E3779B9u;
+    void SpawnSplashDroplets(const Math::Vector3& center, float surfaceY,
+                             float impactSpeed, float mass, float radius);
+    void UpdateSplashDroplets(float deltaTime);
     void BuildPlayPhysics();
     void ClearPlayPhysics(bool restorePositions);
+    // Scripts dos nodes no Play/jogo exportado: cada script roda
+    // com `eu` = node dele e controla ele + todos os descendentes
+    // (script no Cena3D controla a cena inteira). Rodam ao entrar
+    // no Play; fun atualizar(delta) roda todo frame. Ao parar, as
+    // transformacoes voltam como estavam no editor.
+    struct PlayScript {
+        std::shared_ptr<Functions::SceneNode> node;
+        std::unique_ptr<Scripting::ShRuntime> runtime;
+        bool updateFailed = false;
+    };
+    std::vector<PlayScript> m_PlayScripts;
+    std::vector<Functions::NodeTransformSnapshot> m_PlayScriptSnapshot;
+    bool m_PlayScriptsStarted = false;
+    void StartPlayScripts(const std::shared_ptr<Functions::SceneNode>& root);
+    void UpdatePlayScripts(float deltaTime);
+    void StopPlayScripts();
     void StepPlayPhysics(float deltaTime);
     void DrainPendingRipples();
     // Raio da esfera de colisão de um nó (a partir do mesh / escala).
@@ -487,6 +533,12 @@ private:
     // influenciar esse valor.
     [[nodiscard]] float ComputeNodeVerticalHalfHeight(
         const std::shared_ptr<Functions::SceneNode>& node) const;
+    // Fundo/topo verticais reais do no (deslocamento da origem dele,
+    // incluindo filhos/partes). Modelo importado tem origem nos pes:
+    // fundo ~0 e topo = altura, nao centro na origem.
+    bool ComputeNodeVerticalExtent(
+        const std::shared_ptr<Functions::SceneNode>& node,
+        float& bottom, float& top) const;
     float m_Mobile3DRenderAccumulator = 1.0f / 30.0f;
     int m_LeftTouchId = -1;
     int m_RightTouchId = -1;

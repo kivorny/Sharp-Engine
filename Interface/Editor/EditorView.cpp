@@ -1564,29 +1564,72 @@ float EditorView::ComputeNodeCollisionRadius(
 // deveria — sem nunca encostar de verdade na água (e, no shader, o corpo
 // enviado para o reflexo/espuma ficava com um raio enorme, aparecendo como
 // aquela bolinha branca extra sobre a água). Aqui usamos só a escala em Y.
+bool EditorView::ComputeNodeVerticalExtent(
+    const std::shared_ptr<Functions::SceneNode>& node,
+    float& bottom, float& top) const {
+    if (!node || !node->visible) return false;
+    const float scaleY = node->scale[1] == 0.0f ? 1.0f : node->scale[1];
+    bool has = false;
+    float lo = 0.0f, hi = 0.0f;
+    const auto include = [&](float a, float b) {
+        if (!has) { lo = a; hi = b; has = true; }
+        else { lo = std::min(lo, a); hi = std::max(hi, b); }
+    };
+    // Geometria propria (grupo de modelo importado nao tem).
+    if (node->type == "MeshInstance3D" &&
+        node->meshPartIndex != Functions::kMeshPartGroupOnly) {
+        float meshLo = -0.5f, meshHi = 0.5f; // cubo padrao
+        const Geometry::Mesh3D* mesh = nullptr;
+        if (!node->meshPath.empty()) {
+            const auto it = m_MeshCache.find(node->meshPath);
+            if (it != m_MeshCache.end() && it->second) mesh = &it->second->mesh;
+        } else if (m_EditorMeshesInitialized) {
+            mesh = &m_CubeMesh;
+        }
+        if (mesh && !mesh->vertices.empty()) {
+            // So os vertices da parte: bounds do mesh inteiro em cada
+            // parte inflava a altura (e o empuxo) do personagem.
+            bool first = true;
+            const auto take = [&](uint32_t id) {
+                if (id >= mesh->vertices.size()) return;
+                const float y = mesh->vertices[id].position.y;
+                if (first) { meshLo = meshHi = y; first = false; }
+                else { meshLo = std::min(meshLo, y); meshHi = std::max(meshHi, y); }
+            };
+            if (node->meshPartIndex >= 0 &&
+                node->meshPartIndex < static_cast<int>(mesh->parts.size()) &&
+                !mesh->indices.empty()) {
+                const auto& part = mesh->parts[static_cast<size_t>(node->meshPartIndex)];
+                const size_t start = std::min<size_t>(part.indexStart, mesh->indices.size());
+                const size_t count = std::min<size_t>(part.indexCount, mesh->indices.size() - start);
+                for (size_t i = start; i < start + count; ++i) take(mesh->indices[i]);
+            } else {
+                for (uint32_t i = 0; i < mesh->vertices.size(); ++i) take(i);
+            }
+        }
+        include(meshLo, meshHi);
+    }
+    // Filhos/partes andam junto: entram no fundo/topo do corpo.
+    for (const auto& child : node->children) {
+        float childLo = 0.0f, childHi = 0.0f;
+        if (ComputeNodeVerticalExtent(child, childLo, childHi)) {
+            include(childLo + child->position[1], childHi + child->position[1]);
+        }
+    }
+    if (!has) return false;
+    bottom = lo * scaleY;
+    top = hi * scaleY;
+    if (bottom > top) std::swap(bottom, top);
+    return top > bottom;
+}
+
 float EditorView::ComputeNodeVerticalHalfHeight(
     const std::shared_ptr<Functions::SceneNode>& node) const {
-    if (!node) return 0.5f;
-    const float scaleY = std::max(std::abs(node->scale[1]), 0.01f);
-    if (node->meshPartIndex == Functions::kMeshPartGroupOnly) {
-        float halfHeight = 0.0f;
-        for (const auto& child : node->children) {
-            if (!child || !child->visible) continue;
-            const float childHalfHeight = ComputeNodeVerticalHalfHeight(child);
-            halfHeight = std::max(halfHeight, childHalfHeight + std::abs(child->position[1]) * scaleY);
-        }
-        return std::max(halfHeight, 0.25f);
+    float bottom = 0.0f, top = 0.0f;
+    if (ComputeNodeVerticalExtent(node, bottom, top)) {
+        return std::max(0.5f * (top - bottom), 0.01f);
     }
-    float extentY = 1.0f; // cubo padrão (1 x 1 x 1)
-    if (!node->meshPath.empty()) {
-        const auto it = m_MeshCache.find(node->meshPath);
-        if (it != m_MeshCache.end()) {
-            extentY = std::max(it->second->mesh.ComputeBounds().extent.y, 0.01f);
-        }
-    } else if (m_EditorMeshesInitialized) {
-        extentY = std::max(m_CubeMesh.ComputeBounds().extent.y, 0.01f);
-    }
-    return 0.5f * extentY * scaleY;
+    return 0.5f;
 }
 
 void EditorView::BuildPlayPhysics() {
@@ -1720,6 +1763,13 @@ void EditorView::BuildPlayPhysics() {
             // Meia-altura vertical de verdade (só escala em Y) — não o raio
             // da esfera de colisão, que cresce junto com largura/profundidade.
             body->buoyancyHalfHeight = ComputeNodeVerticalHalfHeight(node);
+            // Fundo/topo reais p/ empuxo: origem nos pes nao e centro,
+            // senao o personagem flutua no ar sobre a agua.
+            float extentBottom = 0.0f, extentTop = 0.0f;
+            if (ComputeNodeVerticalExtent(node, extentBottom, extentTop)) {
+                body->buoyancyBottomOffset = extentBottom;
+                body->buoyancyTopOffset = extentTop;
+            }
             body->SetMass(std::clamp(node->mass, 0.1f, 100.0f));
             // Na água, a massa do nó vale como densidade relativa:
             // abaixo de 1 o corpo flutua, acima de 1 ele afunda.
@@ -1866,6 +1916,16 @@ void EditorView::BuildPlayPhysics() {
         const float strength = std::clamp(in.impactSpeed / 12.0f, 0.15f, 1.0f);
         m_PendingRipples.push_back(
             PendingRipple{body.position.x, body.position.z, strength, m_SkyTime});
+        // Gotas que sobem: altura da queda (velocidade do impacto)
+        // manda na altura que elas alcancam; o peso (massa) manda
+        // em quantas gotas e o quanto espalham.
+        if (in.impactSpeed >= 1.0f) {
+            SpawnSplashDroplets(
+                body.position,
+                m_PlayPhysics.GetWaterSurfaceHeight(body.position.x,
+                                                    body.position.z),
+                in.impactSpeed, body.GetMass(), body.radius);
+        }
         m_Functions.AddLog("[INFO] Splash! Objeto entrou na água.");
     };
 
@@ -1892,6 +1952,7 @@ void EditorView::ClearPlayPhysics(bool restorePositions) {
     m_PlayBodies.clear();
     m_PlayStartPositions.clear();
     m_PendingRipples.clear();
+    m_SplashDroplets.clear();
     m_PlayPhysics.onWaterInteraction = nullptr;
     m_PlayPhysics.Clear();
     m_PlayPhysics.ClearWater();
@@ -1908,6 +1969,7 @@ void EditorView::StepPlayPhysics(float deltaTime) {
     if (!m_PlayPhysicsBuilt) return;
     m_PlayPhysics.SetWaterTime(m_SkyTime);
     m_PlayPhysics.Step(deltaTime);
+    UpdateSplashDroplets(deltaTime);
 
     for (auto& [id, info] : m_PlayBodies) {
         (void)id;
@@ -1925,11 +1987,23 @@ void EditorView::StepPlayPhysics(float deltaTime) {
         for (auto& [id, info] : m_PlayBodies) {
             (void)id;
             if (!info.body || info.body->GetType() != Physics::BodyType3D::Dynamic) continue;
-            const float radius = std::max(info.body->buoyancyHalfHeight, 0.001f);
+            float bottomOffset = -std::max(info.body->buoyancyHalfHeight, 0.001f);
+            float topOffset = -bottomOffset;
+            if (!info.body->collisionSamples.empty()) {
+                bottomOffset = topOffset = info.body->collisionSamples[0].y;
+                for (const auto& o : info.body->collisionSamples) {
+                    bottomOffset = std::min(bottomOffset, o.y);
+                    topOffset = std::max(topOffset, o.y);
+                }
+            } else if (info.body->buoyancyTopOffset > info.body->buoyancyBottomOffset) {
+                bottomOffset = info.body->buoyancyBottomOffset;
+                topOffset = info.body->buoyancyTopOffset;
+            }
             const float surface = m_PlayPhysics.GetWaterSurfaceHeight(
                 info.body->position.x, info.body->position.z);
             const float submerged = std::clamp(
-                (surface - (info.body->position.y - radius)) / (2.0f * radius), 0.0f, 1.0f);
+                (surface - (info.body->position.y + bottomOffset)) /
+                    std::max(topOffset - bottomOffset, 0.001f), 0.0f, 1.0f);
             if (!m_PlayPhysics.IsOverWater(info.body->position.x, info.body->position.z)) continue;
             const float speed = info.body->velocity.Length();
             // Nadando/arrastado rapido deixa um rastro mais denso e forte.
@@ -1969,6 +2043,72 @@ void EditorView::StepPlayPhysics(float deltaTime) {
         m_GPURenderer3D->SetWaterBodies(bodies, count);
         m_GPURenderer3D->SetWaterBodyFoam(foam, count);
     }
+}
+
+void EditorView::SpawnSplashDroplets(const Math::Vector3& center,
+                                     float surfaceY, float impactSpeed,
+                                     float mass, float radius) {
+    // Peso: raiz da massa (massa 0.1 = respingo, 1 = normal,
+    // 10+ = splash grande), limitado p/ nao explodir no celular.
+    const float weight = std::clamp(std::sqrt(std::max(mass, 0.01f)),
+                                    0.55f, 3.0f);
+    // Energia do impacto ~ velocidade x peso.
+    const float energy = impactSpeed * weight;
+    int count = static_cast<int>(std::clamp(10.0f + energy * 5.0f,
+                                            8.0f, 90.0f));
+    constexpr size_t kMaxDroplets = 240; // teto mobile
+    if (m_SplashDroplets.size() + static_cast<size_t>(count) > kMaxDroplets) {
+        count = static_cast<int>(kMaxDroplets -
+                                 std::min(m_SplashDroplets.size(),
+                                          kMaxDroplets));
+    }
+    auto rnd = [this]() {
+        m_SplashRng = m_SplashRng * 1664525u + 1013904223u;
+        return static_cast<float>((m_SplashRng >> 8) & 0xFFFFFFu) /
+               static_cast<float>(0xFFFFFFu);
+    };
+    const float ring = std::max(radius, 0.15f) * (0.5f + 0.35f * weight);
+    for (int i = 0; i < count; ++i) {
+        const float angle = rnd() * 6.2831853f;
+        const float dist = ring * (0.35f + 0.85f * rnd());
+        SplashDroplet d;
+        d.position = Math::Vector3(center.x + std::cos(angle) * dist,
+                                   surfaceY + 0.02f,
+                                   center.z + std::sin(angle) * dist);
+        // Sobe proporcional a velocidade do impacto (altura da
+        // queda): cair de ~5 m (impacto ~10) joga gota a ~1-2 m.
+        const float up = impactSpeed * (0.30f + 0.35f * rnd()) *
+                         (0.8f + 0.2f * weight);
+        const float out = (0.4f + 0.25f * impactSpeed) * rnd() *
+                          (0.6f + 0.4f * weight);
+        d.velocity = Math::Vector3(std::cos(angle) * out, up,
+                                   std::sin(angle) * out);
+        d.surfaceY = surfaceY;
+        d.life = std::clamp(0.45f + up * 0.16f, 0.5f, 1.6f);
+        d.size = (0.03f + 0.05f * rnd()) * (0.7f + 0.45f * weight);
+        m_SplashDroplets.push_back(d);
+    }
+}
+
+void EditorView::UpdateSplashDroplets(float deltaTime) {
+    if (m_SplashDroplets.empty() || deltaTime <= 0.0f) return;
+    const float dt = std::min(deltaTime, 0.05f);
+    for (auto& d : m_SplashDroplets) {
+        d.age += dt;
+        d.velocity.y -= 9.81f * dt;              // gravidade
+        d.velocity *= std::exp(-0.6f * dt);      // arrasto do ar
+        d.position += d.velocity * dt;
+    }
+    m_SplashDroplets.erase(
+        std::remove_if(m_SplashDroplets.begin(), m_SplashDroplets.end(),
+                       [](const SplashDroplet& d) {
+                           // Some ao cair de volta na agua ou no fim
+                           // da vida (fade no desenho cobre o resto).
+                           return d.age >= d.life ||
+                                  (d.age > 0.12f &&
+                                   d.position.y < d.surfaceY - 0.03f);
+                       }),
+        m_SplashDroplets.end());
 }
 
 void EditorView::DrainPendingRipples() {
@@ -2028,6 +2168,72 @@ void EditorView::TriggerMenuOption(const std::string& option) {
     }
 }
 
+// Scripts hierarquicos: o script de um node controla ele e todos
+// os descendentes (filhos, netos...). Script no Cena3D/Scene3D
+// controla todos os nodes abaixo dele. Pai antes dos filhos.
+void EditorView::StartPlayScripts(
+    const std::shared_ptr<Functions::SceneNode>& root) {
+    StopPlayScripts();
+    m_PlayScriptsStarted = true;
+    if (!root) return;
+    Functions::SnapshotTransforms(root, m_PlayScriptSnapshot);
+    std::vector<std::shared_ptr<Functions::SceneNode>> scriptNodes;
+    Functions::CollectScriptNodes(root, scriptNodes);
+    for (const auto& node : scriptNodes) {
+        std::string source;
+        if (!m_Functions.LoadScriptFile(node->scriptPath, source)) {
+            m_Functions.AddLog("[ERRO] Script nao encontrado: " +
+                               node->scriptPath + " (node " + node->name + ")");
+            continue;
+        }
+        PlayScript play;
+        play.node = node;
+        play.runtime = std::make_unique<Scripting::ShRuntime>();
+        play.runtime->SetOutput([this](const std::string& line) {
+            m_Functions.AddLog("[SCRIPT] " + line);
+        });
+        Functions::InstallNodeScriptBindings(*play.runtime, node);
+        if (!play.runtime->Run(source, node->scriptPath)) {
+            for (const auto& diag : play.runtime->Diagnostics().All())
+                m_Functions.AddLog("[ERRO] " + node->scriptPath + ": " +
+                                   diag.Message);
+        }
+        m_PlayScripts.push_back(std::move(play));
+    }
+    if (!m_PlayScripts.empty()) {
+        m_Functions.AddLog("[INFO] Scripts no Play: " +
+                           std::to_string(m_PlayScripts.size()) + ".");
+    }
+}
+
+void EditorView::UpdatePlayScripts(float deltaTime) {
+    for (auto& play : m_PlayScripts) {
+        if (!play.runtime || play.updateFailed) continue;
+        // atualizar(delta) ou update(delta), se o script definiu.
+        const char* fn = play.runtime->HasGlobal("atualizar")
+                             ? "atualizar"
+                             : (play.runtime->HasGlobal("update")
+                                    ? "update"
+                                    : nullptr);
+        if (!fn) continue;
+        if (!play.runtime->CallGlobal(
+                fn, {Scripting::Value(static_cast<double>(deltaTime))})) {
+            play.updateFailed = true; // nao repetir o erro todo frame
+            for (const auto& diag : play.runtime->Diagnostics().All())
+                m_Functions.AddLog("[ERRO] " + play.node->scriptPath +
+                                   " " + fn + ": " + diag.Message);
+        }
+    }
+}
+
+void EditorView::StopPlayScripts() {
+    if (!m_PlayScriptSnapshot.empty())
+        Functions::RestoreTransforms(m_PlayScriptSnapshot);
+    m_PlayScriptSnapshot.clear();
+    m_PlayScripts.clear();
+    m_PlayScriptsStarted = false;
+}
+
 void EditorView::Update(float deltaTime) {
     m_FrameDeltaTime = std::isfinite(deltaTime) ? std::max(deltaTime, 0.0f) : 0.0f;
 
@@ -2036,13 +2242,19 @@ void EditorView::Update(float deltaTime) {
     // originais voltam (o que acontece no Play não é salvo na cena).
     if (IsPlaying()) {
         auto root = m_Functions.GetRootNode();
+        // Scripts antes da fisica: a posicao que o script define e
+        // de onde o corpo comeca. atualizar() depois da fisica e
+        // da animacao, para o script ter a palavra final no frame.
+        if (!m_PlayScriptsStarted) StartPlayScripts(root);
         if (!m_PlayPhysicsBuilt || m_PlayPhysicsRoot != root) BuildPlayPhysics();
         StepPlayPhysics(deltaTime);
         // Animacoes depois da fisica, senao o corpo sobrescreve a
         // posicao animada. No APK roda mesmo sem autoplay.
         Functions::UpdateAnimations(root, deltaTime, false, m_PlayerMode);
-    } else if (m_PlayPhysicsBuilt) {
-        ClearPlayPhysics(true);
+        UpdatePlayScripts(deltaTime);
+    } else {
+        if (m_PlayPhysicsBuilt) ClearPlayPhysics(true);
+        if (m_PlayScriptsStarted) StopPlayScripts();
     }
 }
 
@@ -2488,6 +2700,9 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
                 m_GizmoDragStartScale = Math::Vector3(selected->scale[0],
                                                       selected->scale[1],
                                                       selected->scale[2]);
+                m_GizmoDragStartCenterWorld = center;
+                m_GizmoDragStartLength = gizmoLength;
+                m_GizmoDragStartWorldPerPixel = worldPerPixel;
                 m_GizmoDragParentRotation = GetSelectedNodeParentWorldRotation();
                 m_GizmoDragParentWorldInverse = GetSelectedNodeParentWorldMatrix().Inversed();
                 const Math::Vector3 axisVec = GizmoAxisVector(bestAxis);
@@ -2547,13 +2762,16 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
         bool haveDelta = false;
         if (m_GizmoDragUsePlane) {
             float t = 0.0f;
-            if (IntersectRayPlane(mouseRay, center, m_GizmoDragPlaneNormal, t)) {
+            if (IntersectRayPlane(mouseRay, m_GizmoDragStartCenterWorld,
+                                  m_GizmoDragPlaneNormal, t)) {
                 const Math::Vector3 hit = mouseRay.origin + mouseRay.direction * t;
-                axisDelta = AxisParameter(hit, center, axisVec) - m_GizmoDragStartAxisT;
+                axisDelta = AxisParameter(hit, m_GizmoDragStartCenterWorld, axisVec) -
+                            m_GizmoDragStartAxisT;
                 haveDelta = true;
             }
         } else {
-            axisDelta = (mouse.y - m_GizmoDragStartMouse.y) * worldPerPixel *
+            axisDelta = (mouse.y - m_GizmoDragStartMouse.y) *
+                        m_GizmoDragStartWorldPerPixel *
                         m_GizmoDragFallbackSign;
             haveDelta = true;
         }
@@ -2569,7 +2787,7 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
                 selected->position[2] = m_GizmoDragStartPosition.z + localDelta.z;
                 changed = true;
             } else {
-                const float factor = std::clamp(1.0f + axisDelta / gizmoLength, 0.05f, 20.0f);
+                const float factor = std::clamp(1.0f + axisDelta / m_GizmoDragStartLength, 0.05f, 20.0f);
                 // Eixo local dominante (o pai pode estar rotacionado).
                 const Math::Vector3 localDir =
                     m_GizmoDragParentRotation.Inversed() * axisVec;
@@ -2592,9 +2810,9 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
         // plano do anel, medido no plano do anel. O anel gira junto
         // com o dedo, no sentido certo e no eixo certo.
         float t = 0.0f;
-        if (IntersectRayPlane(mouseRay, center, axisVec, t)) {
+        if (IntersectRayPlane(mouseRay, m_GizmoDragStartCenterWorld, axisVec, t)) {
             const Math::Vector3 hit = mouseRay.origin + mouseRay.direction * t;
-            const float angleNow = RingAngle(hit, center, axisVec);
+            const float angleNow = RingAngle(hit, m_GizmoDragStartCenterWorld, axisVec);
             float delta = angleNow - m_GizmoDragStartAngle;
             constexpr float kPi = 3.14159265358979323846f;
             while (delta > kPi) delta -= 2.0f * kPi;
@@ -2621,6 +2839,28 @@ void EditorView::UpdateTransformGizmo(const ImVec2& viewportPos, const ImVec2& c
     if (changed) {
         SetModified(true);
         SyncSunNodeAfterTransform(selected, m_GizmoDragMode);
+        // O desenho do gizmo usa o snapshot tirado no começo desta
+        // função (antes do arraste mexer no nó): sem atualizar aqui, o
+        // gizmo desenhava um frame atrás do objeto. Recalcula centro e
+        // pontas já com a posição nova, no mesmo frame.
+        const Math::Matrix4x4 newWorld = GetSelectedNodeWorldMatrix();
+        const Math::Vector3 newCenter(newWorld(0, 3), newWorld(1, 3), newWorld(2, 3));
+        const GizmoScreenPoint newScreen = ProjectWorldToViewport(
+            newCenter, viewProjection, contentSize.x, contentSize.y);
+        if (!newScreen.behind) {
+            m_LastGizmoCenterWorld = newCenter;
+            m_LastGizmoCenter = ImVec2(viewportPos.x + newScreen.x,
+                                       viewportPos.y + newScreen.y);
+            for (int a = 0; a < 3; ++a) {
+                const Math::Vector3 tipWorld =
+                    newCenter + GizmoAxisVector(a) * m_LastGizmoLength;
+                const GizmoScreenPoint tip = ProjectWorldToViewport(
+                    tipWorld, viewProjection, contentSize.x, contentSize.y);
+                m_LastGizmoTips[a] = tip.behind
+                    ? ImVec2(0.0f, 0.0f)
+                    : ImVec2(viewportPos.x + tip.x, viewportPos.y + tip.y);
+            }
+        }
     }
 }
 
@@ -3266,6 +3506,19 @@ void EditorView::RenderEngineScene3D(int width, int height) {
             Math::Vector3(water->waterFlow[0], water->waterFlow[1], water->waterFlow[2]),
             water->waterFoamIntensity, m_SkyTime, camera);
 #endif
+    }
+
+    // Gotas do splash por cima da agua: risquinho na direcao do
+    // movimento (esticado pela velocidade), branco-azulado com
+    // fade no fim da vida.
+    for (const auto& d : m_SplashDroplets) {
+        const float fade = std::clamp(1.0f - d.age / d.life, 0.0f, 1.0f);
+        const Math::Vector3 tail =
+            d.position - d.velocity * 0.035f -
+            Math::Vector3(0.0f, d.size, 0.0f);
+        renderer->DrawLine3D(
+            d.position, tail, camera,
+            Renderer::Color(0.85f, 0.95f, 1.0f, 0.25f + 0.65f * fade));
     }
 
     // ── Marcadores Node3D/Camera3D (só no editor) ────────────────
@@ -5248,12 +5501,23 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
 
                 if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
 #if SHARP_EDITOR_HAS_GPU_3D
+                    // Arrastando o gizmo ou um campo de posição/eixo: a
+                    // cena NÃO renderiza aqui (antes do gizmo atualizar
+                    // o nó — era o objeto um passo atrás, o fantasma) e
+                    // sem o limite de 30 fps. Renderiza depois do
+                    // UpdateTransformGizmo, no mesmo frame; a textura é
+                    // amostrada só na apresentação, então a imagem já
+                    // mostra a posição nova.
+                    const bool deferSceneRender =
+                        !m_PlayerMode &&
+                        (m_GizmoDragging || ImGui::IsAnyItemActive());
                     m_Mobile3DRenderAccumulator += m_FrameDeltaTime;
                     // Player: render the first frame immediately instead
                     // of waiting for the 30 fps accumulator to fill.
-                    if (m_Mobile3DRenderAccumulator >= (1.0f / 30.0f) ||
-                        (m_PlayerMode && (!m_GPURenderer3D ||
-                                          m_GPURenderer3D->GetOutputTexture() == 0))) {
+                    if (!deferSceneRender &&
+                        (m_Mobile3DRenderAccumulator >= (1.0f / 30.0f) ||
+                         (m_PlayerMode && (!m_GPURenderer3D ||
+                                           m_GPURenderer3D->GetOutputTexture() == 0)))) {
                         m_Mobile3DRenderAccumulator = 0.0f;
                         RenderEngineScene3D(vpW, vpH);
                     }
@@ -5563,6 +5827,12 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                 // Gizmo de transformar sobre o nó selecionado (setas /
                 // anéis / quadradinhos coloridos, arrastáveis com o dedo).
                 UpdateTransformGizmo(viewportPos, contentSize, scale);
+#if SHARP_EDITOR_HAS_GPU_3D
+                if (m_GizmoDragging || ImGui::IsAnyItemActive()) {
+                    RenderEngineScene3D(vpW, vpH);
+                    m_Mobile3DRenderAccumulator = 1.0f / 30.0f;
+                }
+#endif
                 DrawTransformGizmo(dl, viewportPos, contentSize, scale);
 
                 DrawVirtualJoystick(dl, leftJoystickCenter, joystickOuterRadius,
