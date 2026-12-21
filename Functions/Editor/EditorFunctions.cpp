@@ -12,6 +12,9 @@
 #include <algorithm>
 #include <utility>
 #include <unordered_set>
+#include <cmath>
+#include <iomanip>
+#include <limits>
 
 namespace fs = std::filesystem;
 
@@ -547,6 +550,30 @@ bool EditorFunctions::LoadScene(const std::string& sceneRelativePath) {
 }
 
 namespace {
+// Caminhos com espaco/% quebrariam os registros VISUAL/SCRIPT
+// (campos separados por espaco): grava %25/%20 e decodifica na
+// leitura. Cenas antigas sem % continuam iguais.
+std::string EncodeScenePath(const std::string& path) {
+    std::string out;
+    for (char c : path) {
+        if (c == '%') out += "%25";
+        else if (c == ' ') out += "%20";
+        else out += c;
+    }
+    return out;
+}
+std::string DecodeScenePath(const std::string& path) {
+    std::string out;
+    for (size_t i = 0; i < path.size(); ++i) {
+        if (path[i] == '%' && i + 2 < path.size()) {
+            const std::string hex = path.substr(i + 1, 2);
+            if (hex == "20") { out += ' '; i += 2; continue; }
+            if (hex == "25") { out += '%'; i += 2; continue; }
+        }
+        out += path[i];
+    }
+    return out;
+}
 void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uint32_t parentId) {
     if (!node) return;
     os << "NODE " << node->id << " " << parentId << " " << node->type << " " << node->name << "\n";
@@ -566,14 +593,14 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
        << node->bounce << " "
        << node->collisionShape << "\n";
     os << "VISUAL "
-       << (node->texturePath.empty() ? "-" : node->texturePath) << " "
-       << (node->meshPath.empty() ? "-" : node->meshPath) << "\n";
+       << (node->texturePath.empty() ? "-" : EncodeScenePath(node->texturePath)) << " "
+       << (node->meshPath.empty() ? "-" : EncodeScenePath(node->meshPath)) << "\n";
     // Só grava quando não é o padrão (-1 = mesh inteiro): cenas
     // antigas continuam iguais e continuam carregando.
     if (node->meshPartIndex != kMeshPartWhole) {
         os << "MESHPART " << node->meshPartIndex << "\n";
     }
-    os << "SCRIPT " << (node->scriptPath.empty() ? "-" : node->scriptPath) << "\n";
+    os << "SCRIPT " << (node->scriptPath.empty() ? "-" : EncodeScenePath(node->scriptPath)) << "\n";
     if (node->type == EditorTools::kWater3DType) {
         os << "WATER "
            << node->waterColor[0] << " " << node->waterColor[1] << " "
@@ -638,6 +665,9 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
 
 std::string EditorFunctions::SerializeScene() const {
     std::ostringstream os;
+    // 6 digitos (padrao) perdiam precisao de posicao/cor a cada
+    // salvar/carregar; max_digits10 faz round-trip exato de float.
+    os << std::setprecision(std::numeric_limits<float>::max_digits10);
     os << "# SHARP SCENE FILE\n";
     SerializeNode(os, m_RootNode, 0);
     return os.str();
@@ -853,8 +883,8 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             auto& nd = rawNodes.back();
             std::string tex, mesh;
             iss >> tex >> mesh;
-            if (tex != "-") nd.texturePath = tex;
-            if (mesh != "-") nd.meshPath = mesh;
+            if (tex != "-") nd.texturePath = DecodeScenePath(tex);
+            if (mesh != "-") nd.meshPath = DecodeScenePath(mesh);
         } else if (tag == "MESHPART" && !rawNodes.empty()) {
             auto& nd = rawNodes.back();
             if (!(iss >> nd.meshPartIndex)) nd.meshPartIndex = -1;
@@ -863,7 +893,7 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             std::string sc;
             iss >> sc;
             if (sc != "-") {
-                nd.script = sc;
+                nd.script = DecodeScenePath(sc);
             }
         } else if (tag == "SKY2" && !rawNodes.empty()) {
             auto& nd = rawNodes.back();
@@ -1027,6 +1057,38 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
             rawNodes.end());
     }
 
+    // Validacao igual a do SceneLoader: id duplicado, pai
+    // inexistente, ciclo/desconectado e numero nao-finito
+    // derrubavam o editor (recursao infinita em FindById/
+    // SerializeNode, NaN contaminando fisica/render).
+    {
+        std::unordered_set<uint32_t> ids;
+        int rootCount = 0;
+        for (const auto& nd : rawNodes) {
+            if (nd.id == 0 || !ids.insert(nd.id).second) return false;
+            if (nd.parentId == 0) ++rootCount;
+            const float nums[] = {nd.pos[0], nd.pos[1], nd.pos[2],
+                nd.rot[0], nd.rot[1], nd.rot[2], nd.scl[0], nd.scl[1], nd.scl[2],
+                nd.mass, nd.friction, nd.bounce, nd.animDuration,
+                nd.waterWidth, nd.waterLength, nd.lightIntensity, nd.lightRange};
+            for (float v : nums) if (!std::isfinite(v)) return false;
+        }
+        if (rootCount != 1) return false;
+        std::unordered_map<uint32_t, uint32_t> parentOf;
+        for (const auto& nd : rawNodes) {
+            if (nd.parentId != 0 && !ids.count(nd.parentId)) return false;
+            parentOf[nd.id] = nd.parentId;
+        }
+        for (const auto& nd : rawNodes) {
+            std::unordered_set<uint32_t> seen;
+            uint32_t cur = nd.id;
+            while (cur != 0) {
+                if (!seen.insert(cur).second) return false; // ciclo
+                cur = parentOf[cur];
+            }
+        }
+    }
+
     std::unordered_map<uint32_t, std::shared_ptr<SceneNode>> nodeMap;
     std::shared_ptr<SceneNode> newRoot = nullptr;
 
@@ -1039,7 +1101,7 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         node->hasCollision = nd.hasCollision;
         node->isRigidBody = nd.isRigidBody;
         node->color[0] = nd.col[0]; node->color[1] = nd.col[1]; node->color[2] = nd.col[2]; node->color[3] = nd.col[3];
-        node->bodyType = nd.bodyType;
+        node->bodyType = static_cast<PhysicsBodyType>(std::clamp(static_cast<int>(nd.bodyType), 0, 2));
         node->mass = nd.mass;
         node->friction = nd.friction;
         node->bounce = nd.bounce;
@@ -1510,6 +1572,27 @@ std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
         copy->skyGodRaysIntensity = node->skyGodRaysIntensity;
         copy->skyAmbientIntensity = node->skyAmbientIntensity;
         copy->skyEnableSunDisc = node->skyEnableSunDisc;
+        copy->skyEnableStars = node->skyEnableStars;
+        copy->skyStarIntensity = node->skyStarIntensity;
+        for (int i = 0; i < 4; ++i) {
+            copy->skyZenithColor[i] = node->skyZenithColor[i];
+            copy->skyHorizonColor[i] = node->skyHorizonColor[i];
+            copy->skyGroundColor[i] = node->skyGroundColor[i];
+        }
+        // Filhos tambem: duplicar o "Objeto 3D" de um modelo
+        // importado perdia todas as partes (so o grupo vinha).
+        const auto originalChildren = node->children; // snapshot: duplicar adiciona irmaos
+        for (const auto& child : originalChildren) {
+            if (!child) continue;
+            auto childCopy = DuplicateNode(child->id);
+            if (!childCopy) continue;
+            if (auto oldParent = childCopy->parent.lock())
+                oldParent->RemoveChild(childCopy->id);
+            childCopy->name = child->name;
+            for (int i = 0; i < 3; ++i)
+                childCopy->position[i] = child->position[i];
+            copy->AddChild(childCopy);
+        }
         AddLog("[INFO] Nó duplicado: " + copy->name);
     }
     return copy;

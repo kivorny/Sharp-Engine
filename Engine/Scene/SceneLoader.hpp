@@ -54,6 +54,27 @@ struct SceneNodeData {
     float skyZenithColor[4] = {0.06f, 0.22f, 0.72f, 1.0f};
     float skyHorizonColor[4] = {0.66f, 0.80f, 0.94f, 1.0f};
     float skyGroundColor[4] = {0.36f, 0.43f, 0.52f, 0.55f};
+    // Water3D / Light3D / Animacao: antes o ParseScene so aceitava
+    // os registros e o jogo transpilado perdia agua/luz/animacao.
+    float waterColor[4] = {0.10f, 0.58f, 0.62f, 0.50f};
+    float waterShallowColor[4] = {0.14f, 0.77f, 0.73f, 0.38f};
+    float waterDeepColor[4] = {0.015f, 0.09f, 0.24f, 0.78f};
+    float waterWaveSpeed = 0.9f, waterWaveHeight = 0.30f;
+    float waterWaveScale = 0.8f, waterChoppiness = 0.55f;
+    float waterSpecularIntensity = 1.6f;
+    float waterFlow[3] = {0.0f, 0.0f, 0.0f};
+    float waterFoamIntensity = 1.0f, waterDensity = 1.0f;
+    int waterFxQuality = 2;
+    bool waterRays = true, waterCaustics = true;
+    float waterWidth = 20.0f, waterLength = 20.0f;
+    int lightType = 1;
+    float lightIntensity = 2.0f;
+    float lightColor[3] = {1.0f, 0.85f, 0.65f};
+    float lightRange = 8.0f, lightConeAngle = 45.0f;
+    float animDuration = 5.0f;
+    bool animLoop = true, animAutoplay = true;
+    struct Keyframe { float time = 0.0f; float position[3]{}; float rotation[3]{}; float scale[3]{1.0f, 1.0f, 1.0f}; };
+    std::vector<Keyframe> animKeyframes;
 };
 
 struct SceneData {

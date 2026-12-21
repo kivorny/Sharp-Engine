@@ -21,6 +21,19 @@ bool ReadFloat(std::istream& input, float& value) {
     return true;
 }
 
+std::string DecodeScenePath(const std::string& path) {
+    std::string out;
+    for (size_t i = 0; i < path.size(); ++i) {
+        if (path[i] == '%' && i + 2 < path.size()) {
+            const std::string hex = path.substr(i + 1, 2);
+            if (hex == "20") { out += ' '; i += 2; continue; }
+            if (hex == "25") { out += '%'; i += 2; continue; }
+        }
+        out += path[i];
+    }
+    return out;
+}
+
 bool ReadFlag(std::istream& input, bool& value) {
     int parsed = 0;
     if (!(input >> parsed) || (parsed != 0 && parsed != 1)) return false;
@@ -81,15 +94,15 @@ bool ParseScene(std::istream& input, SceneData& scene, std::string& error) {
                     static_cast<bool>(row >> node.collisionShape);
         } else if (tag == "VISUAL") {
             valid = static_cast<bool>(row >> node.texturePath >> node.meshPath);
-            if (node.texturePath == "-") node.texturePath.clear();
-            if (node.meshPath == "-") node.meshPath.clear();
+            node.texturePath = node.texturePath == "-" ? "" : DecodeScenePath(node.texturePath);
+            node.meshPath = node.meshPath == "-" ? "" : DecodeScenePath(node.meshPath);
         } else if (tag == "MESHPART") {
             int partIndex = -1;
             valid = static_cast<bool>(row >> partIndex);
             if (valid) node.meshPartIndex = partIndex;
         } else if (tag == "SCRIPT") {
             valid = static_cast<bool>(row >> node.scriptPath);
-            if (node.scriptPath == "-") node.scriptPath.clear();
+            node.scriptPath = node.scriptPath == "-" ? "" : DecodeScenePath(node.scriptPath);
         } else if (tag == "SKY2") {
             valid = ReadFlag(row, node.skyEnabled);
             for (float& value : node.skySunDirection) valid = valid && ReadFloat(row, value);
@@ -179,10 +192,54 @@ bool ParseScene(std::istream& input, SceneData& scene, std::string& error) {
                 if (!(row >> node.skyShadowStrength)) node.skyShadowStrength = 1.0f;
             }
             node.hasSky = true;
-        } else if (tag == "ANIMACAO" || tag == "KEYFRAME" || tag == "WATER" || tag == "LIGHT" ||
-                   tag == "MESHPART") {
-            // Records do editor (animacao/agua/luz/parte de mesh): o
-            // jogo gerado le a cena dos assets; aqui so aceita.
+        } else if (tag == "WATER") {
+            for (float& v : node.waterColor) valid = valid && ReadFloat(row, v);
+            valid = valid && ReadFloat(row, node.waterWaveSpeed) &&
+                    ReadFloat(row, node.waterWaveHeight) &&
+                    ReadFloat(row, node.waterWidth) && ReadFloat(row, node.waterLength);
+            // Campos novos sao opcionais (cenas antigas param aqui).
+            float shallow[4], deep[4], scale = 0, chop = 0, spec = 0;
+            bool ok = true;
+            for (float& v : shallow) ok = ok && ReadFloat(row, v);
+            for (float& v : deep) ok = ok && ReadFloat(row, v);
+            ok = ok && ReadFloat(row, scale) && ReadFloat(row, chop) && ReadFloat(row, spec);
+            if (ok) {
+                for (int i = 0; i < 4; ++i) { node.waterShallowColor[i] = shallow[i]; node.waterDeepColor[i] = deep[i]; }
+                node.waterWaveScale = scale; node.waterChoppiness = chop;
+                node.waterSpecularIntensity = spec;
+                float flow[3], foam = 0, density = 0;
+                bool ok2 = true;
+                for (float& v : flow) ok2 = ok2 && ReadFloat(row, v);
+                ok2 = ok2 && ReadFloat(row, foam) && ReadFloat(row, density);
+                if (ok2) {
+                    for (int i = 0; i < 3; ++i) node.waterFlow[i] = flow[i];
+                    node.waterFoamIntensity = foam; node.waterDensity = density;
+                    int fx = 2; bool rays = true, caustics = true;
+                    if ((row >> fx) && ReadFlag(row, rays) && ReadFlag(row, caustics)) {
+                        node.waterFxQuality = std::clamp(fx, 0, 3);
+                        node.waterRays = rays; node.waterCaustics = caustics;
+                    }
+                }
+            }
+        } else if (tag == "LIGHT") {
+            valid = static_cast<bool>(row >> node.lightType) &&
+                    ReadFloat(row, node.lightIntensity);
+            for (float& v : node.lightColor) valid = valid && ReadFloat(row, v);
+            valid = valid && ReadFloat(row, node.lightRange) &&
+                    ReadFloat(row, node.lightConeAngle);
+            node.lightType = std::clamp(node.lightType, 0, 1);
+        } else if (tag == "ANIMACAO") {
+            valid = ReadFloat(row, node.animDuration) &&
+                    ReadFlag(row, node.animLoop) && ReadFlag(row, node.animAutoplay);
+        } else if (tag == "KEYFRAME") {
+            SceneNodeData::Keyframe key;
+            valid = ReadFloat(row, key.time);
+            for (float& v : key.position) valid = valid && ReadFloat(row, v);
+            for (float& v : key.rotation) valid = valid && ReadFloat(row, v);
+            for (float& v : key.scale) valid = valid && ReadFloat(row, v);
+            if (valid) node.animKeyframes.push_back(key);
+        } else if (tag == "MESHPART") {
+            // Ja tratado acima; mantido para compatibilidade.
         } else {
             error = "Registro de cena desconhecido: " + tag;
             return false;
