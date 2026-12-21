@@ -1242,11 +1242,51 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
     auto parent = parentNode ? parentNode : m_RootNode;
     if (!parent) return nullptr;
 
+    // Agua/Ceu/Sol: a lista mostra sempre, e aqui cada um vai para
+    // o pai certo mesmo se o usuario abriu as opcoes pelo sky3D,
+    // sun3D, camera etc. (antes a Agua sumia da lista nesses pais
+    // e o Ceu era recusado na Scene3D).
+    auto findSceneRoot = [&]() -> std::shared_ptr<SceneNode> {
+        for (auto n = parent; n; n = n->parent.lock())
+            if (n->type == EditorTools::kCena3DType || n->type == "Scene3D")
+                return n;
+        if (auto cena = EditorTools::FindNodeByType(m_RootNode, EditorTools::kCena3DType))
+            return cena;
+        return EditorTools::FindNodeByType(m_RootNode, "Scene3D");
+    };
+    if (type == EditorTools::kWater3DType &&
+        parent->type != EditorTools::kCena3DType &&
+        parent->type != "Scene3D" && parent->type != "Node3D") {
+        if (auto scene = findSceneRoot()) parent = scene;
+    }
+    if (type == EditorTools::kSky3DType) {
+        if (EditorTools::FindNodeByType(m_RootNode, EditorTools::kSky3DType)) {
+            AddLog("[WARN] A cena já tem um Sky3D.");
+            return nullptr;
+        }
+        if (auto scene = findSceneRoot()) parent = scene;
+    }
+    if (type == EditorTools::kSun3DType &&
+        parent->type != EditorTools::kSky3DType) {
+        auto sky = EditorTools::FindNodeByType(m_RootNode, EditorTools::kSky3DType);
+        if (!sky) {
+            if (auto scene = findSceneRoot())
+                sky = AddNode(scene, "sky3D", EditorTools::kSky3DType);
+        }
+        if (sky) parent = sky;
+    }
+    if (type == EditorTools::kSun3DType &&
+        EditorTools::FindNodeByType(parent, EditorTools::kSun3DType)) {
+        AddLog("[WARN] O céu já tem um Sun3D.");
+        return nullptr;
+    }
+
     const bool isManaged3DParent =
         parent->type == EditorTools::kCena3DType || parent->type == "Scene3D" ||
         parent->type == EditorTools::kSky3DType || parent->type == EditorTools::kWater3DType ||
         parent->type == "Node3D" || parent->type == "MeshInstance3D" ||
         parent->type == "Camera3D" || parent->type == "Light3D" ||
+        parent->type == "Animacao" ||
         parent->type == EditorTools::kSun3DType;
     if (isManaged3DParent &&
         !EditorTools::CanAddEditorNode3D(parent, type)) {
@@ -1258,36 +1298,12 @@ std::shared_ptr<SceneNode> EditorFunctions::AddNode(
         AddLog("[WARN] Tipos de nuvem não estão mais disponíveis na Engine.");
         return nullptr;
     }
-    if (type == EditorTools::kSky3DType && parent->type != EditorTools::kCena3DType) {
-        AddLog("[WARN] Sky3D só pode ser filho de Cena3D.");
-        return nullptr;
-    }
-    if (type == EditorTools::kWater3DType &&
-        parent->type != EditorTools::kCena3DType &&
-        parent->type != "Scene3D" && parent->type != "Node3D") {
-        AddLog("[WARN] Water3D só pode ser filho de Cena3D, Scene3D ou Node3D.");
-        return nullptr;
-    }
-    if (type == EditorTools::kSun3DType &&
-        parent->type != EditorTools::kSky3DType) {
-        AddLog("[WARN] Sun3D só pode ser filho de Sky3D.");
-        return nullptr;
-    }
     auto newNode = EditorTools::CreateEditorNode2D(m_NextNodeId, name, type);
     if (!newNode) {
         newNode = EditorTools::CreateEditorNode3D(m_NextNodeId, name, type);
     }
 
     if (newNode) {
-        if (type == EditorTools::kSky3DType && parent->type != EditorTools::kCena3DType) {
-            AddLog("[WARN] Sky3D só pode ser filho de Cena3D.");
-            return nullptr;
-        }
-        if (type == EditorTools::kSun3DType &&
-            parent->type != EditorTools::kSky3DType) {
-            AddLog("[WARN] Sun3D só pode ser filho de Sky3D.");
-            return nullptr;
-        }
         parent->AddChild(newNode);
         SelectNode(newNode->id);
         AddLog("[INFO] Nó adicionado: " + name + " (" + newNode->type + ")");

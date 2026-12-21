@@ -59,8 +59,18 @@ bool CanAddEditorNode3D(
              type == "Camera3D" || isDirectionalLight || type == "Node3D" ||
              type == "Animacao";
     }
+    // Agua/Ceu/Sol aparecem sempre na lista 3D: o AddNode coloca
+    // cada um no pai certo (agua/ceu na cena, sol no ceu). Antes,
+    // abrir as opcoes pelo sky3D/sun3D escondia a Agua da lista.
+    if (type == kWater3DType || type == kSky3DType || type == kSun3DType)
+        return true;
     if (parent->type == kSky3DType) {
         return type == kSun3DType;
+    }
+    if (parent->type == "Animacao") {
+        return type == "Node3D" || type == "MeshInstance3D" ||
+               type == "Camera3D" || isDirectionalLight ||
+               type == "Animacao";
     }
     if (parent->type == "Water3D" || parent->type == "MeshInstance3D" ||
         parent->type == "Camera3D" || parent->type == "Light3D") {
@@ -79,7 +89,13 @@ std::vector<EditorNodeTemplate3D> GetCompatibleEditorNodeTemplates3D(
     const std::shared_ptr<SceneNode>& parent
 ) {
     std::vector<EditorNodeTemplate3D> compatible;
+    auto top = parent;
+    while (top && top->parent.lock()) top = top->parent.lock();
+    const bool hasSky = FindNodeByType(top, kSky3DType) != nullptr;
+    const bool hasSun = FindNodeByType(top, kSun3DType) != nullptr;
     for (const auto& nodeTemplate : GetEditorNodeTemplates3D()) {
+        if (std::string(nodeTemplate.type) == kSky3DType && hasSky) continue;
+        if (std::string(nodeTemplate.type) == kSun3DType && hasSun) continue;
         if (CanAddEditorNode3D(parent, nodeTemplate.type))
             compatible.push_back(nodeTemplate);
     }
@@ -110,8 +126,7 @@ std::shared_ptr<SceneNode> CreateEditorNode3D(
         type == "Node3D" || type == "MeshInstance3D" ||
         type == "Camera3D" || type == "Light3D" || type == "DirectionalLight" ||
         type == "Animacao") {
-        const char* nodeName = name.c_str();
-        if (type == "DirectionalLight") nodeName = "DirectionalLight";
+        const std::string nodeName = name.empty() ? type : name;
         const std::string nodeType = type == "DirectionalLight" ? "Light3D" : type;
         auto node = std::make_shared<SceneNode>(nextNodeId++, nodeName, nodeType);
         if (type == kSun3DType) {
