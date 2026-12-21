@@ -430,6 +430,16 @@ private:
     bool m_GizmoDragUsePlane = true;
     float m_GizmoDragFallbackSign = 1.0f;
     float m_GizmoDragStartAngle = 0.0f;
+    // Centro do nó no MUNDO no início do arraste + tamanho do gizmo e
+    // metros/pixel daquele instante. O delta do arraste TEM que ser
+    // medido a partir daqui, nunca do centro atual: o centro atual se
+    // move junto com o objeto, então medir dele fazia o delta virar
+    // (delta verdadeiro - delta do frame anterior) e o objeto oscilava
+    // entre a posição nova e a antiga a cada frame — o "fantasma um
+    // passo atrás" e os controles doidos que o Theo viu.
+    Math::Vector3 m_GizmoDragStartCenterWorld{0.0f, 0.0f, 0.0f};
+    float m_GizmoDragStartLength = 1.0f;
+    float m_GizmoDragStartWorldPerPixel = 0.001f;
     int m_LastGizmoHandleCount = 0;
     ImVec2 m_LastGizmoCenter{0.0f, 0.0f};
     // Frame do gizmo calculado no Update e usado pelo desenho (e pelos
