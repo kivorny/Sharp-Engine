@@ -5144,6 +5144,12 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                         parentNode->type == Functions::EditorTools::kWater3DType ||
                         parentNode->type == "Node3D" || parentNode->type == "MeshInstance3D" ||
                         parentNode->type == "Camera3D" || parentNode->type == "Light3D" ||
+                        parentNode->type == "DirectionalLight" ||
+                        (parentNode->type == "Animacao" &&
+                         (root->type == Functions::EditorTools::kCena3DType ||
+                          root->type == Functions::EditorTools::kScene3DType ||
+                          Functions::EditorTools::FindNodeByType(
+                              root, Functions::EditorTools::kScene3DType))) ||
                         parentNode->type == Functions::EditorTools::kSun3DType);
                     if (is3DParent) {
                         options = Functions::EditorTools::GetCompatibleEditorNodeTemplates3D(
@@ -5172,7 +5178,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     } else {
                         const float availableListHeight = ImGui::GetContentRegionAvail().y - 54.0f * scale;
                         const float listHeight = std::max(80.0f * scale,
-                            std::min(390.0f * scale, availableListHeight));
+                            std::min(560.0f * scale, availableListHeight));
                         ImGui::BeginChild("##ChildNodeOptions", ImVec2(0.0f, listHeight), false);
                         for (const auto& option : options) {
                             ImGui::PushID(option.type);
