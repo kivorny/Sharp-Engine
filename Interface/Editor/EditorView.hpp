@@ -505,6 +505,12 @@ private:
     // influenciar esse valor.
     [[nodiscard]] float ComputeNodeVerticalHalfHeight(
         const std::shared_ptr<Functions::SceneNode>& node) const;
+    // Fundo/topo verticais reais do no (deslocamento da origem dele,
+    // incluindo filhos/partes). Modelo importado tem origem nos pes:
+    // fundo ~0 e topo = altura, nao centro na origem.
+    bool ComputeNodeVerticalExtent(
+        const std::shared_ptr<Functions::SceneNode>& node,
+        float& bottom, float& top) const;
     float m_Mobile3DRenderAccumulator = 1.0f / 30.0f;
     int m_LeftTouchId = -1;
     int m_RightTouchId = -1;

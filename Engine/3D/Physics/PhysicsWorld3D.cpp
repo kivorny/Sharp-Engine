@@ -17,6 +17,31 @@ float SafeNonNegative(float value) {
     return std::isfinite(value) ? std::max(0.0f, value) : 0.0f;
 }
 
+// Fundo/topo verticais reais do corpo (deslocamento da origem).
+// Amostras do contorno mandam; depois os offsets do editor; por
+// ultimo a meia-altura simetrica antiga.
+void BodyVerticalExtent(const RigidBody3D& body, float& bottom, float& top) {
+    if (!body.collisionSamples.empty()) {
+        bottom = top = body.collisionSamples[0].y;
+        for (const auto& o : body.collisionSamples) {
+            bottom = std::min(bottom, o.y);
+            top = std::max(top, o.y);
+        }
+        if (top > bottom) return;
+    }
+    if (std::isfinite(body.buoyancyBottomOffset) &&
+        std::isfinite(body.buoyancyTopOffset) &&
+        body.buoyancyTopOffset > body.buoyancyBottomOffset) {
+        bottom = body.buoyancyBottomOffset;
+        top = body.buoyancyTopOffset;
+        return;
+    }
+    const float half = SafeNonNegative(
+        body.buoyancyHalfHeight > 0.0f ? body.buoyancyHalfHeight : body.radius);
+    bottom = -half;
+    top = half;
+}
+
 // ---- Colisao capsula x triangulo (geometria real, nao caixa) ----
 Math::Vector3 ClosestPointOnSegment(const Math::Vector3& p,
                                     const Math::Vector3& a,
@@ -564,19 +589,23 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
         Math::Vector3 acceleration = gravity + body->accumulatedForce * inverseMass;
 
         if (IsOverWater(body->position.x, body->position.z)) {
-            const float radius = SafeNonNegative(
-                body->buoyancyHalfHeight > 0.0f ? body->buoyancyHalfHeight : body->radius);
+            // Fundo/topo reais: origem nos pes nao e centro. Com a
+            // conta simetrica antiga, o equilibrio do empuxo parava
+            // com os pes bem acima da superficie (flutuando no ar).
+            float bottomOffset = 0.0f, topOffset = 0.0f;
+            BodyVerticalExtent(*body, bottomOffset, topOffset);
+            const float height = std::max(topOffset - bottomOffset, 1e-6f);
             const float surface = GetWaterSurfaceHeight(body->position.x, body->position.z);
-            const float lower = body->position.y - radius;
-            const float upper = body->position.y + radius;
+            const float lower = body->position.y + bottomOffset;
+            const float upper = body->position.y + topOffset;
             float submergedFraction = 0.0f;
             if (upper <= surface) {
                 // Totalmente submerso (antes caía aqui em 0: sem empuxo
                 // nem arrasto, o corpo atravessava a água até o chão).
                 submergedFraction = 1.0f;
             } else if (lower < surface) {
-                const float submergedDepth = std::clamp(surface - lower, 0.0f, radius * 2.0f);
-                submergedFraction = submergedDepth / std::max(radius * 2.0f, 1e-6f);
+                const float submergedDepth = std::clamp(surface - lower, 0.0f, height);
+                submergedFraction = submergedDepth / height;
             }
 
             if (submergedFraction > 0.0f) {
