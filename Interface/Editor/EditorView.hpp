@@ -500,6 +500,38 @@ private:
         float size = 0.05f;
     };
     std::vector<SplashDroplet> m_SplashDroplets;
+    // Coroa do splash (videos de referencia): folha de agua em anel
+    // que sobe ao redor do impacto, abre, e quebra em gotas na
+    // borda. Raio/altura escalam com velocidade do impacto e massa.
+    struct SplashCrown {
+        Math::Vector3 center{0.0f, 0.0f, 0.0f};
+        float surfaceY = 0.0f;
+        float age = 0.0f;
+        float life = 0.7f;
+        float radius0 = 0.3f;
+        float radius1 = 0.9f;
+        float height = 0.8f;
+        float strength = 0.5f;
+        float seed = 0.0f;
+        bool broke = false;
+    };
+    std::vector<SplashCrown> m_SplashCrowns;
+    // Jato central de rebote: depois que a cavidade fecha, uma
+    // coluna fina sobe no meio, chega no topo, quebra em gotas e
+    // cai gerando outra ondulacao.
+    struct SplashJet {
+        Math::Vector3 center{0.0f, 0.0f, 0.0f};
+        float surfaceY = 0.0f;
+        float age = 0.0f;
+        float delay = 0.25f;
+        float life = 0.8f;
+        float height = 1.2f;
+        float radius = 0.12f;
+        float strength = 0.5f;
+        bool peaked = false;
+        bool landed = false;
+    };
+    std::vector<SplashJet> m_SplashJets;
     // Buffers de render reutilizados (clear, sem realocar): criar
     // vector novo a cada frame p/ casters/luzes/agua/marcadores
     // alocava memoria no caminho quente do Play.
