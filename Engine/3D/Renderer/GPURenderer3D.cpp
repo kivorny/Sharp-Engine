@@ -278,7 +278,7 @@ float shadowVisibility(vec4 shadowCoord, sampler2D shadowMap,
     // sombra distante mais suave, sem custo alem dos mesmos 9 taps.
     float centerDepth = texture(shadowMap, projected.xy).r;
     float blockerGap = max(projected.z - bias - centerDepth, 0.0);
-    float radius = clamp(0.7 + blockerGap * 55.0, 0.7, 2.4);
+    float radius = clamp(0.9 + blockerGap * 70.0, 0.9, 3.0);
     float visibility = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
@@ -330,7 +330,7 @@ void main() {
     float roughness = clamp(uRoughness * roughnessSample, 0.04, 1.0);
     float metallic = clamp(uMetallic * metallicSample, 0.0, 1.0);
     float aoSample = uHasAOMap != 0 ? texture(uAOMap, texUV).r : 1.0;
-    float ao = mix(1.0, aoSample, clamp(uAO, 0.0, 1.0));
+    float ao = pow(mix(1.0, aoSample, clamp(uAO, 0.0, 1.0)), 1.4);
 
     // GGX normal distribution with Schlick-Smith visibility.
     float alpha = roughness * roughness;
@@ -349,11 +349,18 @@ void main() {
         max(4.0 * nDotV * max(nDotL, 0.001), 0.001);
     vec3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * base.rgb / 3.14159265;
 
+    // Iluminacao adaptada da cena de referencia do Theo (sol quente
+    // forte + preenchimento frio oposto + ambiente hemisferico):
+    // ceu azul frio em cima, chao azul-escuro embaixo, AO com curva.
     float hemiWeight = smoothstep(-1.0, 1.0, N.y);
-    vec3 skyAmbient = vec3(0.72, 0.82, 1.0);
-    vec3 groundAmbient = vec3(0.10, 0.09, 0.07);
+    vec3 skyAmbient = vec3(0.42, 0.60, 1.05);
+    vec3 groundAmbient = vec3(0.05, 0.06, 0.11);
     vec3 hemisphere = mix(groundAmbient, skyAmbient, hemiWeight);
-    vec3 ambient = base.rgb * uAmbient * hemisphere * 1.22 * ao;
+    vec3 ambient = base.rgb * uAmbient * hemisphere * 1.35 * ao;
+    vec3 sunTint = vec3(1.06, 0.90, 0.72);
+    vec3 fillDir = normalize(vec3(-L.x, 0.45, -L.z) + vec3(0.00001));
+    vec3 fillColor = vec3(0.25, 0.45, 0.95);
+    float nDotFill = max(dot(N, fillDir), 0.0);
     // Normal offset: empurra a amostra para fora da superficie ao longo
     // da normal, matando acne sem descolar a sombra do contato.
     vec4 sunCoord = uLightVP * vec4(vWorldPos + N * 0.045, 1.0);
@@ -364,13 +371,25 @@ void main() {
     // Sol some suave no horizonte.
     float sunHeightFade = smoothstep(-0.03, 0.10, L.y);
     vec3 direct = (diffuse + specular * uSpecStr) *
-                  nDotL * uDiffuse * uLightColor * sunVisibility *
-                  sunHeightFade;
+                  nDotL * uDiffuse * uLightColor * sunTint * 1.15 *
+                  sunVisibility * sunHeightFade;
+    // Reflexo nitido do sol (pico estreito) por cima do GGX.
+    direct += uLightColor * sunTint * pow(nDotH, 420.0) * 1.2 *
+              (1.0 - roughness) * uSpecStr * sunVisibility *
+              sunHeightFade;
+    // Bounce frio do lado oposto ao sol: levanta a sombra sem lavar,
+    // sem sombra propria (e luz rebatida do ambiente).
+    vec3 fill = base.rgb / 3.14159265 * nDotFill * fillColor * 0.55 *
+                ao * mix(0.15, 1.0, sunHeightFade);
     // Contato: dentro da sombra o ambiente tambem cai um pouco,
     // assentando o objeto no chao em vez de flutuar iluminado.
     ambient *= mix(0.80, 1.0, sunVisibility);
-    vec3 rim = base.rgb * pow(1.0 - nDotV, 3.0) *
-               hemisphere * uAmbient * 0.18;
+    // Rim duplo: quente do lado do sol, frio do lado do fill.
+    float rimBase = 1.0 - nDotV;
+    vec3 rim = (uLightColor * sunTint * pow(rimBase, 2.0) * nDotL *
+                    sunVisibility * sunHeightFade * 0.30 +
+                fillColor * pow(rimBase, 5.0) * nDotFill * 0.45) *
+               (0.35 + 0.65 * (1.0 - roughness)) * 0.35;
     // Luzes de ponto/cone dos Light3D: difusa + brilho de Blinn, com
     // atenuação por distância (1 na lâmpada, 0 no alcance) e cone
     // suave no spot. Mesma matemática do SoftwareRenderer3D.
@@ -407,15 +426,28 @@ void main() {
     if (uHasEmissiveMap != 0) {
         emissive += texture(uEmissiveMap, texUV).rgb * uEmissive;
     }
-    vec3 lit = ambient + direct + rim + pointLight + emissive;
+    vec3 lit = ambient + direct + fill + rim + pointLight + emissive;
 
     // Fog
     if (uFogEnabled != 0) {
         float dist = length(uCameraPos - vWorldPos);
-        float fog = 1.0 - exp(-uFogDensity * max(0.0, dist - uFogStart));
+        // Neblina de altura: mais densa embaixo, rala no alto, com
+        // espalhamento para frente (brilho quente olhando pro sol,
+        // o efeito dos feixes na referencia, sem marchar volume).
+        float heightDens = mix(0.55, 1.35,
+                               exp(-max(vWorldPos.y, 0.0) * 0.03));
+        float fog = 1.0 - exp(-uFogDensity * heightDens *
+                              max(0.0, dist - uFogStart));
         fog = clamp(fog, 0.0, 1.0);
-        lit = mix(lit, uFogColor, fog);
+        float forward = pow(max(dot(-V, L), 0.0), 8.0);
+        vec3 fogColor = uFogColor + uLightColor * sunTint * forward *
+                        0.35 * sunHeightFade;
+        lit = mix(lit, fogColor, fog);
     }
+    // Bloom aproximado sem passe extra: so o que passa do limiar
+    // ganha um halo proporcional antes do ACES.
+    float lum = dot(lit, vec3(0.299, 0.587, 0.114));
+    lit += lit * smoothstep(0.85, 1.6, lum) * 0.35;
 
     // Tone mapping / gamma: o tonemap so comprime o HDR para 0..1 em
     // espaco linear, ainda precisa do gamma por cima para virar sRGB.
