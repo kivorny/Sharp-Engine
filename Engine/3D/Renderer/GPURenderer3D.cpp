@@ -439,9 +439,10 @@ void main() {
         float fog = 1.0 - exp(-uFogDensity * heightDens *
                               max(0.0, dist - uFogStart));
         fog = clamp(fog, 0.0, 1.0);
-        float forward = pow(max(dot(-V, L), 0.0), 8.0);
-        vec3 fogColor = uFogColor + uLightColor * sunTint * forward *
-                        0.35 * sunHeightFade;
+        // Scattering do Claude: pow(sd,20)*1.8 na neblina.
+        float forward = pow(max(dot(-V, L), 0.0), 20.0) * 1.8;
+        vec3 fogColor = uFogColor + uLightColor * vec3(1.0, 0.78, 0.48) *
+                        sunTint * forward * 0.30 * sunHeightFade;
         lit = mix(lit, fogColor, fog);
     }
     // Bloom aproximado sem passe extra: so o que passa do limiar
@@ -636,6 +637,25 @@ void main() {
     vec3 sunTint = mix(vec3(1.0, 0.93, 0.82), vec3(1.0, 0.55, 0.25), sunsetFactor);
     float mie = phaseMie(cosTheta, 0.76) * 0.07 + phaseMie(cosTheta, 0.93) * 0.025;
     sky += uSunColor * sunTint * mie * (0.6 + uSunGlare) * dayFactor;
+
+    // Sol do Claude (scene_3.cpp, feito do zero por ele): cor quente
+    // (1.0, 0.78, 0.48), halo largo pow(sd,6)*0.55 lavando o ceu de
+    // quente em volta do sol e nucleo apertado pow(sd,900)*5.0.
+    // Adaptado: mesmos expoentes, ganho ajustado para o ACES/exposicao
+    // da Sharp e respeitando intensidade/glare do usuario.
+    if (uSunEnabled != 0) {
+        vec3 claudeSun = vec3(1.0, 0.78, 0.48) * uSunColor;
+        claudeSun = mix(claudeSun, claudeSun * vec3(1.0, 0.62, 0.34), sunsetFactor);
+        float sunGain = clamp(uSunIntensity * 0.2, 0.0, 1.6) * (0.45 + uSunGlare);
+        float haloLargo = pow(sunDot, 6.0) * 0.55;
+        // Espalhamento da neblina dele: pow(sd,20)*1.8, mais denso
+        // perto do horizonte (densidade cai com a altura).
+        float scattering = pow(sunDot, 20.0) * 1.8 *
+                           (0.35 + 0.65 * exp(-max(t, 0.0) * 2.5));
+        float nucleo = pow(sunDot, 900.0) * 5.0;
+        sky += claudeSun * (haloLargo + scattering * 0.22 + nucleo * 0.35) *
+               sunGain * dayFactor;
+    }
 
     // Noite: escurece e mostra estrelas.
     sky *= mix(0.08, 1.0, dayFactor);
