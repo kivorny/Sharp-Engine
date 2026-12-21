@@ -166,7 +166,11 @@ private:
     void ResolveMeshCollisions(RigidBody3D& body, float deltaTime);
     float fixedTimeStep = 1.0f / 60.0f;
     float accumulator = 0.0f;
-    int maxSubSteps = 8;
+    // Teto baixo de proposito: com frame lento, 8 substeps de
+    // colisao por triangulo viravam espiral (frame lento -> mais
+    // fisica -> frame mais lento, 90% -> 20%). 3 = slow-motion
+    // breve em vez de travar.
+    int maxSubSteps = 3;
     float groundHeight = 0.0f;
     bool groundPlaneEnabled = true;
     WaterSurface3D water;

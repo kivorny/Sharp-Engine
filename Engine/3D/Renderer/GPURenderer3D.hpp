@@ -301,6 +301,7 @@ private:
     GLint m_uSunShadowEnabled = -1;
     GLint m_uSpotShadowEnabled = -1;
     GLint m_uShadowStrength = -1;
+    GLint m_uShadowTexelWorld = -1;
     GLint m_uShadowedPointLightIndex = -1;
     GLint m_shadowModel     = -1;
     GLint m_shadowLightVP   = -1;
@@ -432,6 +433,7 @@ private:
     Math::Matrix4x4 m_LastSpotLightVP;
     std::vector<ShadowCaster3D> m_LastShadowCasters;
     int m_ShadowedPointLightIndex = -1;
+    float m_ShadowTexelWorld = 0.12f; // metros por texel do mapa do sol
     bool m_SunShadowReady = false;
     bool m_SpotShadowReady = false;
 

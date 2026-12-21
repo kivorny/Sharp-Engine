@@ -276,8 +276,13 @@ void PhysicsWorld3D::ResolveMeshCollisions(RigidBody3D& body,
         const Math::Vector3 from = body.previousPosition;
         const Math::Vector3 to = body.position;
         const float travel = (to - from).Length();
+        // Corpo praticamente parado (descansando): nao varre a grade
+        // nem testa centenas de amostras x triangulos a toa. A
+        // gravidade do proximo passo move > isso e volta a testar.
+        if (travel < 0.0005f && body.velocity.LengthSquared() < 0.0004f)
+            return;
         const int slices = std::clamp(
-            static_cast<int>(std::ceil(travel / 0.04f)), 1, 16);
+            static_cast<int>(std::ceil(travel / 0.04f)), 1, 8);
         const auto cellOf = [&](float v) {
             return static_cast<int>(std::floor(v / triangleCellSize));
         };
@@ -285,7 +290,7 @@ void PhysicsWorld3D::ResolveMeshCollisions(RigidBody3D& body,
         for (int slice = 1; slice <= slices; ++slice) {
             body.position = from + (to - from) *
                 (static_cast<float>(slice) / static_cast<float>(slices)) + correction;
-            for (int iteration = 0; iteration < 4; ++iteration) {
+            for (int iteration = 0; iteration < 2; ++iteration) {
                 const Math::Vector3 qMin = body.position + sMin -
                     Math::Vector3{skin+0.02f, skin+0.02f, skin+0.02f};
                 const Math::Vector3 qMax = body.position + sMax +
@@ -376,7 +381,7 @@ void PhysicsWorld3D::ResolveMeshCollisions(RigidBody3D& body,
     const float travel = (to - from).Length();
     const int slices = std::clamp(
         static_cast<int>(std::ceil(travel / std::max(capsuleR * 0.5f, 0.02f))),
-        1, 16);
+        1, 8);
     Math::Vector3 correction{0.0f, 0.0f, 0.0f};
     for (int slice = 1; slice <= slices; ++slice) {
         body.position = from + (to - from) *
