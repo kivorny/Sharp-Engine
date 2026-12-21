@@ -477,8 +477,8 @@ bool HamburgerButton(const char* strId, const ImVec2& size) {
     ImGuiIO& io = ImGui::GetIO();
     float scale = (io.FontGlobalScale > 0.0f) ? io.FontGlobalScale : 1.0f;
 
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
 
     ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -514,8 +514,8 @@ bool PlayIconButton(const char* strId, const ImVec2& size, bool isPlaying) {
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.114f, 0.306f, 0.847f, 1.0f));
     } else {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
     }
 
@@ -546,8 +546,8 @@ bool RestartIconButton(const char* strId, const ImVec2& size) {
     ImGuiIO& io = ImGui::GetIO();
     float scale = (io.FontGlobalScale > 0.0f) ? io.FontGlobalScale : 1.0f;
 
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
 
     ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -3278,35 +3278,36 @@ void EditorView::UpdateAndRender(float deltaTime) {
                                    ImGuiWindowFlags_NoCollapse |
                                    ImGuiWindowFlags_NoBringToFrontOnFocus;
 
-    // Sharp identity for the whole editor: pure black, silver, eye blue.
+    // Sharp identity, brightened for night use: dark blue-black panels,
+    // clear silver borders/separators and eye blue accents (not a white theme).
     // Pushed once here so top bar, hubs, viewport chrome, tabs and every
     // modal inherit it; local pushes only override accents.
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.012f, 0.016f, 0.027f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.012f, 0.016f, 0.027f, 0.99f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.043f, 0.055f, 0.075f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.075f, 0.090f, 0.122f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.075f, 0.090f, 0.122f, 0.99f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.380f, 0.451f, 0.561f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.922f, 0.941f, 0.973f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(0.502f, 0.549f, 0.635f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.078f, 0.098f, 0.133f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.039f, 0.067f, 0.133f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_TitleBg, ImVec4(0.012f, 0.016f, 0.027f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4(0.039f, 0.067f, 0.133f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.078f, 0.098f, 0.133f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(0.729f, 0.784f, 0.863f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.180f, 0.220f, 0.298f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.102f, 0.180f, 0.341f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TitleBg, ImVec4(0.075f, 0.090f, 0.122f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4(0.102f, 0.180f, 0.341f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.180f, 0.220f, 0.298f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.039f, 0.067f, 0.133f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.055f, 0.086f, 0.165f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.102f, 0.180f, 0.341f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.129f, 0.200f, 0.361f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.027f, 0.039f, 0.071f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.055f, 0.086f, 0.165f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_TabActive, ImVec4(0.039f, 0.067f, 0.133f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.090f, 0.110f, 0.153f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.129f, 0.200f, 0.361f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TabActive, ImVec4(0.102f, 0.180f, 0.341f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(0.376f, 0.647f, 0.980f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(0.376f, 0.647f, 0.980f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0.012f, 0.016f, 0.027f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.380f, 0.451f, 0.561f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0.075f, 0.090f, 0.122f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(0.380f, 0.451f, 0.561f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(0.376f, 0.647f, 0.980f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ResizeGrip, ImVec4(0.145f, 0.388f, 0.922f, 0.35f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
@@ -3493,7 +3494,7 @@ void EditorView::RenderMobilePanel(float scale, float top, float bottom) {
     ImGui::SetNextWindowPos(panelPos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(panelWidth, panelHeight), ImGuiCond_Always);
 
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.012f, 0.016f, 0.027f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.075f, 0.090f, 0.122f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
@@ -3584,8 +3585,8 @@ void EditorView::RenderSceneTabs(float scale, float& outTabsH) {
     const auto scenes = m_Functions.GetAvailableScenes();
     const std::string currentScene = NormalizeScenePath(m_Functions.GetCurrentScenePath());
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.027f, 0.039f, 0.071f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.090f, 0.110f, 0.153f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
     ImGui::SetNextWindowContentSize(ImVec2(0.0f, 0.0f));
     if (ImGui::BeginChild("##SceneTabs", ImVec2(tabsW, tabsH), true,
                           ImGuiWindowFlags_HorizontalScrollbar)) {
@@ -3934,8 +3935,8 @@ void EditorView::RenderScriptCreationModal(float scale) {
 void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scale, bool allowResize) {
     ImGui::SetCursorScreenPos(pos);
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.035f, 0.047f, 0.082f, 0.95f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.102f, 0.125f, 0.173f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
 
@@ -3953,7 +3954,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
         // \u2500\u2500 Helper: styled button \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
         const auto styledBtn = [&](const char* label, bool accent = false) -> bool {
             ImVec4 bg  = accent ? ImVec4(0.145f, 0.388f, 0.922f, 1.0f)
-                                : ImVec4(0.055f, 0.063f, 0.086f, 1.0f);
+                                : ImVec4(0.129f, 0.153f, 0.200f, 1.0f);
             ImVec4 hov = ImVec4(0.145f, 0.388f, 0.922f, 1.0f);
             ImVec4 act = ImVec4(0.231f, 0.510f, 0.965f, 1.0f);
             ImGui::PushStyleColor(ImGuiCol_Button,        bg);
@@ -4063,8 +4064,8 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                 ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
                                     ImVec2((touchLayout ? 6.0f : 4.0f) * scale,
                                            (touchLayout ? 6.0f : 2.0f) * scale));
-                ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.039f, 0.067f, 0.133f, 0.72f));
-                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.055f, 0.086f, 0.165f, 0.82f));
+                ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.102f, 0.180f, 0.341f, 0.72f));
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.129f, 0.200f, 0.361f, 0.82f));
                 ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.145f, 0.388f, 0.922f, 0.95f));
                 drawNode = [&](const std::shared_ptr<Functions::SceneNode>& node) {
                     if (!node) return;
@@ -4409,7 +4410,7 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                                 optionTextPos.y + ImGui::GetFontSize() + 3.0f * scale);
                             optionDrawList->AddText(
                                 ImGui::GetFont(), ImGui::GetFontSize() * 0.82f,
-                                descriptionPos, IM_COL32(128, 140, 162, 220),
+                                descriptionPos, IM_COL32(186, 200, 220, 220),
                                 option.description, nullptr,
                                 std::max(1.0f, rowMax.x - descriptionPos.x - 10.0f * scale));
                             optionDrawList->PopClipRect();
@@ -4512,10 +4513,10 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
 void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float scale, bool allowResize) {
     ImGui::SetCursorScreenPos(pos);
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.035f, 0.047f, 0.082f, 0.95f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.039f, 0.067f, 0.133f, 0.92f));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.055f, 0.086f, 0.165f, 0.96f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.102f, 0.125f, 0.173f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.102f, 0.180f, 0.341f, 0.92f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.129f, 0.200f, 0.361f, 0.96f));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
@@ -4532,7 +4533,7 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
         if (selected) {
             bool selectedChanged = false;
             const auto beginInspectorCard = [scale](const char* id) {
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.039f, 0.051f, 0.078f, 0.88f));
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.110f, 0.133f, 0.180f, 0.88f));
                 ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * scale);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
                                     ImVec2(10.0f * scale, 8.0f * scale));
@@ -4991,8 +4992,8 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
 
     ImGui::SetCursorScreenPos(pos);
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.027f, 0.039f, 0.071f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.090f, 0.110f, 0.153f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 
@@ -5376,7 +5377,7 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
                     bool isSelected = (s == m_CurrentEditingScript);
                     if (isSelected) {
                         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
-                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.012f, 0.016f, 0.027f, 1.0f));
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.075f, 0.090f, 0.122f, 1.0f));
                     }
                     if (ImGui::SmallButton(s.c_str())) {
                         m_CurrentEditingScript = s;
@@ -5749,8 +5750,8 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
     ImGui::SetCursorScreenPos(pos);
 
     // Style the glued bottom hub panel
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.012f, 0.016f, 0.027f, 0.98f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.075f, 0.090f, 0.122f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 6.0f * scale));
 
@@ -5791,7 +5792,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
             static bool s_FileListView = false;
 
             const ImVec4 kSilver(0.922f, 0.941f, 0.973f, 1.0f);
-            const ImVec4 kMuted(0.502f, 0.549f, 0.635f, 1.0f);
+            const ImVec4 kMuted(0.729f, 0.784f, 0.863f, 1.0f);
             const ImVec4 kEyeBlue(0.145f, 0.388f, 0.922f, 1.0f);
             const ImVec4 kLightBlue(0.376f, 0.647f, 0.980f, 1.0f);
 
@@ -5807,7 +5808,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
             auto chip = [&](const char* label, const char* target) {
                 const bool active = m_CurrentFileBrowserPath == target;
                 ImGui::PushStyleColor(ImGuiCol_Button,
-                    active ? kEyeBlue : ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+                    active ? kEyeBlue : ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
                     active ? kLightBlue : ImVec4(0.086f, 0.106f, 0.157f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_Text, active ? ImVec4(1, 1, 1, 1) : kSilver);
@@ -5821,7 +5822,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
 
             // Breadcrumb: Projeto / pasta / subpasta (tocavel)
             if (!m_CurrentFileBrowserPath.empty()) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_Text, kSilver);
                 if (ImGui::Button("< Voltar", ImVec2(92.0f * scale, 34.0f * scale))) goUp();
                 ImGui::PopStyleColor(2);
@@ -5864,7 +5865,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
             ImGui::InputTextWithHint("##FileBrowserSearch", "Buscar arquivos e pastas...",
                                      m_FileBrowserSearch, sizeof(m_FileBrowserSearch));
             ImGui::SameLine(0.0f, 10.0f * scale);
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, kSilver);
             if (ImGui::Button(s_FileListView ? "Grade" : "Lista",
                               ImVec2(toggleW, 0.0f))) {
@@ -5987,7 +5988,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                     std::string sz = sizeOf(entry);
                     if (!sz.empty()) meta += "  -  " + sz;
                     dl->AddText(ImVec2(p.x + 60.0f * scale, p.y + 32.0f * scale),
-                                IM_COL32(128, 140, 162, 255), meta.c_str());
+                                IM_COL32(186, 200, 220, 255), meta.c_str());
                     if (entry.isDirectory) {
                         const char* arrow = ">";
                         ImVec2 as = ImGui::CalcTextSize(arrow);
@@ -6051,7 +6052,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                     if (!sz.empty()) meta += "  -  " + sz;
                     dl->AddText(ImVec2(p.x + 10.0f * scale, labelY + 20.0f * scale),
                                 entry.isDirectory ? IM_COL32(96, 165, 250, 255)
-                                                  : IM_COL32(128, 140, 162, 255),
+                                                  : IM_COL32(186, 200, 220, 255),
                                 meta.c_str());
                     ImGui::PopID();
                     itemIndex++;
@@ -6080,7 +6081,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
             // dele; scrub e play aplicam a transformacao interpolada
             // no alvo aqui no editor.
             const ImVec4 kSilver(0.922f, 0.941f, 0.973f, 1.0f);
-            const ImVec4 kMuted(0.502f, 0.549f, 0.635f, 1.0f);
+            const ImVec4 kMuted(0.729f, 0.784f, 0.863f, 1.0f);
             const ImVec4 kEyeBlue(0.145f, 0.388f, 0.922f, 1.0f);
             const ImVec4 kLightBlue(0.376f, 0.647f, 0.980f, 1.0f);
             static float s_AnimTime = 0.0f;      // segundos
@@ -6152,11 +6153,11 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 msgDl->AddText(font, subSize,
                                ImVec2(start.x + std::max(0.0f, (avail.x - ts2.x) * 0.5f),
                                       topY + ts1.y + gap),
-                               IM_COL32(128, 140, 162, 255), msg2);
+                               IM_COL32(186, 200, 220, 255), msg2);
                 msgDl->AddText(font, subSize,
                                ImVec2(start.x + std::max(0.0f, (avail.x - ts3.x) * 0.5f),
                                       topY + ts1.y + gap + ts2.y + lineGap),
-                               IM_COL32(128, 140, 162, 255), msg3);
+                               IM_COL32(186, 200, 220, 255), msg3);
                 ImGui::Dummy(avail);
             } else {
 
@@ -6309,7 +6310,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 dl->AddText(ImVec2(tlPos.x + 14.0f * scale,
                                    y + (trackH - ts.y) * 0.5f),
                             selected ? IM_COL32(235, 240, 248, 255)
-                                     : IM_COL32(128, 140, 162, 255),
+                                     : IM_COL32(186, 200, 220, 255),
                             trackNames[i]);
             }
 
@@ -6325,7 +6326,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                             1.0f * scale);
                 dl->AddLine(ImVec2(x, tlPos.y + rulerH - (whole ? 10.0f : 6.0f) * scale),
                             ImVec2(x, tlPos.y + rulerH),
-                            IM_COL32(128, 140, 162, 255), 1.0f * scale);
+                            IM_COL32(186, 200, 220, 255), 1.0f * scale);
                 if (whole) {
                     char secBuf[16];
                     std::snprintf(secBuf, sizeof(secBuf), "%ds", half / 2);
@@ -6333,7 +6334,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                     const float tx = std::clamp(x - ts.x * 0.5f, laneX + 2.0f * scale,
                                                 tlPos.x + tlW - ts.x - 2.0f * scale);
                     dl->AddText(ImVec2(tx, tlPos.y + 4.0f * scale),
-                                IM_COL32(128, 140, 162, 255), secBuf);
+                                IM_COL32(186, 200, 220, 255), secBuf);
                 }
             }
 
@@ -6342,7 +6343,7 @@ void EditorView::RenderBottomHub(const ImVec2& pos, const ImVec2& size, float sc
                 const ImVec2 ets = ImGui::CalcTextSize(emptyText);
                 dl->AddText(ImVec2(laneX + (laneW - ets.x) * 0.5f,
                                    tlPos.y + rulerH + (trackH * 3.0f - ets.y) * 0.5f),
-                            IM_COL32(128, 140, 162, 255), emptyText);
+                            IM_COL32(186, 200, 220, 255), emptyText);
             }
             // Losangos dos keyframes nas tres tracks (o keyframe
             // guarda posicao+rotacao+escala juntas).
@@ -6725,7 +6726,7 @@ void EditorView::RenderMeshPreviewModal(float scale) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,    8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,      ImVec2(10.0f * scale, 10.0f * scale));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.027f, 0.039f, 0.071f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.090f, 0.110f, 0.153f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Border,   ImVec4(0.145f, 0.388f, 0.922f, 0.45f));
     if (!ImGui::BeginPopupModal(popupId, &m_ShowMeshPreview,
             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
@@ -6854,8 +6855,8 @@ void EditorView::RenderMeshPreviewModal(float scale) {
     ImGui::Spacing();
     {
         const float smallBtnW = (innerW - 3.0f * 10.0f * scale) * 0.25f;
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.047f, 0.059f, 0.090f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.078f, 0.098f, 0.133f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.122f, 0.145f, 0.192f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.180f, 0.220f, 0.298f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.922f, 0.941f, 0.973f, 1.0f));
         if (ImGui::Button(m_PreviewAutoRotate ? "Girar: sim" : "Girar: nao",
                           ImVec2(smallBtnW, controlsH))) {
@@ -6890,7 +6891,7 @@ void EditorView::RenderMeshPreviewModal(float scale) {
             const float tx = x + (chipW - total) * 0.5f;
             const float ty = sp.y + (chipH - vs.y) * 0.5f;
             dl->AddText(ImVec2(tx, ty), IM_COL32(0, 210, 240, 255), value);
-            dl->AddText(ImVec2(tx + vs.x + 6.0f * scale, ty), IM_COL32(140, 160, 180, 230), label);
+            dl->AddText(ImVec2(tx + vs.x + 6.0f * scale, ty), IM_COL32(200, 216, 236, 230), label);
         };
         char v1[32], v2[32];
         if (m_PreviewMeshLoaded) {
@@ -6966,8 +6967,8 @@ void EditorView::RenderMeshPreviewModal(float scale) {
         const float btnW = (innerW - btnGap) * 0.5f;
         ImGui::SetCursorScreenPos(ImVec2(pMin.x, wPos.y + modalH - pad - btnH));
 
-        ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.047f, 0.059f, 0.090f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.078f, 0.098f, 0.133f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.122f, 0.145f, 0.192f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.180f, 0.220f, 0.298f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.26f, 0.31f, 0.38f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(0.922f, 0.941f, 0.973f, 1.0f));
         if (ImGui::Button("Cancelar", ImVec2(btnW, btnH))) {
@@ -7092,10 +7093,10 @@ void EditorView::RenderBottomBar(const ImVec2& pos, const ImVec2& size, float sc
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.376f, 0.647f, 0.980f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.012f, 0.016f, 0.027f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.075f, 0.090f, 0.122f, 1.0f));
             } else {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.75f, 0.78f, 0.82f, 1.0f));
             }
@@ -7242,10 +7243,10 @@ void EditorView::RenderTopBar(float scale, float& outTopBarH) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.376f, 0.647f, 0.980f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.012f, 0.016f, 0.027f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.075f, 0.090f, 0.122f, 1.0f));
         } else {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.922f, 0.941f, 0.973f, 1.0f));
         }
@@ -7297,8 +7298,8 @@ void EditorView::RenderHamburgerMenuModal(float scale) {
                              ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoSavedSettings;
 
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.035f, 0.047f, 0.082f, 0.98f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.102f, 0.125f, 0.173f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * scale, 10.0f * scale));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * scale, 8.0f * scale));
@@ -7436,8 +7437,8 @@ void EditorView::RenderProjectHub(float scale) {
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(hubW, hubH), ImGuiCond_Appearing);
 
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.012f, 0.016f, 0.027f, 0.99f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.075f, 0.090f, 0.122f, 0.99f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.380f, 0.451f, 0.561f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_TitleBg, ImVec4(0.020f, 0.027f, 0.047f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4(0.020f, 0.027f, 0.047f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f * scale);
@@ -7581,8 +7582,8 @@ void EditorView::RenderExportHub(float scale) {
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(hubW, hubH), ImGuiCond_Appearing);
 
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.012f, 0.016f, 0.027f, 0.99f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.145f, 0.165f, 0.200f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.075f, 0.090f, 0.122f, 0.99f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.380f, 0.451f, 0.561f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_TitleBg, ImVec4(0.020f, 0.027f, 0.047f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4(0.020f, 0.027f, 0.047f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f * scale);
@@ -8075,8 +8076,8 @@ void EditorView::RenderRestartConfirmModal(float scale) {
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, io.DisplaySize.y * 0.8f));
 
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.035f, 0.047f, 0.082f, 0.98f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.102f, 0.125f, 0.173f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * scale, 14.0f * scale));
 
@@ -8106,7 +8107,7 @@ void EditorView::RenderRestartConfirmModal(float scale) {
         // Button: Sim -> salva e reinicia
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.376f, 0.647f, 0.980f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.012f, 0.016f, 0.027f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.075f, 0.090f, 0.122f, 1.0f));
         if (ImGui::Button("Sim", ImVec2(btnW, btnH))) {
             RestartEditor(true);
             if (!m_ShowRestartConfirmModal) {
@@ -8153,8 +8154,8 @@ void EditorView::RenderExitConfirmModal(float scale) {
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(modalW, 0.0f), ImVec2(modalW, io.DisplaySize.y * 0.8f));
 
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.035f, 0.047f, 0.082f, 0.98f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.106f, 0.125f, 0.157f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.102f, 0.125f, 0.173f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.341f, 0.420f, 0.541f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * scale, 14.0f * scale));
 
@@ -8184,7 +8185,7 @@ void EditorView::RenderExitConfirmModal(float scale) {
         // Button: Sim -> salva e fecha indo para o Hub
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.376f, 0.647f, 0.980f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.012f, 0.016f, 0.027f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.075f, 0.090f, 0.122f, 1.0f));
         if (ImGui::Button("Sim", ImVec2(btnW, btnH))) {
             m_ShowExitConfirmModal = false;
             ImGui::CloseCurrentPopup();
@@ -8234,8 +8235,8 @@ void EditorView::RenderSelectMainSceneModal(float scale) {
     ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
 
     // Sharp Engine dark theme: #0d1117 background, #21262d borders, #00b4d8 accents.
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.012f, 0.016f, 0.027f, 0.99f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.075f, 0.090f, 0.122f, 0.99f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * scale, 16.0f * scale));
 
@@ -8262,7 +8263,7 @@ void EditorView::RenderSelectMainSceneModal(float scale) {
             float btnW = (ImGui::GetContentRegionAvail().x - spacingX) * 0.5f;
 
             // Quick create: Cena 2D
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.922f, 0.941f, 0.973f, 1.0f));
@@ -8277,7 +8278,7 @@ void EditorView::RenderSelectMainSceneModal(float scale) {
             ImGui::SameLine();
 
             // Quick create: Cena 3D
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.063f, 0.086f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.129f, 0.153f, 0.200f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.231f, 0.510f, 0.965f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.922f, 0.941f, 0.973f, 1.0f));
@@ -8370,7 +8371,7 @@ void EditorView::RenderSelectMainSceneModal(float scale) {
 
                 // Relative path below the title
                 dl->AddText(ImVec2(textX, titleY + nameSize.y + 2.0f * scale),
-                            IM_COL32(140, 150, 165, 255), normalizedScene.c_str());
+                            IM_COL32(196, 208, 224, 255), normalizedScene.c_str());
 
                 if (showMemoryTag) {
                     float tagPadX = 8.0f * scale;
