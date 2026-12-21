@@ -71,7 +71,9 @@ se montam até formar o S com a pantera, com um brilho azul, e o nome
 
 ## Editor
 
-O editor mantém o layout simples de sempre, com as cores da nova identidade:
+O editor mantém o layout simples de sempre, com as cores da nova identidade
+e painéis, hubs e linhas bem visíveis — dá para mexer de noite sem forçar a
+vista:
 
 - **Árvore de cena** com ícones por tipo de node, em tamanho confortável para
   o dedo.
@@ -86,6 +88,12 @@ O editor mantém o layout simples de sempre, com as cores da nova identidade:
   Scripts.
 - **Play** para testar o jogo dentro do editor, com joysticks de teste. Os
   joysticks são só do teste no editor: **não vão no jogo exportado**.
+- **Gizmo sem lag:** arrastar as setas de posição, rotação e escala move o
+  objeto junto com o dedo, no mesmo frame, sem fantasma um passo atrás.
+- **Script direto no node:** nas opções do node tem o botão **Adicionar
+  script**, que cria o arquivo em `Scripts/`, conecta no node e já abre na
+  aba Scripts. Node com script conectado mostra um **símbolo de script** ao
+  lado do nome na árvore; se já tiver script, o botão vira **Abrir script**.
 
 ### Scripts controlam a hierarquia
 
@@ -131,18 +139,29 @@ Entre os nodes disponíveis estão:
 - **Camera2D / Camera3D** — a câmera do jogo. No jogo exportado, a visão
   parte da Camera3D da cena.
 - **Objeto 3D** — modelos importados (veja abaixo).
-- **Water3D** — água 3D com ondas, espuma, brilho do sol e interação no
-  Play: objetos geram ondulações e flutuam ou afundam conforme a massa.
-- **Sun** — o sol da cena, com disco, coroa e um feixe de luz volumétrico
-  localizado, como a luz entrando por uma abertura: parte iluminada e parte
-  em sombra bem separadas, sem clarear a tela inteira.
+- **Water3D** — água 3D realista e leve: cor por profundidade (turquesa no
+  raso, azul no fundo), espuma na margem e nas cristas, cáusticas no raso,
+  brilho do sol e **reflexo dos objetos** tremendo com as ondas. No impacto
+  sobem **gotas, uma coroa de splash e o jato central de rebote**, com
+  altura e quantidade conforme a altura da queda e o peso do corpo. Objetos
+  geram ondulações e flutuam ou afundam conforme a massa. A água foi
+  otimizada para o celular: adicionar água na cena não derruba a fluidez.
+- **Sun** — o sol da cena, quente, com halo largo, núcleo brilhante e um
+  feixe de luz volumétrico localizado, como a luz entrando por uma
+  abertura: parte iluminada e parte em sombra bem separadas, sem clarear a
+  tela inteira.
 - **Sky3D** — céu atmosférico com sol, disco solar, feixe de luz e
-  estrelas, configurável no inspetor. Sem nuvens: custo baixo e estável
+  estrelas, configurável no inspetor. **Sem nuvens:** custo baixo e estável
   no celular.
+- **Iluminação** — sol quente, preenchimento frio do lado oposto, contorno
+  de luz (rim) quente e frio, neblina de altura que brilha olhando para o
+  sol e sombras suaves e estáveis, sem quadrados e sem cintilar.
 - **Light3D** — luz pontual ou spot (até 8 luzes), visível no editor com
   lâmpada e cone de direção. Ainda sem sombras.
 - **Animação** — node de animação disponível **tanto no 2D quanto no 3D**,
-  com duração, loop e autoplay configuráveis no inspetor e ícone próprio.
+  com duração, loop e autoplay configuráveis no inspetor, ícone próprio e
+  **keyframes de verdade**. A animação roda no Play e **no APK exportado**:
+  ao abrir o jogo, ela toca sozinha, respeitando o loop.
 
 ### Importar modelos 3D
 
@@ -150,6 +169,18 @@ Ao importar um modelo, ele entra na cena selecionada — e se ainda não houver
 cena, a Engine cria uma. O modelo começa como um node **Objeto 3D**, e suas
 partes viram nodes filhos dele; se o modelo tiver esqueleto, ele aparece ali
 também. Cancelar fecha a prévia sem mudar nada.
+
+### Física e colisão
+
+A colisão 3D segue a **forma real** das coisas, sem caixa invisível por cima
+do personagem:
+
+- Objetos estáticos colidem **triângulo por triângulo** do modelo: rampa
+  desliza, parede para, plataforma segura — e fora da plataforma, cai.
+- O personagem dinâmico colide pelo **contorno do corpo** (pés, cabeça,
+  braços), amostrado da superfície do modelo.
+- Queda rápida não atravessa plataforma fina (anti-túnel), e a física foi
+  otimizada para a cena rodar leve no Play e no APK.
 
 ### Painel de Animação
 
@@ -159,11 +190,14 @@ Animação:
 - Com um **node de Animação selecionado**, ele mostra os controles de
   play/pause/stop, o tempo, a régua da timeline com playhead arrastável e as
   trilhas de Posição, Rotação e Escala. A duração e o loop vêm do próprio
-  node.
+  node. O painel fica no último node de Animação selecionado até outro ser
+  escolhido.
 - **Sem node de Animação selecionado**, a timeline some do painel e aparece
   uma mensagem pedindo para selecionar um node de Animação.
-- Os keyframes em si ainda estão em desenvolvimento; o botão de keyframe
-  fica desabilitado até o sistema existir de verdade.
+- **Keyframes reais:** o botão **+ Keyframe** grava posição, rotação e
+  escala do objeto animado no tempo do playhead; tocar num keyframe pula
+  para ele, dá para excluir, e a interpolação é linear. O node de Animação
+  anima o pai dele — ou ele mesmo, se o pai for a cena.
 
 ## Hub do Projeto
 
@@ -213,7 +247,6 @@ Itens decididos, mas **ainda não lançados**:
 
 - **Versões Free e Pro**, com plugins pagos.
 - **AAB** gerado dentro da Engine.
-- **Keyframes** no sistema de animação.
 - Plugin de joystick para quem quiser controles prontos no jogo exportado.
 - Suporte a Windows.
 
@@ -223,8 +256,9 @@ Itens decididos, mas **ainda não lançados**:
   paralela.
 - **Android** como plataforma principal (arm64-v8a, OpenGL ES 3), com builds
   de desktop/Linux usados no desenvolvimento e nos testes.
-- Renderização por software e por GPU, física e colisão 2D/3D, materiais e
-  iluminação.
+- Renderização por software e por GPU, física e colisão 2D/3D (triângulo
+  por triângulo e pelo contorno do personagem), materiais, iluminação e
+  sombras suaves — tudo com teto de custo pensado para o celular.
 - **ShScripts**, linguagem de scripts própria da Engine (arquivos
   `.shscripts`).
 
