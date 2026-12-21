@@ -2,8 +2,11 @@
 
 #include "Engine/3D/Physics/Collision3D.hpp"
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace Sharp::Physics {
@@ -91,8 +94,17 @@ public:
     void AddBody(std::shared_ptr<RigidBody3D> body);
     void RemoveBody(const std::shared_ptr<RigidBody3D>& body);
     void Clear() noexcept;
-    // Caixa estatica (plataforma/parede): corpo dinamico descansa em cima.
+    // Caixa estatica (fallback p/ primitiva sem mesh): descansa em cima.
     void AddStaticBox(const Collision::AABBCollider3D& box);
+    // Colisao por poligono: triangulos ja no mundo (mesh x transform).
+    // Corpo dinamico (capsula vertical) encosta na geometria real,
+    // inclusive rampa, em vez de numa caixa por cima do objeto.
+    void AddStaticTriangle(const std::array<Math::Vector3, 3>& triangle);
+    void AddStaticMeshTriangles(
+        const std::vector<std::array<Math::Vector3, 3>>& triangles);
+    [[nodiscard]] size_t GetStaticTriangleCount() const noexcept {
+        return staticTriangles.size();
+    }
 
     [[nodiscard]] const std::vector<std::shared_ptr<RigidBody3D>>& GetBodies() const noexcept {
         return bodies;
@@ -122,6 +134,23 @@ public:
 private:
     std::vector<std::shared_ptr<RigidBody3D>> bodies;
     std::vector<Collision::AABBCollider3D> staticBoxes;
+    struct StaticTriangle {
+        std::array<Math::Vector3, 3> v;
+        Math::Vector3 normal{0.0f, 1.0f, 0.0f};
+        Math::Vector3 min{0.0f, 0.0f, 0.0f};
+        Math::Vector3 max{0.0f, 0.0f, 0.0f};
+    };
+    std::vector<StaticTriangle> staticTriangles;
+    // Grade uniforme (broadphase): celula -> triangulos. Triangulo
+    // gigante vai p/ lista sempre testada, p/ nao explodir a grade.
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> triangleGrid;
+    std::vector<std::uint32_t> largeTriangles;
+    std::vector<std::uint32_t> triangleSeen;
+    std::uint32_t triangleQuery = 0;
+    float triangleCellSize = 2.0f;
+    bool triangleGridDirty = false;
+    void RebuildTriangleGrid();
+    void ResolveMeshCollisions(RigidBody3D& body, float deltaTime);
     float fixedTimeStep = 1.0f / 60.0f;
     float accumulator = 0.0f;
     int maxSubSteps = 8;
