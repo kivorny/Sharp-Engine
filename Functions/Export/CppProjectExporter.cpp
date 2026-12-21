@@ -271,6 +271,50 @@ void EmitScene(std::ostringstream& output, const std::string& functionName,
                << "        nodes[" << i << "]->meshPath = \"" << EscapeCppString(node.meshPath) << "\";\n"
                << "        nodes[" << i << "]->scriptPath = \"" << EscapeCppString(node.scriptPath) << "\";\n"
                << "        nodes[" << i << "]->hasSkySettings = " << (node.hasSky ? "true" : "false") << ";\n";
+        // Agua/luz/animacao/parte de mesh: sem isto o jogo
+        // transpilado nascia sem esses dados (so o APK tinha).
+        output << "        nodes[" << i << "]->meshPartIndex = " << node.meshPartIndex << ";\n";
+        {
+            const std::pair<const char*, const float*> waterColors[] = {
+                {"waterColor", node.waterColor}, {"waterShallowColor", node.waterShallowColor},
+                {"waterDeepColor", node.waterDeepColor}};
+            for (const auto& color : waterColors)
+                for (std::size_t c = 0; c < 4; ++c)
+                    output << "        nodes[" << i << "]->" << color.first << "[" << c << "] = "
+                           << FloatLiteral(color.second[c]) << ";\n";
+            const std::pair<const char*, float> waterFloats[] = {
+                {"waterWaveSpeed", node.waterWaveSpeed}, {"waterWaveHeight", node.waterWaveHeight},
+                {"waterWaveScale", node.waterWaveScale}, {"waterChoppiness", node.waterChoppiness},
+                {"waterSpecularIntensity", node.waterSpecularIntensity},
+                {"waterFoamIntensity", node.waterFoamIntensity}, {"waterDensity", node.waterDensity},
+                {"waterWidth", node.waterWidth}, {"waterLength", node.waterLength}};
+            for (const auto& prop : waterFloats)
+                output << "        nodes[" << i << "]->" << prop.first << " = "
+                       << FloatLiteral(prop.second) << ";\n";
+            for (std::size_t c = 0; c < 3; ++c)
+                output << "        nodes[" << i << "]->waterFlow[" << c << "] = "
+                       << FloatLiteral(node.waterFlow[c]) << ";\n";
+            output << "        nodes[" << i << "]->waterFxQuality = " << node.waterFxQuality << ";\n"
+                   << "        nodes[" << i << "]->waterRays = " << (node.waterRays ? "true" : "false") << ";\n"
+                   << "        nodes[" << i << "]->waterCaustics = " << (node.waterCaustics ? "true" : "false") << ";\n"
+                   << "        nodes[" << i << "]->lightType = " << node.lightType << ";\n"
+                   << "        nodes[" << i << "]->lightIntensity = " << FloatLiteral(node.lightIntensity) << ";\n"
+                   << "        nodes[" << i << "]->lightRange = " << FloatLiteral(node.lightRange) << ";\n"
+                   << "        nodes[" << i << "]->lightConeAngle = " << FloatLiteral(node.lightConeAngle) << ";\n"
+                   << "        nodes[" << i << "]->animDuration = " << FloatLiteral(node.animDuration) << ";\n"
+                   << "        nodes[" << i << "]->animLoop = " << (node.animLoop ? "true" : "false") << ";\n"
+                   << "        nodes[" << i << "]->animAutoplay = " << (node.animAutoplay ? "true" : "false") << ";\n";
+            for (std::size_t c = 0; c < 3; ++c)
+                output << "        nodes[" << i << "]->lightColor[" << c << "] = "
+                       << FloatLiteral(node.lightColor[c]) << ";\n";
+            for (const auto& key : node.animKeyframes) {
+                output << "        nodes[" << i << "]->animKeyframes.push_back({"
+                       << FloatLiteral(key.time) << ", {"
+                       << FloatLiteral(key.position[0]) << ", " << FloatLiteral(key.position[1]) << ", " << FloatLiteral(key.position[2]) << "}, {"
+                       << FloatLiteral(key.rotation[0]) << ", " << FloatLiteral(key.rotation[1]) << ", " << FloatLiteral(key.rotation[2]) << "}, {"
+                       << FloatLiteral(key.scale[0]) << ", " << FloatLiteral(key.scale[1]) << ", " << FloatLiteral(key.scale[2]) << "}});\n";
+            }
+        }
         if (node.hasSky) {
             output << "        nodes[" << i << "]->skyEnabled = " << (node.skyEnabled ? "true" : "false") << ";\n";
             for (std::size_t component = 0; component < 3; ++component) {
@@ -282,7 +326,10 @@ void EmitScene(std::ostringstream& output, const std::string& functionName,
                 {"skyMie", node.skyMie}, {"skyMieDirectionalG", node.skyMieDirectionalG},
                 {"skyExposure", node.skyExposure}, {"skySunIntensity", node.skySunIntensity},
                 {"skySunDiscIntensity", node.skySunDiscIntensity}, {"skyAmbientIntensity", node.skyAmbientIntensity},
-                {"skyStarIntensity", node.skyStarIntensity}
+                {"skyStarIntensity", node.skyStarIntensity},
+                {"skySunDiscSize", node.skySunDiscSize}, {"skySunGlare", node.skySunGlare},
+                {"skyGodRaysIntensity", node.skyGodRaysIntensity},
+                {"skyShadowStrength", node.skyShadowStrength}
             };
             for (const auto& property : skyFloats) {
                 output << "        nodes[" << i << "]->" << property.first << " = "
@@ -290,12 +337,16 @@ void EmitScene(std::ostringstream& output, const std::string& functionName,
             }
             const std::pair<const char*, bool> skyBools[] = {
                 {"skyEnableSunDisc", node.skyEnableSunDisc},
-                {"skyEnableStars", node.skyEnableStars}
+                {"skyEnableStars", node.skyEnableStars},
+                {"skyEnableGodRays", node.skyEnableGodRays}
             };
             for (const auto& property : skyBools) {
                 output << "        nodes[" << i << "]->" << property.first << " = "
                        << (property.second ? "true" : "false") << ";\n";
             }
+            for (std::size_t c = 0; c < 3; ++c)
+                output << "        nodes[" << i << "]->skySunColor[" << c << "] = "
+                       << FloatLiteral(node.skySunColor[c]) << ";\n";
             const std::pair<const char*, const float*> skyColors[] = {
                 {"skyZenithColor", node.skyZenithColor},
                 {"skyHorizonColor", node.skyHorizonColor},
