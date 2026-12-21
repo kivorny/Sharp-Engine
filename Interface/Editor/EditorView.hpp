@@ -12,6 +12,8 @@
 #include "Engine/3D/Renderer/DepthBuffer.hpp"
 #include "Interface/ThirdParty/imgui/imgui.h"
 #include "Interface/Editor/WorldStreaming.hpp"
+#include "Functions/Editor/ScriptNodeBindings.hpp"
+#include "Engine/Scripting/ShScripts/Runtime/ShRuntime.hpp"
 
 #include "Engine/3D/Geometry/Mesh3D.hpp"
 #include "Engine/3D/Loaders/OBJLoader.hpp"
@@ -476,6 +478,22 @@ private:
     std::vector<PendingRipple> m_PendingRipples;
     void BuildPlayPhysics();
     void ClearPlayPhysics(bool restorePositions);
+    // Scripts dos nodes no Play/jogo exportado: cada script roda
+    // com `eu` = node dele e controla ele + todos os descendentes
+    // (script no Cena3D controla a cena inteira). Rodam ao entrar
+    // no Play; fun atualizar(delta) roda todo frame. Ao parar, as
+    // transformacoes voltam como estavam no editor.
+    struct PlayScript {
+        std::shared_ptr<Functions::SceneNode> node;
+        std::unique_ptr<Scripting::ShRuntime> runtime;
+        bool updateFailed = false;
+    };
+    std::vector<PlayScript> m_PlayScripts;
+    std::vector<Functions::NodeTransformSnapshot> m_PlayScriptSnapshot;
+    bool m_PlayScriptsStarted = false;
+    void StartPlayScripts(const std::shared_ptr<Functions::SceneNode>& root);
+    void UpdatePlayScripts(float deltaTime);
+    void StopPlayScripts();
     void StepPlayPhysics(float deltaTime);
     void DrainPendingRipples();
     // Raio da esfera de colisão de um nó (a partir do mesh / escala).

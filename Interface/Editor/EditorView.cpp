@@ -2028,6 +2028,72 @@ void EditorView::TriggerMenuOption(const std::string& option) {
     }
 }
 
+// Scripts hierarquicos: o script de um node controla ele e todos
+// os descendentes (filhos, netos...). Script no Cena3D/Scene3D
+// controla todos os nodes abaixo dele. Pai antes dos filhos.
+void EditorView::StartPlayScripts(
+    const std::shared_ptr<Functions::SceneNode>& root) {
+    StopPlayScripts();
+    m_PlayScriptsStarted = true;
+    if (!root) return;
+    Functions::SnapshotTransforms(root, m_PlayScriptSnapshot);
+    std::vector<std::shared_ptr<Functions::SceneNode>> scriptNodes;
+    Functions::CollectScriptNodes(root, scriptNodes);
+    for (const auto& node : scriptNodes) {
+        std::string source;
+        if (!m_Functions.LoadScriptFile(node->scriptPath, source)) {
+            m_Functions.AddLog("[ERRO] Script nao encontrado: " +
+                               node->scriptPath + " (node " + node->name + ")");
+            continue;
+        }
+        PlayScript play;
+        play.node = node;
+        play.runtime = std::make_unique<Scripting::ShRuntime>();
+        play.runtime->SetOutput([this](const std::string& line) {
+            m_Functions.AddLog("[SCRIPT] " + line);
+        });
+        Functions::InstallNodeScriptBindings(*play.runtime, node);
+        if (!play.runtime->Run(source, node->scriptPath)) {
+            for (const auto& diag : play.runtime->Diagnostics().All())
+                m_Functions.AddLog("[ERRO] " + node->scriptPath + ": " +
+                                   diag.Message);
+        }
+        m_PlayScripts.push_back(std::move(play));
+    }
+    if (!m_PlayScripts.empty()) {
+        m_Functions.AddLog("[INFO] Scripts no Play: " +
+                           std::to_string(m_PlayScripts.size()) + ".");
+    }
+}
+
+void EditorView::UpdatePlayScripts(float deltaTime) {
+    for (auto& play : m_PlayScripts) {
+        if (!play.runtime || play.updateFailed) continue;
+        // atualizar(delta) ou update(delta), se o script definiu.
+        const char* fn = play.runtime->HasGlobal("atualizar")
+                             ? "atualizar"
+                             : (play.runtime->HasGlobal("update")
+                                    ? "update"
+                                    : nullptr);
+        if (!fn) continue;
+        if (!play.runtime->CallGlobal(
+                fn, {Scripting::Value(static_cast<double>(deltaTime))})) {
+            play.updateFailed = true; // nao repetir o erro todo frame
+            for (const auto& diag : play.runtime->Diagnostics().All())
+                m_Functions.AddLog("[ERRO] " + play.node->scriptPath +
+                                   " " + fn + ": " + diag.Message);
+        }
+    }
+}
+
+void EditorView::StopPlayScripts() {
+    if (!m_PlayScriptSnapshot.empty())
+        Functions::RestoreTransforms(m_PlayScriptSnapshot);
+    m_PlayScriptSnapshot.clear();
+    m_PlayScripts.clear();
+    m_PlayScriptsStarted = false;
+}
+
 void EditorView::Update(float deltaTime) {
     m_FrameDeltaTime = std::isfinite(deltaTime) ? std::max(deltaTime, 0.0f) : 0.0f;
 
@@ -2036,13 +2102,19 @@ void EditorView::Update(float deltaTime) {
     // originais voltam (o que acontece no Play não é salvo na cena).
     if (IsPlaying()) {
         auto root = m_Functions.GetRootNode();
+        // Scripts antes da fisica: a posicao que o script define e
+        // de onde o corpo comeca. atualizar() depois da fisica e
+        // da animacao, para o script ter a palavra final no frame.
+        if (!m_PlayScriptsStarted) StartPlayScripts(root);
         if (!m_PlayPhysicsBuilt || m_PlayPhysicsRoot != root) BuildPlayPhysics();
         StepPlayPhysics(deltaTime);
         // Animacoes depois da fisica, senao o corpo sobrescreve a
         // posicao animada. No APK roda mesmo sem autoplay.
         Functions::UpdateAnimations(root, deltaTime, false, m_PlayerMode);
-    } else if (m_PlayPhysicsBuilt) {
-        ClearPlayPhysics(true);
+        UpdatePlayScripts(deltaTime);
+    } else {
+        if (m_PlayPhysicsBuilt) ClearPlayPhysics(true);
+        if (m_PlayScriptsStarted) StopPlayScripts();
     }
 }
 
