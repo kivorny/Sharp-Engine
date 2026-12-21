@@ -12,8 +12,6 @@
 #include <algorithm>
 #include <utility>
 #include <cmath>
-#include <cstring>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -22,7 +20,6 @@
 #include <GLES3/gl3.h>
 #include <android/log.h>
 #include <cstddef>
-#include <unordered_map>
 #else
 #define SHARP_GPU_RENDERER_AVAILABLE 0
 #endif
@@ -30,7 +27,16 @@
 #if SHARP_GPU_RENDERER_AVAILABLE
 #define LOG_TAG "GPURenderer3D"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
-#define LOGW(...) __android_log_print(ANDROID_LOG_WARN,  LOG_TAG, __VA_ARGS__)
+
+namespace {
+// Filtro linear + wrap: mesmo bloco repetido em toda textura criada aqui.
+void SetLinearTextureParams(GLint wrap) {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+}
+} // namespace
 #endif
 
 namespace Sharp::Renderer {
@@ -896,7 +902,7 @@ void main() {
     vec2 rim = 0.5 - abs(grid);
     offset *= smoothstep(0.0, 0.14, min(rim.x, rim.y));
     // Ondulacoes de impacto: deslocam a malha de verdade (a grade tem
-    // 160x160 segmentos, densa o bastante para o anel aparecer em 3D).
+    // 64x64 segmentos, densa o bastante para o anel aparecer em 3D).
     vec2 horizPush = vec2(0.0);
     vec2 radialSlope = vec2(0.0);
     vec2 baseXZ = uPosition.xz + p;
@@ -1471,10 +1477,7 @@ bool GPURenderer3D::EnsureFBO(int width, int height) {
     glGenTextures(1, &m_ColorTex);
     glBindTexture(GL_TEXTURE_2D, m_ColorTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    SetLinearTextureParams(GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
 
     // Depth renderbuffer
@@ -1525,10 +1528,7 @@ bool GPURenderer3D::EnsureShadowMap(GLuint& framebuffer, GLuint& texture,
                  0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
     // LINEAR: profundidade interpolada entre texels (DEPTH24 e
     // filtrável no ES 3.0). NEAREST era o quadrado duro da sombra.
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    SetLinearTextureParams(GL_CLAMP_TO_EDGE);
 
     glGenFramebuffers(1, &framebuffer);
     if (!framebuffer) {
@@ -1571,10 +1571,7 @@ bool GPURenderer3D::EnsureReflectionFBO(int width, int height) {
     glBindTexture(GL_TEXTURE_2D, m_ReflectionTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA,
                  GL_UNSIGNED_BYTE, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    SetLinearTextureParams(GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
     glGenRenderbuffers(1, &m_ReflectionDepth);
     glBindRenderbuffer(GL_RENDERBUFFER, m_ReflectionDepth);
@@ -3118,10 +3115,7 @@ GLuint GPURenderer3D::UploadBillboardTexture(const Texture2D& texture) {
     glBindTexture(GL_TEXTURE_2D, tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, texture.GetWidth(), texture.GetHeight(),
                  0, GL_RGBA, GL_UNSIGNED_BYTE, texture.GetData());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    SetLinearTextureParams(GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
     m_BillboardTextures.emplace(&texture, tex);
     return tex;
@@ -3135,10 +3129,7 @@ GLuint GPURenderer3D::UploadMaterialTexture(const Texture2D& texture) {
     glBindTexture(GL_TEXTURE_2D, tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, texture.GetWidth(), texture.GetHeight(),
                  0, GL_RGBA, GL_UNSIGNED_BYTE, texture.GetData());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    SetLinearTextureParams(GL_REPEAT);
     glBindTexture(GL_TEXTURE_2D, 0);
     m_MaterialTextures.emplace(&texture, tex);
     return tex;
