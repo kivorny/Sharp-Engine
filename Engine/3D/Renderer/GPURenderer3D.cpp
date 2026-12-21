@@ -1317,7 +1317,7 @@ void main() {
     // inclinacao virada para o ceu reflete mais: desenha cada ondinha
     float facet = clamp(0.5 + (slope.x * V.x + slope.y * V.z) * 1.6, 0.0, 1.0);
     float mirror = clamp(fresnel * 1.2 + facet * facet * 0.09 +
-                         planarCoverage * 0.20, 0.0, 0.82);
+                         planarCoverage * 0.20, 0.0, 0.68);
     vec3 color = mix(body, reflTinted, mirror) + fresnel * sunSpec + sunSpec * 0.025;
     // Translucidez na crista contra o sol (subsurface barato).
     float backDot = max(dot(-V, L), 0.0);
@@ -1399,8 +1399,62 @@ void main() {
     color = mix(color, volume, fill * 0.12 * (1.0 - clamp(foam, 0.0, 1.0)));
     float clearShallow = (1.0 - depthMix) * lookDown * (1.0 - fresnel);
     alpha = max(alpha, mix(0.38, 0.94, clamp(depthMix + fill * 0.35, 0.0, 1.0)));
-    alpha = clamp(alpha - clearShallow * 0.30 * (1.0 - foam), 0.22, 1.0);
+    alpha = clamp(alpha - clearShallow * 0.30 * (1.0 - foam), 0.45, 1.0);
     fragColor = vec4(color, alpha);
+}
+)GLSL";
+
+
+// Fallback simples: se o shader completo nao compilar/linkar no driver
+// do aparelho, a agua continua visivel (cor + ondulacao basica) em vez
+// de sumir silenciosamente da cena.
+static const char* kWaterFallbackVert = R"GLSL(#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aPosition;
+uniform mat4 uVP;
+uniform vec3 uPosition;
+uniform vec2 uSize;
+uniform float uDepth;
+uniform float uWaveHeight;
+uniform float uTime;
+out vec3 vWorldPos;
+out vec2 vPlaneUv;
+out float vCrest;
+out vec3 vNormal;
+out float vSide;
+void main() {
+    bool isBottom = aPosition.x > 2.0;
+    bool isFloor = aPosition.x > 6.0;
+    vec2 grid = isBottom ? aPosition - vec2(isFloor ? 8.0 : 4.0, 0.0) : aPosition;
+    vec2 p = grid * uSize;
+    float depth = uDepth > 0.0 ? uDepth : 2.0;
+    float wave = isBottom ? -depth
+        : sin(p.x * 1.7 + uTime * 1.6) * cos(p.y * 1.4 - uTime * 1.2) * uWaveHeight * 0.35;
+    vec3 worldPos = uPosition + vec3(p.x, wave, p.y);
+    vWorldPos = worldPos;
+    vPlaneUv = grid + 0.5;
+    vCrest = 0.5;
+    vNormal = vec3(0.0, 1.0, 0.0);
+    vSide = isFloor ? 2.0 : (isBottom ? 1.0 : 0.0);
+    gl_Position = uVP * vec4(worldPos, 1.0);
+}
+)GLSL";
+static const char* kWaterFallbackFrag = R"GLSL(#version 300 es
+precision highp float;
+uniform vec4 uShallowColor;
+uniform vec4 uDeepColor;
+uniform float uTime;
+in vec3 vWorldPos;
+in vec2 vPlaneUv;
+in float vCrest;
+in vec3 vNormal;
+in float vSide;
+out vec4 fragColor;
+void main() {
+    float ripple = 0.5 + 0.5 * sin(vWorldPos.x * 3.1 + uTime * 1.8)
+                         * sin(vWorldPos.z * 2.7 - uTime * 1.4);
+    vec3 color = mix(uDeepColor.rgb, uShallowColor.rgb, 0.35 + 0.45 * ripple);
+    fragColor = vec4(color, vSide > 0.001 ? 0.85 : 0.78);
 }
 )GLSL";
 
@@ -1837,7 +1891,14 @@ bool GPURenderer3D::CompileShaders() {
         m_WaterProg = LinkProgram(v, f);
         if (v) glDeleteShader(v);
         if (f) glDeleteShader(f);
-        if (!m_WaterProg) LOGE("Water shader falhou; cena segue sem agua");
+        if (!m_WaterProg) {
+            LOGE("Water shader falhou; usando fallback visivel");
+            GLuint fv = CompileShader(GL_VERTEX_SHADER, kWaterFallbackVert);
+            GLuint ff = CompileShader(GL_FRAGMENT_SHADER, kWaterFallbackFrag);
+            m_WaterProg = LinkProgram(fv, ff);
+            if (fv) glDeleteShader(fv);
+            if (ff) glDeleteShader(ff);
+        }
         m_wVP = glGetUniformLocation(m_WaterProg, "uVP");
         m_wPosition = glGetUniformLocation(m_WaterProg, "uPosition");
         m_wSize = glGetUniformLocation(m_WaterProg, "uSize");
@@ -2531,6 +2592,9 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     glGetIntegerv(GL_BLEND_DST_ALPHA, &blendDstAlpha);
     glEnable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
+    // Superficie/laterais visiveis dos dois lados: estado de cull de
+    // passe anterior (reflexo/sombra) nao pode apagar a agua.
+    glDisable(GL_CULL_FACE);
     glDepthFunc(GL_LEQUAL);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
@@ -2562,6 +2626,8 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
         glDrawElements(GL_TRIANGLES, m_WaterIndexCount, GL_UNSIGNED_SHORT, nullptr);
     }
     glBindVertexArray(0);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
     glDepthMask(depthMaskWasEnabled);
     glDepthFunc(static_cast<GLenum>(depthFunc));
     if (depthTestWasEnabled == GL_FALSE) glDisable(GL_DEPTH_TEST);
