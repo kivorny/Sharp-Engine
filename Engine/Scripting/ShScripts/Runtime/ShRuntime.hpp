@@ -26,6 +26,15 @@ public:
     void DefineNative(std::string name, int arity,
                       std::function<Value(const std::vector<Value>&)> function);
     Value GetGlobal(const std::string& name) const;
+    // Global que nao e funcao (ex.: o objeto `eu` do node dono do
+    // script). DefineNative cobre so funcoes nativas.
+    void SetGlobal(std::string name, Value value);
+    bool HasGlobal(const std::string& name) const;
+    // Chama uma funcao global do script (ex.: atualizar(delta) a
+    // cada frame). Retorna false se ela nao existe ou deu erro
+    // (o erro fica em Diagnostics()).
+    bool CallGlobal(const std::string& name,
+                    const std::vector<Value>& arguments);
     void SetOutput(Output output);
     void Emit(const std::string& text) const { m_output(text); }
     const DiagnosticEngine& Diagnostics() const noexcept { return m_diagnostics; }

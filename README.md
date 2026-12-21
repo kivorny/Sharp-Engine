@@ -87,6 +87,39 @@ O editor mantém o layout simples de sempre, com as cores da nova identidade:
 - **Play** para testar o jogo dentro do editor, com joysticks de teste. Os
   joysticks são só do teste no editor: **não vão no jogo exportado**.
 
+### Scripts controlam a hierarquia
+
+O script conectado a um node controla **ele e todos os descendentes dele**:
+filhos, filhos dos filhos e assim por diante. Um script no **Cena3D/Scene3D**
+controla todos os nodes abaixo dele. Não há acesso para cima (pai): cada
+script manda só na sua subárvore. Os scripts rodam ao entrar no Play e no
+jogo exportado; ao parar o Play no editor, as transformações voltam como
+estavam.
+
+```shscripts
+eu.definirPosicao(0, 2, 0)               // o próprio node
+var braco = filho("Braco")               // filho direto
+var mao = descendente("Braco/Mao")       // caminho de filhos
+var pe = descendente("Pe")               // busca recursiva
+mao.mover(0, 0.5, 0)
+print(mao.posicao()[1], mao.nome())
+pe.esconder()
+var todos = descendentes()               // todos abaixo de eu
+for (var i = 0; i < len(todos); i = i + 1) { todos[i].mostrar(); }
+
+fun atualizar(delta) {                   // roda todo frame
+    descendente("Mao").girar(0, 90 * delta, 0)
+}
+```
+
+Métodos de cada node: `nome()`, `tipo()`, `posicao()` /
+`definirPosicao(x, y, z)` / `mover(dx, dy, dz)`, `rotacao()` /
+`definirRotacao(x, y, z)` / `girar(dx, dy, dz)`, `escala()` /
+`definirEscala(x, y, z)`, `visivel()` / `definirVisivel(v)` / `mostrar()` /
+`esconder()`, `cor()` / `definirCor(r, g, b)`, `filho(nome)`,
+`descendente(nome ou caminho)`, `filhos()` e `descendentes()`. Também há
+aliases em inglês (`child`, `descendant`, `setPosition`, `update` etc.).
+
 ### Nodes
 
 Entre os nodes disponíveis estão:

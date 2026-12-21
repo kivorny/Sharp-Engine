@@ -5,6 +5,7 @@
 #include "Engine/Scripting/ShScripts/Export/CodeGen/ScriptCodeGen.hpp"
 #include "Engine/Scripting/ShScripts/Lexer/Lexer.hpp"
 #include "Engine/Scripting/ShScripts/Parser/Parser.hpp"
+#include "Functions/Editor/ScriptNodeBindings.hpp"
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -363,6 +364,73 @@ void TestCppTranspiler() {
     Check(!invalidName.Success, "invalid C++ function identifiers are rejected");
 }
 
+// Script controla o node + todos os descendentes (Cena3D = tudo).
+void TestNodeHierarchyBindings() {
+    using namespace Sharp::Functions;
+    auto cena = std::make_shared<SceneNode>(1, "Cena3D", "Cena3D");
+    auto corpo = std::make_shared<SceneNode>(2, "Corpo", "Node3D");
+    auto braco = std::make_shared<SceneNode>(3, "Braco", "Node3D");
+    auto mao = std::make_shared<SceneNode>(4, "Mao", "Node3D");
+    auto pe = std::make_shared<SceneNode>(5, "Pe", "Node3D");
+    cena->AddChild(corpo);
+    corpo->AddChild(braco);
+    braco->AddChild(mao);
+    corpo->AddChild(pe);
+    cena->scriptPath = "Scripts/Cena.shscripts";
+
+    std::vector<std::shared_ptr<SceneNode>> scripts;
+    CollectScriptNodes(cena, scripts);
+    Check(scripts.size() == 1 && scripts[0] == cena,
+          "script nodes collected parent-first");
+
+    std::vector<NodeTransformSnapshot> snapshot;
+    SnapshotTransforms(cena, snapshot);
+
+    Sharp::Scripting::ShRuntime runtime;
+    std::vector<std::string> output;
+    runtime.SetOutput([&output](const std::string& line) {
+        output.push_back(line);
+    });
+    InstallNodeScriptBindings(runtime, cena);
+    Check(runtime.Run(R"(
+        eu.definirPosicao(0, 1, 0);
+        var m = descendente("Corpo/Braco/Mao");
+        m.definirPosicao(1, 2, 3);
+        m.mover(0, 0.5, 0);
+        descendente("Pe").esconder();
+        filho("Corpo").girar(0, 90, 0);
+        print(eu.nome(), m.nome(), m.posicao()[1],
+              descendente("Pe").visivel());
+        print(len(descendentes()), len(filhos()));
+        fun atualizar(delta) { descendente("Mao").mover(delta, 0, 0); }
+    )", "Scripts/Cena.shscripts"),
+          "hierarchy script runs from Cena3D");
+    Check(cena->position[1] == 1.0f && mao->position[1] == 2.5f &&
+              !pe->visible && corpo->rotation[1] == 90.0f,
+          "script controls self, grandchildren and great-grandchildren");
+    Check(output.size() == 2 && output[0] == "Cena3D Mao 2.5 false" &&
+              output[1] == "4 1",
+          "descendentes()/filhos() list the whole subtree");
+    Check(runtime.CallGlobal(
+              "atualizar", {Sharp::Scripting::Value(0.25)}) &&
+              mao->position[0] == 1.25f,
+          "atualizar(delta) is callable per frame");
+    Check(!runtime.CallGlobal("naoExiste", {}),
+          "missing optional function is not an error");
+
+    // Escopo: script do Corpo nao alcanca o pai (Cena3D).
+    Sharp::Scripting::ShRuntime childRuntime;
+    InstallNodeScriptBindings(childRuntime, corpo);
+    Check(!childRuntime.Run("descendente(\"Cena3D\").mostrar();",
+                            "Scripts/Corpo.shscripts"),
+          "script cannot reach nodes above its owner");
+
+    RestoreTransforms(snapshot);
+    Check(mao->position[0] == 0.0f && pe->visible &&
+              corpo->rotation[1] == 0.0f,
+          "snapshot restores transforms after Play");
+}
+
 } // namespace
 
 int main() {
@@ -375,6 +443,7 @@ int main() {
     TestCppEmitter();
     TestLexerAndPrinter();
     TestCppTranspiler();
+    TestNodeHierarchyBindings();
     if (failures != 0) {
         std::cerr << failures << " ShScripts test(s) failed\n";
         return 1;

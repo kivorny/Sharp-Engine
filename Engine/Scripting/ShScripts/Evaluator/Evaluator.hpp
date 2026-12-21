@@ -29,6 +29,12 @@ public:
 
     void Interpret(const std::vector<std::unique_ptr<Stmt>>& statements);
     Value Evaluate(Expr& expression);
+    // Chama um valor chamavel (funcao do script ou nativa) de fora
+    // do interpretador - e assim que a Engine roda o atualizar(delta)
+    // de cada script a cada frame do Play.
+    Value CallValue(const Value& callee,
+                    const std::vector<Value>& arguments,
+                    const SourceLocation& location);
 
     void VisitLiteralExpr(LiteralExpr&) override;
     void VisitVariableExpr(VariableExpr&) override;

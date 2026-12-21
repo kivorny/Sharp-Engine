@@ -176,6 +176,34 @@ void Evaluator::ExecuteBlock(const std::vector<std::unique_ptr<Stmt>>& statement
     m_environment = std::move(previous);
 }
 
+Value Evaluator::CallValue(const Value& callee,
+                           const std::vector<Value>& arguments,
+                           const SourceLocation& location) {
+    if (callee.IsFunction())
+        return CallFunction(callee.AsFunction(), arguments, location);
+    if (callee.IsNativeFunction()) {
+        auto function = callee.AsNativeFunction();
+        if (!function || !function->Call)
+            throw RuntimeError(location, "função nativa inválida");
+        if (function->Arity >= 0 &&
+            arguments.size() != static_cast<std::size_t>(function->Arity))
+            throw RuntimeError(location, "a função '" + function->Name +
+                               "' espera " + std::to_string(function->Arity) +
+                               " argumento(s)");
+        try {
+            return function->Call(arguments);
+        } catch (const RuntimeError&) {
+            throw;
+        } catch (const std::exception& error) {
+            throw RuntimeError(location, "erro na função nativa '" +
+                               function->Name + "': " + error.what());
+        }
+    }
+    throw RuntimeError(location, "valor do tipo " +
+                       std::string(callee.TypeName()) +
+                       " não pode ser chamado");
+}
+
 Value Evaluator::CallFunction(const std::shared_ptr<ScriptFunction>& function,
                               const std::vector<Value>& arguments,
                               const SourceLocation& location) {
