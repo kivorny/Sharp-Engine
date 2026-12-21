@@ -144,7 +144,7 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     // com um node destes selecionado.
     float animDuration = 5.0f; // segundos
     bool animLoop = true;
-    bool animAutoplay = false;
+    bool animAutoplay = true;
     std::vector<AnimKeyframe> animKeyframes; // ordenados por time
     // Estado de execucao (nao salva): tempo atual no Play/jogo.
     float animRuntimeTime = 0.0f;
@@ -243,12 +243,13 @@ inline void ApplyAnimationAt(const std::shared_ptr<SceneNode>& anim, float t) {
 // Avanca todas as animacoes autoplay da arvore (Play e jogo
 // exportado). Chamar uma vez ao entrar no Play com reset=true.
 inline void UpdateAnimations(const std::shared_ptr<SceneNode>& node,
-                             float deltaTime, bool reset) {
+                             float deltaTime, bool reset,
+                             bool forceAutoplay = false) {
     if (!node) return;
     if (node->type == "Animacao" && !node->animKeyframes.empty()) {
         if (reset) {
             node->animRuntimeTime = 0.0f;
-            node->animRuntimePlaying = node->animAutoplay;
+            node->animRuntimePlaying = node->animAutoplay || forceAutoplay;
             if (node->animRuntimePlaying) ApplyAnimationAt(node, 0.0f);
         } else if (node->animRuntimePlaying) {
             const float duration = std::max(node->animDuration, 0.01f);
@@ -265,7 +266,7 @@ inline void UpdateAnimations(const std::shared_ptr<SceneNode>& node,
             ApplyAnimationAt(node, node->animRuntimeTime);
         }
     }
-    for (const auto& child : node->children) UpdateAnimations(child, deltaTime, reset);
+    for (const auto& child : node->children) UpdateAnimations(child, deltaTime, reset, forceAutoplay);
 }
 
 } // namespace Sharp::Functions
