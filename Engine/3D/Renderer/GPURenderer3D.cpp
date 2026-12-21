@@ -110,6 +110,7 @@ void GPURenderer3D::ClearWaterRipples() noexcept {}
 void GPURenderer3D::SetWaterBodies(const float*, int) noexcept {}
 void GPURenderer3D::SetWaterBodyFoam(const float*, int) noexcept {}
 void GPURenderer3D::SetWaterDepth(float) noexcept {}
+void GPURenderer3D::SetWaterEffects(int, bool, bool) noexcept {}
 bool GPURenderer3D::BeginPlanarReflection(float, const Camera3D&, Camera3D&, float) { return false; }
 void GPURenderer3D::EndPlanarReflection() {}
 int GPURenderer3D::GetWaterRippleCount(float) const noexcept { return 0; }
@@ -273,6 +274,50 @@ float aces(float x) {
     x = max(0.0, x);
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
+
+uniform highp int uWaterFx;
+uniform float uWaterCaustics;
+uniform float uWaterTime;
+uniform vec3 uWaterBoxMin;
+uniform vec3 uWaterBoxMax;
+uniform vec3 uWaterWave;
+uniform vec3 uWaterDeep;
+uniform vec3 uWaterShallow;
+// Luz focada pelas ondas (mesmo bloco no shader dos objetos e no da agua).
+// wave = velocidade, escala, altura das ondas do no de agua.
+float wlHash(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+float wlNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(wlHash(i), wlHash(i + vec2(1.0, 0.0)), f.x),
+               mix(wlHash(i + vec2(0.0, 1.0)), wlHash(i + vec2(1.0)), f.x), f.y);
+}
+float waterLight(vec2 xz, float t, vec3 wave, float sharp) {
+    // Inclinacao das ondas reais entorta o padrao: a luz anda com a agua.
+    vec2 slope = vec2(0.0);
+    vec4 w[3] = vec4[3](vec4(0.95, -0.55, 4.1, 1.15), vec4(-0.80, 0.35, 2.7, 1.21),
+                        vec4(0.20, -1.00, 1.8, 1.33));
+    for (int i = 0; i < 3; ++i) {
+        float k = 6.2831853 * max(wave.y, 0.05) / w[i].z;
+        vec2 d = normalize(w[i].xy);
+        float c = sqrt(9.8 / k) * wave.x * 0.85 * w[i].w;
+        slope += d * cos(k * (dot(d, xz) - c * t));
+    }
+    vec2 q = xz + slope * (0.08 + 0.35 * clamp(wave.z, 0.0, 1.0));
+    float a = wlNoise(q * 1.5 + vec2(t * 0.45, t * 0.2) * wave.x);
+    float b = wlNoise(q * 2.3 - vec2(t * 0.25, t * 0.5) * wave.x);
+    return pow(clamp(1.0 - abs(a + b - 1.0), 0.0, 1.0), sharp);
+}
+// Absorcao por canal (Beer-Lambert): o vermelho some primeiro.
+vec3 waterAbsorb(vec3 deep) {
+    vec3 hue = deep / max(max(deep.r, max(deep.g, deep.b)), 0.05);
+    return vec3(0.045) + (vec3(1.0) - hue) * 0.22;
+}
+
 
 float shadowVisibility(vec4 shadowCoord, sampler2D shadowMap,
                       vec3 normal, vec3 lightDirection) {
@@ -447,6 +492,29 @@ void main() {
         emissive += texture(uEmissiveMap, texUV).rgb * uEmissive;
     }
     vec3 lit = ambient + direct + fill + rim + pointLight + emissive;
+
+    // Dentro do bloco de agua: caustics, escurecimento com a profundidade
+    // e, com a camera mergulhada, a agua entre o olho e o objeto.
+    if (uWaterFx > 0 && all(greaterThan(vWorldPos, uWaterBoxMin)) &&
+        all(lessThan(vWorldPos, uWaterBoxMax))) {
+        float below = uWaterBoxMax.y - vWorldPos.y;
+        vec3 sun = L; // L aponta para o sol neste shader
+        vec3 k = waterAbsorb(uWaterDeep);
+        float day = smoothstep(-0.05, 0.25, sun.y);
+        lit *= exp(-k * below * 0.5);
+        if (uWaterCaustics > 0.5) {
+            vec2 top = vWorldPos.xz + sun.xz / max(sun.y, 0.35) * below;
+            float c = waterLight(top, uWaterTime, uWaterWave, max(8.0 - below, 3.0));
+            lit += (base.rgb * 0.7 + 0.08) * uLightColor * c * day * exp(-below * 0.22) *
+                   smoothstep(0.0, 0.25, below) * (0.35 + 0.65 * max(N.y, 0.0));
+        }
+        if (all(greaterThan(uCameraPos, uWaterBoxMin)) && all(lessThan(uCameraPos, uWaterBoxMax))) {
+            vec3 t = exp(-k * length(uCameraPos - vWorldPos));
+            vec3 fogColor = mix(uWaterDeep, uWaterShallow, 0.35) * mix(0.25, 0.9, day) *
+                            exp(-k * (uWaterBoxMax.y - uCameraPos.y) * 0.4);
+            lit = lit * t + fogColor * (vec3(1.0) - t);
+        }
+    }
 
     // Fog
     if (uFogEnabled != 0) {
@@ -925,9 +993,11 @@ void main() {
 )GLSL";
 
 static const char* kWaterFrag = R"GLSL(#version 300 es
-// highp igual ao vertex: mediump misturado com varyings/uniforms
-// highp quebra o link em alguns drivers Mali e derrubava o Begin
-// inteiro (viewport preta, sem ceu). Os cortes de custo ficam.
+// highp igual ao vertex (uniforms/varyings compartilhados precisam da
+// mesma precisao nos dois estagios). O qualificador de precisao vem
+// depois do de armazenamento e antes do tipo; a ordem invertida e
+// erro de sintaxe em driver estrito (Mali) e jogava a agua no fallback
+// quadriculado. Como o padrao aqui ja e highp, ele e omitido.
 precision highp float;
 uniform vec4 uShallowColor;
 uniform vec4 uDeepColor;
@@ -937,41 +1007,41 @@ uniform vec3 uLightDir;
 uniform vec3 uLightColor;
 uniform vec3 uCameraPos;
 uniform float uSpecularIntensity;
-highp uniform vec2 uSize;
-highp uniform vec3 uPosition;
-highp uniform float uWaveSpeed;
-highp uniform float uWaveHeight;
-highp uniform float uWaveScale;
-highp uniform float uChoppiness;
-highp uniform float uTime;
-highp uniform vec2 uFlow;
+uniform vec2 uSize;
+uniform vec3 uPosition;
+uniform float uWaveSpeed;
+uniform float uWaveHeight;
+uniform float uWaveScale;
+uniform float uChoppiness;
+uniform float uTime;
+uniform vec2 uFlow;
 uniform float uFoamIntensity;
-highp uniform vec4 uRipples[8];
+uniform vec4 uRipples[8];
 uniform highp int uRippleCount;
 // Objetos na agua: xyz = centro, w = raio.
 uniform vec4 uBodies[4];
 uniform highp int uBodyCount;
 uniform float uBodyFoam[4];
-highp in vec3 vWorldPos;
-highp in vec2 vPlaneUv;
-highp in float vCrest;
-highp in vec3 vNormal;
-highp in float vSide;
+in vec3 vWorldPos;
+in vec2 vPlaneUv;
+in float vCrest;
+in vec3 vNormal;
+in float vSide;
 out vec4 fragColor;
-highp uniform float uDepth;
+uniform float uDepth;
 // Reflexo planar dos objetos (textura da cena espelhada).
-uniform sampler2D uReflectionTex;
-highp uniform mat4 uReflectionVP;
+uniform mediump sampler2D uReflectionTex;
+uniform mat4 uReflectionVP;
 uniform int uReflectionEnabled;
 
-float hash12(highp vec2 p) {
+float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
     return fract((p3.x + p3.y) * p3.z);
 }
 
-float vnoise(highp vec2 p) {
-    highp vec2 i = floor(p), f = fract(p);
+float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     float a = hash12(i), b = hash12(i + vec2(1.0, 0.0));
     float c = hash12(i + vec2(0.0, 1.0)), d = hash12(i + vec2(1.0, 1.0));
@@ -983,8 +1053,8 @@ float vnoise(highp vec2 p) {
 
 
 // Ruido com derivada analitica: relevo organico, sem grade nem listras.
-vec3 noiseD(highp vec2 p) {
-    highp vec2 i = floor(p), f = fract(p);
+vec3 noiseD(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f);
     float a = hash12(i), b = hash12(i + vec2(1.0, 0.0));
     float c = hash12(i + vec2(0.0, 1.0)), d = hash12(i + vec2(1.0, 1.0));
@@ -995,7 +1065,7 @@ vec3 noiseD(highp vec2 p) {
 
 // Ondinhas em 4 camadas correndo em direcoes diferentes. Cada camada
 // some quando fica menor que o pixel (sem serrilhado ao longe).
-vec2 detailSlope(highp vec2 p, highp float t, float detail) {
+vec2 detailSlope(vec2 p, float t, float detail) {
     vec2 slope = vec2(0.0);
     float footprint = max(length(fwidth(p)), 1e-4);
     float freq = 0.75 * uWaveScale;
@@ -1059,6 +1129,74 @@ float fresnelFast(float cosTi) {
     return f0 + (1.0 - f0) * m2 * m2 * m;
 }
 
+uniform highp int uFx;       // 0 desligado, 1 baixa, 2 media, 3 alta
+uniform float uRays;
+uniform float uCaustics;
+// Luz focada pelas ondas (mesmo bloco no shader dos objetos e no da agua).
+// wave = velocidade, escala, altura das ondas do no de agua.
+float wlHash(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+float wlNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(wlHash(i), wlHash(i + vec2(1.0, 0.0)), f.x),
+               mix(wlHash(i + vec2(0.0, 1.0)), wlHash(i + vec2(1.0)), f.x), f.y);
+}
+float waterLight(vec2 xz, float t, vec3 wave, float sharp) {
+    // Inclinacao das ondas reais entorta o padrao: a luz anda com a agua.
+    vec2 slope = vec2(0.0);
+    vec4 w[3] = vec4[3](vec4(0.95, -0.55, 4.1, 1.15), vec4(-0.80, 0.35, 2.7, 1.21),
+                        vec4(0.20, -1.00, 1.8, 1.33));
+    for (int i = 0; i < 3; ++i) {
+        float k = 6.2831853 * max(wave.y, 0.05) / w[i].z;
+        vec2 d = normalize(w[i].xy);
+        float c = sqrt(9.8 / k) * wave.x * 0.85 * w[i].w;
+        slope += d * cos(k * (dot(d, xz) - c * t));
+    }
+    vec2 q = xz + slope * (0.08 + 0.35 * clamp(wave.z, 0.0, 1.0));
+    float a = wlNoise(q * 1.5 + vec2(t * 0.45, t * 0.2) * wave.x);
+    float b = wlNoise(q * 2.3 - vec2(t * 0.25, t * 0.5) * wave.x);
+    return pow(clamp(1.0 - abs(a + b - 1.0), 0.0, 1.0), sharp);
+}
+// Absorcao por canal (Beer-Lambert): o vermelho some primeiro.
+vec3 waterAbsorb(vec3 deep) {
+    vec3 hue = deep / max(max(deep.r, max(deep.g, deep.b)), 0.05);
+    return vec3(0.045) + (vec3(1.0) - hue) * 0.22;
+}
+
+// Raios de sol: caminha pelo trecho de olhar dentro d'agua e, em cada passo,
+// sobe na direcao do sol ate a superficie para ver a luz que as ondas deixam
+// passar ali. Os feixes se curvam e tremem junto com a agua.
+float sunShafts(vec3 rd, float len) {
+    vec3 sun = normalize(uLightDir);
+    if (uRays < 0.5 || uFx <= 0 || sun.y <= 0.02) return 0.0;
+    int steps = uFx == 1 ? 5 : (uFx == 2 ? 8 : 14);
+    float reach = min(len, 14.0);
+    float stepLen = reach / float(steps);
+    float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec3 wave = vec3(uWaveSpeed, uWaveScale, uWaveHeight);
+    float sum = 0.0;
+    for (int i = 0; i < 14; ++i) {
+        if (i >= steps) break;
+        float dist = (float(i) + dither) * stepLen;
+        vec3 q = uCameraPos + rd * dist;
+        float below = max(uPosition.y - q.y, 0.0);
+        vec2 top = q.xz + sun.xz / max(sun.y, 0.35) * below;
+        sum += waterLight(top * 0.6, uTime, wave, 5.0) * exp(-below * 0.22 - dist * 0.07);
+    }
+    // espalhamento para a frente: mais forte olhando contra o sol
+    float g = 0.45;
+    float mu = dot(rd, sun);
+    float phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5);
+    // compressao suave: nunca estoura em branco, mesmo olhando para o sol
+    float shafts = sum * stepLen * (0.05 + phase * 0.03);
+    return (1.0 - exp(-shafts * 1.6)) * 0.7 * smoothstep(0.02, 0.3, sun.y);
+}
+
+
 void main() {
     // Quanto de agua o olhar atravessa dentro do bloco: e isso que faz o
     // bloco parecer cheio, e nao uma casca.
@@ -1074,9 +1212,25 @@ void main() {
     float dayLight = mix(0.25, 1.0, smoothstep(-0.1, 0.1, uLightDir.y));
     vec3 volume = mix(uShallowColor.rgb, uDeepColor.rgb, 0.35 + 0.4 * fill) * dayLight;
     if (inside) {
+        vec3 k = waterAbsorb(uDeepColor.rgb);
+        // quanto mais fundo a camera, menos luz chega
+        float camDepth = max(uPosition.y - uCameraPos.y, 0.0);
+        vec3 dim = uFx > 0 ? exp(-k * camDepth * 0.4) : vec3(1.0);
+        vec3 sunTint = uLightColor * vec3(0.45, 0.8, 0.9);
+        vec3 wave = vec3(uWaveSpeed, uWaveScale, uWaveHeight);
         if (vSide > 0.001) {
             // paredes e fundo vistos por dentro: azul que fecha com a distancia
-            fragColor = vec4(volume, clamp(0.35 + 0.55 * fill, 0.0, 0.9));
+            vec3 deep = volume * dim * mix(0.6, 1.3, clamp(rd.y + 0.5, 0.0, 1.0));
+            if (uFx > 0 && uCaustics > 0.5) {
+                float below = max(uPosition.y - vWorldPos.y, 0.0);
+                vec3 sun = normalize(uLightDir);
+                vec2 top = vWorldPos.xz + sun.xz / max(sun.y, 0.35) * below;
+                float c = waterLight(top, uTime, wave, max(8.0 - below, 3.0));
+                float facing = vSide > 1.5 ? 1.0 : 0.45;
+                deep += sunTint * c * facing * dayLight * exp(-below * 0.22 - thickness * 0.09) * 0.7;
+            }
+            deep += sunTint * sunShafts(rd, thickness);
+            fragColor = vec4(deep, clamp(0.35 + 0.55 * fill, 0.0, 0.92));
             return;
         }
         // Olhando para cima: o ceu aparece atraves da superficie, tingido de
@@ -1091,6 +1245,14 @@ void main() {
         float sun = pow(max(dot(look, normalize(uLightDir)), 0.0), 90.0);
         vec3 under = mix(blue * (0.85 + 0.5 * ripple.x), sky, window) + uLightColor * sun * 0.8 * dayLight;
         float a = mix(0.82, 0.38, window) + 0.12 * fill;
+        if (uFx > 0) {
+            // absorcao no caminho ate a superficie + luz espalhada
+            vec3 t = exp(-k * thickness);
+            under = under * mix(vec3(1.0), t, 0.6) * dim + blue * 0.35 * (vec3(1.0) - t);
+            // a superficie vista por baixo cintila com as ondas que passam
+            under += sunTint * waterLight(p2, uTime, wave, 6.0) * window * 0.18 * dayLight;
+        }
+        under += sunTint * sunShafts(rd, thickness);
         fragColor = vec4(under, clamp(a, 0.0, 0.92));
         return;
     }
@@ -1416,25 +1578,52 @@ uniform vec3 uPosition;
 uniform vec2 uSize;
 uniform float uDepth;
 uniform float uWaveHeight;
+uniform float uWaveScale;
 uniform float uTime;
+uniform vec2 uFlow;
 out vec3 vWorldPos;
 out vec2 vPlaneUv;
 out float vCrest;
 out vec3 vNormal;
 out float vSide;
+
+// Soma de ondas direcionais suaves (nunca sin(x)*sin(z), que vira
+// tabuleiro de xadrez). Devolve altura e gradiente analitico.
+float fallbackWave(vec2 p, out vec2 grad) {
+    float scale = max(uWaveScale, 0.05);
+    float t = uTime;
+    vec2 q = p - uFlow * t * 0.02;
+    vec2 d1 = normalize(vec2(1.0, 0.25));
+    vec2 d2 = normalize(vec2(0.70, 0.80));
+    vec2 d3 = normalize(vec2(-0.35, 1.0));
+    float k1 = 0.45 * scale, k2 = 0.80 * scale, k3 = 1.35 * scale;
+    float a1 = 0.45, a2 = 0.28, a3 = 0.14;
+    float p1 = dot(d1, q) * k1 - t * 0.9;
+    float p2 = dot(d2, q) * k2 - t * 1.25;
+    float p3 = dot(d3, q) * k3 - t * 1.7;
+    grad = d1 * (a1 * k1 * cos(p1)) + d2 * (a2 * k2 * cos(p2)) +
+           d3 * (a3 * k3 * cos(p3));
+    return a1 * sin(p1) + a2 * sin(p2) + a3 * sin(p3);
+}
+
 void main() {
     bool isBottom = aPosition.x > 2.0;
     bool isFloor = aPosition.x > 6.0;
     vec2 grid = isBottom ? aPosition - vec2(isFloor ? 8.0 : 4.0, 0.0) : aPosition;
     vec2 p = grid * uSize;
     float depth = uDepth > 0.0 ? uDepth : 2.0;
-    float wave = isBottom ? -depth
-        : sin(p.x * 1.7 + uTime * 1.6) * cos(p.y * 1.4 - uTime * 1.2) * uWaveHeight * 0.35;
-    vec3 worldPos = uPosition + vec3(p.x, wave, p.y);
+    vec2 grad = vec2(0.0);
+    float wave = fallbackWave(uPosition.xz + p, grad) * uWaveHeight * 0.55;
+    vec2 rim = 0.5 - abs(grid);
+    float edge = smoothstep(0.0, 0.14, min(rim.x, rim.y));
+    wave *= edge;
+    grad *= uWaveHeight * 0.55 * edge;
+    vec3 worldPos = uPosition + vec3(p.x, isBottom ? -depth : wave, p.y);
     vWorldPos = worldPos;
     vPlaneUv = grid + 0.5;
-    vCrest = 0.5;
-    vNormal = vec3(0.0, 1.0, 0.0);
+    vCrest = clamp(wave / max(uWaveHeight, 0.0001) * 0.9 + 0.35, 0.0, 1.0);
+    vNormal = isBottom ? vec3(0.0, 1.0, 0.0)
+                       : normalize(vec3(-grad.x, 1.0, -grad.y));
     vSide = isFloor ? 2.0 : (isBottom ? 1.0 : 0.0);
     gl_Position = uVP * vec4(worldPos, 1.0);
 }
@@ -1443,18 +1632,74 @@ static const char* kWaterFallbackFrag = R"GLSL(#version 300 es
 precision highp float;
 uniform vec4 uShallowColor;
 uniform vec4 uDeepColor;
+uniform vec4 uSkyHorizonColor;
+uniform vec4 uSkyZenithColor;
+uniform vec3 uLightDir;
+uniform vec3 uLightColor;
+uniform vec3 uCameraPos;
+uniform vec2 uSize;
 uniform float uTime;
+uniform vec2 uFlow;
+uniform float uFoamIntensity;
 in vec3 vWorldPos;
 in vec2 vPlaneUv;
 in float vCrest;
 in vec3 vNormal;
 in float vSide;
 out vec4 fragColor;
+
+float fbHash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float fbNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = fbHash(i), b = fbHash(i + vec2(1.0, 0.0));
+    float c = fbHash(i + vec2(0.0, 1.0)), d = fbHash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 void main() {
-    float ripple = 0.5 + 0.5 * sin(vWorldPos.x * 3.1 + uTime * 1.8)
-                         * sin(vWorldPos.z * 2.7 - uTime * 1.4);
-    vec3 color = mix(uDeepColor.rgb, uShallowColor.rgb, 0.35 + 0.45 * ripple);
-    fragColor = vec4(color, vSide > 0.001 ? 0.85 : 0.78);
+    vec3 V = normalize(uCameraPos - vWorldPos);
+    vec3 L = length(uLightDir) > 0.0001 ? normalize(uLightDir)
+                                        : vec3(0.35, 0.62, 0.42);
+    float day = mix(0.25, 1.0, smoothstep(-0.1, 0.1, L.y));
+    vec2 p = vWorldPos.xz - uFlow * uTime * 0.025;
+    float n1 = fbNoise(p * 0.55 + vec2(uTime * 0.10, uTime * 0.06));
+    float n2 = fbNoise(p * 1.65 + vec2(-uTime * 0.16, uTime * 0.11));
+    vec2 slope = vec2(n1 - 0.5, n2 - 0.5) * 0.35;
+    vec3 N = normalize(normalize(vNormal) + vec3(-slope.x, 0.0, -slope.y));
+    float edgeDist = min(min(vPlaneUv.x, 1.0 - vPlaneUv.x),
+                         min(vPlaneUv.y, 1.0 - vPlaneUv.y));
+    float shore = 1.0 - smoothstep(0.0, 0.08, edgeDist);
+    vec3 body = mix(uDeepColor.rgb, uShallowColor.rgb,
+                    clamp(0.25 + 0.45 * n1 + 0.30 * vCrest + 0.25 * shore,
+                          0.0, 1.0));
+    body *= (0.55 + 0.55 * clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0)) * day;
+    vec3 R = reflect(-V, N);
+    R.y = abs(R.y);
+    vec3 sky = mix(uSkyHorizonColor.rgb, uSkyZenithColor.rgb,
+                   pow(clamp(R.y, 0.0, 1.0), 0.42));
+    float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
+    vec3 color = mix(body, sky * day, clamp(fresnel * 1.15, 0.0, 0.68));
+    vec3 H = normalize(L + V);
+    float ndh = max(dot(N, H), 0.0);
+    float spec = pow(ndh, 240.0) * 1.4 + pow(ndh, 36.0) * 0.18;
+    color += uLightColor * spec * day;
+    float foamNoise = fbNoise(p * 3.4 + uTime * 0.18);
+    float foam = (smoothstep(0.72, 0.95, vCrest + (foamNoise - 0.5) * 0.25) * 0.35 +
+                  shore * smoothstep(0.35, 0.8, foamNoise) * 0.45) *
+                 clamp(uFoamIntensity, 0.0, 2.0);
+    color = mix(color, mix(uShallowColor.rgb, vec3(0.92, 0.96, 0.98), 0.65),
+                clamp(foam, 0.0, 0.8));
+    color = clamp((color * (2.51 * color + 0.03)) /
+                  (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
+    float alpha = vSide > 0.001 ? 0.88
+                                : clamp(0.72 + fresnel * 0.25 + foam, 0.0, 0.97);
+    fragColor = vec4(color, alpha);
 }
 )GLSL";
 
@@ -1469,7 +1714,7 @@ GLuint GPURenderer3D::CompileShader(GLenum type, const char* src) {
     GLint ok = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
     if (!ok) {
-        char log[512];
+        char log[4096];
         glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
         LOGE("Shader compile error: %s", log);
         glDeleteShader(shader);
@@ -1487,7 +1732,7 @@ GLuint GPURenderer3D::LinkProgram(GLuint vert, GLuint frag) {
     GLint ok = 0;
     glGetProgramiv(prog, GL_LINK_STATUS, &ok);
     if (!ok) {
-        char log[512];
+        char log[4096];
         glGetProgramInfoLog(prog, sizeof(log), nullptr, log);
         LOGE("Program link error: %s", log);
         glDeleteProgram(prog);
@@ -1821,6 +2066,11 @@ bool GPURenderer3D::CompileShaders() {
             glGetUniformLocation(m_MeshProg, "uShadowedPointLightIndex");
         m_uClipBelowPlane = glGetUniformLocation(m_MeshProg, "uClipBelowPlane");
         m_uClipPlaneY = glGetUniformLocation(m_MeshProg, "uClipPlaneY");
+        {
+            static const char* kWaterNames[8] = {"uWaterFx", "uWaterCaustics", "uWaterTime",
+                "uWaterBoxMin", "uWaterBoxMax", "uWaterWave", "uWaterDeep", "uWaterShallow"};
+            for (int i = 0; i < 8; ++i) m_uWater[i] = glGetUniformLocation(m_MeshProg, kWaterNames[i]);
+        }
         m_uPointLightCount = glGetUniformLocation(m_MeshProg, "uPointLightCount");
         m_uPointLightPos = glGetUniformLocation(m_MeshProg, "uPointLightPos[0]");
         m_uPointLightColor = glGetUniformLocation(m_MeshProg, "uPointLightColor[0]");
@@ -1903,6 +2153,9 @@ bool GPURenderer3D::CompileShaders() {
         m_wPosition = glGetUniformLocation(m_WaterProg, "uPosition");
         m_wSize = glGetUniformLocation(m_WaterProg, "uSize");
         m_wDepth = glGetUniformLocation(m_WaterProg, "uDepth");
+        m_wFx = glGetUniformLocation(m_WaterProg, "uFx");
+        m_wRays = glGetUniformLocation(m_WaterProg, "uRays");
+        m_wCaustics = glGetUniformLocation(m_WaterProg, "uCaustics");
         m_wShallowColor = glGetUniformLocation(m_WaterProg, "uShallowColor");
         m_wDeepColor = glGetUniformLocation(m_WaterProg, "uDeepColor");
         m_wSkyHorizonColor = glGetUniformLocation(m_WaterProg, "uSkyHorizonColor");
@@ -2002,6 +2255,8 @@ void GPURenderer3D::EnsureQuad() {
 // ============================================================
 
 bool GPURenderer3D::Begin(int width, int height) {
+    m_Volume = m_PendingVolume;
+    m_PendingVolume.active = false;
     ++m_FrameCounter;
     m_Width  = width;
     m_Height = height;
@@ -2388,6 +2643,12 @@ void GPURenderer3D::SetWaterDepth(float depth) noexcept {
     m_WaterDepth = std::isfinite(depth) ? std::clamp(depth, 0.0f, 500.0f) : 0.0f;
 }
 
+void GPURenderer3D::SetWaterEffects(int quality, bool rays, bool caustics) noexcept {
+    m_FxQuality = std::clamp(quality, 0, 3);
+    m_FxRays = rays;
+    m_FxCaustics = caustics;
+}
+
 void GPURenderer3D::ClearWaterRipples() noexcept {
     for (auto& ripple : m_WaterRipples) ripple = {};
 }
@@ -2513,6 +2774,22 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     glUniform3f(m_wPosition, position.x, position.y, position.z);
     glUniform2f(m_wSize, width, length);
     glUniform1f(m_wDepth, m_WaterDepth);
+    glUniform1i(m_wFx, m_FxQuality);
+    glUniform1f(m_wRays, m_FxRays ? 1.0f : 0.0f);
+    glUniform1f(m_wCaustics, m_FxCaustics ? 1.0f : 0.0f);
+    // Guarda o bloco para os objetos do proximo quadro (desenhados
+    // antes da agua). So o primeiro no de agua ilumina os objetos.
+    if (!m_PendingVolume.active && m_FxQuality > 0 && !m_ReflectionPass) {
+        const float depth = m_WaterDepth > 0.0f ? m_WaterDepth : 2.0f;
+        m_PendingVolume = WaterVolume{
+            true,
+            {position.x - width * 0.5f, position.y - depth - 0.05f, position.z - length * 0.5f},
+            {position.x + width * 0.5f, position.y, position.z + length * 0.5f},
+            {waveSpeed, waveScale, waveHeight},
+            {deepColor.r, deepColor.g, deepColor.b},
+            {shallowColor.r, shallowColor.g, shallowColor.b},
+            time, m_FxCaustics};
+    }
     glUniform4f(m_wShallowColor, shallowColor.r, shallowColor.g,
                 shallowColor.b, shallowColor.a);
     glUniform4f(m_wDeepColor, deepColor.r, deepColor.g,
@@ -2872,6 +3149,19 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniformMatrix4fv(m_uVP,        1, GL_FALSE, vpF);
     glUniformMatrix4fv(m_uModel,     1, GL_FALSE, modelF);
     glUniformMatrix4fv(m_uNormalMat, 1, GL_FALSE, nmF);
+    {
+        const WaterVolume& volume = m_Volume;
+        glUniform1i(m_uWater[0], volume.active && !shadowPass ? m_FxQuality : 0);
+        if (volume.active) {
+            glUniform1f(m_uWater[1], volume.caustics ? 1.0f : 0.0f);
+            glUniform1f(m_uWater[2], volume.time);
+            glUniform3fv(m_uWater[3], 1, volume.boxMin);
+            glUniform3fv(m_uWater[4], 1, volume.boxMax);
+            glUniform3fv(m_uWater[5], 1, volume.wave);
+            glUniform3fv(m_uWater[6], 1, volume.deep);
+            glUniform3fv(m_uWater[7], 1, volume.shallow);
+        }
+    }
     float lightVPF[16], spotLightVPF[16];
     MatToFloat(m_SunLightVP, lightVPF);
     MatToFloat(m_SpotLightVP, spotLightVPF);

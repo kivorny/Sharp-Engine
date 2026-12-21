@@ -3676,6 +3676,8 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                                                    effectiveWidth, effectiveLength);
         if (m_GPURenderer3D) {
             // Escala Y = profundidade do bloco (1.0 = 2 m).
+            m_GPURenderer3D->SetWaterEffects(water->waterFxQuality, water->waterRays,
+                                             water->waterCaustics);
             m_GPURenderer3D->SetWaterDepth(2.0f * std::max(Math::Vector3(
                 waterMatrix(0, 1), waterMatrix(1, 1), waterMatrix(2, 1)).Length(), 0.05f));
         }
@@ -5504,6 +5506,13 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
                     ImGui::TextDisabled("Densidade");
                     selectedChanged |= ImGui::DragFloat("##waterDensity", &selected->waterDensity,
                         0.01f, 0.1f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::Separator();
+                    ImGui::TextDisabled("Efeitos subaquaticos");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    selectedChanged |= ImGui::Combo("##waterFx", &selected->waterFxQuality,
+                        "Desligado\0Baixa\0Media\0Alta\0");
+                    selectedChanged |= ImGui::Checkbox("Raios de sol", &selected->waterRays);
+                    selectedChanged |= ImGui::Checkbox("Causticas", &selected->waterCaustics);
                 }
                 endInspectorCard();
                 // Posição e escala da água: a escala agora muda o
