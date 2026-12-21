@@ -60,7 +60,20 @@ uint32_t Rd32(const uint8_t* p) {
 
 bool SafeRelPath(const std::string& path) {
     if (path.empty() || path[0] == '/' || path[0] == '\\') return false;
-    return path.find("..") == std::string::npos;
+    if (path.find("..") != std::string::npos) return false;
+    if (path.find(':') != std::string::npos) return false;
+    return true;
+}
+
+// Id vira nome de pasta: um componente so, sem separador.
+bool SafePluginId(const std::string& id) {
+    if (id.empty() || id == "." || id == "..") return false;
+    for (char c : id) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
 }
 
 // Extrai entradas do zip (store/deflate) para destDir. Retorna mapa nome->conteudo
@@ -69,6 +82,7 @@ std::string ExtractZip(const std::vector<uint8_t>& zip, const fs::path& destDir,
                        std::string& pluginJsonOut) {
     size_t pos = 0;
     bool any = false;
+    uint64_t totalRaw = 0;
     while (pos + 30 <= zip.size()) {
         if (Rd32(&zip[pos]) != 0x04034b50u) break; // local file header
         uint16_t method = Rd16(&zip[pos + 8]);
@@ -77,7 +91,12 @@ std::string ExtractZip(const std::vector<uint8_t>& zip, const fs::path& destDir,
         uint16_t nameLen = Rd16(&zip[pos + 26]);
         uint16_t extraLen = Rd16(&zip[pos + 28]);
         size_t dataPos = pos + 30 + nameLen + extraLen;
-        if (dataPos + compSize > zip.size()) return "zip corrompido";
+        if (dataPos > zip.size() || compSize > zip.size() - dataPos)
+            return "zip corrompido";
+        // Zip bomb: rawSize vem do header, sem teto alocava GBs.
+        totalRaw += rawSize;
+        if (rawSize > 128u * 1024u * 1024u || totalRaw > 256u * 1024u * 1024u)
+            return "zip grande demais";
         std::string name(reinterpret_cast<const char*>(&zip[pos + 30]), nameLen);
         pos = dataPos + compSize;
         if (name.empty() || name.back() == '/') continue;
@@ -94,8 +113,10 @@ std::string ExtractZip(const std::vector<uint8_t>& zip, const fs::path& destDir,
             zs.avail_out = rawSize;
             if (inflateInit2(&zs, -15) != Z_OK) return "falha ao abrir deflate";
             int rc = inflate(&zs, Z_FINISH);
+            const uLong produced = zs.total_out;
             inflateEnd(&zs);
-            if (rc != Z_STREAM_END && rc != Z_OK) return "falha ao extrair " + name;
+            if ((rc != Z_STREAM_END && rc != Z_OK) || produced != rawSize)
+                return "falha ao extrair " + name;
         } else {
             return "metodo de compressao nao suportado no zip";
         }
@@ -130,8 +151,8 @@ std::string InstallFromZip(const std::string& projectPath,
     if (pluginJson.empty()) { fs::remove_all(tmp, ec); return "zip sem plugin.json"; }
     std::string id = JsonField(pluginJson, "id");
     std::string library = JsonField(pluginJson, "library");
-    if (id.empty() || !SafeRelPath(id)) { fs::remove_all(tmp, ec); return "plugin.json sem id valido"; }
-    if (library.empty() || !fs::exists(tmp / library)) {
+    if (!SafePluginId(id)) { fs::remove_all(tmp, ec); return "plugin.json sem id valido"; }
+    if (library.empty() || !SafeRelPath(library) || !fs::exists(tmp / library)) {
         fs::remove_all(tmp, ec);
         return "plugin.json aponta para biblioteca que nao esta no zip";
     }
