@@ -925,10 +925,10 @@ void main() {
 )GLSL";
 
 static const char* kWaterFrag = R"GLSL(#version 300 es
-// Mobile: o corpo do shader em mediump (Mali/Adreno fazem highp a
-// metade da taxa). Posicoes/tempo e uniforms compartilhados com o
-// vertex ficam highp para nao quebrar o ruido em agua grande.
-precision mediump float;
+// highp igual ao vertex: mediump misturado com varyings/uniforms
+// highp quebra o link em alguns drivers Mali e derrubava o Begin
+// inteiro (viewport preta, sem ceu). Os cortes de custo ficam.
+precision highp float;
 uniform vec4 uShallowColor;
 uniform vec4 uDeepColor;
 uniform vec4 uSkyHorizonColor;
@@ -1681,6 +1681,10 @@ void GPURenderer3D::EndPlanarReflection() {
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     m_ReflectionReady = true;
     m_ReflectionFrame = m_FrameCounter;
 }
@@ -1778,7 +1782,7 @@ bool GPURenderer3D::CompileShaders() {
         m_ShadowProg = LinkProgram(v, f);
         if (v) glDeleteShader(v);
         if (f) glDeleteShader(f);
-        if (!m_ShadowProg) return false;
+        if (!m_ShadowProg) LOGE("Shadow shader falhou; cena segue sem sombra");
         m_shadowModel = glGetUniformLocation(m_ShadowProg, "uModel");
         m_shadowLightVP = glGetUniformLocation(m_ShadowProg, "uLightVP");
     }
@@ -1790,7 +1794,7 @@ bool GPURenderer3D::CompileShaders() {
         m_GridProg = LinkProgram(v, f);
         if (v) glDeleteShader(v);
         if (f) glDeleteShader(f);
-        if (!m_GridProg) return false;
+        if (!m_GridProg) LOGE("Grid shader falhou; cena segue sem grade");
 
         m_gVP    = glGetUniformLocation(m_GridProg, "uVP");
         m_gColor = glGetUniformLocation(m_GridProg, "uColor");
@@ -1806,7 +1810,7 @@ bool GPURenderer3D::CompileShaders() {
         m_SkyProg = LinkProgram(v, f);
         if (v) glDeleteShader(v);
         if (f) glDeleteShader(f);
-        if (!m_SkyProg) return false;
+        if (!m_SkyProg) LOGE("Sky shader falhou; DrawSky usa cor do horizonte");
 
         m_sInvVP      = glGetUniformLocation(m_SkyProg, "uInvVP");
         m_sSkyTop     = glGetUniformLocation(m_SkyProg, "uSkyTop");
@@ -1833,7 +1837,7 @@ bool GPURenderer3D::CompileShaders() {
         m_WaterProg = LinkProgram(v, f);
         if (v) glDeleteShader(v);
         if (f) glDeleteShader(f);
-        if (!m_WaterProg) return false;
+        if (!m_WaterProg) LOGE("Water shader falhou; cena segue sem agua");
         m_wVP = glGetUniformLocation(m_WaterProg, "uVP");
         m_wPosition = glGetUniformLocation(m_WaterProg, "uPosition");
         m_wSize = glGetUniformLocation(m_WaterProg, "uSize");
@@ -1873,7 +1877,7 @@ bool GPURenderer3D::CompileShaders() {
         m_BillboardProg = LinkProgram(v, f);
         if (v) glDeleteShader(v);
         if (f) glDeleteShader(f);
-        if (!m_BillboardProg) return false;
+        if (!m_BillboardProg) LOGE("Billboard shader falhou");
 
         m_bMVP     = glGetUniformLocation(m_BillboardProg, "uMVP");
         m_bTexture = glGetUniformLocation(m_BillboardProg, "uTexture");
@@ -2058,7 +2062,24 @@ void GPURenderer3D::SetSky(const SkySettings& settings) {
 }
 
 void GPURenderer3D::DrawSky(const Camera3D& camera) {
-    if (!m_SkyEnabled || !m_SkyProg) return;
+    if (!m_SkyEnabled) return;
+    // Estado limpo: passe anterior (reflexo/sombra) nao pode deixar
+    // FBO/viewport/scissor/blend errados e apagar o ceu.
+    glBindFramebuffer(GL_FRAMEBUFFER, m_FBO);
+    glViewport(0, 0, m_Width, m_Height);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    if (!m_SkyProg) {
+        const Color& h = m_SkySettings.horizonColor;
+        glClearColor(h.r, h.g, h.b, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+                            GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        return;
+    }
 
     EnsureQuad();
 
@@ -2114,6 +2135,9 @@ void GPURenderer3D::DrawSky(const Camera3D& camera) {
 
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+                        GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }
 
 // ============================================================
