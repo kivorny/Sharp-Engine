@@ -124,6 +124,9 @@ struct SceneNode : public std::enable_shared_from_this<SceneNode> {
     float waterFlow[3] = {0.0f, 0.0f, 0.0f};
     float waterFoamIntensity = 1.0f;
     float waterDensity = 1.0f;
+    int waterFxQuality = 2;  // 0 desligado, 1 baixa, 2 media, 3 alta
+    bool waterRays = true;
+    bool waterCaustics = true;
     float waterWidth = 20.0f;
     float waterLength = 20.0f;
 

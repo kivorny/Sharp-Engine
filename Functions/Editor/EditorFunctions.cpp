@@ -588,7 +588,8 @@ void SerializeNode(std::ostream& os, const std::shared_ptr<SceneNode>& node, uin
            << node->waterSpecularIntensity << " "
            << node->waterFlow[0] << " " << node->waterFlow[1] << " "
            << node->waterFlow[2] << " " << node->waterFoamIntensity << " "
-           << node->waterDensity << "\n";
+           << node->waterDensity << " " << node->waterFxQuality << " "
+           << (node->waterRays ? 1 : 0) << " " << (node->waterCaustics ? 1 : 0) << "\n";
     }
     if (node->type == "Animacao") {
         os << "ANIMACAO "
@@ -961,6 +962,14 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
                     nd.waterFlow[2] = 0.0f;
                     nd.waterFoamIntensity = 1.0f;
                     nd.waterDensity = 1.0f;
+                } else {
+                    // Efeitos subaquaticos (opcional: cenas antigas nao tem).
+                    int rays = 1, caustics = 1;
+                    if (iss >> nd.waterFxQuality >> rays >> caustics) {
+                        nd.waterFxQuality = std::clamp(nd.waterFxQuality, 0, 3);
+                        nd.waterRays = rays != 0;
+                        nd.waterCaustics = caustics != 0;
+                    }
                 }
             }
         } else if (tag == "ANIMACAO" && !rawNodes.empty()) {
@@ -1049,6 +1058,9 @@ bool EditorFunctions::LoadSceneFromStream(std::istream& is) {
         for (int i = 0; i < 3; ++i) node->waterFlow[i] = nd.waterFlow[i];
         node->waterFoamIntensity = nd.waterFoamIntensity;
         node->waterDensity = nd.waterDensity;
+        node->waterFxQuality = nd.waterFxQuality;
+        node->waterRays = nd.waterRays;
+        node->waterCaustics = nd.waterCaustics;
         node->waterWidth = nd.waterWidth;
         node->waterLength = nd.waterLength;
         node->lightType = std::clamp(nd.lightType, 0, 1);
@@ -1463,6 +1475,9 @@ std::shared_ptr<SceneNode> EditorFunctions::DuplicateNode(uint32_t nodeId) {
         for (int i = 0; i < 3; ++i) copy->waterFlow[i] = node->waterFlow[i];
         copy->waterFoamIntensity = node->waterFoamIntensity;
         copy->waterDensity = node->waterDensity;
+        copy->waterFxQuality = node->waterFxQuality;
+        copy->waterRays = node->waterRays;
+        copy->waterCaustics = node->waterCaustics;
         copy->waterWidth = node->waterWidth;
         copy->waterLength = node->waterLength;
         copy->lightType = node->lightType;

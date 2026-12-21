@@ -195,6 +195,8 @@ public:
     void SetWaterBodyFoam(const float* foam, int count) noexcept;
     // Profundidade do bloco de agua em metros (0 = padrao de 2 m).
     void SetWaterDepth(float depth) noexcept;
+    // Efeitos subaquaticos: 0 desligado, 1 baixa, 2 media, 3 alta.
+    void SetWaterEffects(int quality, bool rays, bool caustics) noexcept;
     // Reflexo planar dos objetos na agua: renderiza a cena com a
     // camera espelhada no plano Y=planeY para uma textura pequena
     // (max. 384 px no maior lado) que o shader da agua amostra com
@@ -407,6 +409,25 @@ private:
     float m_WaterBodyFoam[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     float m_WaterDepth = 0.0f;
     GLint m_wDepth = -1;
+    struct WaterVolume {
+        bool active = false;
+        float boxMin[3] = {};
+        float boxMax[3] = {};
+        float wave[3] = {};
+        float deep[3] = {};
+        float shallow[3] = {};
+        float time = 0.0f;
+        bool caustics = true;
+    };
+    WaterVolume m_Volume;
+    WaterVolume m_PendingVolume;
+    int m_FxQuality = 2;
+    bool m_FxRays = true;
+    bool m_FxCaustics = true;
+    GLint m_wFx = -1;
+    GLint m_wRays = -1;
+    GLint m_wCaustics = -1;
+    GLint m_uWater[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
     GLint m_wBodies = -1;
     GLint m_wBodyCount = -1;
     GLint m_wBodyFoam = -1;
