@@ -12,8 +12,6 @@
 #include <algorithm>
 #include <utility>
 #include <cmath>
-#include <cstring>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -22,7 +20,6 @@
 #include <GLES3/gl3.h>
 #include <android/log.h>
 #include <cstddef>
-#include <unordered_map>
 #else
 #define SHARP_GPU_RENDERER_AVAILABLE 0
 #endif
@@ -30,7 +27,16 @@
 #if SHARP_GPU_RENDERER_AVAILABLE
 #define LOG_TAG "GPURenderer3D"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
-#define LOGW(...) __android_log_print(ANDROID_LOG_WARN,  LOG_TAG, __VA_ARGS__)
+
+namespace {
+// Filtro linear + wrap: mesmo bloco repetido em toda textura criada aqui.
+void SetLinearTextureParams(GLint wrap) {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+}
+} // namespace
 #endif
 
 namespace Sharp::Renderer {
@@ -882,7 +888,7 @@ void main() {
     vec3 offset = vec3(0.0);
     vec3 tangent = vec3(1.0, 0.0, 0.0);
     vec3 binormal = vec3(0.0, 0.0, 1.0);
-    float cell = max(uSize.x, uSize.y) / 128.0;
+    float cell = max(uSize.x, uSize.y) / 64.0;
     // Swell longo (camada de fundo): ondulacao larga tipo mar aberto,
     // por cima dela as camadas menores quebram o desenho.
     gerstner(vec2( 0.85,  0.52), 23.0 / scale, steep * 0.55, H * 0.16, 0.82, world, cell, offset, tangent, binormal);
@@ -896,7 +902,7 @@ void main() {
     vec2 rim = 0.5 - abs(grid);
     offset *= smoothstep(0.0, 0.14, min(rim.x, rim.y));
     // Ondulacoes de impacto: deslocam a malha de verdade (a grade tem
-    // 160x160 segmentos, densa o bastante para o anel aparecer em 3D).
+    // 64x64 segmentos, densa o bastante para o anel aparecer em 3D).
     vec2 horizPush = vec2(0.0);
     vec2 radialSlope = vec2(0.0);
     vec2 baseXZ = uPosition.xz + p;
@@ -919,7 +925,10 @@ void main() {
 )GLSL";
 
 static const char* kWaterFrag = R"GLSL(#version 300 es
-precision highp float;
+// Mobile: o corpo do shader em mediump (Mali/Adreno fazem highp a
+// metade da taxa). Posicoes/tempo e uniforms compartilhados com o
+// vertex ficam highp para nao quebrar o ruido em agua grande.
+precision mediump float;
 uniform vec4 uShallowColor;
 uniform vec4 uDeepColor;
 uniform vec4 uSkyHorizonColor;
@@ -928,41 +937,41 @@ uniform vec3 uLightDir;
 uniform vec3 uLightColor;
 uniform vec3 uCameraPos;
 uniform float uSpecularIntensity;
-uniform vec2 uSize;
-uniform vec3 uPosition;
-uniform float uWaveSpeed;
-uniform float uWaveHeight;
-uniform float uWaveScale;
-uniform float uChoppiness;
-uniform float uTime;
-uniform vec2 uFlow;
+highp uniform vec2 uSize;
+highp uniform vec3 uPosition;
+highp uniform float uWaveSpeed;
+highp uniform float uWaveHeight;
+highp uniform float uWaveScale;
+highp uniform float uChoppiness;
+highp uniform float uTime;
+highp uniform vec2 uFlow;
 uniform float uFoamIntensity;
-uniform vec4 uRipples[8];
+highp uniform vec4 uRipples[8];
 uniform highp int uRippleCount;
 // Objetos na agua: xyz = centro, w = raio.
 uniform vec4 uBodies[4];
 uniform highp int uBodyCount;
 uniform float uBodyFoam[4];
-in vec3 vWorldPos;
-in vec2 vPlaneUv;
-in float vCrest;
-in vec3 vNormal;
-in float vSide;
+highp in vec3 vWorldPos;
+highp in vec2 vPlaneUv;
+highp in float vCrest;
+highp in vec3 vNormal;
+highp in float vSide;
 out vec4 fragColor;
-uniform float uDepth;
+highp uniform float uDepth;
 // Reflexo planar dos objetos (textura da cena espelhada).
 uniform sampler2D uReflectionTex;
-uniform mat4 uReflectionVP;
+highp uniform mat4 uReflectionVP;
 uniform int uReflectionEnabled;
 
-float hash12(vec2 p) {
+float hash12(highp vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
     return fract((p3.x + p3.y) * p3.z);
 }
 
-float vnoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
+float vnoise(highp vec2 p) {
+    highp vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     float a = hash12(i), b = hash12(i + vec2(1.0, 0.0));
     float c = hash12(i + vec2(0.0, 1.0)), d = hash12(i + vec2(1.0, 1.0));
@@ -974,8 +983,8 @@ float vnoise(vec2 p) {
 
 
 // Ruido com derivada analitica: relevo organico, sem grade nem listras.
-vec3 noiseD(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
+vec3 noiseD(highp vec2 p) {
+    highp vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f);
     float a = hash12(i), b = hash12(i + vec2(1.0, 0.0));
     float c = hash12(i + vec2(0.0, 1.0)), d = hash12(i + vec2(1.0, 1.0));
@@ -986,15 +995,15 @@ vec3 noiseD(vec2 p) {
 
 // Ondinhas em 4 camadas correndo em direcoes diferentes. Cada camada
 // some quando fica menor que o pixel (sem serrilhado ao longe).
-vec2 detailSlope(vec2 p, float t, float detail) {
+vec2 detailSlope(highp vec2 p, highp float t, float detail) {
     vec2 slope = vec2(0.0);
     float footprint = max(length(fwidth(p)), 1e-4);
     float freq = 0.75 * uWaveScale;
-    float amp = 0.25;
+    float amp = 0.34;
     float angle = 0.37;
     mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
     mat2 m = mat2(1.0);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 3; ++i) {
         vec2 d = vec2(cos(angle), sin(angle));
         vec3 n = noiseD(m * p * freq + d * t * uWaveSpeed * (1.4 + float(i) * 0.7));
         float fade = (1.0 - smoothstep(0.25, 0.7, footprint * freq)) * mix(0.55, 1.0, detail);
@@ -1014,14 +1023,16 @@ vec3 skyColor(vec3 dir, vec3 L) {
     c += uSkyHorizonColor.rgb * 0.14 * exp(-h * 10.0);
     float s = max(dot(dir, L), 0.0);
     float day = smoothstep(-0.1, 0.1, L.y);
-    c += uLightColor * vec3(1.0, 0.85, 0.65) * (pow(s, 8.0) * 0.30 + pow(s, 64.0) * 0.5) * day;
+    float s2 = s * s; float s4 = s2 * s2; float s8 = s4 * s4;
+    c += uLightColor * vec3(1.0, 0.85, 0.65) * (s8 * 0.30 + s8 * s8 * s8 * s8 * s8 * s8 * s8 * s8 * 0.5) * day;
     // Disco do sol no reflexo: nucleo pequeno e quente que as ondinhas
     // quebram em cintilas ao longo do caminho de brilho.
     c += uLightColor * vec3(1.0, 0.92, 0.78) * pow(s, 420.0) * 2.6 * day;
     // Halo Mie do sol refletido (mesmo modelo do ceu): o reflexo do sol
     // na agua ganha a aureola quente que o ceu mostra em volta dele.
     float g = 0.82;
-    float mie = (1.0 - g * g) / (12.566 * pow(max(1.0 + g * g - 2.0 * g * s, 1e-4), 1.5));
+    float mieDen = max(1.0 + g * g - 2.0 * g * s, 1e-4);
+    float mie = (1.0 - g * g) / (12.566 * mieDen * sqrt(mieDen));
     float sunset = 1.0 - smoothstep(0.0, 0.45, abs(L.y));
     c += uLightColor * mix(vec3(1.0, 0.9, 0.78), vec3(1.0, 0.5, 0.22), sunset) * mie * 0.05 * day;
     return c;
@@ -1071,7 +1082,7 @@ void main() {
         // Olhando para cima: o ceu aparece atraves da superficie, tingido de
         // azul (janela de Snell); de lado a superficie vira um espelho azul.
         vec2 p2 = vWorldPos.xz;
-        vec2 ripple = detailSlope(p2, uTime, 1.0) * 0.55 - vNormal.xz / max(vNormal.y, 0.2) * 0.6;
+        vec2 ripple = detailSlope(p2, uTime, 0.7) * 0.55 - vNormal.xz / max(vNormal.y, 0.2) * 0.6;
         float up = clamp(rd.y + dot(ripple, normalize(rd.xz + vec2(1e-4))) * 0.45, 0.0, 1.0);
         float window = smoothstep(0.30, 0.78, up);
         vec3 blue = mix(uDeepColor.rgb, uShallowColor.rgb, 0.45) * dayLight;
@@ -1134,7 +1145,7 @@ void main() {
         rippleSlope += radial * (front * 0.9 + trail * 0.4) * (0.35 + 0.9 * n) * decay * ripple.w;
     }
 
-    vec2 slope = detailSlope(currentP, uTime, detail) * clamp(uWaveHeight + 0.25, 0.25, 1.5);
+    vec2 slope = detail > 0.03 ? detailSlope(currentP, uTime, detail) * clamp(uWaveHeight + 0.25, 0.25, 1.5) : vec2(0.0);
     vec3 N = normalize(normalize(vNormal) + vec3(-slope.x - rippleSlope.x, 0.0, -slope.y - rippleSlope.y));
     // longe a superficie fica mais lisa (como o mar visto do horizonte)
     N = normalize(mix(vec3(0.0, 1.0, 0.0), N, mix(0.35, 1.0, detail)));
@@ -1224,7 +1235,7 @@ void main() {
     // Refracao falsa: a inclinacao da superficie desloca a profundidade
     // aparente, entao o fundo "danca" atras das ondinhas sem precisar
     // de textura da cena (custo zero de passe extra no celular).
-    float refrShift = dot(slope, V.xz) * 0.9 + (vnoise(currentP * 2.3 - uTime * 0.35) - 0.5) * 0.35;
+    float refrShift = dot(slope, V.xz) * 0.9;
     float depthPath = clamp(thickness * (0.35 + 0.65 * (1.0 - lookDown)) + refrShift * detail, 0.0, 12.0);
     vec3 absorb = exp(-depthPath * vec3(0.55, 0.22, 0.10));
     float depthMix = 1.0 - exp(-depthPath * 0.45);
@@ -1239,9 +1250,12 @@ void main() {
     body *= (0.45 + 0.65 * wrap) * mix(0.25, 1.0, day);
     // Causticas falsas: rede de luz tremulando no raso, some com a
     // profundidade e com o angulo rasante (so aparece olhando p/ baixo).
-    float caustic = pow(vnoise(currentP * 3.7 + vec2(uTime * 0.55, uTime * 0.38)) *
-                        vnoise(currentP * 5.3 - vec2(uTime * 0.42, -uTime * 0.30)), 2.2);
-    body += uLightColor * caustic * 1.5 * (1.0 - depthMix) * lookDown * day * detail;
+    float causticNoise = 0.0;
+    if (detail > 0.05 && lookDown > 0.15 && depthMix < 0.85) {
+        causticNoise = vnoise(currentP * 4.4 + vec2(uTime * 0.5, uTime * 0.34));
+        float caustic = causticNoise * causticNoise * causticNoise;
+        body += uLightColor * caustic * 1.1 * (1.0 - depthMix) * lookDown * day * detail;
+    }
 
     // Sombreado da ondulacao: e o que mostra o relevo mesmo sem reflexo.
     vec2 sunXZ = normalize(L.xz + vec2(1e-4));
@@ -1267,8 +1281,9 @@ void main() {
     float nDotL = max(dot(N, L), 0.0);
     float rough = mix(0.035, 0.12, 1.0 - detail);
     float a2 = rough * rough;
-    float dGGX = a2 / (3.14159 * pow(nDotH * nDotH * (a2 - 1.0) + 1.0, 2.0));
-    float sparkle = 0.75 + 0.5 * vnoise(currentP * 6.0 + uTime * 2.0);
+    float ggxDen = nDotH * nDotH * (a2 - 1.0) + 1.0;
+    float dGGX = a2 / (3.14159 * ggxDen * ggxDen);
+    float sparkle = 0.95;
     // Cintilas: pontos minusculos que piscam no caminho do sol, como
     // o mar de verdade em dia ensolarado.
     float glintCell = hash12(floor(currentP * 14.0) + floor(uTime * 6.0));
@@ -1280,9 +1295,12 @@ void main() {
     // Dois lobos: nucleo nitido do sol + brilho largo e suave em volta
     // (luz espalhada pelas ondas maiores), como o mar de verdade.
     float aW = 0.22 * 0.22;
-    float dWide = aW / (3.14159 * pow(nDotH * nDotH * (aW - 1.0) + 1.0, 2.0));
-    float pathBoost = 1.0 + 1.6 * pow(max(dot(normalize(vec3(-V.x, 0.0, -V.z) + vec3(1e-4)),
-                                               normalize(vec3(L.x, 0.0, L.z) + vec3(1e-4))), 0.0), 6.0);
+    float wideDen = nDotH * nDotH * (aW - 1.0) + 1.0;
+    float dWide = aW / (3.14159 * wideDen * wideDen);
+    float pathDot = max(dot(normalize(vec3(-V.x, 0.0, -V.z) + vec3(1e-4)),
+                            normalize(vec3(L.x, 0.0, L.z) + vec3(1e-4))), 0.0);
+    float pathDot2 = pathDot * pathDot;
+    float pathBoost = 1.0 + 1.6 * pathDot2 * pathDot2 * pathDot2;
     float spec = (dGGX * sparkle + dWide * 0.22) * nDotL * 0.6 * pathBoost;
     float sunAbove = smoothstep(-0.05, 0.08, L.y);
     vec3 sunTint = mix(vec3(1.0, 0.55, 0.28), vec3(1.0, 0.96, 0.9), smoothstep(0.0, 0.4, L.y));
@@ -1302,7 +1320,8 @@ void main() {
                          planarCoverage * 0.20, 0.0, 0.82);
     vec3 color = mix(body, reflTinted, mirror) + fresnel * sunSpec + sunSpec * 0.025;
     // Translucidez na crista contra o sol (subsurface barato).
-    float backlit = pow(max(dot(-V, L), 0.0), 3.0);
+    float backDot = max(dot(-V, L), 0.0);
+    float backlit = backDot * backDot * backDot;
     color += uShallowColor.rgb * backlit * clamp(vCrest,0.0,1.0) * 0.35 * day;
 
     // Espuma organica nas cristas (com textura de ruido, nao faixas).
@@ -1310,8 +1329,7 @@ void main() {
     // em faixas alongadas na direcao da onda dominante (nao manchas
     // redondas), e cresce com a altura e o choppiness das ondas: mar
     // calmo quase nao espuma, mar agitado espuma muito.
-    float foamNoise = vnoise(currentP * 3.1 + uTime * 0.15) * 0.5 +
-                      vnoise(currentP * 9.7 - uTime * 0.2) * 0.5;
+    float foamNoise = vnoise(currentP * 5.1 + uTime * 0.12);
     // Ruido esticado ao longo da onda dominante: a espuma vira faixas,
     // como o rastro branco no topo das ondas de verdade.
     vec2 foamDir = normalize(vec2(1.0, 0.25));
@@ -1324,8 +1342,11 @@ void main() {
                        smoothstep(0.30, 0.60, tilt) * 0.5) *
                       smoothstep(0.40, 0.75, streakNoise) *
                       0.35 * foamEnergy * (0.3 + 0.7 * detail);
-    float currentBand = pow(max(0.0, 1.0 - abs(sin(dot(currentP, normalize(uFlow + vec2(0.001))) * 0.42))),
-                            18.0) * min(length(uFlow) * 0.08, 0.25) * foamNoise;
+    float bandBase = max(0.0, 1.0 - abs(sin(dot(currentP, normalize(uFlow + vec2(0.001))) * 0.42)));
+    float band2 = bandBase * bandBase; float band4 = band2 * band2;
+    float band8 = band4 * band4;
+    float currentBand = band8 * band8 * band2 *
+                        min(length(uFlow) * 0.08, 0.25) * foamNoise;
     // Espuma de margem: faixa animada onde a agua encontra a borda,
     // quebrando com ruido (nunca linha reta branca).
     float shoreDist = edgeDistance * min(uSize.x, uSize.y);
@@ -1339,8 +1360,7 @@ void main() {
     float footprintFoam = length(fwidth(currentP));
     float foam = 0.0;
     if (foamRaw > 0.02) {
-        float speck = vnoise(currentP * 7.0 + vec2(uTime * 0.3, -uTime * 0.2)) * 0.6 +
-                      vnoise(currentP * 17.0 - uTime * 0.25) * 0.4;
+        float speck = vnoise(currentP * 11.0 + vec2(uTime * 0.25, -uTime * 0.18));
         // Renda de espuma: filamentos finos onde o ruido cruza o meio,
         // como a rede de bolhas que fica depois que a onda quebra.
         float lace = 1.0 - smoothstep(0.0, 0.09, abs(vnoise(currentP * 11.0 + uTime * 0.18) - 0.5));
@@ -1353,7 +1373,7 @@ void main() {
     // Espuma iluminada pelo sol + luz do ceu; a parte fina deixa ver a cor da agua.
     vec3 foamBase = mix(uShallowColor.rgb, vec3(0.90, 0.95, 0.97), mix(0.35, 0.7, foam));
     vec3 foamLight = uLightColor * mix(vec3(1.0, 0.6, 0.35), vec3(1.0), smoothstep(0.0, 0.4, L.y)) *
-                     (0.35 + 0.65 * wrap) * day + skyColor(vec3(0.0, 1.0, 0.0), L) * 0.25;
+                     (0.35 + 0.65 * wrap) * day + mix(uSkyHorizonColor.rgb, uSkyZenithColor.rgb, 0.6) * 0.25;
     vec3 foamColor = foamBase * mix(foamLight, vec3(0.2), 1.0 - mix(0.2, 1.0, day));
     color = mix(color, foamColor, foam);
 
@@ -1370,8 +1390,11 @@ void main() {
     float baseAlpha = mix(0.55, 0.85, max(uShallowColor.a, uDeepColor.a));
     baseAlpha = mix(baseAlpha + 0.12, baseAlpha - 0.10, lookDown);
     float alpha = clamp(mix(baseAlpha, 1.0, fresnel) + foam + min(spec, 1.0) * 0.4, 0.0, 1.0) * edgeFade;
-    float spark = vnoise(currentP * 9.0 + uTime * 1.3) * vnoise(currentP * 13.0 - uTime * 1.1);
-    float facing = pow(max(dot(N, normalize(L + V)), 0.0), 60.0);
+    float spark = causticNoise * causticNoise;
+    float faceDot = max(dot(N, normalize(L + V)), 0.0);
+    float face2 = faceDot * faceDot; float face4 = face2 * face2;
+    float face8 = face4 * face4; float face16 = face8 * face8;
+    float facing = face16 * face16;
     color += uLightColor * smoothstep(0.45, 0.75, spark) * facing * 0.9 * day * detail;
     color = mix(color, volume, fill * 0.12 * (1.0 - clamp(foam, 0.0, 1.0)));
     float clearShallow = (1.0 - depthMix) * lookDown * (1.0 - fresnel);
@@ -1454,10 +1477,7 @@ bool GPURenderer3D::EnsureFBO(int width, int height) {
     glGenTextures(1, &m_ColorTex);
     glBindTexture(GL_TEXTURE_2D, m_ColorTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    SetLinearTextureParams(GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
 
     // Depth renderbuffer
@@ -1508,10 +1528,7 @@ bool GPURenderer3D::EnsureShadowMap(GLuint& framebuffer, GLuint& texture,
                  0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
     // LINEAR: profundidade interpolada entre texels (DEPTH24 e
     // filtrável no ES 3.0). NEAREST era o quadrado duro da sombra.
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    SetLinearTextureParams(GL_CLAMP_TO_EDGE);
 
     glGenFramebuffers(1, &framebuffer);
     if (!framebuffer) {
@@ -1554,10 +1571,7 @@ bool GPURenderer3D::EnsureReflectionFBO(int width, int height) {
     glBindTexture(GL_TEXTURE_2D, m_ReflectionTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA,
                  GL_UNSIGNED_BYTE, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    SetLinearTextureParams(GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
     glGenRenderbuffers(1, &m_ReflectionDepth);
     glBindRenderbuffer(GL_RENDERBUFFER, m_ReflectionDepth);
@@ -1606,16 +1620,18 @@ bool GPURenderer3D::BeginPlanarReflection(float planeY,
     const std::uint64_t age = m_FrameCounter - m_ReflectionFrame;
     const float camMoved = (camera.position - m_ReflectionCameraPos).Length();
     const bool force = !m_ReflectionReady ||
-        std::abs(planeY - m_ReflectionPlaneY) > 0.01f || age > 3 ||
-        camMoved > 1.5f;
+        std::abs(planeY - m_ReflectionPlaneY) > 0.01f || age > 8 ||
+        camMoved > 2.5f;
     if (!force) {
-        const std::uint64_t cadence = frameDeltaTime > 0.050f ? 3
-                                    : frameDeltaTime > 0.033f ? 2 : 1;
+        // Reflexo distorcido nao precisa de 60 Hz: 30 Hz no leve,
+        // ~12-20 Hz quando o frame ja esta pesado.
+        const std::uint64_t cadence = frameDeltaTime > 0.040f ? 5
+                                    : frameDeltaTime > 0.025f ? 3 : 2;
         if (age < cadence) return false;
     }
-    // Baixa resolucao: metade do viewport, teto de 384 px. O reflexo
-    // e distorcido pelas ondas, nao precisa de nitidez total.
-    const float scale = std::min(0.5f, 384.0f /
+    // Baixa resolucao: teto de 256 px. O reflexo e distorcido
+    // pelas ondas, nao precisa de nitidez total.
+    const float scale = std::min(0.35f, 256.0f /
         static_cast<float>(std::max(std::max(m_Width, m_Height), 1)));
     const int reflW = std::max(64, static_cast<int>(m_Width * scale));
     const int reflH = std::max(64, static_cast<int>(m_Height * scale));
@@ -2330,7 +2346,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     }
 
     if (!m_WaterVAO) {
-        constexpr int segments = 128; // 33 mil triangulos (antes 131 mil)
+        constexpr int segments = 64; // 8 mil triangulos (antes 33 mil)
         std::vector<float> vertices;
         std::vector<uint16_t> indices;
         vertices.reserve((segments + 1) * (segments + 1) * 2);
@@ -2386,6 +2402,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
                                      corner(0), corner(2), corner(3)});
         indices.insert(indices.begin(), sides.begin(), sides.end());
         m_WaterIndexCount = static_cast<GLsizei>(indices.size());
+        m_WaterSideIndexCount = static_cast<GLsizei>(sides.size());
         glGenVertexArrays(1, &m_WaterVAO);
         glGenBuffers(1, &m_WaterVBO);
         glGenBuffers(1, &m_WaterEBO);
@@ -2462,7 +2479,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     const bool reflectionUsable = m_ReflectionReady && m_ReflectionTex &&
         std::abs(position.y - m_ReflectionPlaneY) < 0.05f &&
         camera.position.y > m_ReflectionPlaneY + 0.02f &&
-        m_FrameCounter - m_ReflectionFrame <= 4;
+        m_FrameCounter - m_ReflectionFrame <= 10;
     glActiveTexture(GL_TEXTURE8);
     glBindTexture(GL_TEXTURE_2D, reflectionUsable ? m_ReflectionTex : 0);
     glUniform1i(m_wReflectionTex, 8);
@@ -2499,9 +2516,27 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
         std::abs(camera.position.x - position.x) < width * 0.5f &&
         std::abs(camera.position.z - position.z) < length * 0.5f &&
         camera.position.y < position.y && camera.position.y > position.y - blockDepth;
-    if (cameraInside) glCullFace(GL_FRONT);
-    glDrawElements(GL_TRIANGLES, m_WaterIndexCount, GL_UNSIGNED_SHORT, nullptr);
-    if (cameraInside) glCullFace(GL_BACK);
+    if (cameraInside) {
+        glCullFace(GL_FRONT);
+        glDrawElements(GL_TRIANGLES, m_WaterIndexCount, GL_UNSIGNED_SHORT, nullptr);
+        glCullFace(GL_BACK);
+    } else if (camera.position.y > position.y && m_WaterSideIndexCount > 6) {
+        // Camera acima: o piso do volume e uma camada transparente
+        // de tela cheia atras da superficie (overdraw puro); a cor
+        // de profundidade ja vem do shader da superficie. Desenha
+        // so laterais + superficie.
+        glDrawElements(GL_TRIANGLES, m_WaterSideIndexCount - 6,
+                       GL_UNSIGNED_SHORT,
+                       reinterpret_cast<const void*>(6 * sizeof(uint16_t)));
+        glDrawElements(GL_TRIANGLES,
+                       m_WaterIndexCount - m_WaterSideIndexCount,
+                       GL_UNSIGNED_SHORT,
+                       reinterpret_cast<const void*>(
+                           static_cast<size_t>(m_WaterSideIndexCount) *
+                           sizeof(uint16_t)));
+    } else {
+        glDrawElements(GL_TRIANGLES, m_WaterIndexCount, GL_UNSIGNED_SHORT, nullptr);
+    }
     glBindVertexArray(0);
     glDepthMask(depthMaskWasEnabled);
     glDepthFunc(static_cast<GLenum>(depthFunc));
@@ -2752,8 +2787,9 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     MatToFloat(m_SpotLightVP, spotLightVPF);
     glUniformMatrix4fv(m_uLightVP, 1, GL_FALSE, lightVPF);
     glUniformMatrix4fv(m_uSpotLightVP, 1, GL_FALSE, spotLightVPF);
-    glUniform1i(m_uSunShadowEnabled, m_SunShadowReady ? 1 : 0);
-    glUniform1i(m_uSpotShadowEnabled, m_SpotShadowReady ? 1 : 0);
+    // Reflexo e borrado pelas ondas: sem sombra/luz pontual nele.
+    glUniform1i(m_uSunShadowEnabled, (!m_ReflectionPass && m_SunShadowReady) ? 1 : 0);
+    glUniform1i(m_uSpotShadowEnabled, (!m_ReflectionPass && m_SpotShadowReady) ? 1 : 0);
     glUniform1f(m_uShadowStrength, m_ShadowStrength);
     glUniform1f(m_uShadowTexelWorld, m_ShadowTexelWorld);
     glUniform1i(m_uClipBelowPlane, m_ReflectionPass ? 1 : 0);
@@ -2804,8 +2840,8 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniform3f(m_uLightDir,   m_LightDirection.x, m_LightDirection.y, m_LightDirection.z);
     glUniform3f(m_uLightColor, m_LightColor.r, m_LightColor.g, m_LightColor.b);
     // Luzes de ponto/cone (Light3D): cor já com intensidade.
-    glUniform1i(m_uPointLightCount, static_cast<GLint>(m_PointLights.size()));
-    if (!m_PointLights.empty()) {
+    glUniform1i(m_uPointLightCount, m_ReflectionPass ? 0 : static_cast<GLint>(m_PointLights.size()));
+    if (!m_ReflectionPass && !m_PointLights.empty()) {
         const GLsizei count = static_cast<GLsizei>(m_PointLights.size());
         float pos[8 * 3] = {};
         float col[8 * 3] = {};
@@ -3079,10 +3115,7 @@ GLuint GPURenderer3D::UploadBillboardTexture(const Texture2D& texture) {
     glBindTexture(GL_TEXTURE_2D, tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, texture.GetWidth(), texture.GetHeight(),
                  0, GL_RGBA, GL_UNSIGNED_BYTE, texture.GetData());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    SetLinearTextureParams(GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
     m_BillboardTextures.emplace(&texture, tex);
     return tex;
@@ -3096,10 +3129,7 @@ GLuint GPURenderer3D::UploadMaterialTexture(const Texture2D& texture) {
     glBindTexture(GL_TEXTURE_2D, tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, texture.GetWidth(), texture.GetHeight(),
                  0, GL_RGBA, GL_UNSIGNED_BYTE, texture.GetData());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    SetLinearTextureParams(GL_REPEAT);
     glBindTexture(GL_TEXTURE_2D, 0);
     m_MaterialTextures.emplace(&texture, tex);
     return tex;
