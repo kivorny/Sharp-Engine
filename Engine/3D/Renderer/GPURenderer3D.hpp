@@ -195,6 +195,18 @@ public:
     void SetWaterBodyFoam(const float* foam, int count) noexcept;
     // Profundidade do bloco de agua em metros (0 = padrao de 2 m).
     void SetWaterDepth(float depth) noexcept;
+    // Reflexo planar dos objetos na agua: renderiza a cena com a
+    // camera espelhada no plano Y=planeY para uma textura pequena
+    // (max. 384 px no maior lado) que o shader da agua amostra com
+    // distorcao das ondas. Retorna true quando o passe deve rodar
+    // agora (desenhe os meshes com reflectionCamera e chame
+    // EndPlanarReflection); false = reusa a textura anterior
+    // (cadencia adaptativa quando o frame esta pesado) ou reflexo
+    // indisponivel (camera abaixo do plano). So dentro de Begin/End.
+    bool BeginPlanarReflection(float planeY, const Camera3D& camera,
+                               Camera3D& reflectionCamera,
+                               float frameDeltaTime);
+    void EndPlanarReflection();
     // Quantos impactos ainda estão vivos (idade 0..4.5 s) no relógio `time`.
     [[nodiscard]] int GetWaterRippleCount(float time) const noexcept;
 
@@ -229,6 +241,8 @@ private:
                           size_t indexStart = 0,
                           size_t indexCount = 0);  // 0 = buffer inteiro
     bool EnsureShadowMap(GLuint& framebuffer, GLuint& texture, int resolution);
+    bool EnsureReflectionFBO(int width, int height);
+    void DestroyReflectionFBO();
     void DestroyShadowMaps();
     void RenderShadowDepthPass(const std::vector<ShadowCaster3D>& casters,
                                const Math::Matrix4x4& lightVP,
@@ -301,7 +315,10 @@ private:
     GLint m_uSunShadowEnabled = -1;
     GLint m_uSpotShadowEnabled = -1;
     GLint m_uShadowStrength = -1;
+    GLint m_uShadowTexelWorld = -1;
     GLint m_uShadowedPointLightIndex = -1;
+    GLint m_uClipBelowPlane = -1;
+    GLint m_uClipPlaneY     = -1;
     GLint m_shadowModel     = -1;
     GLint m_shadowLightVP   = -1;
     GLint m_uPointLightCount    = -1;
@@ -392,6 +409,25 @@ private:
     GLint m_wBodies = -1;
     GLint m_wBodyCount = -1;
     GLint m_wBodyFoam = -1;
+    GLint m_wReflectionTex     = -1;
+    GLint m_wReflectionVP      = -1;
+    GLint m_wReflectionEnabled = -1;
+    // Textura do reflexo planar (alfa = cobertura de objeto; o ceu
+    // continua vindo do modelo analitico do shader da agua).
+    GLuint m_ReflectionFBO   = 0;
+    GLuint m_ReflectionTex   = 0;
+    GLuint m_ReflectionDepth = 0;
+    int    m_ReflectionWidth  = 0;
+    int    m_ReflectionHeight = 0;
+    Math::Matrix4x4 m_ReflectionVP;
+    float  m_ReflectionPlaneY = 0.0f;
+    bool   m_ReflectionReady  = false;
+    bool   m_ReflectionPass   = false;
+    std::uint64_t m_FrameCounter = 0;
+    std::uint64_t m_ReflectionFrame = 0;
+    Math::Vector3 m_ReflectionCameraPos{0.0f, 0.0f, 0.0f};
+    bool   m_SavedToneMapping = false;
+    bool   m_SavedGammaCorrection = false;
 
     // ── GPU mesh cache ────────────────────────────────────────
     struct MeshGPU {
@@ -432,6 +468,7 @@ private:
     Math::Matrix4x4 m_LastSpotLightVP;
     std::vector<ShadowCaster3D> m_LastShadowCasters;
     int m_ShadowedPointLightIndex = -1;
+    float m_ShadowTexelWorld = 0.12f; // metros por texel do mapa do sol
     bool m_SunShadowReady = false;
     bool m_SpotShadowReady = false;
 

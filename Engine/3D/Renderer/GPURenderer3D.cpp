@@ -104,6 +104,8 @@ void GPURenderer3D::ClearWaterRipples() noexcept {}
 void GPURenderer3D::SetWaterBodies(const float*, int) noexcept {}
 void GPURenderer3D::SetWaterBodyFoam(const float*, int) noexcept {}
 void GPURenderer3D::SetWaterDepth(float) noexcept {}
+bool GPURenderer3D::BeginPlanarReflection(float, const Camera3D&, Camera3D&, float) { return false; }
+void GPURenderer3D::EndPlanarReflection() {}
 int GPURenderer3D::GetWaterRippleCount(float) const noexcept { return 0; }
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
                                const Camera3D&, float, float) {}
@@ -251,8 +253,12 @@ uniform sampler2D uSpotShadowMap;
 uniform int uSunShadowEnabled;
 uniform int uSpotShadowEnabled;
 uniform float uShadowStrength;
+uniform float uShadowTexelWorld;
 uniform int uShadowedPointLightIndex;
 uniform mat4 uLightVP;
+// Reflexo planar: corta o que esta abaixo do plano da agua.
+uniform int uClipBelowPlane;
+uniform float uClipPlaneY;
 
 out vec4 fragColor;
 
@@ -276,16 +282,21 @@ float shadowVisibility(vec4 shadowCoord, sampler2D shadowMap,
     vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));
     // Penumbra cresce com a distancia ao bloqueador: contato nitido,
     // sombra distante mais suave, sem custo alem dos mesmos 9 taps.
+    // Taps em disco de Poisson (nao grade 3x3 alinhada): a grade com
+    // NEAREST desenhava quadrados visiveis na sombra; disco + filtro
+    // LINEAR na textura de profundidade dissolve a borda.
     float centerDepth = texture(shadowMap, projected.xy).r;
     float blockerGap = max(projected.z - bias - centerDepth, 0.0);
-    float radius = clamp(0.9 + blockerGap * 70.0, 0.9, 3.0);
+    float radius = clamp(0.75 + blockerGap * 45.0, 0.75, 2.2);
+    const vec2 kPoisson[9] = vec2[9](
+        vec2(0.0, 0.0), vec2(0.94, 0.34), vec2(-0.94, -0.34),
+        vec2(0.34, -0.94), vec2(-0.34, 0.94), vec2(0.71, 0.71),
+        vec2(-0.71, 0.71), vec2(0.71, -0.71), vec2(-0.71, -0.71));
     float visibility = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            float closestDepth = texture(shadowMap,
-                projected.xy + vec2(float(x), float(y)) * texel * radius).r;
-            visibility += projected.z - bias <= closestDepth ? 1.0 : 0.0;
-        }
+    for (int i = 0; i < 9; ++i) {
+        float closestDepth = texture(shadowMap,
+            projected.xy + kPoisson[i] * texel * radius).r;
+        visibility += projected.z - bias <= closestDepth ? 1.0 : 0.0;
     }
     visibility /= 9.0;
     // Some na borda do mapa em vez de cortar a sombra numa linha reta.
@@ -295,6 +306,7 @@ float shadowVisibility(vec4 shadowCoord, sampler2D shadowMap,
 }
 
 void main() {
+    if (uClipBelowPlane == 1 && vWorldPos.y < uClipPlaneY - 0.02) discard;
     vec3 N = normalize(vNormal);
     vec3 L = normalize(-uLightDir);
     vec3 V = normalize(uCameraPos - vWorldPos);
@@ -361,11 +373,13 @@ void main() {
     vec3 fillDir = normalize(vec3(-L.x, 0.45, -L.z) + vec3(0.00001));
     vec3 fillColor = vec3(0.25, 0.45, 0.95);
     float nDotFill = max(dot(N, fillDir), 0.0);
-    // Normal offset: empurra a amostra para fora da superficie ao longo
-    // da normal, matando acne sem descolar a sombra do contato.
-    vec4 sunCoord = uLightVP * vec4(vWorldPos + N * 0.045, 1.0);
+    // Normal offset em texels do mapa (antes fixo 0.045 m: com o
+    // frustum antigo era < meio texel, acne/bloco; agora acompanha
+    // o tamanho real do texel sem descolar a sombra do contato).
+    vec4 sunCoordOffset = uLightVP * vec4(
+        vWorldPos + N * (uShadowTexelWorld * 1.5), 1.0);
     float sunVisibility = uSunShadowEnabled != 0
-        ? shadowVisibility(sunCoord, uShadowMap, N, L) : 1.0;
+        ? shadowVisibility(sunCoordOffset, uShadowMap, N, L) : 1.0;
     sunVisibility = mix(1.0, sunVisibility,
                         clamp(uShadowStrength, 0.0, 1.0));
     // Sol some suave no horizonte.
@@ -936,6 +950,10 @@ in vec3 vNormal;
 in float vSide;
 out vec4 fragColor;
 uniform float uDepth;
+// Reflexo planar dos objetos (textura da cena espelhada).
+uniform sampler2D uReflectionTex;
+uniform mat4 uReflectionVP;
+uniform int uReflectionEnabled;
 
 float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -1159,7 +1177,7 @@ void main() {
         vec3 oc = uBodies[i].xyz - vWorldPos;
         float rad = uBodies[i].w;
         float along = dot(oc, R);
-        if (along > 0.0) {
+        if (along > 0.0 && uReflectionEnabled == 0) {
             float miss = sqrt(max(dot(oc, oc) - along * along, 0.0));
             float hit = 1.0 - smoothstep(rad * 0.75, rad * 1.1, miss);
             refl = mix(refl, uDeepColor.rgb * 0.35 * mix(0.2, 1.0, day), hit * 0.8);
@@ -1173,6 +1191,29 @@ void main() {
             // o objeto se move ou entra na agua.
             float activity = clamp(uBodyFoam[i], 0.0, 1.0);
             contactFoam += (1.0 - smoothstep(0.02, 0.35, abs(edge))) * wave * mix(0.08, 0.8, activity);
+        }
+    }
+    // Reflexo planar real: projeta o ponto da superficie na textura
+    // da cena espelhada e distorce o UV com a normal/ondas, entao o
+    // objeto refletido quebra nas ondinhas igual agua de verdade.
+    // Alfa da textura = cobertura de objeto; onde nao ha objeto fica
+    // o reflexo analitico do ceu. Some nas bordas do UV e ao longe.
+    float planarCoverage = 0.0;
+    if (uReflectionEnabled == 1) {
+        vec4 reflClip = uReflectionVP * vec4(vWorldPos, 1.0);
+        if (reflClip.w > 0.001) {
+            vec2 reflUv = reflClip.xy / reflClip.w * 0.5 + 0.5;
+            reflUv += (N.xz * 0.045 + slope * 0.020) * detail *
+                      clamp(uWaveHeight + 0.35, 0.35, 1.2);
+            float uvEdge = smoothstep(0.0, 0.05, reflUv.x) *
+                           smoothstep(1.0, 0.95, reflUv.x) *
+                           smoothstep(0.0, 0.05, reflUv.y) *
+                           smoothstep(1.0, 0.95, reflUv.y);
+            vec4 planar = texture(uReflectionTex,
+                                  clamp(reflUv, vec2(0.001), vec2(0.999)));
+            planarCoverage = clamp(planar.a, 0.0, 1.0) * uvEdge *
+                             mix(0.35, 1.0, detail);
+            refl = mix(refl, planar.rgb, planarCoverage * 0.92);
         }
     }
     // So a propria agua: o fundo e o que a cena tiver embaixo, visto
@@ -1257,7 +1298,8 @@ void main() {
     // Um pouco acima do Fresnel fisico: o ceu precisa ler na tela do celular.
     // inclinacao virada para o ceu reflete mais: desenha cada ondinha
     float facet = clamp(0.5 + (slope.x * V.x + slope.y * V.z) * 1.6, 0.0, 1.0);
-    float mirror = clamp(fresnel * 1.2 + facet * facet * 0.09, 0.0, 0.7);
+    float mirror = clamp(fresnel * 1.2 + facet * facet * 0.09 +
+                         planarCoverage * 0.20, 0.0, 0.82);
     vec3 color = mix(body, reflTinted, mirror) + fresnel * sunSpec + sunSpec * 0.025;
     // Translucidez na crista contra o sol (subsurface barato).
     float backlit = pow(max(dot(-V, L), 0.0), 3.0);
@@ -1384,6 +1426,7 @@ GLuint GPURenderer3D::LinkProgram(GLuint vert, GLuint frag) {
 GPURenderer3D::GPURenderer3D() = default;
 
 GPURenderer3D::~GPURenderer3D() {
+    DestroyReflectionFBO();
     DestroyFBO();
     DestroyShadowMaps();
     DestroyShaders();
@@ -1463,8 +1506,10 @@ bool GPURenderer3D::EnsureShadowMap(GLuint& framebuffer, GLuint& texture,
     glBindTexture(GL_TEXTURE_2D, texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, resolution, resolution,
                  0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    // LINEAR: profundidade interpolada entre texels (DEPTH24 e
+    // filtrável no ES 3.0). NEAREST era o quadrado duro da sombra.
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
@@ -1494,6 +1539,134 @@ bool GPURenderer3D::EnsureShadowMap(GLuint& framebuffer, GLuint& texture,
         return false;
     }
     return true;
+}
+
+
+// ============================================================
+//  Reflexo planar da agua (textura pequena da cena espelhada)
+// ============================================================
+
+bool GPURenderer3D::EnsureReflectionFBO(int width, int height) {
+    if (m_ReflectionFBO && m_ReflectionWidth == width &&
+        m_ReflectionHeight == height) return true;
+    DestroyReflectionFBO();
+    glGenTextures(1, &m_ReflectionTex);
+    glBindTexture(GL_TEXTURE_2D, m_ReflectionTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenRenderbuffers(1, &m_ReflectionDepth);
+    glBindRenderbuffer(GL_RENDERBUFFER, m_ReflectionDepth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glGenFramebuffers(1, &m_ReflectionFBO);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_ReflectionFBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, m_ReflectionTex, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                              GL_RENDERBUFFER, m_ReflectionDepth);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_FBO);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        LOGE("Reflection FBO incomplete: 0x%x", status);
+        DestroyReflectionFBO();
+        return false;
+    }
+    m_ReflectionWidth = width;
+    m_ReflectionHeight = height;
+    m_ReflectionReady = false;
+    return true;
+}
+
+void GPURenderer3D::DestroyReflectionFBO() {
+    if (m_ReflectionFBO) glDeleteFramebuffers(1, &m_ReflectionFBO);
+    if (m_ReflectionTex) glDeleteTextures(1, &m_ReflectionTex);
+    if (m_ReflectionDepth) glDeleteRenderbuffers(1, &m_ReflectionDepth);
+    m_ReflectionFBO = m_ReflectionTex = m_ReflectionDepth = 0;
+    m_ReflectionWidth = m_ReflectionHeight = 0;
+    m_ReflectionReady = false;
+}
+
+bool GPURenderer3D::BeginPlanarReflection(float planeY,
+                                          const Camera3D& camera,
+                                          Camera3D& reflectionCamera,
+                                          float frameDeltaTime) {
+    if (!m_FBO || !std::isfinite(planeY) ||
+        !std::isfinite(camera.position.y) ||
+        camera.position.y <= planeY + 0.05f) {
+        return false;
+    }
+    // Cadencia adaptativa: frame pesado reusa a textura por 1-2
+    // frames em vez de desenhar a cena espelhada toda vez. Plano
+    // novo, textura velha ou camera longe forcam captura nova.
+    const std::uint64_t age = m_FrameCounter - m_ReflectionFrame;
+    const float camMoved = (camera.position - m_ReflectionCameraPos).Length();
+    const bool force = !m_ReflectionReady ||
+        std::abs(planeY - m_ReflectionPlaneY) > 0.01f || age > 3 ||
+        camMoved > 1.5f;
+    if (!force) {
+        const std::uint64_t cadence = frameDeltaTime > 0.050f ? 3
+                                    : frameDeltaTime > 0.033f ? 2 : 1;
+        if (age < cadence) return false;
+    }
+    // Baixa resolucao: metade do viewport, teto de 384 px. O reflexo
+    // e distorcido pelas ondas, nao precisa de nitidez total.
+    const float scale = std::min(0.5f, 384.0f /
+        static_cast<float>(std::max(std::max(m_Width, m_Height), 1)));
+    const int reflW = std::max(64, static_cast<int>(m_Width * scale));
+    const int reflH = std::max(64, static_cast<int>(m_Height * scale));
+    if (!EnsureReflectionFBO(reflW, reflH)) return false;
+
+    reflectionCamera = camera;
+    reflectionCamera.position.y = 2.0f * planeY - camera.position.y;
+    reflectionCamera.target.y = 2.0f * planeY - camera.target.y;
+    reflectionCamera.up.y = -camera.up.y;
+    m_ReflectionVP = reflectionCamera.GetViewProjectionMatrix();
+    m_ReflectionPlaneY = planeY;
+    m_ReflectionCameraPos = camera.position;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, m_ReflectionFBO);
+    glViewport(0, 0, reflW, reflH);
+    // Alfa 0 = sem objeto (o ceu do reflexo e analitico no shader).
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glEnable(GL_CULL_FACE);
+    // Camera espelhada inverte o winding: cull na frente equivale
+    // ao cull de tras da camera normal.
+    glCullFace(GL_FRONT);
+    // Sem tonemap/gama aqui: a agua aplica o ACES dela por cima,
+    // senao o reflexo escureceria duas vezes.
+    m_SavedToneMapping = m_ToneMappingEnabled;
+    m_SavedGammaCorrection = m_GammaCorrectionEnabled;
+    m_ToneMappingEnabled = false;
+    m_GammaCorrectionEnabled = false;
+    m_ReflectionPass = true;
+    return true;
+}
+
+void GPURenderer3D::EndPlanarReflection() {
+    if (!m_ReflectionPass) return;
+    m_ReflectionPass = false;
+    m_ToneMappingEnabled = m_SavedToneMapping;
+    m_GammaCorrectionEnabled = m_SavedGammaCorrection;
+    glBindFramebuffer(GL_FRAMEBUFFER, m_FBO);
+    glViewport(0, 0, m_Width, m_Height);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+                        GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    glDepthMask(GL_TRUE);
+    m_ReflectionReady = true;
+    m_ReflectionFrame = m_FrameCounter;
 }
 
 void GPURenderer3D::DestroyShadowMaps() {
@@ -1569,8 +1742,11 @@ bool GPURenderer3D::CompileShaders() {
         m_uSunShadowEnabled = glGetUniformLocation(m_MeshProg, "uSunShadowEnabled");
         m_uSpotShadowEnabled = glGetUniformLocation(m_MeshProg, "uSpotShadowEnabled");
         m_uShadowStrength = glGetUniformLocation(m_MeshProg, "uShadowStrength");
+        m_uShadowTexelWorld = glGetUniformLocation(m_MeshProg, "uShadowTexelWorld");
         m_uShadowedPointLightIndex =
             glGetUniformLocation(m_MeshProg, "uShadowedPointLightIndex");
+        m_uClipBelowPlane = glGetUniformLocation(m_MeshProg, "uClipBelowPlane");
+        m_uClipPlaneY = glGetUniformLocation(m_MeshProg, "uClipPlaneY");
         m_uPointLightCount = glGetUniformLocation(m_MeshProg, "uPointLightCount");
         m_uPointLightPos = glGetUniformLocation(m_MeshProg, "uPointLightPos[0]");
         m_uPointLightColor = glGetUniformLocation(m_MeshProg, "uPointLightColor[0]");
@@ -1665,6 +1841,9 @@ bool GPURenderer3D::CompileShaders() {
         m_wBodies = glGetUniformLocation(m_WaterProg, "uBodies");
         m_wBodyCount = glGetUniformLocation(m_WaterProg, "uBodyCount");
         m_wBodyFoam = glGetUniformLocation(m_WaterProg, "uBodyFoam");
+        m_wReflectionTex = glGetUniformLocation(m_WaterProg, "uReflectionTex");
+        m_wReflectionVP = glGetUniformLocation(m_WaterProg, "uReflectionVP");
+        m_wReflectionEnabled = glGetUniformLocation(m_WaterProg, "uReflectionEnabled");
         for (int i = 0; i < 8; ++i) {
             const std::string name = "uRipples[" + std::to_string(i) + "]";
             m_wRipples[i] = glGetUniformLocation(m_WaterProg, name.c_str());
@@ -1742,6 +1921,7 @@ void GPURenderer3D::EnsureQuad() {
 // ============================================================
 
 bool GPURenderer3D::Begin(int width, int height) {
+    ++m_FrameCounter;
     m_Width  = width;
     m_Height = height;
 
@@ -2277,6 +2457,22 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     if (m_WaterBodyCount > 0) glUniform4fv(m_wBodies, m_WaterBodyCount, m_WaterBodies);
     glUniform1i(m_wBodyCount, m_WaterBodyCount);
     if (m_wBodyFoam >= 0) glUniform1fv(m_wBodyFoam, 4, m_WaterBodyFoam);
+    // Reflexo planar: so vale para a agua do plano capturado e com
+    // textura recente (cadencia adaptativa pode reusar 1-2 frames).
+    const bool reflectionUsable = m_ReflectionReady && m_ReflectionTex &&
+        std::abs(position.y - m_ReflectionPlaneY) < 0.05f &&
+        camera.position.y > m_ReflectionPlaneY + 0.02f &&
+        m_FrameCounter - m_ReflectionFrame <= 4;
+    glActiveTexture(GL_TEXTURE8);
+    glBindTexture(GL_TEXTURE_2D, reflectionUsable ? m_ReflectionTex : 0);
+    glUniform1i(m_wReflectionTex, 8);
+    glUniform1i(m_wReflectionEnabled, reflectionUsable ? 1 : 0);
+    if (reflectionUsable) {
+        float reflVPF[16];
+        MatToFloat(m_ReflectionVP, reflVPF);
+        glUniformMatrix4fv(m_wReflectionVP, 1, GL_FALSE, reflVPF);
+    }
+    glActiveTexture(GL_TEXTURE0);
 
     const GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
     GLboolean depthMaskWasEnabled = GL_TRUE;
@@ -2336,9 +2532,23 @@ void GPURenderer3D::RenderShadowMaps(
                                lhs.indexCount == rhs.indexCount;
                     });
 
-    constexpr float sunRadius = 60.0f;
+    // Frustum adaptativo: antes eram sempre 120 m de largura no
+    // mapa de 1024 = ~12 cm por texel, sombra blocada de perto.
+    // Perto do chao/personagem o raio encolhe (texel de ~2-3 cm);
+    // camera alta afasta e o raio cresce. Quantizado em degraus
+    // p/ nao ficar redimensionando (e redesenhando) todo frame.
     const Math::Vector3 cameraForward = camera.GetForward();
-    Math::Vector3 center = camera.position + cameraForward * 30.0f;
+    const float focusDistance = std::clamp(
+        std::abs(camera.position.y) * 1.6f + 6.0f, 8.0f, 34.0f);
+    const float wantedRadius = std::clamp(focusDistance * 1.1f, 10.0f, 45.0f);
+    constexpr float kRadiusSteps[] = {10.0f, 14.0f, 20.0f, 28.0f, 38.0f, 45.0f};
+    float sunRadius = kRadiusSteps[5];
+    for (const float step : kRadiusSteps) {
+        if (wantedRadius <= step) { sunRadius = step; break; }
+    }
+    m_ShadowTexelWorld = (sunRadius * 2.0f) /
+                         static_cast<float>(kSunShadowResolution);
+    Math::Vector3 center = camera.position + cameraForward * focusDistance;
     // Trava o centro na grade de texels do mapa: a sombra para de
     // tremer/cintilar quando a camera anda devagar.
     {
@@ -2423,7 +2633,8 @@ void GPURenderer3D::RenderShadowMaps(
         break;
     }
 
-    m_LastShadowCasters = casters;
+    // So copia quando mudou: atribuir todo frame realocava o vetor.
+    if (castersChanged) m_LastShadowCasters = casters;
     m_LastSunLightVP = m_SunLightVP;
     if (m_SpotShadowReady) m_LastSpotLightVP = m_SpotLightVP;
     glBindFramebuffer(GL_FRAMEBUFFER, m_FBO);
@@ -2544,6 +2755,9 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniform1i(m_uSunShadowEnabled, m_SunShadowReady ? 1 : 0);
     glUniform1i(m_uSpotShadowEnabled, m_SpotShadowReady ? 1 : 0);
     glUniform1f(m_uShadowStrength, m_ShadowStrength);
+    glUniform1f(m_uShadowTexelWorld, m_ShadowTexelWorld);
+    glUniform1i(m_uClipBelowPlane, m_ReflectionPass ? 1 : 0);
+    glUniform1f(m_uClipPlaneY, m_ReflectionPlaneY);
     glUniform1i(m_uShadowedPointLightIndex, m_ShadowedPointLightIndex);
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D, m_SunShadowReady ? m_SunShadowTexture : 0);
