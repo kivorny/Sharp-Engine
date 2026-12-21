@@ -3151,7 +3151,7 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniformMatrix4fv(m_uNormalMat, 1, GL_FALSE, nmF);
     {
         const WaterVolume& volume = m_Volume;
-        glUniform1i(m_uWater[0], volume.active && !shadowPass ? m_FxQuality : 0);
+        glUniform1i(m_uWater[0], volume.active && !m_ReflectionPass ? m_FxQuality : 0);
         if (volume.active) {
             glUniform1f(m_uWater[1], volume.caustics ? 1.0f : 0.0f);
             glUniform1f(m_uWater[2], volume.time);
