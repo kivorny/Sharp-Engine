@@ -4046,7 +4046,7 @@ void EditorView::RenderScriptCreationModal(float scale) {
         } else {
             name = name.substr(first, last - first + 1);
             const bool invalidName = std::any_of(name.begin(), name.end(), [](unsigned char ch) {
-                return ch < 32 || ch == '/' || ch == '\\' || ch == ':' || ch == '*' ||
+                return ch <= 32 || ch == '/' || ch == '\\' || ch == ':' || ch == '*' ||
                        ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|';
             });
             if (invalidName || name == "." || name == ".." || name == ".shscripts") {
@@ -4401,6 +4401,28 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             m_OpenAddChildPopupRequested = true;
                             ImGui::CloseCurrentPopup();
                         }
+                        if (actionNode->scriptPath.empty()) {
+                            if (ImGui::Button("Adicionar script", ImVec2(-1.0f, 42.0f * scale))) {
+                                pendingAction = SceneNodeAction::AddScript;
+                                pendingActionNodeId = actionNode->id;
+                                ImGui::CloseCurrentPopup();
+                            }
+                        } else {
+                            ImGui::TextDisabled("%s", actionNode->scriptPath.c_str());
+                            if (ImGui::Button("Abrir script", ImVec2(-1.0f, 42.0f * scale))) {
+                                std::string content;
+                                if (m_Functions.LoadScriptFile(actionNode->scriptPath, content)) {
+                                    m_CurrentEditingScript = actionNode->scriptPath;
+                                    m_ScriptBuffer = content;
+                                    m_ScriptEditorLoadedPath.clear();
+                                    SetWorkspaceMode(WorkspaceMode::Scripts);
+                                } else {
+                                    pendingAction = SceneNodeAction::AddScript;
+                                    pendingActionNodeId = actionNode->id;
+                                }
+                                ImGui::CloseCurrentPopup();
+                            }
+                        }
 
                         ImGui::Spacing();
                         ImGui::TextUnformatted("Renomear nó");
@@ -4616,14 +4638,19 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                                     SetModified(true);
                                 }
                                 break;
-                            case SceneNodeAction::AddScript:
-                                std::strncpy(m_NewScriptName, "NovoScript", sizeof(m_NewScriptName) - 1);
+                            case SceneNodeAction::AddScript: {
+                                std::string suggested;
+                                for (unsigned char ch : actionNode->name)
+                                    if (std::isalnum(ch) || ch == '_' || ch == '-') suggested += static_cast<char>(ch);
+                                if (suggested.empty()) suggested = "NovoScript";
+                                std::strncpy(m_NewScriptName, suggested.c_str(), sizeof(m_NewScriptName) - 1);
                                 m_NewScriptName[sizeof(m_NewScriptName) - 1] = '\0';
                                 m_ScriptCreateError.clear();
                                 m_ScriptTargetNodeId = actionNode->id;
                                 m_ShowScriptCreationModal = true;
                                 m_OpenScriptCreationModalRequested = true;
                                 break;
+                            }
                             case SceneNodeAction::Duplicate:
                                 if (m_Functions.DuplicateNode(actionNode->id))
                                     SetModified(true);
