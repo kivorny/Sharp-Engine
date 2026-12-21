@@ -121,6 +121,8 @@ void GPURenderer3D::RenderShadowMaps(const std::vector<ShadowCaster3D>&,
 void GPURenderer3D::DrawGrid(const Camera3D&, float, const Color&) {}
 void GPURenderer3D::DrawLine3D(const Math::Vector3&, const Math::Vector3&,
                                const Camera3D&, const Color&) {}
+void GPURenderer3D::DrawSplashSheet(const SplashSheetVertex*, int, const Camera3D&) {}
+void GPURenderer3D::DrawSplashDroplets(const SplashDropletInstance*, int, const Camera3D&) {}
 void GPURenderer3D::SetPointLights(const std::vector<PointLight3D>& lights) {
     m_PointLights.clear();
     for (const auto& light : lights) {
@@ -613,6 +615,109 @@ void main() {
         alpha *= 1.0 - smoothstep(uFadeStart, uFadeEnd, horizontalDistance);
     }
     fragColor = vec4(uColor.rgb, alpha);
+}
+)GLSL";
+
+// ── Splash sheet (coroa do splash / jato central) ────────────
+// Lamina fina de agua "de verdade": uma tira de triangulos, nao
+// linhas. Cor e fade ja vem calculados por vertice da CPU; o
+// shader so acrescenta uma variacao procedural leve (textura de
+// espuma/quebra) e clareia a crista, sem nenhuma textura nova.
+static const char* kSplashSheetVert = R"GLSL(#version 300 es
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec2 aUV;
+layout(location = 2) in vec4 aColor;
+uniform highp mat4 uVP;
+out vec2 vUV;
+out vec4 vColor;
+void main() {
+    vUV = aUV;
+    vColor = aColor;
+    gl_Position = uVP * vec4(aPosition, 1.0);
+}
+)GLSL";
+
+static const char* kSplashSheetFrag = R"GLSL(#version 300 es
+precision highp float;
+in vec2 vUV;
+in vec4 vColor;
+out vec4 fragColor;
+
+highp float Hash(highp float n) {
+    return fract(sin(n) * 43758.5453123);
+}
+
+void main() {
+    // Quebra a uniformidade da lamina (espuma/agua se rasgando),
+    // barato: so um hash de seno, sem textura.
+    highp float cell = floor(vUV.x * 28.0) + floor(vUV.y * 3.0) * 97.0;
+    float fleck = mix(0.60, 1.0, Hash(cell));
+    // Crista (topo da coroa/jato) espuma e clareia; a base, mais
+    // funda, fica mais azulada e transparente.
+    float crest = smoothstep(0.5, 1.0, vUV.y);
+    vec3 foam = vec3(0.97, 0.99, 1.0);
+    vec3 color = mix(vColor.rgb, foam, crest * 0.85);
+    color *= 0.72 + 0.30 * vUV.y;
+    float alpha = vColor.a * fleck;
+    if (alpha < 0.012) discard;
+    fragColor = vec4(color, alpha);
+}
+)GLSL";
+
+// ── Splash droplet (gota de verdade, instanciada) ────────────
+// Billboard por instancia, esticado na direcao da velocidade
+// (gota alongada em voo) e sombreado no fragment como uma
+// mini-esfera (fresnel + brilho), nao um risco/linha.
+static const char* kSplashDropVert = R"GLSL(#version 300 es
+layout(location = 0) in vec2 aCorner;
+layout(location = 1) in vec2 aUV;
+layout(location = 2) in vec3 iPosition;
+layout(location = 3) in vec3 iVelocity;
+layout(location = 4) in float iSize;
+layout(location = 5) in vec4 iColor;
+uniform highp mat4 uVP;
+uniform highp vec3 uCameraRight;
+uniform highp vec3 uCameraUp;
+out vec2 vUV;
+out vec4 vColor;
+out float vStretch;
+void main() {
+    vUV = aUV;
+    vColor = iColor;
+    highp float speed = length(iVelocity);
+    highp vec3 dir = speed > 0.001 ? (iVelocity / speed) : uCameraUp;
+    highp float stretch = clamp(speed * 0.05, 0.0, 1.6);
+    vStretch = stretch;
+    highp vec3 up = normalize(mix(uCameraUp, dir, min(stretch, 1.0)));
+    highp vec3 worldOffset =
+        uCameraRight * (aCorner.x * iSize) +
+        up * (aCorner.y * iSize * (1.0 + stretch));
+    gl_Position = uVP * vec4(iPosition + worldOffset, 1.0);
+}
+)GLSL";
+
+static const char* kSplashDropFrag = R"GLSL(#version 300 es
+precision highp float;
+in vec2 vUV;
+in vec4 vColor;
+in float vStretch;
+out vec4 fragColor;
+void main() {
+    vec2 p = vUV * 2.0 - 1.0;
+    // Achata o eixo esticado mas mantem a ponta arredondada:
+    // continua parecendo uma gota, nao um traco reto.
+    float r = length(vec2(p.x, p.y / (1.0 + vStretch * 0.6)));
+    if (r > 1.0) discard;
+    float sphere = sqrt(max(1.0 - r * r, 0.0));
+    float fresnel = pow(1.0 - sphere, 2.2);
+    vec3 rim = vec3(0.85, 0.95, 1.0);
+    vec3 color = mix(vColor.rgb, rim, fresnel * 0.8);
+    vec2 hi = p - vec2(-0.3, 0.35);
+    float specular = smoothstep(0.22, 0.0, length(hi));
+    color += specular * 0.6;
+    float alpha = vColor.a * (0.35 + 0.65 * sphere);
+    if (alpha < 0.02) discard;
+    fragColor = vec4(color, alpha);
 }
 )GLSL";
 
@@ -2198,6 +2303,30 @@ bool GPURenderer3D::CompileShaders() {
         m_bTint    = glGetUniformLocation(m_BillboardProg, "uTint");
     }
 
+    // ── Splash sheet program (coroa / jato) ───────────────────
+    {
+        GLuint v = CompileShader(GL_VERTEX_SHADER,   kSplashSheetVert);
+        GLuint f = CompileShader(GL_FRAGMENT_SHADER, kSplashSheetFrag);
+        m_SplashSheetProg = LinkProgram(v, f);
+        if (v) glDeleteShader(v);
+        if (f) glDeleteShader(f);
+        if (!m_SplashSheetProg) LOGE("Splash sheet shader falhou; coroa/jato nao desenham");
+        m_ssVP = glGetUniformLocation(m_SplashSheetProg, "uVP");
+    }
+
+    // ── Splash droplet program (gota instanciada) ─────────────
+    {
+        GLuint v = CompileShader(GL_VERTEX_SHADER,   kSplashDropVert);
+        GLuint f = CompileShader(GL_FRAGMENT_SHADER, kSplashDropFrag);
+        m_SplashDropProg = LinkProgram(v, f);
+        if (v) glDeleteShader(v);
+        if (f) glDeleteShader(f);
+        if (!m_SplashDropProg) LOGE("Splash droplet shader falhou; gotas nao desenham");
+        m_sdVP          = glGetUniformLocation(m_SplashDropProg, "uVP");
+        m_sdCameraRight = glGetUniformLocation(m_SplashDropProg, "uCameraRight");
+        m_sdCameraUp    = glGetUniformLocation(m_SplashDropProg, "uCameraUp");
+    }
+
     m_ShadersReady = true;
     return true;
 }
@@ -2209,6 +2338,16 @@ void GPURenderer3D::DestroyShaders() {
     if (m_SkyProg)  { glDeleteProgram(m_SkyProg);  m_SkyProg  = 0; }
     if (m_WaterProg) { glDeleteProgram(m_WaterProg); m_WaterProg = 0; }
     if (m_BillboardProg) { glDeleteProgram(m_BillboardProg); m_BillboardProg = 0; }
+    if (m_SplashSheetProg) { glDeleteProgram(m_SplashSheetProg); m_SplashSheetProg = 0; }
+    if (m_SplashDropProg)  { glDeleteProgram(m_SplashDropProg);  m_SplashDropProg  = 0; }
+    if (m_SplashSheetVAO) { glDeleteVertexArrays(1, &m_SplashSheetVAO); m_SplashSheetVAO = 0; }
+    if (m_SplashSheetVBO) { glDeleteBuffers(1, &m_SplashSheetVBO); m_SplashSheetVBO = 0; }
+    m_SplashSheetVBOCapacity = 0;
+    if (m_SplashDropQuadVAO) { glDeleteVertexArrays(1, &m_SplashDropQuadVAO); m_SplashDropQuadVAO = 0; }
+    if (m_SplashDropQuadVBO) { glDeleteBuffers(1, &m_SplashDropQuadVBO); m_SplashDropQuadVBO = 0; }
+    if (m_SplashDropInstanceVBO) { glDeleteBuffers(1, &m_SplashDropInstanceVBO); m_SplashDropInstanceVBO = 0; }
+    m_SplashDropInstanceCapacity = 0;
+    m_SplashDropGeometryReady = false;
     for (auto& [key, tex] : m_BillboardTextures) {
         (void)key;
         if (tex) glDeleteTextures(1, &tex);
@@ -3439,6 +3578,199 @@ void GPURenderer3D::DrawLine3D(const Math::Vector3& start,
     glBindVertexArray(0);
     glDeleteVertexArrays(1, &vao);
     glDeleteBuffers(1, &vbo);
+}
+
+// ============================================================
+//  Splash: lamina de agua (coroa / jato) + gotas instanciadas
+// ============================================================
+
+void GPURenderer3D::EnsureSplashSheetBuffer(int vertexCount) {
+    if (!m_SplashSheetVAO) {
+        glGenVertexArrays(1, &m_SplashSheetVAO);
+        glGenBuffers(1, &m_SplashSheetVBO);
+        glBindVertexArray(m_SplashSheetVAO);
+        glBindBuffer(GL_ARRAY_BUFFER, m_SplashSheetVBO);
+        constexpr GLsizei stride = sizeof(SplashSheetVertex);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride,
+            reinterpret_cast<void*>(offsetof(SplashSheetVertex, x)));
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride,
+            reinterpret_cast<void*>(offsetof(SplashSheetVertex, u)));
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, stride,
+            reinterpret_cast<void*>(offsetof(SplashSheetVertex, r)));
+        glBindVertexArray(0);
+    }
+    if (vertexCount > m_SplashSheetVBOCapacity) {
+        glBindBuffer(GL_ARRAY_BUFFER, m_SplashSheetVBO);
+        glBufferData(GL_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(vertexCount) *
+                         static_cast<GLsizeiptr>(sizeof(SplashSheetVertex)),
+                     nullptr, GL_DYNAMIC_DRAW);
+        m_SplashSheetVBOCapacity = vertexCount;
+    }
+}
+
+void GPURenderer3D::DrawSplashSheet(const SplashSheetVertex* vertices,
+                                     int vertexCount,
+                                     const Camera3D& camera) {
+    if (!m_SplashSheetProg || !vertices || vertexCount < 3) return;
+
+    EnsureSplashSheetBuffer(vertexCount);
+
+    glBindBuffer(GL_ARRAY_BUFFER, m_SplashSheetVBO);
+    glBufferSubData(GL_ARRAY_BUFFER, 0,
+                     static_cast<GLsizeiptr>(vertexCount) *
+                         static_cast<GLsizeiptr>(sizeof(SplashSheetVertex)),
+                     vertices);
+
+    const Math::Matrix4x4 vp = camera.GetViewProjectionMatrix();
+    float vpF[16];
+    MatToFloat(vp, vpF);
+
+    const GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
+    const GLboolean cullWasEnabled = glIsEnabled(GL_CULL_FACE);
+    GLboolean depthMaskWasEnabled = GL_TRUE;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMaskWasEnabled);
+
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+                        GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE); // lamina fina: visivel dos dois lados
+
+    glUseProgram(m_SplashSheetProg);
+    glUniformMatrix4fv(m_ssVP, 1, GL_FALSE, vpF);
+
+    glBindVertexArray(m_SplashSheetVAO);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, vertexCount);
+    glBindVertexArray(0);
+
+    glDepthMask(depthMaskWasEnabled);
+    if (cullWasEnabled) glEnable(GL_CULL_FACE);
+    if (!blendWasEnabled) glDisable(GL_BLEND);
+}
+
+void GPURenderer3D::EnsureSplashDropletGeometry() {
+    if (m_SplashDropGeometryReady) return;
+    // Quad base: corner(-1..1) + uv(0..1), compartilhado por
+    // todas as instancias (so a instancia muda por gota).
+    static const float kQuad[] = {
+        // corner.x, corner.y,  uv.x, uv.y
+        -1.0f, -1.0f,  0.0f, 0.0f,
+         1.0f, -1.0f,  1.0f, 0.0f,
+        -1.0f,  1.0f,  0.0f, 1.0f,
+         1.0f,  1.0f,  1.0f, 1.0f,
+    };
+    glGenVertexArrays(1, &m_SplashDropQuadVAO);
+    glGenBuffers(1, &m_SplashDropQuadVBO);
+    glGenBuffers(1, &m_SplashDropInstanceVBO);
+
+    glBindVertexArray(m_SplashDropQuadVAO);
+
+    glBindBuffer(GL_ARRAY_BUFFER, m_SplashDropQuadVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(kQuad), kQuad, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
+        reinterpret_cast<void*>(2 * sizeof(float)));
+
+    // Atributos por instancia (location 2..5) ficam associados ao
+    // instance VBO depois, em EnsureSplashDropletInstanceBuffer,
+    // pois so existem quando o buffer e (re)criado/redimensionado.
+    glBindVertexArray(0);
+    m_SplashDropGeometryReady = true;
+}
+
+void GPURenderer3D::EnsureSplashDropletInstanceBuffer(int count) {
+    EnsureSplashDropletGeometry();
+    if (count <= m_SplashDropInstanceCapacity) return;
+
+    glBindVertexArray(m_SplashDropQuadVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, m_SplashDropInstanceVBO);
+    glBufferData(GL_ARRAY_BUFFER,
+                 static_cast<GLsizeiptr>(count) *
+                     static_cast<GLsizeiptr>(sizeof(SplashDropletInstance)),
+                 nullptr, GL_DYNAMIC_DRAW);
+
+    constexpr GLsizei stride = sizeof(SplashDropletInstance);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, stride,
+        reinterpret_cast<void*>(offsetof(SplashDropletInstance, x)));
+    glVertexAttribDivisor(2, 1);
+
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, stride,
+        reinterpret_cast<void*>(offsetof(SplashDropletInstance, vx)));
+    glVertexAttribDivisor(3, 1);
+
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, stride,
+        reinterpret_cast<void*>(offsetof(SplashDropletInstance, size)));
+    glVertexAttribDivisor(4, 1);
+
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, stride,
+        reinterpret_cast<void*>(offsetof(SplashDropletInstance, r)));
+    glVertexAttribDivisor(5, 1);
+
+    glBindVertexArray(0);
+    m_SplashDropInstanceCapacity = count;
+}
+
+void GPURenderer3D::DrawSplashDroplets(const SplashDropletInstance* drops,
+                                        int count,
+                                        const Camera3D& camera) {
+    if (!m_SplashDropProg || !drops || count <= 0) return;
+    // Teto mobile: nunca mais que 240 gotas vivas de uma vez
+    // (ja garantido na spawn, reforcado aqui por seguranca).
+    count = std::min(count, 240);
+
+    EnsureSplashDropletInstanceBuffer(count);
+
+    glBindBuffer(GL_ARRAY_BUFFER, m_SplashDropInstanceVBO);
+    glBufferSubData(GL_ARRAY_BUFFER, 0,
+                     static_cast<GLsizeiptr>(count) *
+                         static_cast<GLsizeiptr>(sizeof(SplashDropletInstance)),
+                     drops);
+
+    const Math::Matrix4x4 vp = camera.GetViewProjectionMatrix();
+    float vpF[16];
+    MatToFloat(vp, vpF);
+    // Direcao direita/cima da camera (billboard sempre de frente).
+    const Math::Vector3 fwd = camera.GetForward().Normalized();
+    Math::Vector3 right = fwd.Cross(Math::Vector3(0.0f, 1.0f, 0.0f));
+    if (right.LengthSquared() < 1e-6f) right = Math::Vector3(1.0f, 0.0f, 0.0f);
+    right = right.Normalized();
+    const Math::Vector3 up = right.Cross(fwd).Normalized();
+
+    const GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
+    const GLboolean cullWasEnabled = glIsEnabled(GL_CULL_FACE);
+    GLboolean depthMaskWasEnabled = GL_TRUE;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMaskWasEnabled);
+
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+                        GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+
+    glUseProgram(m_SplashDropProg);
+    glUniformMatrix4fv(m_sdVP, 1, GL_FALSE, vpF);
+    glUniform3f(m_sdCameraRight, right.x, right.y, right.z);
+    glUniform3f(m_sdCameraUp, up.x, up.y, up.z);
+
+    glBindVertexArray(m_SplashDropQuadVAO);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
+    glBindVertexArray(0);
+
+    glDepthMask(depthMaskWasEnabled);
+    if (cullWasEnabled) glEnable(GL_CULL_FACE);
+    if (!blendWasEnabled) glDisable(GL_BLEND);
 }
 
 // ============================================================
