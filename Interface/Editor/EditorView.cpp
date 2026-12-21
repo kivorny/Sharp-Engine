@@ -1639,7 +1639,8 @@ void EditorView::BuildPlayPhysics() {
     EnsureEditorMeshes();
 
     m_PlayPhysics.SetFixedTimeStep(1.0f / 60.0f);
-    m_PlayPhysics.SetMaxSubSteps(8);
+    // 3, nao 8: frame lento nao pode virar espiral de fisica.
+    m_PlayPhysics.SetMaxSubSteps(3);
 
     std::shared_ptr<Functions::SceneNode> waterNode;
     Math::Vector3 waterWorldPos{0.0f, 0.0f, 0.0f};
@@ -1821,8 +1822,10 @@ void EditorView::BuildPlayPhysics() {
                                     ids.push_back(mesh->indices[i]);
                             }
                             const size_t total = ids.empty() ? mesh->vertices.size() : ids.size();
-                            // Teto mobile: ~256 pontos por parte.
-                            const size_t stride = std::max<size_t>(1, total / 256);
+                            // Teto mobile: ~96 pontos por parte (512
+                            // amostras x triangulos x substeps era o
+                            // peso do Play no celular).
+                            const size_t stride = std::max<size_t>(1, total / 96);
                             Math::Vector3 lo{1e30f,1e30f,1e30f}, hi{-1e30f,-1e30f,-1e30f};
                             std::array<Math::Vector3,6> extremes{};
                             for (size_t i = 0; i < total; ++i) {
@@ -1844,13 +1847,13 @@ void EditorView::BuildPlayPhysics() {
                     for (const auto& child : n->children) collect(child, worldM);
                 };
                 collect(node, worldMatrix);
-                if (samples.size() > 512) {
+                if (samples.size() > 192) {
                     // Mantem os pes (menores Y) + amostra uniforme do resto.
                     std::sort(samples.begin(), samples.end(),
                               [](const Math::Vector3& a, const Math::Vector3& b){ return a.y < b.y; });
-                    std::vector<Math::Vector3> capped(samples.begin(), samples.begin() + 64);
-                    const size_t stride = (samples.size() - 64) / 448 + 1;
-                    for (size_t i = 64; i < samples.size() && capped.size() < 512; i += stride)
+                    std::vector<Math::Vector3> capped(samples.begin(), samples.begin() + 48);
+                    const size_t stride = (samples.size() - 48) / 144 + 1;
+                    for (size_t i = 48; i < samples.size() && capped.size() < 192; i += stride)
                         capped.push_back(samples[i]);
                     samples = std::move(capped);
                 }
@@ -3231,7 +3234,8 @@ void EditorView::RenderEngineScene3D(int width, int height) {
         Math::Vector3 scale{1.0f, 1.0f, 1.0f};
     };
     std::vector<CollectedLight3D> lightNodes;
-    std::vector<Renderer::PointLight3D> pointLights;
+    auto& pointLights = m_ScratchPointLights;
+    pointLights.clear();
     if (root) {
         std::function<void(const std::shared_ptr<Functions::SceneNode>&,
                            const Math::Matrix4x4&, const Math::Quaternion&)> collectLights;
@@ -3289,7 +3293,8 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     }
     renderer->SetPointLights(pointLights);
 
-    std::vector<Renderer::ShadowCaster3D> shadowCasters;
+    auto& shadowCasters = m_ScratchShadowCasters;
+    shadowCasters.clear();
     if (root) {
         std::function<void(const std::shared_ptr<Functions::SceneNode>&,
                            const Math::Matrix4x4&)> collectShadowCasters;
@@ -3347,11 +3352,13 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     }
     renderer->RenderShadowMaps(shadowCasters, camera);
 
-    std::vector<std::pair<std::shared_ptr<Functions::SceneNode>, Math::Matrix4x4>> waterNodes;
+    auto& waterNodes = m_ScratchWaterNodes;
+    waterNodes.clear();
     // Nodes sem geometria propria (Node3D/Camera3D) ganham marcador
     // no editor para existirem de verdade na viewport; no Play/jogo
     // exportado nao aparecem (sao agrupamento/ponto de vista).
-    std::vector<std::pair<std::shared_ptr<Functions::SceneNode>, Math::Matrix4x4>> markerNodes;
+    auto& markerNodes = m_ScratchMarkerNodes;
+    markerNodes.clear();
     if (root) {
         // O transform do pai compõe com o do filho: mover o nó raiz
         // de um modelo ("Objeto 3D") move o modelo inteiro, e cada
