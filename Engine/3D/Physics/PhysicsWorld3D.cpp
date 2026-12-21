@@ -237,6 +237,107 @@ void PhysicsWorld3D::ResolveMeshCollisions(RigidBody3D& body,
                                            float deltaTime) {
     if (staticTriangles.empty()) return;
     if (triangleGridDirty) RebuildTriangleGrid();
+    // Contorno real: pontos da superficie do mesh dinamico contra
+    // triangulos estaticos. Pe encosta no chao, cabeca no teto,
+    // braco na parede - seguindo a silhueta, sem caixa/capsula.
+    if (!body.collisionSamples.empty()) {
+        const float skin = std::clamp(body.sampleSkin, 0.005f, 0.1f);
+        Math::Vector3 sMin = body.collisionSamples[0];
+        Math::Vector3 sMax = body.collisionSamples[0];
+        for (const auto& o : body.collisionSamples) {
+            sMin = {std::min(sMin.x,o.x),std::min(sMin.y,o.y),std::min(sMin.z,o.z)};
+            sMax = {std::max(sMax.x,o.x),std::max(sMax.y,o.y),std::max(sMax.z,o.z)};
+        }
+        const Math::Vector3 from = body.previousPosition;
+        const Math::Vector3 to = body.position;
+        const float travel = (to - from).Length();
+        const int slices = std::clamp(
+            static_cast<int>(std::ceil(travel / 0.04f)), 1, 16);
+        const auto cellOf = [&](float v) {
+            return static_cast<int>(std::floor(v / triangleCellSize));
+        };
+        Math::Vector3 correction{0.0f, 0.0f, 0.0f};
+        for (int slice = 1; slice <= slices; ++slice) {
+            body.position = from + (to - from) *
+                (static_cast<float>(slice) / static_cast<float>(slices)) + correction;
+            for (int iteration = 0; iteration < 4; ++iteration) {
+                const Math::Vector3 qMin = body.position + sMin -
+                    Math::Vector3{skin+0.02f, skin+0.02f, skin+0.02f};
+                const Math::Vector3 qMax = body.position + sMax +
+                    Math::Vector3{skin+0.02f, skin+0.02f, skin+0.02f};
+                ++triangleQuery;
+                if (triangleQuery == 0) {
+                    std::fill(triangleSeen.begin(), triangleSeen.end(), 0);
+                    triangleQuery = 1;
+                }
+                float bestPen = 0.0f;
+                Math::Vector3 bestNormal{0.0f, 1.0f, 0.0f};
+                const auto testTri = [&](std::uint32_t idx) {
+                    if (idx >= staticTriangles.size() ||
+                        triangleSeen[idx] == triangleQuery) return;
+                    triangleSeen[idx] = triangleQuery;
+                    const auto& tri = staticTriangles[idx];
+                    if (tri.max.x < qMin.x || tri.min.x > qMax.x ||
+                        tri.max.y < qMin.y || tri.min.y > qMax.y ||
+                        tri.max.z < qMin.z || tri.min.z > qMax.z) return;
+                    for (const auto& offset : body.collisionSamples) {
+                        const Math::Vector3 sample = body.position + offset;
+                        if (sample.x < tri.min.x-skin || sample.x > tri.max.x+skin ||
+                            sample.y < tri.min.y-skin || sample.y > tri.max.y+skin ||
+                            sample.z < tri.min.z-skin || sample.z > tri.max.z+skin) continue;
+                        const Math::Vector3 prev = from + offset;
+                        Math::Vector3 n = tri.normal;
+                        if (n.Dot(prev - tri.v[0]) < 0.0f) n = -n;
+                        const float signedDist = n.Dot(sample - tri.v[0]);
+                        const Math::Vector3 closest = ClosestPointOnTriangle(
+                            sample, tri.v[0], tri.v[1], tri.v[2]);
+                        const float dist = (sample - closest).Length();
+                        float pen = 0.0f;
+                        Math::Vector3 normal = n;
+                        if (signedDist < skin && dist <= skin + std::max(-signedDist, 0.0f) + 0.001f &&
+                            (closest - sample).LengthSquared() <=
+                                (skin + std::max(-signedDist,0.0f)) *
+                                (skin + std::max(-signedDist,0.0f))) {
+                            // Dentro da faixa ou cruzou o plano: volta
+                            // p/ o lado de onde veio (anti-tunel).
+                            pen = skin - signedDist;
+                            // Borda do triangulo: usa direcao real.
+                            if (signedDist >= 0.0f && dist > 1e-6f &&
+                                std::abs(dist - signedDist) > 0.001f) {
+                                pen = skin - dist;
+                                normal = (sample - closest) / dist;
+                            }
+                        }
+                        if (pen > bestPen && pen < 2.0f) {
+                            bestPen = pen;
+                            bestNormal = normal;
+                        }
+                    }
+                };
+                for (int x = cellOf(qMin.x); x <= cellOf(qMax.x); ++x)
+                    for (int y = cellOf(qMin.y); y <= cellOf(qMax.y); ++y)
+                        for (int z = cellOf(qMin.z); z <= cellOf(qMax.z); ++z) {
+                            const auto it = triangleGrid.find(CellKey(x, y, z));
+                            if (it == triangleGrid.end()) continue;
+                            for (const std::uint32_t idx : it->second) testTri(idx);
+                        }
+                for (const std::uint32_t idx : largeTriangles) testTri(idx);
+                if (bestPen <= 0.0f) break;
+                body.position += bestNormal * bestPen;
+                correction += bestNormal * bestPen;
+                const float vn = body.velocity.Dot(bestNormal);
+                if (vn < 0.0f) body.velocity -= bestNormal * vn;
+                if (bestNormal.y > 0.5f) {
+                    const float fr = std::clamp(
+                        SafeNonNegative(body.friction) * deltaTime * 8.0f,
+                        0.0f, 1.0f);
+                    body.velocity.x *= 1.0f - fr;
+                    body.velocity.z *= 1.0f - fr;
+                }
+            }
+        }
+        return;
+    }
     const float halfH = SafeNonNegative(
         body.buoyancyHalfHeight > 0.0f ? body.buoyancyHalfHeight
                                        : body.radius);
@@ -251,9 +352,10 @@ void PhysicsWorld3D::ResolveMeshCollisions(RigidBody3D& body,
     const int slices = std::clamp(
         static_cast<int>(std::ceil(travel / std::max(capsuleR * 0.5f, 0.02f))),
         1, 16);
+    Math::Vector3 correction{0.0f, 0.0f, 0.0f};
     for (int slice = 1; slice <= slices; ++slice) {
         body.position = from + (to - from) *
-            (static_cast<float>(slice) / static_cast<float>(slices));
+            (static_cast<float>(slice) / static_cast<float>(slices)) + correction;
         for (int iteration = 0; iteration < 3; ++iteration) {
             const Math::Vector3 segA = body.position +
                 Math::Vector3{0.0f, -segHalf, 0.0f};
@@ -308,6 +410,7 @@ void PhysicsWorld3D::ResolveMeshCollisions(RigidBody3D& body,
             for (const std::uint32_t idx : largeTriangles) testTri(idx);
             if (bestPen <= 0.0f) break;
             body.position += bestNormal * bestPen;
+            correction += bestNormal * bestPen;
             const float vn = body.velocity.Dot(bestNormal);
             if (vn < 0.0f) body.velocity -= bestNormal * vn;
             if (bestNormal.y > 0.5f) { // chao/rampa: atrito
@@ -610,8 +713,13 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
     // esfera x esfera e atravessava plataforma larga/fina ate a agua.
     for (const auto& body : bodies) {
         if (!body || !body->enabled || body->type != BodyType3D::Dynamic) continue;
-        const float halfH = SafeNonNegative(
+        float halfH = SafeNonNegative(
             body->buoyancyHalfHeight > 0.0f ? body->buoyancyHalfHeight : body->radius);
+        if (!body->collisionSamples.empty()) {
+            float minY = body->collisionSamples[0].y;
+            for (const auto& o : body->collisionSamples) minY = std::min(minY, o.y);
+            halfH = std::max(-minY + body->sampleSkin, 0.01f);
+        }
         for (const auto& box : staticBoxes) {
             const float top = box.center.y + std::abs(box.halfExtents.y);
             const float restY = top + halfH;
@@ -647,8 +755,13 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
         // Mesma meia-altura vertical usada na água (ComputeNodeVerticalHalfHeight):
         // body->radius é o raio da esfera de colisão (cresce com largura/
         // profundidade) e não deve decidir a altura de descanso no chão.
-        const float radius = SafeNonNegative(
+        float radius = SafeNonNegative(
             body->buoyancyHalfHeight > 0.0f ? body->buoyancyHalfHeight : body->radius);
+        if (!body->collisionSamples.empty()) {
+            float minY = body->collisionSamples[0].y;
+            for (const auto& o : body->collisionSamples) minY = std::min(minY, o.y);
+            radius = std::max(-minY + body->sampleSkin, 0.01f);
+        }
         const float penetration = groundHeight + radius - body->position.y;
         if (penetration <= 0.0f) continue;
 

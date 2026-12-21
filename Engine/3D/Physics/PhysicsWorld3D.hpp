@@ -34,6 +34,12 @@ public:
     // comportamento antigo (neutro quando totalmente submerso).
     float density = 1.0f;
     bool enabled = true;
+    // Contorno real do personagem: pontos da superficie do mesh
+    // (deslocamento em relacao a posicao do corpo, so translacao).
+    // Vazio = capsula de reserva. Pe/cabeca/braco encostam onde
+    // estao no modelo, nao numa caixa/capsula por cima dele.
+    std::vector<Math::Vector3> collisionSamples;
+    float sampleSkin = 0.02f;
 
     explicit RigidBody3D(BodyType3D bodyType = BodyType3D::Dynamic) noexcept
         : type(bodyType) {}
