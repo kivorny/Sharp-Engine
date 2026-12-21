@@ -3498,13 +3498,44 @@ void EditorView::RenderEngineScene3D(int width, int height) {
     auto& markerNodes = m_ScratchMarkerNodes;
     markerNodes.clear();
     if (root) {
+        // Pre-coleta as aguas (plano do reflexo planar) antes de
+        // desenhar: o passe espelhado precisa do Y da superficie.
+        std::function<void(const std::shared_ptr<Functions::SceneNode>&,
+                           const Math::Matrix4x4&)> collectWaterNodes;
+        collectWaterNodes = [&](const std::shared_ptr<Functions::SceneNode>& node,
+                                const Math::Matrix4x4& parentMatrix) {
+            if (!node || !node->visible) return;
+            Math::Matrix4x4 modelMatrix = parentMatrix;
+            if (node->type == "MeshInstance3D" || node->type == "Node3D" ||
+                node->type == Functions::EditorTools::kWater3DType ||
+                node->type == "Light3D" || node->type == "Camera3D" ||
+                node->type == "Animacao") {
+                const Math::Transform3D nodeTransform(
+                    Math::Vector3(node->position[0], node->position[1], node->position[2]),
+                    Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
+                                                node->rotation[1] * kDegToRad,
+                                                node->rotation[2] * kDegToRad),
+                    Math::Vector3(node->scale[0], node->scale[1], node->scale[2]));
+                modelMatrix = parentMatrix * nodeTransform.GetWorldMatrix();
+                if (node->type == Functions::EditorTools::kWater3DType) {
+                    waterNodes.emplace_back(node, modelMatrix);
+                }
+            }
+            for (const auto& child : node->children) {
+                collectWaterNodes(child, modelMatrix);
+            }
+        };
+        collectWaterNodes(root, Math::Matrix4x4::Identity());
+
         // O transform do pai compõe com o do filho: mover o nó raiz
         // de um modelo ("Objeto 3D") move o modelo inteiro, e cada
         // filho desenha a sua parte no lugar certo.
         std::function<void(const std::shared_ptr<Functions::SceneNode>&,
-                           const Math::Matrix4x4&)> drawSceneNode;
+                           const Math::Matrix4x4&, const Camera3D&, bool)> drawSceneNode;
         drawSceneNode = [&](const std::shared_ptr<Functions::SceneNode>& node,
-                            const Math::Matrix4x4& parentMatrix) {
+                            const Math::Matrix4x4& parentMatrix,
+                            const Camera3D& drawCamera,
+                            bool reflectionPass) {
             if (!node || !node->visible) return;
             Math::Matrix4x4 modelMatrix = parentMatrix;
             // Água e luz também compõem o transform do pai: mover o pai
@@ -3523,11 +3554,9 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                     Math::Vector3(node->scale[0], node->scale[1], node->scale[2])
                 );
                 modelMatrix = parentMatrix * nodeTransform.GetWorldMatrix();
-                if (node->type == Functions::EditorTools::kWater3DType) {
-                    waterNodes.emplace_back(node, modelMatrix);
-                }
-                if (node->type == "Node3D" || node->type == "Camera3D" ||
-                    node->type == "Animacao") {
+                if (!reflectionPass &&
+                    (node->type == "Node3D" || node->type == "Camera3D" ||
+                     node->type == "Animacao")) {
                     markerNodes.emplace_back(node, modelMatrix);
                 }
                 const Math::Vector3 worldPosition = modelMatrix.MultiplyPoint(Math::Vector3::Zero);
@@ -3583,24 +3612,50 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                                         static_cast<size_t>(range.materialIndex)],
                                     nodeMaterial.albedo, nodeMaterial.specular);
                             }
-                            renderer->DrawMeshPart(*meshToUse, modelMatrix, camera,
+                            renderer->DrawMeshPart(*meshToUse, modelMatrix, drawCamera,
                                                    material, start, end - start);
                         }
                     } else if (node->meshPartIndex >= 0 &&
                                node->meshPartIndex <
                                    static_cast<int>(meshToUse->parts.size())) {
-                        renderer->DrawMeshPart(*meshToUse, modelMatrix, camera, nodeMaterial,
+                        renderer->DrawMeshPart(*meshToUse, modelMatrix, drawCamera, nodeMaterial,
                                                drawStart, drawCount);
                     } else {
-                        renderer->DrawMesh(*meshToUse, modelMatrix, camera, nodeMaterial);
+                        renderer->DrawMesh(*meshToUse, modelMatrix, drawCamera, nodeMaterial);
                     }
                 }
             }
             for (const auto& child : node->children) {
-                drawSceneNode(child, modelMatrix);
+                drawSceneNode(child, modelMatrix, drawCamera, reflectionPass);
             }
         };
-        drawSceneNode(root, Math::Matrix4x4::Identity());
+#if SHARP_EDITOR_HAS_GPU_3D
+        // Reflexo planar: cena espelhada no plano da agua mais
+        // proxima, textura pequena. So meshes (sem ceu/grade/
+        // marcadores); o shader da agua distorce com as ondas.
+        if (!waterNodes.empty()) {
+            float planeY = waterNodes.front().second
+                .MultiplyPoint(Math::Vector3::Zero).y;
+            float bestDist = 1e30f;
+            for (const auto& [water, waterMatrix] : waterNodes) {
+                const Math::Vector3 wp =
+                    waterMatrix.MultiplyPoint(Math::Vector3::Zero);
+                const float dx = wp.x - camera.position.x;
+                const float dz = wp.z - camera.position.z;
+                const float dist = dx * dx + dz * dz;
+                if (dist < bestDist) { bestDist = dist; planeY = wp.y; }
+            }
+            Camera3D reflectionCamera;
+            if (renderer->BeginPlanarReflection(planeY, camera,
+                                                reflectionCamera,
+                                                m_FrameDeltaTime)) {
+                drawSceneNode(root, Math::Matrix4x4::Identity(),
+                              reflectionCamera, true);
+                renderer->EndPlanarReflection();
+            }
+        }
+#endif
+        drawSceneNode(root, Math::Matrix4x4::Identity(), camera, false);
     }
     // Impactos da física no Play viram ripple na água desenhada agora.
     DrainPendingRipples();
