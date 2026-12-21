@@ -1564,29 +1564,72 @@ float EditorView::ComputeNodeCollisionRadius(
 // deveria — sem nunca encostar de verdade na água (e, no shader, o corpo
 // enviado para o reflexo/espuma ficava com um raio enorme, aparecendo como
 // aquela bolinha branca extra sobre a água). Aqui usamos só a escala em Y.
+bool EditorView::ComputeNodeVerticalExtent(
+    const std::shared_ptr<Functions::SceneNode>& node,
+    float& bottom, float& top) const {
+    if (!node || !node->visible) return false;
+    const float scaleY = node->scale[1] == 0.0f ? 1.0f : node->scale[1];
+    bool has = false;
+    float lo = 0.0f, hi = 0.0f;
+    const auto include = [&](float a, float b) {
+        if (!has) { lo = a; hi = b; has = true; }
+        else { lo = std::min(lo, a); hi = std::max(hi, b); }
+    };
+    // Geometria propria (grupo de modelo importado nao tem).
+    if (node->type == "MeshInstance3D" &&
+        node->meshPartIndex != Functions::kMeshPartGroupOnly) {
+        float meshLo = -0.5f, meshHi = 0.5f; // cubo padrao
+        const Geometry::Mesh3D* mesh = nullptr;
+        if (!node->meshPath.empty()) {
+            const auto it = m_MeshCache.find(node->meshPath);
+            if (it != m_MeshCache.end() && it->second) mesh = &it->second->mesh;
+        } else if (m_EditorMeshesInitialized) {
+            mesh = &m_CubeMesh;
+        }
+        if (mesh && !mesh->vertices.empty()) {
+            // So os vertices da parte: bounds do mesh inteiro em cada
+            // parte inflava a altura (e o empuxo) do personagem.
+            bool first = true;
+            const auto take = [&](uint32_t id) {
+                if (id >= mesh->vertices.size()) return;
+                const float y = mesh->vertices[id].position.y;
+                if (first) { meshLo = meshHi = y; first = false; }
+                else { meshLo = std::min(meshLo, y); meshHi = std::max(meshHi, y); }
+            };
+            if (node->meshPartIndex >= 0 &&
+                node->meshPartIndex < static_cast<int>(mesh->parts.size()) &&
+                !mesh->indices.empty()) {
+                const auto& part = mesh->parts[static_cast<size_t>(node->meshPartIndex)];
+                const size_t start = std::min<size_t>(part.indexStart, mesh->indices.size());
+                const size_t count = std::min<size_t>(part.indexCount, mesh->indices.size() - start);
+                for (size_t i = start; i < start + count; ++i) take(mesh->indices[i]);
+            } else {
+                for (uint32_t i = 0; i < mesh->vertices.size(); ++i) take(i);
+            }
+        }
+        include(meshLo, meshHi);
+    }
+    // Filhos/partes andam junto: entram no fundo/topo do corpo.
+    for (const auto& child : node->children) {
+        float childLo = 0.0f, childHi = 0.0f;
+        if (ComputeNodeVerticalExtent(child, childLo, childHi)) {
+            include(childLo + child->position[1], childHi + child->position[1]);
+        }
+    }
+    if (!has) return false;
+    bottom = lo * scaleY;
+    top = hi * scaleY;
+    if (bottom > top) std::swap(bottom, top);
+    return top > bottom;
+}
+
 float EditorView::ComputeNodeVerticalHalfHeight(
     const std::shared_ptr<Functions::SceneNode>& node) const {
-    if (!node) return 0.5f;
-    const float scaleY = std::max(std::abs(node->scale[1]), 0.01f);
-    if (node->meshPartIndex == Functions::kMeshPartGroupOnly) {
-        float halfHeight = 0.0f;
-        for (const auto& child : node->children) {
-            if (!child || !child->visible) continue;
-            const float childHalfHeight = ComputeNodeVerticalHalfHeight(child);
-            halfHeight = std::max(halfHeight, childHalfHeight + std::abs(child->position[1]) * scaleY);
-        }
-        return std::max(halfHeight, 0.25f);
+    float bottom = 0.0f, top = 0.0f;
+    if (ComputeNodeVerticalExtent(node, bottom, top)) {
+        return std::max(0.5f * (top - bottom), 0.01f);
     }
-    float extentY = 1.0f; // cubo padrão (1 x 1 x 1)
-    if (!node->meshPath.empty()) {
-        const auto it = m_MeshCache.find(node->meshPath);
-        if (it != m_MeshCache.end()) {
-            extentY = std::max(it->second->mesh.ComputeBounds().extent.y, 0.01f);
-        }
-    } else if (m_EditorMeshesInitialized) {
-        extentY = std::max(m_CubeMesh.ComputeBounds().extent.y, 0.01f);
-    }
-    return 0.5f * extentY * scaleY;
+    return 0.5f;
 }
 
 void EditorView::BuildPlayPhysics() {
@@ -1720,6 +1763,13 @@ void EditorView::BuildPlayPhysics() {
             // Meia-altura vertical de verdade (só escala em Y) — não o raio
             // da esfera de colisão, que cresce junto com largura/profundidade.
             body->buoyancyHalfHeight = ComputeNodeVerticalHalfHeight(node);
+            // Fundo/topo reais p/ empuxo: origem nos pes nao e centro,
+            // senao o personagem flutua no ar sobre a agua.
+            float extentBottom = 0.0f, extentTop = 0.0f;
+            if (ComputeNodeVerticalExtent(node, extentBottom, extentTop)) {
+                body->buoyancyBottomOffset = extentBottom;
+                body->buoyancyTopOffset = extentTop;
+            }
             body->SetMass(std::clamp(node->mass, 0.1f, 100.0f));
             // Na água, a massa do nó vale como densidade relativa:
             // abaixo de 1 o corpo flutua, acima de 1 ele afunda.
@@ -1925,11 +1975,23 @@ void EditorView::StepPlayPhysics(float deltaTime) {
         for (auto& [id, info] : m_PlayBodies) {
             (void)id;
             if (!info.body || info.body->GetType() != Physics::BodyType3D::Dynamic) continue;
-            const float radius = std::max(info.body->buoyancyHalfHeight, 0.001f);
+            float bottomOffset = -std::max(info.body->buoyancyHalfHeight, 0.001f);
+            float topOffset = -bottomOffset;
+            if (!info.body->collisionSamples.empty()) {
+                bottomOffset = topOffset = info.body->collisionSamples[0].y;
+                for (const auto& o : info.body->collisionSamples) {
+                    bottomOffset = std::min(bottomOffset, o.y);
+                    topOffset = std::max(topOffset, o.y);
+                }
+            } else if (info.body->buoyancyTopOffset > info.body->buoyancyBottomOffset) {
+                bottomOffset = info.body->buoyancyBottomOffset;
+                topOffset = info.body->buoyancyTopOffset;
+            }
             const float surface = m_PlayPhysics.GetWaterSurfaceHeight(
                 info.body->position.x, info.body->position.z);
             const float submerged = std::clamp(
-                (surface - (info.body->position.y - radius)) / (2.0f * radius), 0.0f, 1.0f);
+                (surface - (info.body->position.y + bottomOffset)) /
+                    std::max(topOffset - bottomOffset, 0.001f), 0.0f, 1.0f);
             if (!m_PlayPhysics.IsOverWater(info.body->position.x, info.body->position.z)) continue;
             const float speed = info.body->velocity.Length();
             // Nadando/arrastado rapido deixa um rastro mais denso e forte.
