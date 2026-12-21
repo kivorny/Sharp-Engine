@@ -322,6 +322,33 @@ void DrawNodeTypeIcon(ImDrawList* dl, const std::string& type,
     }
 }
 
+// Simbolo de script anexado: pagina com canto dobrado e </> dentro,
+// desenhado ao lado do nome na arvore quando o node tem script.
+void DrawScriptBadge(ImDrawList* dl, const ImVec2& min, float size) {
+    if (!dl || size <= 0.0f) return;
+    const float u = size / 64.0f;
+    const auto P = [&](float x, float y) {
+        return ImVec2(min.x + x * u, min.y + y * u);
+    };
+    const float th = std::max(1.5f, 4.0f * u);
+    const ImU32 silver = IM_COL32(235, 240, 248, 255);
+    const ImU32 blue = IM_COL32(37, 99, 235, 255);
+    const ImU32 light = IM_COL32(96, 165, 250, 255);
+    // Pagina.
+    dl->AddRectFilled(P(14, 6), P(50, 58), blue, 5.0f * u);
+    dl->AddRect(P(14, 6), P(50, 58), silver, 5.0f * u, 0, th);
+    // Canto dobrado.
+    dl->AddTriangleFilled(P(38, 6), P(50, 18), P(38, 18), light);
+    dl->AddLine(P(38, 6), P(38, 18), silver, th);
+    dl->AddLine(P(38, 18), P(50, 18), silver, th);
+    // </> dentro da pagina.
+    dl->AddLine(P(27, 28), P(20, 35), silver, th);
+    dl->AddLine(P(20, 35), P(27, 42), silver, th);
+    dl->AddLine(P(37, 28), P(44, 35), silver, th);
+    dl->AddLine(P(44, 35), P(37, 42), silver, th);
+    dl->AddLine(P(34, 26), P(30, 44), light, th);
+}
+
 bool DecodeBase64(std::string_view encoded, std::vector<uint8_t>& decoded) {
     uint32_t buffer = 0;
     int bitCount = 0;
@@ -4046,7 +4073,7 @@ void EditorView::RenderScriptCreationModal(float scale) {
         } else {
             name = name.substr(first, last - first + 1);
             const bool invalidName = std::any_of(name.begin(), name.end(), [](unsigned char ch) {
-                return ch < 32 || ch == '/' || ch == '\\' || ch == ':' || ch == '*' ||
+                return ch <= 32 || ch == '/' || ch == '\\' || ch == ':' || ch == '*' ||
                        ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|';
             });
             if (invalidName || name == "." || name == ".." || name == ".shscripts") {
@@ -4312,6 +4339,18 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                     ImDrawList* rowDrawList = ImGui::GetWindowDrawList();
                     rowDrawList->PushClipRect(rowMin, rowMax, true);
                     rowDrawList->AddText(textPos, ImGui::GetColorU32(ImGuiCol_Text), node->name.c_str());
+                    if (!node->scriptPath.empty()) {
+                        // Simbolo de script logo depois do nome, sem
+                        // passar da borda direita da linha.
+                        const float badgeSize = rowHeight * 0.52f;
+                        const float nameWidth = ImGui::CalcTextSize(node->name.c_str()).x;
+                        const float badgeX = std::min(
+                            textPos.x + nameWidth + 8.0f * scale,
+                            rowMax.x - badgeSize - 6.0f * scale);
+                        DrawScriptBadge(rowDrawList,
+                                        ImVec2(badgeX, rowCenter - badgeSize * 0.5f),
+                                        badgeSize);
+                    }
                     if (node->id == selectedId) {
                         rowDrawList->AddRectFilled(
                             ImVec2(rowMin.x + 1.0f * scale, rowMin.y + 4.0f * scale),
@@ -4400,6 +4439,28 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                             m_AddChildParentId = actionNode->id;
                             m_OpenAddChildPopupRequested = true;
                             ImGui::CloseCurrentPopup();
+                        }
+                        if (actionNode->scriptPath.empty()) {
+                            if (ImGui::Button("Adicionar script", ImVec2(-1.0f, 42.0f * scale))) {
+                                pendingAction = SceneNodeAction::AddScript;
+                                pendingActionNodeId = actionNode->id;
+                                ImGui::CloseCurrentPopup();
+                            }
+                        } else {
+                            ImGui::TextDisabled("%s", actionNode->scriptPath.c_str());
+                            if (ImGui::Button("Abrir script", ImVec2(-1.0f, 42.0f * scale))) {
+                                std::string content;
+                                if (m_Functions.LoadScriptFile(actionNode->scriptPath, content)) {
+                                    m_CurrentEditingScript = actionNode->scriptPath;
+                                    m_ScriptBuffer = content;
+                                    m_ScriptEditorLoadedPath.clear();
+                                    SetWorkspaceMode(WorkspaceMode::Scripts);
+                                } else {
+                                    pendingAction = SceneNodeAction::AddScript;
+                                    pendingActionNodeId = actionNode->id;
+                                }
+                                ImGui::CloseCurrentPopup();
+                            }
                         }
 
                         ImGui::Spacing();
@@ -4616,14 +4677,19 @@ void EditorView::RenderLeftHub(const ImVec2& pos, const ImVec2& size, float scal
                                     SetModified(true);
                                 }
                                 break;
-                            case SceneNodeAction::AddScript:
-                                std::strncpy(m_NewScriptName, "NovoScript", sizeof(m_NewScriptName) - 1);
+                            case SceneNodeAction::AddScript: {
+                                std::string suggested;
+                                for (unsigned char ch : actionNode->name)
+                                    if (std::isalnum(ch) || ch == '_' || ch == '-') suggested += static_cast<char>(ch);
+                                if (suggested.empty()) suggested = "NovoScript";
+                                std::strncpy(m_NewScriptName, suggested.c_str(), sizeof(m_NewScriptName) - 1);
                                 m_NewScriptName[sizeof(m_NewScriptName) - 1] = '\0';
                                 m_ScriptCreateError.clear();
                                 m_ScriptTargetNodeId = actionNode->id;
                                 m_ShowScriptCreationModal = true;
                                 m_OpenScriptCreationModalRequested = true;
                                 break;
+                            }
                             case SceneNodeAction::Duplicate:
                                 if (m_Functions.DuplicateNode(actionNode->id))
                                     SetModified(true);
