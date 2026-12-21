@@ -251,6 +251,7 @@ uniform sampler2D uSpotShadowMap;
 uniform int uSunShadowEnabled;
 uniform int uSpotShadowEnabled;
 uniform float uShadowStrength;
+uniform float uShadowTexelWorld;
 uniform int uShadowedPointLightIndex;
 uniform mat4 uLightVP;
 
@@ -276,16 +277,21 @@ float shadowVisibility(vec4 shadowCoord, sampler2D shadowMap,
     vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));
     // Penumbra cresce com a distancia ao bloqueador: contato nitido,
     // sombra distante mais suave, sem custo alem dos mesmos 9 taps.
+    // Taps em disco de Poisson (nao grade 3x3 alinhada): a grade com
+    // NEAREST desenhava quadrados visiveis na sombra; disco + filtro
+    // LINEAR na textura de profundidade dissolve a borda.
     float centerDepth = texture(shadowMap, projected.xy).r;
     float blockerGap = max(projected.z - bias - centerDepth, 0.0);
-    float radius = clamp(0.9 + blockerGap * 70.0, 0.9, 3.0);
+    float radius = clamp(0.75 + blockerGap * 45.0, 0.75, 2.2);
+    const vec2 kPoisson[9] = vec2[9](
+        vec2(0.0, 0.0), vec2(0.94, 0.34), vec2(-0.94, -0.34),
+        vec2(0.34, -0.94), vec2(-0.34, 0.94), vec2(0.71, 0.71),
+        vec2(-0.71, 0.71), vec2(0.71, -0.71), vec2(-0.71, -0.71));
     float visibility = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            float closestDepth = texture(shadowMap,
-                projected.xy + vec2(float(x), float(y)) * texel * radius).r;
-            visibility += projected.z - bias <= closestDepth ? 1.0 : 0.0;
-        }
+    for (int i = 0; i < 9; ++i) {
+        float closestDepth = texture(shadowMap,
+            projected.xy + kPoisson[i] * texel * radius).r;
+        visibility += projected.z - bias <= closestDepth ? 1.0 : 0.0;
     }
     visibility /= 9.0;
     // Some na borda do mapa em vez de cortar a sombra numa linha reta.
@@ -361,11 +367,13 @@ void main() {
     vec3 fillDir = normalize(vec3(-L.x, 0.45, -L.z) + vec3(0.00001));
     vec3 fillColor = vec3(0.25, 0.45, 0.95);
     float nDotFill = max(dot(N, fillDir), 0.0);
-    // Normal offset: empurra a amostra para fora da superficie ao longo
-    // da normal, matando acne sem descolar a sombra do contato.
-    vec4 sunCoord = uLightVP * vec4(vWorldPos + N * 0.045, 1.0);
+    // Normal offset em texels do mapa (antes fixo 0.045 m: com o
+    // frustum antigo era < meio texel, acne/bloco; agora acompanha
+    // o tamanho real do texel sem descolar a sombra do contato).
+    vec4 sunCoordOffset = uLightVP * vec4(
+        vWorldPos + N * (uShadowTexelWorld * 1.5), 1.0);
     float sunVisibility = uSunShadowEnabled != 0
-        ? shadowVisibility(sunCoord, uShadowMap, N, L) : 1.0;
+        ? shadowVisibility(sunCoordOffset, uShadowMap, N, L) : 1.0;
     sunVisibility = mix(1.0, sunVisibility,
                         clamp(uShadowStrength, 0.0, 1.0));
     // Sol some suave no horizonte.
@@ -1463,8 +1471,10 @@ bool GPURenderer3D::EnsureShadowMap(GLuint& framebuffer, GLuint& texture,
     glBindTexture(GL_TEXTURE_2D, texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, resolution, resolution,
                  0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    // LINEAR: profundidade interpolada entre texels (DEPTH24 e
+    // filtrável no ES 3.0). NEAREST era o quadrado duro da sombra.
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
@@ -1569,6 +1579,7 @@ bool GPURenderer3D::CompileShaders() {
         m_uSunShadowEnabled = glGetUniformLocation(m_MeshProg, "uSunShadowEnabled");
         m_uSpotShadowEnabled = glGetUniformLocation(m_MeshProg, "uSpotShadowEnabled");
         m_uShadowStrength = glGetUniformLocation(m_MeshProg, "uShadowStrength");
+        m_uShadowTexelWorld = glGetUniformLocation(m_MeshProg, "uShadowTexelWorld");
         m_uShadowedPointLightIndex =
             glGetUniformLocation(m_MeshProg, "uShadowedPointLightIndex");
         m_uPointLightCount = glGetUniformLocation(m_MeshProg, "uPointLightCount");
@@ -2336,9 +2347,23 @@ void GPURenderer3D::RenderShadowMaps(
                                lhs.indexCount == rhs.indexCount;
                     });
 
-    constexpr float sunRadius = 60.0f;
+    // Frustum adaptativo: antes eram sempre 120 m de largura no
+    // mapa de 1024 = ~12 cm por texel, sombra blocada de perto.
+    // Perto do chao/personagem o raio encolhe (texel de ~2-3 cm);
+    // camera alta afasta e o raio cresce. Quantizado em degraus
+    // p/ nao ficar redimensionando (e redesenhando) todo frame.
     const Math::Vector3 cameraForward = camera.GetForward();
-    Math::Vector3 center = camera.position + cameraForward * 30.0f;
+    const float focusDistance = std::clamp(
+        std::abs(camera.position.y) * 1.6f + 6.0f, 8.0f, 34.0f);
+    const float wantedRadius = std::clamp(focusDistance * 1.1f, 10.0f, 45.0f);
+    constexpr float kRadiusSteps[] = {10.0f, 14.0f, 20.0f, 28.0f, 38.0f, 45.0f};
+    float sunRadius = kRadiusSteps[5];
+    for (const float step : kRadiusSteps) {
+        if (wantedRadius <= step) { sunRadius = step; break; }
+    }
+    m_ShadowTexelWorld = (sunRadius * 2.0f) /
+                         static_cast<float>(kSunShadowResolution);
+    Math::Vector3 center = camera.position + cameraForward * focusDistance;
     // Trava o centro na grade de texels do mapa: a sombra para de
     // tremer/cintilar quando a camera anda devagar.
     {
@@ -2423,7 +2448,8 @@ void GPURenderer3D::RenderShadowMaps(
         break;
     }
 
-    m_LastShadowCasters = casters;
+    // So copia quando mudou: atribuir todo frame realocava o vetor.
+    if (castersChanged) m_LastShadowCasters = casters;
     m_LastSunLightVP = m_SunLightVP;
     if (m_SpotShadowReady) m_LastSpotLightVP = m_SpotLightVP;
     glBindFramebuffer(GL_FRAMEBUFFER, m_FBO);
@@ -2544,6 +2570,7 @@ void GPURenderer3D::DrawMeshInternal(const Geometry::Mesh3D& mesh,
     glUniform1i(m_uSunShadowEnabled, m_SunShadowReady ? 1 : 0);
     glUniform1i(m_uSpotShadowEnabled, m_SpotShadowReady ? 1 : 0);
     glUniform1f(m_uShadowStrength, m_ShadowStrength);
+    glUniform1f(m_uShadowTexelWorld, m_ShadowTexelWorld);
     glUniform1i(m_uShadowedPointLightIndex, m_ShadowedPointLightIndex);
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D, m_SunShadowReady ? m_SunShadowTexture : 0);
