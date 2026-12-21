@@ -61,8 +61,13 @@ void PhysicsWorld3D::RemoveBody(const std::shared_ptr<RigidBody3D>& body) {
     bodies.erase(std::remove(bodies.begin(), bodies.end(), body), bodies.end());
 }
 
+void PhysicsWorld3D::AddStaticBox(const Collision::AABBCollider3D& box) {
+    if (IsFinite(box.center) && IsFinite(box.halfExtents)) staticBoxes.push_back(box);
+}
+
 void PhysicsWorld3D::Clear() noexcept {
     bodies.clear();
+    staticBoxes.clear();
     accumulator = 0.0f;
 }
 
@@ -266,6 +271,7 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
         }
         const float damping = std::exp(-SafeNonNegative(body->linearDamping) * deltaTime);
         body->velocity *= damping;
+        body->previousPosition = body->position;
         body->position += body->velocity * deltaTime;
 
         if (!IsFinite(body->position) || !IsFinite(body->velocity)) {
@@ -330,6 +336,41 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
             if (onCollision) {
                 onCollision(*bodyA, *bodyB, manifold);
             }
+        }
+    }
+
+    // Dinamico x caixa estatica (plataforma): sem isso o corpo so tinha
+    // esfera x esfera e atravessava plataforma larga/fina ate a agua.
+    for (const auto& body : bodies) {
+        if (!body || !body->enabled || body->type != BodyType3D::Dynamic) continue;
+        const float halfH = SafeNonNegative(
+            body->buoyancyHalfHeight > 0.0f ? body->buoyancyHalfHeight : body->radius);
+        for (const auto& box : staticBoxes) {
+            const float top = box.center.y + std::abs(box.halfExtents.y);
+            const float restY = top + halfH;
+            const bool overXZ =
+                std::abs(body->position.x - box.center.x) <= std::abs(box.halfExtents.x) + body->radius * 0.5f &&
+                std::abs(body->position.z - box.center.z) <= std::abs(box.halfExtents.z) + body->radius * 0.5f;
+            // Varredura do topo: cruzou o descanso neste passo = pousa,
+            // mesmo que a plataforma seja fina (anti-tunel).
+            if (overXZ && body->velocity.y <= 0.0f &&
+                body->previousPosition.y >= restY - 0.02f &&
+                body->position.y < restY) {
+                body->position.y = restY;
+                body->velocity.y = 0.0f;
+                const float fr = std::clamp(SafeNonNegative(body->friction) * deltaTime * 8.0f, 0.0f, 1.0f);
+                body->velocity.x *= 1.0f - fr;
+                body->velocity.z *= 1.0f - fr;
+                continue;
+            }
+            // Penetrou de lado/baixo: empurra para fora (normal da
+            // funcao aponta da esfera para a caixa, entao inverte).
+            auto manifold = Collision::Collision3D::TestSphereVsAABB(
+                {body->position, halfH}, box);
+            if (!manifold.hasCollision) continue;
+            body->position -= manifold.normal * manifold.penetrationDepth;
+            const float vn = body->velocity.Dot(manifold.normal);
+            if (vn > 0.0f) body->velocity -= manifold.normal * vn;
         }
     }
 

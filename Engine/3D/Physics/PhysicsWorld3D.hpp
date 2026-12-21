@@ -52,6 +52,7 @@ private:
     BodyType3D type;
     float mass = 1.0f;
     Math::Vector3 accumulatedForce{0.0f, 0.0f, 0.0f};
+    Math::Vector3 previousPosition{0.0f, 0.0f, 0.0f};
     bool inWater = false;
 };
 
@@ -90,6 +91,8 @@ public:
     void AddBody(std::shared_ptr<RigidBody3D> body);
     void RemoveBody(const std::shared_ptr<RigidBody3D>& body);
     void Clear() noexcept;
+    // Caixa estatica (plataforma/parede): corpo dinamico descansa em cima.
+    void AddStaticBox(const Collision::AABBCollider3D& box);
 
     [[nodiscard]] const std::vector<std::shared_ptr<RigidBody3D>>& GetBodies() const noexcept {
         return bodies;
@@ -118,6 +121,7 @@ public:
 
 private:
     std::vector<std::shared_ptr<RigidBody3D>> bodies;
+    std::vector<Collision::AABBCollider3D> staticBoxes;
     float fixedTimeStep = 1.0f / 60.0f;
     float accumulator = 0.0f;
     int maxSubSteps = 8;
