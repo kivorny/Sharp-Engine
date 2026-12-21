@@ -1956,6 +1956,8 @@ void EditorView::ClearPlayPhysics(bool restorePositions) {
     m_PlayStartPositions.clear();
     m_PendingRipples.clear();
     m_SplashDroplets.clear();
+    m_SplashCrowns.clear();
+    m_SplashJets.clear();
     m_PlayPhysics.onWaterInteraction = nullptr;
     m_PlayPhysics.Clear();
     m_PlayPhysics.ClearWater();
@@ -2057,8 +2059,8 @@ void EditorView::SpawnSplashDroplets(const Math::Vector3& center,
                                     0.55f, 3.0f);
     // Energia do impacto ~ velocidade x peso.
     const float energy = impactSpeed * weight;
-    int count = static_cast<int>(std::clamp(10.0f + energy * 5.0f,
-                                            8.0f, 90.0f));
+    int count = static_cast<int>(std::clamp(8.0f + energy * 3.5f,
+                                            8.0f, 64.0f));
     constexpr size_t kMaxDroplets = 240; // teto mobile
     if (m_SplashDroplets.size() + static_cast<size_t>(count) > kMaxDroplets) {
         count = static_cast<int>(kMaxDroplets -
@@ -2091,11 +2093,147 @@ void EditorView::SpawnSplashDroplets(const Math::Vector3& center,
         d.size = (0.03f + 0.05f * rnd()) * (0.7f + 0.45f * weight);
         m_SplashDroplets.push_back(d);
     }
+    // Coroa: folha em anel subindo ao redor do corpo. Impacto
+    // rapido = coroa mais alta; corpo pesado/largo = coroa mais
+    // larga e duradoura.
+    if (m_SplashCrowns.size() < 6) {
+        SplashCrown crown;
+        crown.center = center;
+        crown.surfaceY = surfaceY;
+        crown.radius0 = std::max(radius, 0.15f) * (0.75f + 0.25f * weight);
+        crown.radius1 = crown.radius0 *
+            (1.7f + 0.25f * weight + 0.04f * impactSpeed);
+        crown.height = std::clamp(
+            impactSpeed * 0.16f * (0.75f + 0.25f * weight), 0.25f, 2.6f);
+        crown.life = std::clamp(0.45f + impactSpeed * 0.035f +
+                                    weight * 0.08f, 0.5f, 1.1f);
+        crown.strength = std::clamp(energy / 18.0f, 0.15f, 1.0f);
+        crown.seed = rnd() * 6.2831853f;
+        m_SplashCrowns.push_back(crown);
+    }
+    // Jato central atrasado: a cavidade fecha e joga a coluna
+    // pra cima no meio do impacto, mais alta que a coroa.
+    if (m_SplashJets.size() < 6 && impactSpeed >= 2.0f) {
+        SplashJet jet;
+        jet.center = center;
+        jet.surfaceY = surfaceY;
+        jet.delay = std::clamp(0.16f + radius * 0.12f +
+                                   weight * 0.03f, 0.18f, 0.42f);
+        jet.height = std::clamp(
+            impactSpeed * 0.24f * (0.7f + 0.3f * weight), 0.4f, 3.8f);
+        jet.life = std::clamp(0.55f + jet.height * 0.22f, 0.6f, 1.4f);
+        jet.radius = std::clamp(std::max(radius, 0.12f) * 0.32f *
+                                    (0.7f + 0.3f * weight),
+                                0.05f, 0.35f);
+        jet.strength = std::clamp(energy / 18.0f, 0.15f, 1.0f);
+        m_SplashJets.push_back(jet);
+    }
 }
 
 void EditorView::UpdateSplashDroplets(float deltaTime) {
-    if (m_SplashDroplets.empty() || deltaTime <= 0.0f) return;
+    if (deltaTime <= 0.0f) return;
+    if (m_SplashDroplets.empty() && m_SplashCrowns.empty() &&
+        m_SplashJets.empty()) return;
     const float dt = std::min(deltaTime, 0.05f);
+    auto rnd = [this]() {
+        m_SplashRng = m_SplashRng * 1664525u + 1013904223u;
+        return static_cast<float>((m_SplashRng >> 8) & 0xFFFFFFu) /
+               static_cast<float>(0xFFFFFFu);
+    };
+    // Coroa quebra em gotas na borda perto do topo e solta uma
+    // ondulacao secundaria ao colapsar.
+    for (auto& crown : m_SplashCrowns) {
+        crown.age += dt;
+        const float t = crown.age / std::max(crown.life, 0.01f);
+        if (!crown.broke && t >= 0.42f) {
+            crown.broke = true;
+            const int rim = static_cast<int>(std::clamp(
+                10.0f + crown.strength * 22.0f, 10.0f, 32.0f));
+            const float radius = crown.radius0 +
+                (crown.radius1 - crown.radius0) * 0.72f;
+            for (int i = 0; i < rim &&
+                            m_SplashDroplets.size() < 240; ++i) {
+                const float angle = crown.seed +
+                    6.2831853f * static_cast<float>(i) /
+                        static_cast<float>(rim) +
+                    (rnd() - 0.5f) * 0.18f;
+                const float scallop = 0.78f + 0.30f * std::sin(
+                    angle * 7.0f + crown.seed * 3.0f);
+                SplashDroplet d;
+                d.position = Math::Vector3(
+                    crown.center.x + std::cos(angle) * radius,
+                    crown.surfaceY + crown.height * scallop,
+                    crown.center.z + std::sin(angle) * radius);
+                const float out = 0.5f + crown.strength * 1.6f * rnd();
+                d.velocity = Math::Vector3(
+                    std::cos(angle) * out,
+                    0.6f + crown.height * 0.55f * rnd(),
+                    std::sin(angle) * out);
+                d.surfaceY = crown.surfaceY;
+                d.life = std::clamp(0.5f + crown.height * 0.25f,
+                                    0.5f, 1.4f);
+                d.size = 0.035f + 0.05f * rnd() *
+                             (0.7f + crown.strength);
+                m_SplashDroplets.push_back(d);
+            }
+            m_PendingRipples.push_back(PendingRipple{
+                crown.center.x, crown.center.z,
+                std::clamp(crown.strength * 0.75f, 0.1f, 0.85f),
+                m_SkyTime});
+        }
+    }
+    m_SplashCrowns.erase(
+        std::remove_if(m_SplashCrowns.begin(), m_SplashCrowns.end(),
+                       [](const SplashCrown& crown) {
+                           return crown.age >= crown.life;
+                       }),
+        m_SplashCrowns.end());
+    // Jato central: no topo quebra em gotas; ao cair, ondulacao.
+    for (auto& jet : m_SplashJets) {
+        jet.age += dt;
+        if (jet.age < jet.delay) continue;
+        const float u = (jet.age - jet.delay) /
+                        std::max(jet.life, 0.01f);
+        if (!jet.peaked && u >= 0.48f) {
+            jet.peaked = true;
+            const int drops = static_cast<int>(std::clamp(
+                6.0f + jet.strength * 18.0f, 6.0f, 24.0f));
+            for (int i = 0; i < drops &&
+                            m_SplashDroplets.size() < 240; ++i) {
+                const float angle = rnd() * 6.2831853f;
+                const float dist = jet.radius * rnd();
+                SplashDroplet d;
+                d.position = Math::Vector3(
+                    jet.center.x + std::cos(angle) * dist,
+                    jet.surfaceY + jet.height * (0.92f + 0.12f * rnd()),
+                    jet.center.z + std::sin(angle) * dist);
+                const float out = (0.25f + jet.strength) * rnd();
+                d.velocity = Math::Vector3(
+                    std::cos(angle) * out,
+                    0.4f + jet.height * 0.35f * rnd(),
+                    std::sin(angle) * out);
+                d.surfaceY = jet.surfaceY;
+                d.life = std::clamp(0.5f + jet.height * 0.22f,
+                                    0.5f, 1.4f);
+                d.size = 0.04f + 0.055f * rnd() *
+                             (0.7f + jet.strength);
+                m_SplashDroplets.push_back(d);
+            }
+        }
+        if (!jet.landed && u >= 0.96f) {
+            jet.landed = true;
+            m_PendingRipples.push_back(PendingRipple{
+                jet.center.x, jet.center.z,
+                std::clamp(jet.strength * 0.6f, 0.1f, 0.7f),
+                m_SkyTime});
+        }
+    }
+    m_SplashJets.erase(
+        std::remove_if(m_SplashJets.begin(), m_SplashJets.end(),
+                       [](const SplashJet& jet) {
+                           return jet.age >= jet.delay + jet.life;
+                       }),
+        m_SplashJets.end());
     for (auto& d : m_SplashDroplets) {
         d.age += dt;
         d.velocity.y -= 9.81f * dt;              // gravidade
@@ -3515,6 +3653,125 @@ void EditorView::RenderEngineScene3D(int width, int height) {
 #endif
     }
 
+    // Coroa do splash: folha de agua em anel subindo e abrindo,
+    // borda ondulada (pontas desiguais igual aos videos), depois
+    // desmancha enquanto as gotas da borda voam.
+    for (const auto& crown : m_SplashCrowns) {
+        const float t = std::clamp(
+            crown.age / std::max(crown.life, 0.01f), 0.0f, 1.0f);
+        const float rise = std::pow(
+            std::sin(3.14159265f * std::min(t * 1.12f, 1.0f)), 0.75f);
+        const float height = crown.height * rise;
+        const float radius = crown.radius0 +
+            (crown.radius1 - crown.radius0) *
+                (1.0f - std::exp(-3.2f * t));
+        const float fade = std::clamp(
+            (1.0f - t) * 1.6f, 0.0f, 1.0f) *
+            std::clamp(t * 8.0f, 0.0f, 1.0f);
+        const int segments = static_cast<int>(std::clamp(
+            18.0f + crown.strength * 14.0f, 18.0f, 32.0f));
+        Math::Vector3 prevTop, prevMid;
+        bool havePrev = false;
+        for (int i = 0; i <= segments; ++i) {
+            const float angle = crown.seed + 6.2831853f *
+                static_cast<float>(i % segments) /
+                static_cast<float>(segments);
+            const float scallop = 0.78f + 0.30f * std::sin(
+                angle * 7.0f + crown.seed * 3.0f) +
+                0.10f * std::sin(angle * 13.0f - crown.seed);
+            const float ca = std::cos(angle);
+            const float sa = std::sin(angle);
+            const Math::Vector3 base(
+                crown.center.x + ca * radius * 0.82f,
+                crown.surfaceY + 0.02f,
+                crown.center.z + sa * radius * 0.82f);
+            const Math::Vector3 mid(
+                crown.center.x + ca * radius * 0.97f,
+                crown.surfaceY + height * scallop * 0.55f,
+                crown.center.z + sa * radius * 0.97f);
+            const Math::Vector3 top(
+                crown.center.x + ca * radius * 1.04f,
+                crown.surfaceY + height * scallop,
+                crown.center.z + sa * radius * 1.04f);
+            if (i < segments) {
+                renderer->DrawLine3D(
+                    base, mid, camera,
+                    Renderer::Color(0.72f, 0.90f, 1.0f, 0.34f * fade));
+                renderer->DrawLine3D(
+                    mid, top, camera,
+                    Renderer::Color(0.88f, 0.97f, 1.0f, 0.55f * fade));
+            }
+            if (havePrev) {
+                renderer->DrawLine3D(
+                    prevTop, top, camera,
+                    Renderer::Color(0.95f, 0.99f, 1.0f, 0.80f * fade));
+                renderer->DrawLine3D(
+                    prevMid, mid, camera,
+                    Renderer::Color(0.78f, 0.93f, 1.0f, 0.30f * fade));
+            }
+            prevTop = top;
+            prevMid = mid;
+            havePrev = true;
+        }
+    }
+    // Jato central de rebote: coluna fina no meio subindo depois
+    // da coroa, com topo arredondado, depois cai.
+    for (const auto& jet : m_SplashJets) {
+        if (jet.age < jet.delay) continue;
+        const float u = std::clamp(
+            (jet.age - jet.delay) / std::max(jet.life, 0.01f),
+            0.0f, 1.0f);
+        const float height = jet.height * std::pow(
+            std::sin(3.14159265f * u), 0.7f);
+        if (height < 0.03f) continue;
+        const float fade = std::clamp(
+            std::sin(3.14159265f * u) * 1.8f, 0.0f, 1.0f);
+        const float rTop = jet.radius * (1.15f - 0.45f * u);
+        const int segments = 10;
+        Math::Vector3 prevTop;
+        bool havePrev = false;
+        for (int i = 0; i <= segments; ++i) {
+            const float angle = 6.2831853f *
+                static_cast<float>(i % segments) /
+                static_cast<float>(segments);
+            const float ca = std::cos(angle);
+            const float sa = std::sin(angle);
+            const Math::Vector3 base(
+                jet.center.x + ca * jet.radius * 1.25f,
+                jet.surfaceY + 0.02f,
+                jet.center.z + sa * jet.radius * 1.25f);
+            const Math::Vector3 mid(
+                jet.center.x + ca * jet.radius * 0.82f,
+                jet.surfaceY + height * 0.55f,
+                jet.center.z + sa * jet.radius * 0.82f);
+            const Math::Vector3 top(
+                jet.center.x + ca * rTop,
+                jet.surfaceY + height,
+                jet.center.z + sa * rTop);
+            if (i < segments) {
+                renderer->DrawLine3D(
+                    base, mid, camera,
+                    Renderer::Color(0.75f, 0.92f, 1.0f, 0.42f * fade));
+                renderer->DrawLine3D(
+                    mid, top, camera,
+                    Renderer::Color(0.90f, 0.98f, 1.0f, 0.65f * fade));
+            }
+            if (havePrev) {
+                renderer->DrawLine3D(
+                    prevTop, top, camera,
+                    Renderer::Color(0.96f, 0.99f, 1.0f, 0.85f * fade));
+            }
+            prevTop = top;
+            havePrev = true;
+        }
+        renderer->DrawLine3D(
+            Math::Vector3(jet.center.x, jet.surfaceY + 0.02f,
+                          jet.center.z),
+            Math::Vector3(jet.center.x, jet.surfaceY + height,
+                          jet.center.z),
+            camera,
+            Renderer::Color(0.92f, 0.98f, 1.0f, 0.55f * fade));
+    }
     // Gotas do splash por cima da agua: risquinho na direcao do
     // movimento (esticado pela velocidade), branco-azulado com
     // fade no fim da vida.
