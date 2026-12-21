@@ -476,6 +476,24 @@ private:
         float time = 0.0f;
     };
     std::vector<PendingRipple> m_PendingRipples;
+    // Gotas do splash: sobem no impacto com a agua. Quantidade,
+    // espalhamento e tamanho crescem com o peso (massa) do corpo;
+    // altura/velocidade de subida crescem com a velocidade do
+    // impacto (ou seja, com a altura de onde ele caiu). Teto
+    // mobile de gotas vivas; gravidade derruba e some na agua.
+    struct SplashDroplet {
+        Math::Vector3 position{0.0f, 0.0f, 0.0f};
+        Math::Vector3 velocity{0.0f, 0.0f, 0.0f};
+        float surfaceY = 0.0f;
+        float age = 0.0f;
+        float life = 1.0f;
+        float size = 0.05f;
+    };
+    std::vector<SplashDroplet> m_SplashDroplets;
+    std::uint32_t m_SplashRng = 0x9E3779B9u;
+    void SpawnSplashDroplets(const Math::Vector3& center, float surfaceY,
+                             float impactSpeed, float mass, float radius);
+    void UpdateSplashDroplets(float deltaTime);
     void BuildPlayPhysics();
     void ClearPlayPhysics(bool restorePositions);
     // Scripts dos nodes no Play/jogo exportado: cada script roda
