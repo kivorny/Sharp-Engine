@@ -392,6 +392,7 @@ private:
     GLuint m_WaterVBO       = 0;
     GLuint m_WaterEBO       = 0;
     GLsizei m_WaterIndexCount = 0;
+    GLsizei m_WaterSideIndexCount = 0; // piso(6)+laterais, antes da superficie
     struct WaterRipple {
         Math::Vector3 position{0.0f, 0.0f, 0.0f};
         float strength = 0.0f;
