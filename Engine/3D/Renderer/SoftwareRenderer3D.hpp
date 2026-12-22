@@ -165,7 +165,8 @@ public:
     // nascimento (no mesmo relógio `time` do DrawWater). O anel
     // expande, vira espuma e some em ~4.5 s. Sem impactos, a água
     // é exatamente a de antes.
-    void AddWaterRipple(const Math::Vector3& position, float strength, float time) noexcept;
+    void AddWaterRipple(const Math::Vector3& position, float strength, float time,
+                        float radius = 0.4f, float amplitude = 0.0f) noexcept;
     void ClearWaterRipples() noexcept;
     [[nodiscard]] int GetWaterRippleCount(float time) const noexcept;
     // Impacto decomposto (mesmas formulas do shader da GPU):
@@ -236,6 +237,8 @@ private:
         Math::Vector3 position{0.0f, 0.0f, 0.0f};
         float strength = 0.0f;
         float birthTime = 0.0f;
+        float radius = 0.4f;
+        float amplitude = 0.0f;
     };
     WaterRipple m_WaterRipples[8];
 };

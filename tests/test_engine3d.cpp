@@ -1409,6 +1409,58 @@ void TestWaterBuoyancyAndImpact() {
         assert(body->position.y < -1.0f);
     }
 
+    // Avanco horizontal tambem abre a agua: corpo voando para a
+    // frente rente a superficie reporta impacto mesmo caindo pouco.
+    {
+        auto world = makeWorld();
+        auto body = world.CreateBody();
+        body->position = {0.0f, 0.4f, 0.0f};
+        body->radius = 0.5f;
+        body->SetMass(1.0f);
+        body->density = 0.8f;
+        body->velocity = {10.0f, 0.0f, 0.0f};
+        float impact = 0.0f;
+        float horizontal = 0.0f;
+        world.onWaterInteraction = [&](Physics::RigidBody3D&,
+                                       const Physics::WaterInteraction3D& in) {
+            if (in.entered && impact == 0.0f) {
+                impact = in.impactSpeed;
+                horizontal = in.horizontalSpeed;
+            }
+        };
+        for (int i = 0; i < 120; ++i) world.Step(1.0f / 60.0f);
+        assert(horizontal > 5.0f);
+        assert(impact > 3.0f); // 0,65 x avanco, mesmo sem queda alta
+    }
+
+    // Slam: queda de 8 m nao atravessa a agua ate o fundo -- o
+    // arrasto quadratico + empuxo matam o embalo em poucos metros
+    // e o corpo leve volta a boiar sem quicar para fora.
+    {
+        auto world = makeWorld();
+        auto body = world.CreateBody();
+        body->position = {0.0f, 8.0f, 0.0f};
+        body->radius = 0.5f;
+        body->SetMass(0.6f);
+        body->density = 0.6f;
+        float minY = 8.0f;
+        float maxYAfterEntry = -100.0f;
+        bool entered = false;
+        world.onWaterInteraction = [&](Physics::RigidBody3D&,
+                                       const Physics::WaterInteraction3D& in) {
+            if (in.entered) entered = true;
+        };
+        for (int i = 0; i < 600; ++i) {
+            world.Step(1.0f / 60.0f);
+            minY = std::min(minY, body->position.y);
+            if (entered) maxYAfterEntry = std::max(maxYAfterEntry, body->position.y);
+        }
+        assert(entered);
+        assert(minY > -4.5f);
+        assert(maxYAfterEntry < 1.0f); // nao quica de volta ao ar
+        assert(body->position.y > -0.4f && body->position.y < 0.4f);
+    }
+
     std::cout << "  ✓ Water buoyancy by density + impact events passed!" << std::endl;
 }
 
@@ -1544,6 +1596,14 @@ void TestWaterImpactSplashShape() {
         }
         assert(maxFoam > 0.05f);
         assert(maxFoam - minFoam > 0.03f);
+    }
+
+    // Churn persistente: 1,5 s depois do impacto ainda ha espuma
+    // densa no centro (a agua fervendo onde o corpo entrou), nao
+    // so o anel da frente.
+    {
+        auto r = makeRenderer();
+        assert(r->RippleFoam(0.0f, 0.0f, 2.5f) > 0.03f);
     }
 
     // A espuma se desfaz: perto do fim da vida (idade 4.4 s) quase

@@ -185,10 +185,13 @@ public:
                    float foamIntensity,
                    float time,
                    const Camera3D& camera);
-    // Impacto deforma a propria malha da agua (depressao, coroa na
-    // superficie, rebote e ondas). radius/amplitude em metros.
+    // Impacto deforma a propria malha da agua (cavidade, coroa ao
+    // redor do corpo, rebote, churn e ondas). radius/amplitude em
+    // metros; velX/velZ = velocidade horizontal de entrada (m/s), que
+    // alonga a cavidade e levanta mais a coroa na frente do corpo.
     void AddWaterRipple(const Math::Vector3& position, float strength, float time,
-                        float radius = 0.4f, float amplitude = 0.0f) noexcept;
+                        float radius = 0.4f, float amplitude = 0.0f,
+                        float velX = 0.0f, float velZ = 0.0f) noexcept;
     void ClearWaterRipples() noexcept;
     // Ate 4 objetos (x, y, z, raio) para reflexo e espuma de contato.
     void SetWaterBodies(const float* xyzr, int count) noexcept;
@@ -196,6 +199,13 @@ public:
     // ordem passada a SetWaterBodies. Sem chamar isso o anel fica sempre
     // no maximo, o que fazia a espuma parecer "grudada" em objetos parados.
     void SetWaterBodyFoam(const float* foam, int count) noexcept;
+    // Movimento dos mesmos corpos de SetWaterBodies, 4 floats por
+    // corpo: velocidade XZ (m/s), fracao submersa (0..1) e churn
+    // (0..1, agitacao que persiste e decai apos impacto/movimento).
+    // E o que gera bow wave na frente, esteira em V atras e espuma
+    // de churn continua enquanto o corpo se move na superficie --
+    // a propria superficie reage, sem nenhum objeto de splash.
+    void SetWaterBodyMotion(const float* motion, int count) noexcept;
     // Profundidade do bloco de agua em metros (0 = padrao de 2 m).
     void SetWaterDepth(float depth) noexcept;
     // Efeitos subaquaticos: 0 desligado, 1 baixa, 2 media, 3 alta.
@@ -405,6 +415,8 @@ private:
         float birthTime = 0.0f;
         float radius = 0.4f;
         float amplitude = 0.0f;
+        float velX = 0.0f;
+        float velZ = 0.0f;
     };
     WaterRipple m_WaterRipples[8];
     float m_WaterBodies[16] = {};
@@ -413,6 +425,9 @@ private:
     // 1 = em movimento rapido). Sem isso o anel ficava fixo/permanente
     // ao redor de objetos boiando parados.
     float m_WaterBodyFoam[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    // Por corpo: velX, velZ, fracao submersa, churn (ver
+    // SetWaterBodyMotion). Zerado = corpo sem reacao continua.
+    float m_WaterBodyMotion[16] = {};
     float m_WaterDepth = 0.0f;
     GLint m_wDepth = -1;
     struct WaterVolume {
@@ -437,6 +452,7 @@ private:
     GLint m_wBodies = -1;
     GLint m_wBodyCount = -1;
     GLint m_wBodyFoam = -1;
+    GLint m_wBodyMotion = -1;
     GLint m_wReflectionTex     = -1;
     GLint m_wReflectionVP      = -1;
     GLint m_wReflectionEnabled = -1;
