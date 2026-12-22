@@ -489,6 +489,7 @@ private:
     // (a física roda no Update e a água é desenhada depois, na viewport).
     struct PendingRipple {
         float x = 0.0f;
+        float y = 0.0f; // superficie da agua (nascimento das gotas)
         float z = 0.0f;
         float strength = 0.0f;
         float time = 0.0f;

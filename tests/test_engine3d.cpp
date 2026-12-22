@@ -1562,14 +1562,18 @@ void TestWaterImpactSplashShape() {
         assert(plain.RippleFoam(0.0f, 0.0f, 1.3f) == 0.0f);
     }
 
-    // Coroa central: logo apos o impacto (idade 0.3 s) a agua LEVANTA
-    // no ponto de impacto — nao e so um clareamento.
+    // Coroa em anel: logo apos o impacto (idade 0.3 s) a agua
+    // LEVANTA ao redor do corpo (raio padrao 0.4 -> anel a ~0.5 m),
+    // mais alto que o centro (cavidade) — nao e so clareamento nem
+    // um calombo no meio.
     {
         auto r = makeRenderer();
-        const float crown = r->RippleDisplacement(0.0f, 0.0f, 1.3f);
-        assert(crown > 0.03f);
-        // ... e vira espuma no mesmo ponto.
-        assert(r->RippleFoam(0.0f, 0.0f, 1.3f) > 0.05f);
+        const float crown = r->RippleDisplacement(0.51f, 0.0f, 1.3f);
+        const float center = r->RippleDisplacement(0.0f, 0.0f, 1.3f);
+        assert(crown > 0.15f);
+        assert(crown > center + 0.1f);
+        // ... e vira espuma no anel.
+        assert(r->RippleFoam(0.51f, 0.0f, 1.3f) > 0.05f);
     }
 
     // Frente em expansao: com idade 1.0 s a frente esta a ~2.4 m do

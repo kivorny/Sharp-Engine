@@ -362,7 +362,6 @@ float SoftwareRenderer3D::RippleDisplacement(float worldX, float worldZ,
         const float trail2 = std::sin((radius - r0 * 0.8f) * 16.0f) *
                              std::exp(-std::max(r0 * 0.8f - radius, 0.0f) * 1.4f) *
                              (radius <= r0 * 0.8f ? 1.0f : 0.0f);
-        const float crown = std::exp(-radius * radius * 1.8f) * std::exp(-age * 2.0f);
         // Cavidade onde o corpo entrou + fervura (churn) dentro
         // dela, coerentes com o vertex shader da GPU. Raio/
         // amplitude do impacto mandam no tamanho quando informados.
@@ -370,16 +369,25 @@ float SoftwareRenderer3D::RippleDisplacement(float worldX, float worldZ,
         const float amp = ripple.amplitude > 0.001f
                               ? std::clamp(ripple.amplitude, 0.0f, 1.6f)
                               : ripple.strength * 0.35f;
-        const float cavity = -amp * 0.55f *
+        const float cavity = -amp * 0.45f *
             std::exp(-std::pow(radius / shapeR, 2.0f)) *
             std::exp(-age * 2.2f);
+        // Coroa em anel ao redor do corpo, alta e continua (mesma
+        // formula do vertex shader; antes era um calombo no centro
+        // que nao lia como coroa).
+        const float big = std::clamp(amp / 1.2f, 0.0f, 1.0f);
+        const float rimR = shapeR * (0.92f + age * (0.95f + 0.45f * big));
+        const float crown = amp * 1.08f *
+            std::exp(-std::pow((radius - rimR) /
+                               std::max(shapeR * (0.40f + age * 0.32f), 0.03f), 2.0f)) *
+            std::exp(-age * (1.12f - 0.42f * big));
         const float churn = amp * 0.14f *
             std::sin(ang * 5.0f + age * 9.0f) *
             std::exp(-radius / (shapeR * 1.45f)) * std::exp(-age * 1.05f);
         height += ripple.strength *
-                      (front * 1.1f + trail * 0.4f + trail2 * 0.18f + crown * 0.9f) *
+                      (front * 1.1f + trail * 0.4f + trail2 * 0.18f) *
                       n * fade * 0.22f +
-                  (cavity + churn) * fade;
+                  (cavity + crown + churn) * fade;
     }
     return height;
 }
@@ -407,7 +415,6 @@ float SoftwareRenderer3D::RippleFoam(float worldX, float worldZ,
         const float trail = std::max(std::sin((radius - r0) * 9.0f), 0.0f) *
                             std::exp(-std::max(r0 - radius, 0.0f) * 0.9f) *
                             (radius <= r0 ? 1.0f : 0.0f);
-        const float crown = std::exp(-radius * radius * 1.8f) * std::exp(-age * 2.0f);
         // Churn: espuma densa dentro da cavidade, persistindo e se
         // desfazendo em manchas por ~3 s (mesma ideia do fragment).
         const float shapeR = std::clamp(ripple.radius, 0.08f, 3.0f);
@@ -418,10 +425,14 @@ float SoftwareRenderer3D::RippleFoam(float worldX, float worldZ,
             (std::exp(-age * 0.55f) - std::exp(-age * 3.2f)) * 1.55f *
             SoftWaterSmoothstep(0.28f, 0.72f,
                                 churnNoise + 0.25f * (1.0f - age / 4.5f));
+        const float rimR = shapeR * (0.92f + age * 1.1f);
+        const float crown = std::exp(
+            -std::pow((radius - rimR) / std::max(shapeR * 0.46f, 0.05f), 2.0f)) *
+            std::exp(-age * 0.95f);
         const float breakup = SoftWaterSmoothstep(
-            0.30f, 0.75f, n + (1.0f - age / 4.5f) * 0.75f);
-        foam += (front * 0.9f + trail * 0.45f + crown * 0.8f + churn * 0.85f) *
-                (0.35f + 0.9f * n) * breakup * decay * ripple.strength * 0.5f;
+            0.20f, 0.62f, n + (1.0f - age / 4.5f) * 0.75f);
+        foam += (front * 0.9f + trail * 0.45f + crown * 1.6f + churn * 0.85f) *
+                (0.45f + 0.75f * n) * breakup * decay * ripple.strength * 0.62f;
     }
     return foam;
 }
