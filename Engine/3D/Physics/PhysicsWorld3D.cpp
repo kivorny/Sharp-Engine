@@ -266,7 +266,7 @@ void PhysicsWorld3D::ResolveMeshCollisions(RigidBody3D& body,
     // triangulos estaticos. Pe encosta no chao, cabeca no teto,
     // braco na parede - seguindo a silhueta, sem caixa/capsula.
     if (!body.collisionSamples.empty()) {
-        const float skin = std::clamp(body.sampleSkin, 0.005f, 0.1f);
+        const float skin = std::clamp(std::max(body.sampleSkin, 0.035f), 0.005f, 0.1f);
         Math::Vector3 sMin = body.collisionSamples[0];
         Math::Vector3 sMax = body.collisionSamples[0];
         for (const auto& o : body.collisionSamples) {

@@ -240,8 +240,10 @@ void ElevationAzimuthFromDirection(const Math::Vector3& direction,
 void WaterEffectiveSize(float waterWidth, float waterLength,
                         float worldScaleX, float worldScaleZ,
                         float& effectiveWidth, float& effectiveLength) {
-    effectiveWidth = waterWidth * std::max(worldScaleX, 0.01f);
-    effectiveLength = waterLength * std::max(worldScaleZ, 0.01f);
+    // Teto de 600 m: escala gigante nao vira oceano infinito
+    // (custo de fragmento, horizonte e area de fisica).
+    effectiveWidth = std::clamp(waterWidth * std::max(worldScaleX, 0.01f), 0.1f, 600.0f);
+    effectiveLength = std::clamp(waterLength * std::max(worldScaleZ, 0.01f), 0.1f, 600.0f);
 }
 
 Math::Vector3 SunNodeRotationFromDirection(const Math::Vector3& direction) {
