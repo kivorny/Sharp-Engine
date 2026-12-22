@@ -257,14 +257,20 @@ void SoftwareRenderer3D::DrawMeshPart(const Geometry::Mesh3D& mesh, const Math::
 }
 
 void SoftwareRenderer3D::AddWaterRipple(const Math::Vector3& position,
-                                        float strength, float time) noexcept {
+                                        float strength, float time,
+                                        float radius, float amplitude) noexcept {
     if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
         !std::isfinite(position.z) || !std::isfinite(strength) ||
         !std::isfinite(time)) {
         return;
     }
-    // Prefere um slot livre/expirado; sem nenhum, reutiliza o mais antigo.
-    int slot = 0;
+    // Prefere slot livre/expirado; depois o ripple fraco mais
+    // antigo (esteira), so entao o impacto forte mais antigo --
+    // mesma regra do GPURenderer3D.
+    int slot = -1;
+    int weakSlot = -1;
+    float weakOldest = 0.0f;
+    int anySlot = 0;
     float oldest = m_WaterRipples[0].birthTime;
     for (int i = 0; i < 8; ++i) {
         const float age = time - m_WaterRipples[i].birthTime;
@@ -272,12 +278,20 @@ void SoftwareRenderer3D::AddWaterRipple(const Math::Vector3& position,
             slot = i;
             break;
         }
+        if (m_WaterRipples[i].strength < 0.45f &&
+            (weakSlot < 0 || m_WaterRipples[i].birthTime < weakOldest)) {
+            weakSlot = i;
+            weakOldest = m_WaterRipples[i].birthTime;
+        }
         if (m_WaterRipples[i].birthTime < oldest) {
             oldest = m_WaterRipples[i].birthTime;
-            slot = i;
+            anySlot = i;
         }
     }
-    m_WaterRipples[slot] = {position, std::clamp(strength, 0.0f, 2.0f), time};
+    if (slot < 0) slot = weakSlot >= 0 ? weakSlot : anySlot;
+    m_WaterRipples[slot] = {position, std::clamp(strength, 0.0f, 2.0f), time,
+                            std::isfinite(radius) ? std::clamp(radius, 0.08f, 3.0f) : 0.4f,
+                            std::isfinite(amplitude) ? std::clamp(amplitude, 0.0f, 1.6f) : 0.0f};
 }
 
 void SoftwareRenderer3D::ClearWaterRipples() noexcept {
@@ -349,9 +363,23 @@ float SoftwareRenderer3D::RippleDisplacement(float worldX, float worldZ,
                              std::exp(-std::max(r0 * 0.8f - radius, 0.0f) * 1.4f) *
                              (radius <= r0 * 0.8f ? 1.0f : 0.0f);
         const float crown = std::exp(-radius * radius * 1.8f) * std::exp(-age * 2.0f);
+        // Cavidade onde o corpo entrou + fervura (churn) dentro
+        // dela, coerentes com o vertex shader da GPU. Raio/
+        // amplitude do impacto mandam no tamanho quando informados.
+        const float shapeR = std::clamp(ripple.radius, 0.08f, 3.0f);
+        const float amp = ripple.amplitude > 0.001f
+                              ? std::clamp(ripple.amplitude, 0.0f, 1.6f)
+                              : ripple.strength * 0.35f;
+        const float cavity = -amp * 0.55f *
+            std::exp(-std::pow(radius / shapeR, 2.0f)) *
+            std::exp(-age * 2.2f);
+        const float churn = amp * 0.14f *
+            std::sin(ang * 5.0f + age * 9.0f) *
+            std::exp(-radius / (shapeR * 1.45f)) * std::exp(-age * 1.05f);
         height += ripple.strength *
-                  (front * 1.1f + trail * 0.4f + trail2 * 0.18f + crown * 0.9f) *
-                  n * fade * 0.22f;
+                      (front * 1.1f + trail * 0.4f + trail2 * 0.18f + crown * 0.9f) *
+                      n * fade * 0.22f +
+                  (cavity + churn) * fade;
     }
     return height;
 }
@@ -380,9 +408,19 @@ float SoftwareRenderer3D::RippleFoam(float worldX, float worldZ,
                             std::exp(-std::max(r0 - radius, 0.0f) * 0.9f) *
                             (radius <= r0 ? 1.0f : 0.0f);
         const float crown = std::exp(-radius * radius * 1.8f) * std::exp(-age * 2.0f);
+        // Churn: espuma densa dentro da cavidade, persistindo e se
+        // desfazendo em manchas por ~3 s (mesma ideia do fragment).
+        const float shapeR = std::clamp(ripple.radius, 0.08f, 3.0f);
+        const float churnNoise = SoftWaterNoise(
+            worldX * 1.9f + age * 0.7f, worldZ * 1.9f - age * 0.5f);
+        const float churn = std::exp(
+            -std::pow(radius / (shapeR * (0.95f + age * 0.50f)), 2.0f)) *
+            (std::exp(-age * 0.55f) - std::exp(-age * 3.2f)) * 1.55f *
+            SoftWaterSmoothstep(0.28f, 0.72f,
+                                churnNoise + 0.25f * (1.0f - age / 4.5f));
         const float breakup = SoftWaterSmoothstep(
             0.30f, 0.75f, n + (1.0f - age / 4.5f) * 0.75f);
-        foam += (front * 0.9f + trail * 0.45f + crown * 0.8f) *
+        foam += (front * 0.9f + trail * 0.45f + crown * 0.8f + churn * 0.85f) *
                 (0.35f + 0.9f * n) * breakup * decay * ripple.strength * 0.5f;
     }
     return foam;

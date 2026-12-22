@@ -92,7 +92,11 @@ struct WaterInteraction3D {
     bool entered = false;
     bool exited = false;
     float submergedFraction = 0.0f;
+    // Velocidade de entrada que a superficie "sente": queda cheia +
+    // parte do avanco horizontal (carro voando para a frente tambem
+    // abre a agua, nao so o que cai reto).
     float impactSpeed = 0.0f;
+    float horizontalSpeed = 0.0f;
 };
 
 class PhysicsWorld3D {

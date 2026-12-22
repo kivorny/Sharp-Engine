@@ -516,7 +516,7 @@ float PhysicsWorld3D::GetWaterSurfaceHeight(float x, float z) const noexcept {
         {-0.80f,  0.35f,  2.7f, 0.06f,  1.21f}, { 0.20f, -1.00f, 1.8f, 0.035f, 1.33f}};
     const float H = std::min(water.waveHeight, 2.0f);
     const float steep = std::clamp(water.choppiness, 0.0f, 1.0f) * 0.9f + 0.1f;
-    const float cell = std::max(water.halfWidth, water.halfLength) * 2.0f / 128.0f;
+    const float cell = std::max(water.halfWidth, water.halfLength) * 2.0f / 96.0f;
     const float targetX = x + water.flow.x * waterElapsedTime * 0.018f;
     const float targetZ = z + water.flow.z * waterElapsedTime * 0.018f;
     float px = targetX, pz = targetZ, height = 0.0f;
@@ -626,6 +626,24 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
                 const float drag = std::clamp(
                     water.drag * submergedFraction, 0.0f, 20.0f);
                 acceleration += relativeFlow * drag;
+                // Arrasto quadratico (slam): entrar rapido na agua
+                // freia muito mais que o arrasto linear sozinho --
+                // o carro do video perde o embalo ao bater na
+                // superficie em vez de atravessar afundando reto.
+                // Coeficiente limitado p/ nao travar o corpo de vez.
+                const float relSpeed = relativeFlow.Length();
+                const float quadDrag = std::clamp(
+                    water.drag * 0.055f * submergedFraction *
+                        std::min(relSpeed, 18.0f),
+                    0.0f, 1.6f);
+                acceleration += relativeFlow * quadDrag;
+                // Amortecimento vertical perto da superficie: sem
+                // ele o empuxo devolve o corpo como borracha
+                // (quica e entra de novo); com ele, assenta boiando.
+                if (submergedFraction < 1.0f) {
+                    acceleration.y -= body->velocity.y * 1.8f *
+                                      submergedFraction;
+                }
                 // Perto da superficie, o corpo escorrega pela encosta da onda.
                 if (submergedFraction < 1.0f && water.waveHeight > 0.0f) {
                     constexpr float e = 0.25f;
@@ -649,16 +667,27 @@ void PhysicsWorld3D::SimulateStep(float deltaTime) {
                     interaction.entered = isInWater;
                     interaction.exited = wasInWater;
                     interaction.submergedFraction = submergedFraction;
-                    interaction.impactSpeed =
-                        std::clamp(std::abs(body->velocity.y), 0.0f, 30.0f);
+                    interaction.horizontalSpeed = std::clamp(
+                        std::hypot(body->velocity.x, body->velocity.z),
+                        0.0f, 30.0f);
+                    // Queda cheia + parte do avanco: corpo voando
+                    // para a frente tambem abre a superficie.
+                    interaction.impactSpeed = std::clamp(
+                        std::hypot(body->velocity.y,
+                                   0.65f * interaction.horizontalSpeed),
+                        0.0f, 30.0f);
                     onWaterInteraction(*body, interaction);
                 }
             }
         } else if (body->inWater) {
             body->inWater = false;
             if (onWaterInteraction) {
+                const float planar = std::hypot(body->velocity.x, body->velocity.z);
                 onWaterInteraction(*body, WaterInteraction3D{
-                    false, true, 0.0f, std::clamp(std::abs(body->velocity.y), 0.0f, 30.0f)});
+                    false, true, 0.0f,
+                    std::clamp(std::hypot(body->velocity.y, 0.65f * planar),
+                               0.0f, 30.0f),
+                    std::clamp(planar, 0.0f, 30.0f)});
             }
         }
 

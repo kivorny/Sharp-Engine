@@ -1926,18 +1926,31 @@ void EditorView::BuildPlayPhysics() {
         m_PlayPhysics.SetGroundPlane(0.0f);
     }
 
-    // Entrada na agua: a propria malha deforma (depressao, coroa
-    // na superficie, rebote, ondas). Sem efeito 2D/sprite/folha.
-    // Velocidade manda na amplitude, massa/raio no tamanho.
+    // Entrada na agua: a propria malha deforma (cavidade, coroa ao
+    // redor do corpo, rebote, churn, ondas). Sem efeito 2D/sprite/
+    // folha. Velocidade de entrada manda na amplitude, massa/raio
+    // no tamanho, e a velocidade horizontal alonga a reacao.
     m_PlayPhysics.onWaterInteraction = [this](Physics::RigidBody3D& body,
                                               const Physics::WaterInteraction3D& in) {
         if (!in.entered || in.impactSpeed < 0.5f) return;
         const float weight = std::clamp(std::sqrt(std::max(body.GetMass(), 0.01f)), 0.55f, 3.0f);
-        const float strength = std::clamp(in.impactSpeed / 12.0f, 0.15f, 1.0f);
-        const float radius = std::clamp(std::max(body.radius, 0.15f) * (0.75f + 0.25f * weight), 0.12f, 2.5f);
-        const float amplitude = std::clamp(in.impactSpeed * 0.055f * (0.7f + 0.3f * weight), 0.04f, 1.1f);
+        const float strength = std::clamp(0.25f + in.impactSpeed / 10.0f, 0.25f, 1.8f);
+        const float radius = std::clamp(std::max(body.radius, 0.15f) * (0.85f + 0.20f * weight), 0.15f, 3.0f);
+        const float amplitude = std::clamp(0.06f + in.impactSpeed * 0.075f * (0.65f + 0.35f * weight), 0.05f, 1.45f);
         m_PendingRipples.push_back(PendingRipple{
-            body.position.x, body.position.z, strength, m_SkyTime, radius, amplitude});
+            body.position.x, body.position.z, strength, m_SkyTime, radius, amplitude,
+            body.velocity.x, body.velocity.z});
+        // Churn do corpo: a agua continua fervendo ao redor dele
+        // enquanto afunda/boia, decaindo nos proximos segundos.
+        for (auto& [id, info] : m_PlayBodies) {
+            (void)id;
+            if (info.body.get() == &body) {
+                info.churn = std::clamp(0.35f + in.impactSpeed / 14.0f, 0.0f, 1.0f);
+                info.lastWakeX = body.position.x;
+                info.lastWakeZ = body.position.z;
+                break;
+            }
+        }
         m_Functions.AddLog("[INFO] Objeto entrou na água.");
     };
 
@@ -1991,68 +2004,126 @@ void EditorView::StepPlayPhysics(float deltaTime) {
         info.node->position[2] = local.z;
     }
 
-    // Boiando na superfície, o objeto balança com as ondas e solta
-    // anéis fracos — a água continua "viva" ao redor dele.
+    // Fracao submersa a partir do fundo/topo reais do corpo (origem
+    // nos pes em modelo importado, nao o centro).
+    const auto submergedOf = [this](const PlayBodyInfo& info) {
+        float bottomOffset = -std::max(info.body->buoyancyHalfHeight, 0.001f);
+        float topOffset = -bottomOffset;
+        if (!info.body->collisionSamples.empty()) {
+            bottomOffset = topOffset = info.body->collisionSamples[0].y;
+            for (const auto& o : info.body->collisionSamples) {
+                bottomOffset = std::min(bottomOffset, o.y);
+                topOffset = std::max(topOffset, o.y);
+            }
+        } else if (info.body->buoyancyTopOffset > info.body->buoyancyBottomOffset) {
+            bottomOffset = info.body->buoyancyBottomOffset;
+            topOffset = info.body->buoyancyTopOffset;
+        }
+        const float surface = m_PlayPhysics.GetWaterSurfaceHeight(
+            info.body->position.x, info.body->position.z);
+        return std::clamp(
+            (surface - (info.body->position.y + bottomOffset)) /
+                std::max(topOffset - bottomOffset, 0.001f), 0.0f, 1.0f);
+    };
+
+    // Reacao continua: corpo parcialmente submerso em movimento
+    // deixa esteira (ripples fracos atras, por distancia percorrida)
+    // e mantem o churn; boiando, solta aneis fracos ao balancar.
+    // A bow wave/esteira em V/espuma continua vem do shader, a
+    // partir do movimento enviado mais abaixo.
     if (m_PlayPhysics.HasWater()) {
+        const float churnDecay = std::exp(-std::max(deltaTime, 0.0f) * 0.55f);
         for (auto& [id, info] : m_PlayBodies) {
             (void)id;
             if (!info.body || info.body->GetType() != Physics::BodyType3D::Dynamic) continue;
-            float bottomOffset = -std::max(info.body->buoyancyHalfHeight, 0.001f);
-            float topOffset = -bottomOffset;
-            if (!info.body->collisionSamples.empty()) {
-                bottomOffset = topOffset = info.body->collisionSamples[0].y;
-                for (const auto& o : info.body->collisionSamples) {
-                    bottomOffset = std::min(bottomOffset, o.y);
-                    topOffset = std::max(topOffset, o.y);
-                }
-            } else if (info.body->buoyancyTopOffset > info.body->buoyancyBottomOffset) {
-                bottomOffset = info.body->buoyancyBottomOffset;
-                topOffset = info.body->buoyancyTopOffset;
-            }
-            const float surface = m_PlayPhysics.GetWaterSurfaceHeight(
-                info.body->position.x, info.body->position.z);
-            const float submerged = std::clamp(
-                (surface - (info.body->position.y + bottomOffset)) /
-                    std::max(topOffset - bottomOffset, 0.001f), 0.0f, 1.0f);
+            info.churn *= churnDecay;
             if (!m_PlayPhysics.IsOverWater(info.body->position.x, info.body->position.z)) continue;
-            const float speed = info.body->velocity.Length();
-            // Nadando/arrastado rapido deixa um rastro mais denso e forte.
+            const float submerged = submergedOf(info);
             const float planar = std::hypot(info.body->velocity.x, info.body->velocity.z);
-            const float interval = planar > 1.2f ? 0.3f : 0.7f;
-            if (submerged > 0.05f && submerged < 0.95f && speed > 0.3f &&
-                m_SkyTime - info.lastBobRippleTime > interval) {
+            const float cut = std::clamp(
+                std::min(submerged / 0.22f, (1.0f - submerged) / 0.20f), 0.0f, 1.0f);
+            if (cut > 0.0f) {
+                // Andando submerso mantem a agua agitada; balanco
+                // vertical forte (afundando/subindo) tambem.
+                info.churn = std::max(info.churn,
+                    std::clamp(planar / 9.0f, 0.0f, 0.85f) * cut);
+                if (std::abs(info.body->velocity.y) > 1.5f) {
+                    info.churn = std::max(info.churn,
+                        std::clamp(std::abs(info.body->velocity.y) / 10.0f,
+                                   0.0f, 0.8f) * cut);
+                }
+            }
+            bool emittedWake = false;
+            if (submerged > 0.04f && submerged < 0.98f && planar > 0.9f) {
+                const float dx = info.body->position.x - info.lastWakeX;
+                const float dz = info.body->position.z - info.lastWakeZ;
+                const float spacing = std::max(info.body->radius * 0.7f, 0.45f);
+                if (dx * dx + dz * dz > spacing * spacing) {
+                    info.lastWakeX = info.body->position.x;
+                    info.lastWakeZ = info.body->position.z;
+                    const float inv = 1.0f / planar;
+                    m_PendingRipples.push_back(PendingRipple{
+                        info.body->position.x -
+                            info.body->velocity.x * inv * info.body->radius * 0.7f,
+                        info.body->position.z -
+                            info.body->velocity.z * inv * info.body->radius * 0.7f,
+                        std::clamp(0.18f + planar * 0.055f, 0.2f, 0.85f) *
+                            std::max(cut, 0.25f),
+                        m_SkyTime,
+                        std::clamp(info.body->radius * 0.85f, 0.15f, 2.2f),
+                        std::clamp(0.03f + planar * 0.012f, 0.03f, 0.16f),
+                        info.body->velocity.x, info.body->velocity.z});
+                    emittedWake = true;
+                }
+            }
+            const float speed = info.body->velocity.Length();
+            if (!emittedWake && submerged > 0.05f && submerged < 0.95f &&
+                speed > 0.3f && m_SkyTime - info.lastBobRippleTime > 0.7f) {
                 info.lastBobRippleTime = m_SkyTime;
                 m_PendingRipples.push_back(PendingRipple{
                     info.body->position.x, info.body->position.z,
                     std::clamp(0.2f + planar * 0.1f, 0.2f, 0.8f), m_SkyTime,
-                    std::clamp(info.body->radius, 0.15f, 1.5f), 0.05f});
+                    std::clamp(info.body->radius, 0.15f, 1.5f), 0.05f,
+                    info.body->velocity.x, info.body->velocity.z});
             }
         }
     }
 
-    // Objetos na agua vao para o shader (reflexo + espuma de contato).
+    // Objetos cortando a superficie vao para o shader (reflexo,
+    // espuma de contato, bow wave, esteira e churn continuos).
+    // Corpo voando acima da agua ou ja afundado inteiro nao entra:
+    // antes ele ganhava anel de espuma mesmo no ar.
     if (m_GPURenderer3D) {
         float bodies[16] = {};
         float foam[4] = {};
+        float motion[16] = {};
         int count = 0;
         for (const auto& [id, info] : m_PlayBodies) {
             (void)id;
             if (count == 4) break;
-            if (!info.body || !m_PlayPhysics.IsOverWater(info.body->position.x,
-                                                         info.body->position.z)) continue;
+            if (!info.body || !m_PlayPhysics.HasWater() ||
+                !m_PlayPhysics.IsOverWater(info.body->position.x,
+                                           info.body->position.z)) continue;
+            const float submerged = submergedOf(info);
+            if (submerged <= 0.02f) continue;
             bodies[count * 4 + 0] = info.body->position.x;
             bodies[count * 4 + 1] = info.body->position.y;
             bodies[count * 4 + 2] = info.body->position.z;
             bodies[count * 4 + 3] = info.body->radius;
-            // O anel de espuma so deve aparecer forte enquanto o corpo se
-            // mexe; parado, ele vira so uma linha d'agua fraca — sem isso
-            // o anel ficava cravado/permanente em volta de objetos quietos.
+            motion[count * 4 + 0] = info.body->velocity.x;
+            motion[count * 4 + 1] = info.body->velocity.z;
+            motion[count * 4 + 2] = submerged;
+            motion[count * 4 + 3] = info.churn;
+            // O anel de espuma so aparece forte com movimento/churn;
+            // parado, vira so uma linha d'agua fraca.
             const float speed = info.body->velocity.Length();
-            foam[count] = std::clamp(speed / 1.5f, 0.0f, 1.0f);
+            foam[count] = std::clamp(speed / 2.2f + info.churn * 0.7f,
+                                     0.0f, 1.0f);
             ++count;
         }
         m_GPURenderer3D->SetWaterBodies(bodies, count);
         m_GPURenderer3D->SetWaterBodyFoam(foam, count);
+        m_GPURenderer3D->SetWaterBodyMotion(motion, count);
     }
 }
 
@@ -2063,14 +2134,15 @@ void EditorView::DrainPendingRipples() {
         for (const auto& ripple : m_PendingRipples) {
             m_GPURenderer3D->AddWaterRipple(
                 Math::Vector3(ripple.x, 0.0f, ripple.z), ripple.strength, ripple.time,
-                ripple.radius, ripple.amplitude);
+                ripple.radius, ripple.amplitude, ripple.velX, ripple.velZ);
         }
     }
 #else
     if (m_SoftwareRenderer3D) {
         for (const auto& ripple : m_PendingRipples) {
             m_SoftwareRenderer3D->AddWaterRipple(
-                Math::Vector3(ripple.x, 0.0f, ripple.z), ripple.strength, ripple.time);
+                Math::Vector3(ripple.x, 0.0f, ripple.z), ripple.strength, ripple.time,
+                ripple.radius, ripple.amplitude);
         }
     }
 #endif

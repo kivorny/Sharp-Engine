@@ -474,6 +474,14 @@ private:
         // mundo e o nó guarda a posição local ao pai.
         Math::Matrix4x4 parentInverse = Math::Matrix4x4::Identity();
         float lastBobRippleTime = -100.0f;
+        // Agitacao da agua ao redor do corpo (0..1): sobe no impacto
+        // e andando submerso, decai com o tempo. Alimenta a espuma
+        // de churn continua no shader (a superficie reagindo).
+        float churn = 0.0f;
+        // Ultimo ponto onde a esteira soltou um ripple (emissao por
+        // distancia percorrida, nao por tempo: nao inunda os slots).
+        float lastWakeX = 1e9f;
+        float lastWakeZ = 1e9f;
     };
     std::unordered_map<uint32_t, PlayBodyInfo> m_PlayBodies;
     std::unordered_map<uint32_t, std::array<float, 3>> m_PlayStartPositions;
@@ -486,6 +494,8 @@ private:
         float time = 0.0f;
         float radius = 0.4f;    // raio do impacto (m)
         float amplitude = 0.0f; // altura da deformacao da malha (m)
+        float velX = 0.0f;      // velocidade horizontal de entrada
+        float velZ = 0.0f;
     };
     std::vector<PendingRipple> m_PendingRipples;
     // Buffers de render reutilizados (clear, sem realocar): criar
