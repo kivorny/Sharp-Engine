@@ -2037,7 +2037,7 @@ void EditorView::StepPlayPhysics(float deltaTime) {
     // A bow wave/esteira em V/espuma continua vem do shader, a
     // partir do movimento enviado mais abaixo.
     if (m_PlayPhysics.HasWater()) {
-        const float churnDecay = std::exp(-std::max(deltaTime, 0.0f) * 0.55f);
+        const float churnDecay = std::exp(-std::max(deltaTime, 0.0f) * 1.15f);
         for (auto& [id, info] : m_PlayBodies) {
             (void)id;
             if (!info.body || info.body->GetType() != Physics::BodyType3D::Dynamic) continue;
@@ -2264,6 +2264,16 @@ void EditorView::StopPlayScripts() {
 
 void EditorView::Update(float deltaTime) {
     m_FrameDeltaTime = std::isfinite(deltaTime) ? std::max(deltaTime, 0.0f) : 0.0f;
+    // O relogio da cena (ceu, agua, ripples, gotas) anda em tempo
+    // REAL, aqui, uma vez por frame da UI. Antes ele andava dentro
+    // do RenderEngineScene3D, que roda a no maximo 30 Hz pelo
+    // acumulador mobile, somando so o delta de UM frame da UI: num
+    // celular de 120 Hz o tempo do shader andava a ~1/4 do real e
+    // um ripple de 4,5 s durava ~18 s no relogio -- coroa virando
+    // donut eterno, gotas voando por segundos e patch denso ligado
+    // o tempo todo derrubando o FPS (video do Theo, 22/12/2026).
+    m_SkyTime += m_FrameDeltaTime;
+    m_SceneDeltaAccumulator += m_FrameDeltaTime;
 
     // Física 3D no Play: os corpos rígidos da cena caem, flutuam e
     // empurram a água; fora do Play nada é simulado e as posições
@@ -3133,13 +3143,19 @@ void EditorView::EnsureEditorMeshes() {
 void EditorView::RenderEngineScene3D(int width, int height) {
     if (width <= 0 || height <= 0) return;
 
+    const float sceneDelta = m_SceneDeltaAccumulator;
+    m_SceneDeltaAccumulator = 0.0f;
 #if SHARP_EDITOR_HAS_GPU_3D
     // Android GPUs work much faster with an internally scaled viewport while
     // the final framebuffer is stretched to the editor panel.
     // Resolucao dinamica: frame pesado (agua tela cheia) baixa a
     // resolucao interna em vez de travar em ~19 FPS.
-    const float kMobileRenderScale = m_FrameDeltaTime > 0.040f ? 0.55f
-                                   : m_FrameDeltaTime > 0.025f ? 0.62f : 0.72f;
+    // Intervalo REAL entre renders da cena (nao o delta da UI, que
+    // num celular de 120 Hz e ~8 ms mesmo com a GPU saturada e o
+    // viewport a 12 FPS -- a escala dinamica nunca disparava).
+    const float kMobileRenderScale = sceneDelta > 0.055f ? 0.50f
+                                   : sceneDelta > 0.040f ? 0.55f
+                                   : sceneDelta > 0.025f ? 0.62f : 0.72f;
     constexpr int kMobileMaxDimension = 720;
     const float dimensionScale = std::min(
         kMobileRenderScale,
@@ -3152,9 +3168,9 @@ void EditorView::RenderEngineScene3D(int width, int height) {
 
     EnsureEditorMeshes();
 
-    const float deltaTime = m_FrameDeltaTime;
-    m_SkyTime += deltaTime;
-    UpdateCamera(deltaTime);
+    // Camera anda pelo tempo real desde o ultimo render; o relogio
+    // da cena (m_SkyTime) ja avancou no Update, em tempo real.
+    UpdateCamera(sceneDelta);
 
     Renderer::SkySettings sky = m_Functions.GetSky3DSettings();
     sky.time = m_SkyTime;

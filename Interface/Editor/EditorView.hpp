@@ -458,6 +458,9 @@ private:
     bool m_Show3DGrid = true;
     float m_FrameDeltaTime = 0.0f;
     float m_SkyTime = 0.0f;
+    // Tempo real acumulado desde o ultimo render da cena 3D (o
+    // render roda a no maximo 30 Hz; ver Update/RenderEngineScene3D).
+    float m_SceneDeltaAccumulator = 0.0f;
 
     // ── Física 3D no Play (água x objetos) ─────────────────────
     // O mundo físico só existe durante o Play: ao apertar Play ele

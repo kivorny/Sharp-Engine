@@ -1516,7 +1516,7 @@ void TestSoftwareWaterRipples() {
                                     1.0f, 1.0f);
         }
         assert(renderer.GetWaterRippleCount(1.2f) == 8);
-        assert(renderer.GetWaterRippleCount(6.0f) == 0); // expirou (> 4.5 s)
+        assert(renderer.GetWaterRippleCount(6.0f) == 0); // expirou (> 3.2 s)
         renderer.ClearWaterRipples();
         assert(renderer.GetWaterRippleCount(1.2f) == 0);
     }
@@ -1618,7 +1618,7 @@ void TestWaterImpactSplashShape() {
         const float old = r->RippleFoam(0.0f, 0.0f, 5.4f);
         assert(old < 0.02f);
         assert(old < young * 0.2f);
-        assert(r->RippleDisplacement(0.0f, 0.0f, 6.0f) == 0.0f); // idade 5.0 s > 4.5 s: expirado
+        assert(r->RippleDisplacement(0.0f, 0.0f, 6.0f) == 0.0f); // idade 5.0 s > 3.2 s: expirado
     }
 
     std::cout << "  ✓ Water impact splash shape passed!" << std::endl;
