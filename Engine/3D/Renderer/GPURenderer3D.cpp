@@ -1092,9 +1092,9 @@ vec2 detailSlope(vec2 p, float t, float detail) {
         vec3 n = noiseD(m * p * freq + d * t * uWaveSpeed * (1.4 + float(i) * 0.7));
         float fade = (1.0 - smoothstep(0.25, 0.7, footprint * freq)) * mix(0.55, 1.0, detail);
         // cristas mais finas que os vales, como agua com vento
-        slope += (n.yz * m) * amp * fade * (0.55 + 0.9 * n.x * n.x);
-        freq *= 2.05;
-        amp *= 0.76;
+        slope += (n.yz * m) * amp * fade * (0.45 + 1.1 * n.x * n.x);
+        freq *= 2.17;
+        amp *= 0.72;
         angle += 2.399;
         m = rot * m;
     }
@@ -1391,7 +1391,7 @@ void main() {
         vec4 reflClip = uReflectionVP * vec4(vWorldPos, 1.0);
         if (reflClip.w > 0.001) {
             vec2 reflUv = reflClip.xy / reflClip.w * 0.5 + 0.5;
-            reflUv += (N.xz * 0.045 + slope * 0.020) * detail *
+            reflUv += (N.xz * 0.055 + slope * 0.026) * detail *
                       clamp(uWaveHeight + 0.35, 0.35, 1.2);
             float uvEdge = smoothstep(0.0, 0.05, reflUv.x) *
                            smoothstep(1.0, 0.95, reflUv.x) *
@@ -1429,9 +1429,11 @@ void main() {
     // profundidade e com o angulo rasante (so aparece olhando p/ baixo).
     float causticNoise = 0.0;
     if (detail > 0.05 && lookDown > 0.15 && depthMix < 0.85) {
-        causticNoise = vnoise(currentP * 4.4 + vec2(uTime * 0.5, uTime * 0.34));
-        float caustic = causticNoise * causticNoise * causticNoise;
-        body += uLightColor * caustic * 1.1 * (1.0 - depthMix) * lookDown * day * detail;
+        // Mesma luz focada pelas ondas do subaquatico (waterLight):
+        // filamentos tremulando, nao manchas nem celulas quadradas.
+        causticNoise = waterLight(currentP, uTime,
+                                  vec3(uWaveSpeed, uWaveScale, uWaveHeight), 4.0);
+        body += uLightColor * causticNoise * 0.30 * (1.0 - depthMix) * lookDown * day * detail;
     }
 
     // Sombreado da ondulacao: e o que mostra o relevo mesmo sem reflexo.
@@ -1456,17 +1458,17 @@ void main() {
     vec3 Hv = normalize(L + V);
     float nDotH = max(dot(Ng, Hv), 0.0);
     float nDotL = max(dot(N, L), 0.0);
-    float rough = mix(0.035, 0.12, 1.0 - detail);
+    // Rugosidade varia com a ondulacao local: face lisa espelha o sol,
+    // face agitada espalha o brilho (sem celulas, so a inclinacao real).
+    float rough = clamp(mix(0.035, 0.12, 1.0 - detail) +
+                        length(slope) * 0.05, 0.03, 0.22);
     float a2 = rough * rough;
     float ggxDen = nDotH * nDotH * (a2 - 1.0) + 1.0;
     float dGGX = a2 / (3.14159 * ggxDen * ggxDen);
     float sparkle = 0.95;
     // Cintilas: pontos minusculos que piscam no caminho do sol, como
     // o mar de verdade em dia ensolarado.
-    float glintCell = hash12(floor(currentP * 14.0) + floor(uTime * 6.0));
-    // cintilas so onde o pixel e menor que a celula (senao pisca serrilhado)
-    float glintAA = 1.0 - smoothstep(0.03, 0.08, length(fwidth(currentP)));
-    sparkle += smoothstep(0.985, 1.0, glintCell) * 6.0 * detail * glintAA;
+    // Sem celulas de hash: brilho vem so do GGX suave (sem quadradinhos).
     // Ls (kentril0): brilho direto do sol; o peso de Fresnel entra uma
     // unica vez na composicao abaixo, nao aqui dentro.
     // Dois lobos: nucleo nitido do sol + brilho largo e suave em volta
@@ -1499,7 +1501,9 @@ void main() {
     // Translucidez na crista contra o sol (subsurface barato).
     float backDot = max(dot(-V, L), 0.0);
     float backlit = backDot * backDot * backDot;
-    color += uShallowColor.rgb * backlit * clamp(vCrest,0.0,1.0) * 0.35 * day;
+    // So atravessa onde a agua e fina (crista e raso): fundo nao brilha.
+    color += uShallowColor.rgb * backlit * clamp(vCrest,0.0,1.0) *
+             (0.20 + 0.30 * (1.0 - depthMix)) * day;
 
     // Espuma organica nas cristas (com textura de ruido, nao faixas).
     // Ela aparece nas cristas altas E nas faces ingremes das ondas,
@@ -1536,12 +1540,13 @@ void main() {
     // Worley e caro: so roda onde existe espuma, em uma unica escala.
     float footprintFoam = length(fwidth(currentP));
     float foam = 0.0;
+    float foamShade = 0.85;
     if (foamRaw > 0.02) {
-        float speck = vnoise(currentP * 11.0 + vec2(uTime * 0.25, -uTime * 0.18));
+        float speck = vnoise(currentP * 2.6 + vec2(uTime * 0.12, -uTime * 0.09)) * 0.65 + vnoise(currentP * 5.2 - uTime * 0.08) * 0.35;
+        foamShade = 0.72 + 0.38 * clamp(speck, 0.0, 1.0);
         // Renda de espuma: filamentos finos onde o ruido cruza o meio,
         // como a rede de bolhas que fica depois que a onda quebra.
-        float lace = 1.0 - smoothstep(0.0, 0.09, abs(vnoise(currentP * 11.0 + uTime * 0.18) - 0.5));
-        speck = clamp(speck + lace * 0.45, 0.0, 1.3);
+        speck = clamp(speck, 0.0, 1.0);
         float speckAA = 1.0 - smoothstep(0.05, 0.16, footprintFoam);
         float foamTex = mix(0.7, smoothstep(0.25, 0.75, speck) * 1.3, speckAA);
         foam = clamp(foamRaw * foamTex, 0.0, 0.85);
@@ -1551,7 +1556,8 @@ void main() {
     vec3 foamBase = mix(uShallowColor.rgb, vec3(0.90, 0.95, 0.97), mix(0.35, 0.7, foam));
     vec3 foamLight = uLightColor * mix(vec3(1.0, 0.6, 0.35), vec3(1.0), smoothstep(0.0, 0.4, L.y)) *
                      (0.35 + 0.65 * wrap) * day + mix(uSkyHorizonColor.rgb, uSkyZenithColor.rgb, 0.6) * 0.25;
-    vec3 foamColor = foamBase * mix(foamLight, vec3(0.2), 1.0 - mix(0.2, 1.0, day));
+    vec3 foamColor = foamBase * foamShade *
+                     mix(foamLight, vec3(0.2), 1.0 - mix(0.2, 1.0, day));
     color = mix(color, foamColor, foam);
 
     // Perspectiva aerea: funde suavemente com o horizonte.
@@ -1572,7 +1578,7 @@ void main() {
     float face2 = faceDot * faceDot; float face4 = face2 * face2;
     float face8 = face4 * face4; float face16 = face8 * face8;
     float facing = face16 * face16;
-    color += uLightColor * smoothstep(0.45, 0.75, spark) * facing * 0.9 * day * detail;
+    color += uLightColor * smoothstep(0.65, 0.95, spark) * facing * 0.18 * day * detail;
     color = mix(color, volume, fill * 0.12 * (1.0 - clamp(foam, 0.0, 1.0)));
     float clearShallow = (1.0 - depthMix) * lookDown * (1.0 - fresnel);
     alpha = max(alpha, mix(0.38, 0.94, clamp(depthMix + fill * 0.35, 0.0, 1.0)));
