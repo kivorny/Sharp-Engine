@@ -115,6 +115,7 @@ void GPURenderer3D::SetWaterEffects(int, bool, bool) noexcept {}
 bool GPURenderer3D::BeginPlanarReflection(float, const Camera3D&, Camera3D&, float) { return false; }
 void GPURenderer3D::EndPlanarReflection() {}
 int GPURenderer3D::GetWaterRippleCount(float) const noexcept { return 0; }
+int GPURenderer3D::GetWaterDropCount(float) const noexcept { return 0; }
 void GPURenderer3D::DrawShadow(const Geometry::Mesh3D&, const Math::Matrix4x4&,
                                const Camera3D&, float, float) {}
 void GPURenderer3D::RenderShadowMaps(const std::vector<ShadowCaster3D>&,
@@ -884,6 +885,12 @@ uniform highp int uRippleCount;
 uniform vec4 uBodies[4];
 uniform vec4 uBodyMotion[4];
 uniform highp int uBodyCount;
+// Patch denso local (ver GPURenderer3D.hpp): xz=centro no mundo,
+// z=span (m), w=+1 este desenho e o patch / -1 principal com furo
+// circular / 0 sem patch. uGridCell = celula da grade principal,
+// p/ o LOD das ondas casar entre os dois desenhos na borda.
+uniform vec4 uPatch;
+uniform float uGridCell;
 out vec3 vWorldPos;
 out vec2 vPlaneUv;
 out float vCrest;
@@ -923,7 +930,7 @@ float rippleDisp(vec2 p, vec4 ripple, vec4 shape, inout vec2 horizPush, inout ve
     // Early-out: longe da frente nao ha deformacao (nem ruido).
     if (r > frontR + 1.6) return 0.0;
     float ang = atan(d.y, d.x);
-    float n = 0.72 + 0.55 * vnoisev(vec2(ang * 1.7 + ripple.x * 0.31, age * 0.7));
+    float n = 0.85 + 0.30 * vnoisev(vec2(ang * 1.7 + ripple.x * 0.31, age * 0.7));
     vec2 radial = r > 1e-4 ? d / r : vec2(0.0);
     // Direcao do avanco: coroa mais alta na frente, rastro atras.
     vec2 entryVel = shape.zw;
@@ -936,23 +943,26 @@ float rippleDisp(vec2 p, vec4 ripple, vec4 shape, inout vec2 horizPush, inout ve
     // 1) Cavidade: a superficie afunda onde o corpo entra e fica
     //    aberta enquanto ele afunda (corpo grande fecha mais devagar).
     float cavityR = radius * (1.0 + 0.30 * spdF);
-    float depression = -amp * 0.60 * exp(-pow(r / cavityR, 2.0)) *
+    float depression = -amp * 0.45 * exp(-pow(r / cavityR, 2.0)) *
                        exp(-age * (2.6 - 1.3 * big));
     // 2) Coroa ao redor do corpo inteiro: anel largo levantado que
     //    abre devagar (acompanha o corpo afundando), mais alto na
     //    frente e nas laterais do avanco.
+    // Coroa ALTA e continua: a versao anterior (0,68x amp, ruido
+    // angular forte) lia no celular como mancha achatada, sem anel
+    // subindo ao redor do corpo. Ruido agora so varia a altura.
     float rimR = radius * (0.92 + age * (0.95 + 0.45 * big));
-    float rimW = radius * (0.46 + age * 0.34);
-    float rimEnv = smoothstep(0.0, 0.07, age) * exp(-age * (1.55 - 0.65 * big));
-    float rimNoise = 0.45 + 1.05 * vnoisev(vec2(ang * 2.3 + ripple.z * 0.7,
+    float rimW = radius * (0.40 + age * 0.32);
+    float rimEnv = smoothstep(0.0, 0.05, age) * exp(-age * (1.12 - 0.42 * big));
+    float rimNoise = 0.78 + 0.50 * vnoisev(vec2(ang * 2.3 + ripple.z * 0.7,
                                                 age * 1.4));
-    float rim = amp * 0.68 * exp(-pow((r - rimR) / max(rimW, 0.03), 2.0)) *
+    float rim = amp * 1.08 * exp(-pow((r - rimR) / max(rimW, 0.03), 2.0)) *
                 rimEnv * rimNoise * (1.0 + 0.45 * spdF * ahead);
     // 3) Rebote central: a cavidade fecha e a agua sobe no meio;
     //    corpo maior demora mais para fechar.
     float reboundT = 0.34 + 0.38 * clamp(radius / 2.5, 0.0, 1.0);
     float reboundPulse = exp(-pow((age - reboundT) / (0.19 + 0.13 * big), 2.0));
-    float rebound = amp * 0.72 * exp(-pow(r / (radius * 0.66), 2.0)) * reboundPulse;
+    float rebound = amp * 0.48 * exp(-pow(r / (radius * 0.66), 2.0)) * reboundPulse;
     // 4) Ondas expandindo + aneis secundarios atras da frente, com
     //    comprimento de onda proporcional ao tamanho do corpo.
     float front = amp * 0.40 * exp(-pow((r - frontR) / (0.24 + age * 0.30), 2.0)) *
@@ -1069,6 +1079,11 @@ void main() {
     bool isFloor = aPosition.x > 6.0;
     vec2 grid = isBottom ? aPosition - vec2(isFloor ? 8.0 : 4.0, 0.0) : aPosition;
     vec2 p = grid * uSize;
+    if (uPatch.w > 0.5 && !isBottom) {
+        // Grade fina so ao redor do impacto: mesma funcao de altura,
+        // celula de ~0,12 m mesmo numa agua de 600 m.
+        p = (uPatch.xy - uPosition.xz) + grid * uPatch.z;
+    }
     float waterDepth = uDepth > 0.0 ? uDepth : 2.0;
     vec2 world = uPosition.xz + p + uFlow * uTime * 0.018;
     float scale = max(uWaveScale, 0.05);
@@ -1077,7 +1092,7 @@ void main() {
     vec3 offset = vec3(0.0);
     vec3 tangent = vec3(1.0, 0.0, 0.0);
     vec3 binormal = vec3(0.0, 0.0, 1.0);
-    float cell = max(uSize.x, uSize.y) / 96.0;
+    float cell = uGridCell > 0.001 ? uGridCell : max(uSize.x, uSize.y) / 96.0;
     // Swell longo (camada de fundo): ondulacao larga tipo mar aberto,
     // por cima dela as camadas menores quebram o desenho.
     gerstner(vec2( 0.85,  0.52), 23.0 / scale, steep * 0.55, H * 0.16, 0.82, world, cell, offset, tangent, binormal);
@@ -1088,7 +1103,8 @@ void main() {
     gerstner(vec2(-0.80,  0.35), 2.7  / scale, steep, H * 0.06, 1.21, world, cell, offset, tangent, binormal);
     gerstner(vec2( 0.20, -1.00), 1.8  / scale, steep, H * 0.035, 1.33, world, cell, offset, tangent, binormal);
     gerstner(vec2(-0.55, -0.83), 3.4  / scale, steep, H * 0.05, 1.09, world, cell, offset, tangent, binormal);
-    vec2 rim = 0.5 - abs(grid);
+    vec2 realUv = p / uSize + 0.5;
+    vec2 rim = 0.5 - abs(realUv - 0.5);
     offset *= smoothstep(0.0, 0.14, min(rim.x, rim.y));
     // Ondulacoes de impacto: deslocam a malha de verdade (a grade tem
     // 96x96 segmentos, densa o bastante para o anel aparecer em 3D).
@@ -1112,7 +1128,7 @@ void main() {
     vSide = isFloor ? 2.0 : (isBottom ? 1.0 : 0.0);
     vec3 worldPos = uPosition + vec3(p.x + offset.x, offset.y, p.y + offset.z);
     vWorldPos = worldPos;
-    vPlaneUv = grid + 0.5;
+    vPlaneUv = realUv;
     vec3 nrm = cross(binormal, tangent) + vec3(-radialSlope.x, 0.0, -radialSlope.y);
     nrm.y = max(nrm.y, 0.25);
     vNormal = normalize(nrm);
@@ -1148,6 +1164,7 @@ uniform float uFoamIntensity;
 uniform vec4 uRipples[8];
 uniform vec4 uRippleShapes[8]; // x=raio, y=amplitude (m), zw=vel. de entrada XZ
 uniform highp int uRippleCount;
+uniform vec4 uPatch; // mesmo do vertex (patch denso local)
 // Objetos na agua: xyz = centro, w = raio.
 uniform vec4 uBodies[4];
 uniform highp int uBodyCount;
@@ -1334,6 +1351,14 @@ float sunShafts(vec3 rd, float len) {
 
 
 void main() {
+    // Patch denso: o desenho principal abre um furo circular e o
+    // patch (grade fina) preenche; anel fino de sobreposicao na
+    // borda esconde a costura. Laterais/fundo nao participam.
+    if (vSide < 0.001 && abs(uPatch.w) > 0.5) {
+        float patchDist = length(vWorldPos.xz - uPatch.xy);
+        if (uPatch.w > 0.5 && patchDist > uPatch.z * 0.5) discard;
+        if (uPatch.w < -0.5 && patchDist < uPatch.z * 0.46) discard;
+    }
     // Quanto de agua o olhar atravessa dentro do bloco: e isso que faz o
     // bloco parecer cheio, e nao uma casca.
     vec3 boxMin = uPosition + vec3(-uSize.x * 0.5, -(uDepth > 0.0 ? uDepth : 2.0), -uSize.y * 0.5);
@@ -1449,8 +1474,8 @@ void main() {
         // Coroa ao redor do corpo: espuma branca subindo nas
         // laterais, acompanhando a deformacao do vertex shader.
         float rimR = shapeR * (0.92 + age * (0.95 + 0.45 * big));
-        float crown = exp(-pow((r - rimR) / max(shapeR * 0.52, 0.05), 2.0)) *
-                      exp(-age * (1.45 - 0.60 * big));
+        float crown = exp(-pow((r - rimR) / max(shapeR * 0.46, 0.05), 2.0)) *
+                      exp(-age * (1.05 - 0.40 * big));
         // Churn: a agua fervendo dentro da cavidade vira espuma
         // densa que persiste e se desfaz em manchas por ~3 s,
         // como atras do carro/iate no video. Ruido organico em
@@ -1461,7 +1486,7 @@ void main() {
                            vnoise(p * 4.3 - vec2(age * 0.9, age * 0.6)) * 0.4;
         float churn = exp(-pow(r / max(churnR, 0.05), 2.0)) * churnEnv *
                       smoothstep(0.28, 0.72, churnNoise + 0.25 * (1.0 - age / 4.5));
-        float breakup = smoothstep(0.30, 0.75, n + (1.0 - age / 4.5) * 0.75);
+        float breakup = smoothstep(0.20, 0.62, n + (1.0 - age / 4.5) * 0.75);
         // Forca e amplitude ja carregam o tamanho do impacto:
         // multiplicar os dois cheios saturava a espuma em branco
         // solido (cratera de gelo em vez de agua).
@@ -1469,8 +1494,8 @@ void main() {
                           clamp(ripple.w, 0.0, 1.2);
         splashFoam += (front * 0.30 * exp(-age * 1.2) +
                        trail * 0.12 * exp(-age * 1.6) +
-                       crown * 0.72 + churn * 0.58) *
-                      (0.35 + 0.9 * n) * breakup * decay * foamScale * 0.62;
+                       crown * 1.05 + churn * 0.38) *
+                      (0.45 + 0.75 * n) * breakup * decay * foamScale * 0.85;
         // Cavidade sombreada: dentro da depressao a agua fica mais
         // escura/funda antes da espuma entrar por cima.
         cavityShade += exp(-pow(r / max(shapeR, 0.05), 2.0)) *
@@ -1805,6 +1830,12 @@ void main() {
     float clearShallow = (1.0 - depthMix) * lookDown * (1.0 - fresnel);
     alpha = max(alpha, mix(0.38, 0.94, clamp(depthMix + fill * 0.35, 0.0, 1.0)));
     alpha = clamp(alpha - clearShallow * 0.30 * (1.0 - foam), 0.45, 1.0);
+    if (uPatch.w > 0.5) {
+        // Fade na borda do patch: a sobreposicao com o desenho
+        // principal vira transicao, nao um arco mais opaco.
+        float patchDist = length(vWorldPos.xz - uPatch.xy);
+        alpha *= 1.0 - 0.85 * smoothstep(uPatch.z * 0.46, uPatch.z * 0.5, patchDist);
+    }
     fragColor = vec4(color, alpha);
 }
 )GLSL";
@@ -1830,6 +1861,7 @@ uniform highp int uRippleCount;
 uniform vec4 uBodies[4];
 uniform vec4 uBodyMotion[4];
 uniform highp int uBodyCount;
+uniform vec4 uPatch;
 out vec3 vWorldPos;
 out vec2 vPlaneUv;
 out float vCrest;
@@ -1860,10 +1892,13 @@ void main() {
     bool isFloor = aPosition.x > 6.0;
     vec2 grid = isBottom ? aPosition - vec2(isFloor ? 8.0 : 4.0, 0.0) : aPosition;
     vec2 p = grid * uSize;
+    if (uPatch.w > 0.5 && !isBottom)
+        p = (uPatch.xy - uPosition.xz) + grid * uPatch.z;
     float depth = uDepth > 0.0 ? uDepth : 2.0;
     vec2 grad = vec2(0.0);
     float wave = fallbackWave(uPosition.xz + p, grad) * uWaveHeight * 0.55;
-    vec2 rim = 0.5 - abs(grid);
+    vec2 realUv = p / uSize + 0.5;
+    vec2 rim = 0.5 - abs(realUv - 0.5);
     float edge = smoothstep(0.0, 0.14, min(rim.x, rim.y));
     wave *= edge;
     grad *= uWaveHeight * 0.55 * edge;
@@ -1880,9 +1915,9 @@ void main() {
             float big = clamp(amp / 1.2, 0.0, 1.0);
             float rimR = radius * (0.92 + age * (0.95 + 0.45 * big));
             float reboundT = 0.34 + 0.38 * clamp(radius / 2.5, 0.0, 1.0);
-            wave += (-amp * 0.60 * exp(-pow(r / radius, 2.0)) * exp(-age * (2.6 - 1.3 * big))
-                     + amp * 0.68 * exp(-pow((r - rimR) / max(radius * 0.52, 0.03), 2.0)) * exp(-age * (1.55 - 0.65 * big))
-                     + amp * 0.72 * exp(-pow(r / (radius * 0.66), 2.0)) * exp(-pow((age - reboundT) / (0.19 + 0.13 * big), 2.0))) * edge;
+            wave += (-amp * 0.45 * exp(-pow(r / radius, 2.0)) * exp(-age * (2.6 - 1.3 * big))
+                     + amp * 1.08 * exp(-pow((r - rimR) / max(radius * 0.46, 0.03), 2.0)) * exp(-age * (1.12 - 0.42 * big))
+                     + amp * 0.48 * exp(-pow(r / (radius * 0.66), 2.0)) * exp(-pow((age - reboundT) / (0.19 + 0.13 * big), 2.0))) * edge;
         }
         // Bow wave + fervura simplificados (mesma ideia do completo).
         for (int i = 0; i < 4; ++i) {
@@ -1912,7 +1947,7 @@ void main() {
     }
     vec3 worldPos = uPosition + vec3(p.x, isBottom ? -depth : wave, p.y);
     vWorldPos = worldPos;
-    vPlaneUv = grid + 0.5;
+    vPlaneUv = realUv;
     vCrest = clamp(wave / max(uWaveHeight, 0.0001) * 0.9 + 0.35, 0.0, 1.0);
     vNormal = isBottom ? vec3(0.0, 1.0, 0.0)
                        : normalize(vec3(-grad.x, 1.0, -grad.y));
@@ -1936,6 +1971,7 @@ uniform float uFoamIntensity;
 uniform vec4 uRipples[8];
 uniform vec4 uRippleShapes[8];
 uniform highp int uRippleCount;
+uniform vec4 uPatch;
 in vec3 vWorldPos;
 in vec2 vPlaneUv;
 in float vCrest;
@@ -1958,6 +1994,11 @@ float fbNoise(vec2 p) {
 }
 
 void main() {
+    if (vSide < 0.001 && abs(uPatch.w) > 0.5) {
+        float patchDist = length(vWorldPos.xz - uPatch.xy);
+        if (uPatch.w > 0.5 && patchDist > uPatch.z * 0.5) discard;
+        if (uPatch.w < -0.5 && patchDist < uPatch.z * 0.46) discard;
+    }
     vec3 V = normalize(uCameraPos - vWorldPos);
     vec3 L = length(uLightDir) > 0.0001 ? normalize(uLightDir)
                                         : vec3(0.35, 0.62, 0.42);
@@ -1997,11 +2038,11 @@ void main() {
         float shapeR = clamp(uRippleShapes[i].x, 0.08, 3.0);
         if (r > shapeR + age * 2.6 + 1.6) continue;
         float rimR = shapeR * (0.92 + age * 1.1);
-        float crown = exp(-pow((r - rimR) / max(shapeR * 0.52, 0.05), 2.0)) *
-                      exp(-age * 1.2);
+        float crown = exp(-pow((r - rimR) / max(shapeR * 0.46, 0.05), 2.0)) *
+                      exp(-age * 0.95);
         float churn = exp(-pow(r / max(shapeR * (0.95 + age * 0.50), 0.05), 2.0)) *
                       (exp(-age * 0.55) - exp(-age * 3.2)) * 1.55;
-        splashFoam += (crown * 0.65 + churn * 0.52) * ripple.w * 0.55 *
+        splashFoam += (crown * 1.15 + churn * 0.50) * ripple.w * 0.75 *
                       smoothstep(0.30, 0.75, foamNoise + 0.35);
     }
     float foam = (smoothstep(0.72, 0.95, vCrest + (foamNoise - 0.5) * 0.25) * 0.35 +
@@ -2014,7 +2055,80 @@ void main() {
                   (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
     float alpha = vSide > 0.001 ? 0.88
                                 : clamp(0.72 + fresnel * 0.25 + foam, 0.0, 0.97);
+    if (vSide < 0.001 && uPatch.w > 0.5) {
+        float patchDist = length(vWorldPos.xz - uPatch.xy);
+        alpha *= 1.0 - 0.85 * smoothstep(uPatch.z * 0.46, uPatch.z * 0.5, patchDist);
+    }
     fragColor = vec4(color, alpha);
+}
+)GLSL";
+
+
+// Gotas do splash: octaedros alongados na direcao da velocidade,
+// instanciados (um draw, teto de 512). Sao agua de verdade voando
+// com gravidade a partir da borda da coroa -- nada de sprite,
+// billboard ou folha 2D. A simulacao e analitica no vertex shader
+// (posicao/velocidade/nascimento por instancia), sem custo de CPU
+// por frame alem do upload do buffer quando ha gota viva.
+static const char* kWaterDropVert = R"GLSL(#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;        // octaedro unitario
+layout(location = 1) in vec4 aDropPos;    // xyz nascimento, w raio (m)
+layout(location = 2) in vec4 aDropVel;    // xyz velocidade, w nascimento (s)
+uniform mat4 uVP;
+uniform float uTime;
+out vec3 vWorldPos;
+out vec3 vNormal;
+void main() {
+    float age = uTime - aDropVel.w;
+    vec3 vel = aDropVel.xyz + vec3(0.0, -9.8, 0.0) * age;
+    // Vida = tempo ate voltar a superficie (nasce um pouco acima).
+    float life = (aDropVel.y + sqrt(aDropVel.y * aDropVel.y + 2.0)) / 9.8;
+    float alive = step(0.0, age) * step(age, life);
+    vec3 center = aDropPos.xyz + aDropVel.xyz * age +
+                  vec3(0.0, -4.9, 0.0) * age * age;
+    float speed = length(vel);
+    vec3 dir = speed > 0.01 ? vel / speed : vec3(0.0, 1.0, 0.0);
+    // Alongada na direcao do voo, fina de lado: gota, nao bolinha.
+    float along = dot(aPos, dir);
+    vec3 side = aPos - dir * along;
+    float size = aDropPos.w * alive;
+    vec3 local = dir * (along * size * 2.4) + side * size;
+    vec3 worldPos = center + local;
+    vWorldPos = worldPos;
+    vNormal = normalize(dir * (along / 2.4) + side + vec3(0.0, 0.001, 0.0));
+    gl_Position = uVP * vec4(worldPos, 1.0);
+}
+)GLSL";
+static const char* kWaterDropFrag = R"GLSL(#version 300 es
+precision highp float;
+uniform vec3 uCameraPos;
+uniform vec3 uLightDir;
+uniform vec3 uLightColor;
+uniform vec4 uShallowColor;
+uniform vec4 uDeepColor;
+uniform vec4 uSkyHorizonColor;
+in vec3 vWorldPos;
+in vec3 vNormal;
+out vec4 fragColor;
+void main() {
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(uCameraPos - vWorldPos);
+    if (dot(N, V) < 0.0) N = -N;
+    vec3 L = length(uLightDir) > 0.0001 ? normalize(uLightDir)
+                                        : vec3(0.35, 0.62, 0.42);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
+    vec3 body = mix(uDeepColor.rgb, uShallowColor.rgb, 0.65);
+    vec3 color = mix(body, mix(uSkyHorizonColor.rgb, vec3(0.93, 0.97, 0.99), 0.55),
+                     clamp(0.35 + fresnel * 1.4, 0.0, 0.92));
+    vec3 H = normalize(L + V);
+    float spec = pow(max(dot(N, H), 0.0), 180.0) * 1.6 +
+                 pow(max(dot(N, H), 0.0), 24.0) * 0.15;
+    float day = smoothstep(-0.05, 0.08, L.y);
+    color += uLightColor * spec * day;
+    color = clamp((color * (2.51 * color + 0.03)) /
+                  (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
+    fragColor = vec4(color, 0.88);
 }
 )GLSL";
 
@@ -2500,6 +2614,26 @@ bool GPURenderer3D::CompileShaders() {
             const std::string shapeName = "uRippleShapes[" + std::to_string(i) + "]";
             m_wRippleShapes[i] = glGetUniformLocation(m_WaterProg, shapeName.c_str());
         }
+        m_wPatch = glGetUniformLocation(m_WaterProg, "uPatch");
+        m_wGridCell = glGetUniformLocation(m_WaterProg, "uGridCell");
+    }
+
+    // ── Gotas do splash (instanciadas) ───────────────────────
+    {
+        GLuint v = CompileShader(GL_VERTEX_SHADER, kWaterDropVert);
+        GLuint f = CompileShader(GL_FRAGMENT_SHADER, kWaterDropFrag);
+        m_DropProg = LinkProgram(v, f);
+        if (v) glDeleteShader(v);
+        if (f) glDeleteShader(f);
+        if (!m_DropProg) LOGE("Shader das gotas falhou; splash sem gotas");
+        m_dVP = glGetUniformLocation(m_DropProg, "uVP");
+        m_dTime = glGetUniformLocation(m_DropProg, "uTime");
+        m_dCameraPos = glGetUniformLocation(m_DropProg, "uCameraPos");
+        m_dLightDir = glGetUniformLocation(m_DropProg, "uLightDir");
+        m_dLightColor = glGetUniformLocation(m_DropProg, "uLightColor");
+        m_dShallowColor = glGetUniformLocation(m_DropProg, "uShallowColor");
+        m_dDeepColor = glGetUniformLocation(m_DropProg, "uDeepColor");
+        m_dSkyHorizonColor = glGetUniformLocation(m_DropProg, "uSkyHorizonColor");
     }
 
     // ── Billboard program ─────────────────────────────────────
@@ -2526,6 +2660,7 @@ void GPURenderer3D::DestroyShaders() {
     if (m_GridProg) { glDeleteProgram(m_GridProg); m_GridProg = 0; }
     if (m_SkyProg)  { glDeleteProgram(m_SkyProg);  m_SkyProg  = 0; }
     if (m_WaterProg) { glDeleteProgram(m_WaterProg); m_WaterProg = 0; }
+    if (m_DropProg) { glDeleteProgram(m_DropProg); m_DropProg = 0; }
     if (m_BillboardProg) { glDeleteProgram(m_BillboardProg); m_BillboardProg = 0; }
     for (auto& [key, tex] : m_BillboardTextures) {
         (void)key;
@@ -2960,6 +3095,63 @@ void GPURenderer3D::AddWaterRipple(const Math::Vector3& position,
                             std::isfinite(amplitude) ? std::clamp(amplitude, 0.0f, 1.6f) : 0.0f,
                             std::isfinite(velX) ? std::clamp(velX, -25.0f, 25.0f) : 0.0f,
                             std::isfinite(velZ) ? std::clamp(velZ, -25.0f, 25.0f) : 0.0f};
+    // Gotas so em impacto de verdade (esteira/bob sao fracos e nao
+    // jogam agua para o ar). Quantidade escala com forca/amplitude.
+    if (strength >= 0.55f) {
+        const float amp = std::isfinite(amplitude) ? std::clamp(amplitude, 0.0f, 1.6f) : 0.0f;
+        const int count = static_cast<int>(std::clamp(
+            50.0f + strength * 80.0f + amp * 90.0f, 50.0f, 280.0f));
+        SpawnWaterDrops(position.x, position.y, position.z,
+                        m_WaterRipples[slot].radius, strength, amp,
+                        m_WaterRipples[slot].velX, m_WaterRipples[slot].velZ,
+                        time, count, 1.0f);
+    }
+}
+
+void GPURenderer3D::SpawnWaterDrops(float cx, float cy, float cz, float radius,
+                                    float strength, float amplitude,
+                                    float velX, float velZ, float time,
+                                    int count, float speedScale) noexcept {
+    // RNG proprio (LCG): sem <random> no caminho quente e com
+    // sequencia estavel entre frames.
+    const auto rand01 = [this]() {
+        m_DropSeed = m_DropSeed * 1664525u + 1013904223u;
+        return static_cast<float>((m_DropSeed >> 9) & 0x7FFFFFu) /
+               static_cast<float>(0x800000u);
+    };
+    const float energy = (0.45f + 0.55f * std::clamp(amplitude, 0.0f, 1.6f) +
+                          0.25f * std::clamp(strength, 0.0f, 2.0f)) * speedScale;
+    for (int i = 0; i < count; ++i) {
+        WaterDrop& drop = m_WaterDrops[m_WaterDropCursor];
+        m_WaterDropCursor = (m_WaterDropCursor + 1) % kMaxWaterDrops;
+        const float ang = rand01() * 6.2831853f;
+        const float rr = radius * (0.70f + 0.45f * rand01());
+        const float outSpeed = (0.7f + 2.4f * rand01()) * energy;
+        drop.pos[0] = cx + std::cos(ang) * rr;
+        drop.pos[1] = cy + 0.06f + 0.25f * amplitude * rand01();
+        drop.pos[2] = cz + std::sin(ang) * rr;
+        drop.size = 0.020f + 0.042f * rand01() * (0.7f + 0.5f * energy);
+        // Radial para fora + para cima, herdando parte do avanco do
+        // corpo (o carro do video joga agua para a frente tambem).
+        drop.vel[0] = std::cos(ang) * outSpeed + velX * 0.35f;
+        drop.vel[1] = (2.4f + 3.6f * rand01()) * energy;
+        drop.vel[2] = std::sin(ang) * outSpeed + velZ * 0.35f;
+        // Nascimento escalonado em ~0,12 s: a coroa sobe e as gotas
+        // saem da borda dela, nao todas no mesmo frame.
+        drop.birth = time + rand01() * 0.12f;
+    }
+}
+
+int GPURenderer3D::GetWaterDropCount(float time) const noexcept {
+    if (!std::isfinite(time)) return 0;
+    int count = 0;
+    for (const auto& drop : m_WaterDrops) {
+        const float age = time - drop.birth;
+        const float life = (drop.vel[1] +
+            std::sqrt(drop.vel[1] * drop.vel[1] + 2.0f)) / 9.8f;
+        if (age >= 0.0f && age <= life) ++count;
+    }
+    return count;
 }
 
 void GPURenderer3D::SetWaterBodies(const float* xyzr, int count) noexcept {
@@ -3007,6 +3199,8 @@ void GPURenderer3D::SetWaterEffects(int quality, bool rays, bool caustics) noexc
 
 void GPURenderer3D::ClearWaterRipples() noexcept {
     for (auto& ripple : m_WaterRipples) ripple = {};
+    for (auto& drop : m_WaterDrops) drop = WaterDrop{};
+    m_WaterDropCursor = 0;
 }
 
 int GPURenderer3D::GetWaterRippleCount(float time) const noexcept {
@@ -3200,6 +3394,57 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     if (m_wBodyFoam >= 0) glUniform1fv(m_wBodyFoam, 4, m_WaterBodyFoam);
     if (m_wBodyMotion >= 0 && m_WaterBodyCount > 0)
         glUniform4fv(m_wBodyMotion, m_WaterBodyCount, m_WaterBodyMotion);
+    // Patch denso local: sem ele, numa agua grande a celula da
+    // grade principal (tamanho/96) e maior que a coroa e o impacto
+    // some entre vertices -- foi o que o Theo viu no celular.
+    // Agua pequena ja tem celula fina e dispensa o patch.
+    const float gridCell = std::max(width, length) / 96.0f;
+    if (m_wGridCell >= 0) glUniform1f(m_wGridCell, gridCell);
+    bool patchActive = false;
+    float patchCx = 0.0f, patchCz = 0.0f, patchSpan = 0.0f;
+    if (gridCell > 0.30f && m_wPatch >= 0) {
+        float bestAge = 1e9f, bestRadius = 0.9f;
+        for (int i = 0; i < 8; ++i) {
+            const auto& ripple = m_WaterRipples[i];
+            const float age = time - ripple.birthTime;
+            if (ripple.strength < 0.5f || age < 0.0f || age > 2.2f) continue;
+            if (age < bestAge) {
+                bestAge = age;
+                patchCx = ripple.position.x;
+                patchCz = ripple.position.z;
+                bestRadius = ripple.radius;
+                patchActive = true;
+            }
+        }
+        if (!patchActive) {
+            for (int i = 0; i < m_WaterBodyCount; ++i) {
+                if (m_WaterBodyMotion[i * 4 + 3] < 0.20f) continue;
+                patchCx = m_WaterBodies[i * 4 + 0];
+                patchCz = m_WaterBodies[i * 4 + 2];
+                bestRadius = m_WaterBodies[i * 4 + 3];
+                patchActive = true;
+                break;
+            }
+        }
+        if (patchActive) {
+            patchSpan = std::min(std::clamp(15.0f + 7.0f * bestRadius, 16.0f, 30.0f),
+                                 std::min(width, length) * 0.92f);
+            if (patchSpan < 10.0f) {
+                patchActive = false;
+            } else {
+                // Centro dentro da agua (impacto na borda continua
+                // dentro do circulo do patch).
+                const float insetX = std::max(width * 0.5f - patchSpan * 0.32f, 0.0f);
+                const float insetZ = std::max(length * 0.5f - patchSpan * 0.32f, 0.0f);
+                patchCx = std::clamp(patchCx, position.x - insetX, position.x + insetX);
+                patchCz = std::clamp(patchCz, position.z - insetZ, position.z + insetZ);
+            }
+        }
+    }
+    if (m_wPatch >= 0) {
+        glUniform4f(m_wPatch, patchCx, patchCz, patchSpan,
+                    patchActive ? -1.0f : 0.0f);
+    }
     // Reflexo planar: so vale para a agua do plano capturado e com
     // textura recente (cadencia adaptativa pode reusar 1-2 frames).
     const bool reflectionUsable = m_ReflectionReady && m_ReflectionTex &&
@@ -3266,7 +3511,160 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     } else {
         glDrawElements(GL_TRIANGLES, m_WaterIndexCount, GL_UNSIGNED_SHORT, nullptr);
     }
+    if (patchActive) {
+        if (!m_WaterPatchVAO) {
+            // 128 segmentos sobre ~16-30 m: celula de 0,12-0,23 m,
+            // a coroa de um corpo de ~2 m ganha dezenas de vertices.
+            constexpr int patchSegments = 128;
+            std::vector<float> patchVertices;
+            std::vector<uint16_t> patchIndices;
+            patchVertices.reserve((patchSegments + 1) * (patchSegments + 1) * 2);
+            patchIndices.reserve(patchSegments * patchSegments * 6);
+            for (int z = 0; z <= patchSegments; ++z) {
+                for (int x = 0; x <= patchSegments; ++x) {
+                    patchVertices.push_back(static_cast<float>(x) / patchSegments - 0.5f);
+                    patchVertices.push_back(static_cast<float>(z) / patchSegments - 0.5f);
+                }
+            }
+            for (int z = 0; z < patchSegments; ++z) {
+                for (int x = 0; x < patchSegments; ++x) {
+                    const uint16_t topLeft = static_cast<uint16_t>(z * (patchSegments + 1) + x);
+                    const uint16_t topRight = static_cast<uint16_t>(topLeft + 1);
+                    const uint16_t bottomLeft = static_cast<uint16_t>(topLeft + patchSegments + 1);
+                    const uint16_t bottomRight = static_cast<uint16_t>(bottomLeft + 1);
+                    patchIndices.insert(patchIndices.end(), {
+                        topLeft, bottomRight, topRight,
+                        topLeft, bottomLeft, bottomRight
+                    });
+                }
+            }
+            m_WaterPatchIndexCount = static_cast<GLsizei>(patchIndices.size());
+            glGenVertexArrays(1, &m_WaterPatchVAO);
+            glGenBuffers(1, &m_WaterPatchVBO);
+            glGenBuffers(1, &m_WaterPatchEBO);
+            glBindVertexArray(m_WaterPatchVAO);
+            glBindBuffer(GL_ARRAY_BUFFER, m_WaterPatchVBO);
+            glBufferData(GL_ARRAY_BUFFER,
+                         static_cast<GLsizeiptr>(patchVertices.size() * sizeof(float)),
+                         patchVertices.data(), GL_STATIC_DRAW);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_WaterPatchEBO);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                         static_cast<GLsizeiptr>(patchIndices.size() * sizeof(uint16_t)),
+                         patchIndices.data(), GL_STATIC_DRAW);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+        }
+        glUniform4f(m_wPatch, patchCx, patchCz, patchSpan, 1.0f);
+        glBindVertexArray(m_WaterPatchVAO);
+        glDrawElements(GL_TRIANGLES, m_WaterPatchIndexCount,
+                       GL_UNSIGNED_SHORT, nullptr);
+        glUniform4f(m_wPatch, patchCx, patchCz, patchSpan, 0.0f);
+    }
     glBindVertexArray(0);
+
+    // Gotas do splash: churn forte continua jogando um pouco de
+    // agua para cima (com teto por tempo, sem virar fonte infinita)
+    // e o draw instanciado roda uma vez por frame.
+    if (m_DropProg && !m_ReflectionPass &&
+        m_DropsDrawnFrame != m_FrameCounter) {
+        m_DropsDrawnFrame = m_FrameCounter;
+        if (time - m_LastChurnDropTime > 1.0f / 30.0f) {
+            bool spawned = false;
+            for (int i = 0; i < m_WaterBodyCount; ++i) {
+                const float churn = m_WaterBodyMotion[i * 4 + 3];
+                const float submerged = m_WaterBodyMotion[i * 4 + 2];
+                if (churn < 0.55f || submerged < 0.03f || submerged > 0.985f) continue;
+                SpawnWaterDrops(m_WaterBodies[i * 4 + 0], position.y,
+                                m_WaterBodies[i * 4 + 2],
+                                std::clamp(m_WaterBodies[i * 4 + 3], 0.15f, 3.0f),
+                                churn, 0.5f,
+                                m_WaterBodyMotion[i * 4 + 0],
+                                m_WaterBodyMotion[i * 4 + 1],
+                                time, 6, 0.42f);
+                spawned = true;
+            }
+            if (spawned) m_LastChurnDropTime = time;
+        }
+        // So as gotas vivas sobem para a GPU (512 x 32 B no maximo).
+        float dropData[kMaxWaterDrops * 8];
+        int dropCount = 0;
+        for (const auto& drop : m_WaterDrops) {
+            const float age = time - drop.birth;
+            const float life = (drop.vel[1] +
+                std::sqrt(drop.vel[1] * drop.vel[1] + 2.0f)) / 9.8f;
+            if (age < -0.15f || age > life) continue;
+            float* dst = dropData + dropCount * 8;
+            dst[0] = drop.pos[0]; dst[1] = drop.pos[1];
+            dst[2] = drop.pos[2]; dst[3] = drop.size;
+            dst[4] = drop.vel[0]; dst[5] = drop.vel[1];
+            dst[6] = drop.vel[2]; dst[7] = drop.birth;
+            ++dropCount;
+        }
+        if (dropCount > 0) {
+            if (!m_DropVAO) {
+                static const float kOctahedron[] = {
+                    0,1,0, 1,0,0, 0,0,1,   0,1,0, 0,0,1, -1,0,0,
+                    0,1,0, -1,0,0, 0,0,-1, 0,1,0, 0,0,-1, 1,0,0,
+                    0,-1,0, 0,0,1, 1,0,0,  0,-1,0, -1,0,0, 0,0,1,
+                    0,-1,0, 0,0,-1, -1,0,0, 0,-1,0, 1,0,0, 0,0,-1
+                };
+                glGenVertexArrays(1, &m_DropVAO);
+                glGenBuffers(1, &m_DropVBO);
+                glGenBuffers(1, &m_DropInstVBO);
+                glBindVertexArray(m_DropVAO);
+                glBindBuffer(GL_ARRAY_BUFFER, m_DropVBO);
+                glBufferData(GL_ARRAY_BUFFER, sizeof(kOctahedron),
+                             kOctahedron, GL_STATIC_DRAW);
+                glEnableVertexAttribArray(0);
+                glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE,
+                                      3 * sizeof(float), nullptr);
+                glBindBuffer(GL_ARRAY_BUFFER, m_DropInstVBO);
+                glBufferData(GL_ARRAY_BUFFER,
+                             kMaxWaterDrops * 8 * static_cast<GLsizeiptr>(sizeof(float)),
+                             nullptr, GL_DYNAMIC_DRAW);
+                glEnableVertexAttribArray(1);
+                glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE,
+                                      8 * sizeof(float), nullptr);
+                glVertexAttribDivisor(1, 1);
+                glEnableVertexAttribArray(2);
+                glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE,
+                                      8 * sizeof(float),
+                                      reinterpret_cast<const void*>(4 * sizeof(float)));
+                glVertexAttribDivisor(2, 1);
+                glBindVertexArray(0);
+                glBindBuffer(GL_ARRAY_BUFFER, 0);
+            }
+            glUseProgram(m_DropProg);
+            glUniformMatrix4fv(m_dVP, 1, GL_FALSE, vpF);
+            glUniform1f(m_dTime, time);
+            glUniform3f(m_dCameraPos, camera.position.x, camera.position.y,
+                        camera.position.z);
+            Math::Vector3 sunDir = m_SkySettings.sunDirection;
+            const float sunLen = sunDir.Length();
+            if (sunLen > 1e-6f) sunDir = sunDir * (1.0f / sunLen);
+            else sunDir = Math::Vector3(0.35f, 0.62f, 0.42f);
+            glUniform3f(m_dLightDir, sunDir.x, sunDir.y, sunDir.z);
+            glUniform3f(m_dLightColor, m_LightColor.r, m_LightColor.g,
+                        m_LightColor.b);
+            glUniform4f(m_dShallowColor, shallowColor.r, shallowColor.g,
+                        shallowColor.b, shallowColor.a);
+            glUniform4f(m_dDeepColor, deepColor.r, deepColor.g,
+                        deepColor.b, deepColor.a);
+            glUniform4f(m_dSkyHorizonColor, m_SkySettings.horizonColor.r,
+                        m_SkySettings.horizonColor.g,
+                        m_SkySettings.horizonColor.b,
+                        m_SkySettings.horizonColor.a);
+            glBindVertexArray(m_DropVAO);
+            glBindBuffer(GL_ARRAY_BUFFER, m_DropInstVBO);
+            glBufferSubData(GL_ARRAY_BUFFER, 0,
+                            dropCount * 8 * static_cast<GLsizeiptr>(sizeof(float)),
+                            dropData);
+            glDrawArraysInstanced(GL_TRIANGLES, 0, 24, dropCount);
+            glBindVertexArray(0);
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            glUseProgram(m_WaterProg);
+        }
+    }
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     glDepthMask(depthMaskWasEnabled);

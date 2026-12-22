@@ -1932,13 +1932,18 @@ void EditorView::BuildPlayPhysics() {
     // no tamanho, e a velocidade horizontal alonga a reacao.
     m_PlayPhysics.onWaterInteraction = [this](Physics::RigidBody3D& body,
                                               const Physics::WaterInteraction3D& in) {
-        if (!in.entered || in.impactSpeed < 0.5f) return;
+        if (!in.entered || in.impactSpeed < 0.35f) return;
         const float weight = std::clamp(std::sqrt(std::max(body.GetMass(), 0.01f)), 0.55f, 3.0f);
-        const float strength = std::clamp(0.25f + in.impactSpeed / 10.0f, 0.25f, 1.8f);
+        const float strength = std::clamp(0.30f + in.impactSpeed / 8.0f, 0.30f, 1.9f);
         const float radius = std::clamp(std::max(body.radius, 0.15f) * (0.85f + 0.20f * weight), 0.15f, 3.0f);
-        const float amplitude = std::clamp(0.06f + in.impactSpeed * 0.075f * (0.65f + 0.35f * weight), 0.05f, 1.45f);
+        // Amplitude maior que a do PR #125: no celular a coroa lia
+        // como mancha achatada, nao como agua subindo ao redor do
+        // corpo. A coroa do shader usa ~1,05x isto de altura.
+        const float amplitude = std::clamp(0.10f + in.impactSpeed * 0.105f * (0.65f + 0.35f * weight), 0.08f, 1.6f);
         m_PendingRipples.push_back(PendingRipple{
-            body.position.x, body.position.z, strength, m_SkyTime, radius, amplitude,
+            body.position.x,
+            m_PlayPhysics.GetWaterSurfaceHeight(body.position.x, body.position.z),
+            body.position.z, strength, m_SkyTime, radius, amplitude,
             body.velocity.x, body.velocity.z});
         // Churn do corpo: a agua continua fervendo ao redor dele
         // enquanto afunda/boia, decaindo nos proximos segundos.
@@ -2065,6 +2070,8 @@ void EditorView::StepPlayPhysics(float deltaTime) {
                     m_PendingRipples.push_back(PendingRipple{
                         info.body->position.x -
                             info.body->velocity.x * inv * info.body->radius * 0.7f,
+                        m_PlayPhysics.GetWaterSurfaceHeight(
+                            info.body->position.x, info.body->position.z),
                         info.body->position.z -
                             info.body->velocity.z * inv * info.body->radius * 0.7f,
                         std::clamp(0.18f + planar * 0.055f, 0.2f, 0.85f) *
@@ -2081,7 +2088,10 @@ void EditorView::StepPlayPhysics(float deltaTime) {
                 speed > 0.3f && m_SkyTime - info.lastBobRippleTime > 0.7f) {
                 info.lastBobRippleTime = m_SkyTime;
                 m_PendingRipples.push_back(PendingRipple{
-                    info.body->position.x, info.body->position.z,
+                    info.body->position.x,
+                    m_PlayPhysics.GetWaterSurfaceHeight(
+                        info.body->position.x, info.body->position.z),
+                    info.body->position.z,
                     std::clamp(0.2f + planar * 0.1f, 0.2f, 0.8f), m_SkyTime,
                     std::clamp(info.body->radius, 0.15f, 1.5f), 0.05f,
                     info.body->velocity.x, info.body->velocity.z});
@@ -2133,7 +2143,7 @@ void EditorView::DrainPendingRipples() {
     if (m_GPURenderer3D) {
         for (const auto& ripple : m_PendingRipples) {
             m_GPURenderer3D->AddWaterRipple(
-                Math::Vector3(ripple.x, 0.0f, ripple.z), ripple.strength, ripple.time,
+                Math::Vector3(ripple.x, ripple.y, ripple.z), ripple.strength, ripple.time,
                 ripple.radius, ripple.amplitude, ripple.velX, ripple.velZ);
         }
     }
@@ -2141,7 +2151,7 @@ void EditorView::DrainPendingRipples() {
     if (m_SoftwareRenderer3D) {
         for (const auto& ripple : m_PendingRipples) {
             m_SoftwareRenderer3D->AddWaterRipple(
-                Math::Vector3(ripple.x, 0.0f, ripple.z), ripple.strength, ripple.time,
+                Math::Vector3(ripple.x, ripple.y, ripple.z), ripple.strength, ripple.time,
                 ripple.radius, ripple.amplitude);
         }
     }

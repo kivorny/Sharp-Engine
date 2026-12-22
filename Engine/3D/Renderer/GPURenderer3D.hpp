@@ -224,6 +224,9 @@ public:
     void EndPlanarReflection();
     // Quantos impactos ainda estão vivos (idade 0..4.5 s) no relógio `time`.
     [[nodiscard]] int GetWaterRippleCount(float time) const noexcept;
+    // Gotas 3D do splash ainda no ar no relógio `time` (teto rígido
+    // de 512; nascem na borda da coroa de um impacto forte).
+    [[nodiscard]] int GetWaterDropCount(float time) const noexcept;
 
     void DrawGrid(const Camera3D& camera,
                   float spacing = 1.0f,
@@ -404,6 +407,44 @@ private:
     GLint m_wRipples[8]     = {-1, -1, -1, -1, -1, -1, -1, -1};
     GLint m_wRippleShapes[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
     GLint m_wRippleCount    = -1;
+    // Patch denso local: a grade principal tem 96 segmentos sobre a
+    // agua inteira (celula de 6,25 m numa agua de 600 m) e uma coroa
+    // de corpo de ~2 m some entre os vertices. Quando ha impacto/
+    // churn e a celula principal e grande, um segundo desenho da
+    // MESMA superficie cobre so a area do impacto com grade fina
+    // (uPatch: xz=centro no mundo, z=span, w=+1 patch / -1 principal
+    // com furo circular / 0 sem patch). uGridCell mantem o LOD das
+    // ondas igual nos dois desenhos p/ a altura casar na borda.
+    GLint m_wPatch          = -1;
+    GLint m_wGridCell       = -1;
+    GLuint m_WaterPatchVAO  = 0;
+    GLuint m_WaterPatchVBO  = 0;
+    GLuint m_WaterPatchEBO  = 0;
+    GLsizei m_WaterPatchIndexCount = 0;
+    // Gotas do splash: octaedros alongados instanciados (3D de
+    // verdade, nada de sprite/billboard), simulacao balistica no
+    // vertex shader a partir de posicao/velocidade/nascimento.
+    GLuint m_DropProg       = 0;
+    GLint m_dVP = -1, m_dTime = -1, m_dCameraPos = -1;
+    GLint m_dLightDir = -1, m_dLightColor = -1;
+    GLint m_dShallowColor = -1, m_dDeepColor = -1, m_dSkyHorizonColor = -1;
+    GLuint m_DropVAO = 0, m_DropVBO = 0, m_DropInstVBO = 0;
+    struct WaterDrop {
+        float pos[3] = {};   // nascimento (borda da coroa)
+        float size = 0.0f;   // raio (m)
+        float vel[3] = {};   // velocidade inicial (m/s)
+        float birth = -1e9f;
+    };
+    static constexpr int kMaxWaterDrops = 512;
+    WaterDrop m_WaterDrops[kMaxWaterDrops];
+    int m_WaterDropCursor = 0;
+    std::uint32_t m_DropSeed = 22222u;
+    float m_LastChurnDropTime = -1e9f;
+    std::uint64_t m_DropsDrawnFrame = ~std::uint64_t{0};
+    void SpawnWaterDrops(float cx, float cy, float cz, float radius,
+                         float strength, float amplitude,
+                         float velX, float velZ, float time,
+                         int count, float speedScale) noexcept;
     GLuint m_WaterVAO       = 0;
     GLuint m_WaterVBO       = 0;
     GLuint m_WaterEBO       = 0;
