@@ -105,7 +105,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&, 
 void GPURenderer3D::DrawWater(const Math::Vector3&, float, float, const Color&, const Color&,
                               float, float, float, float, float,
                               const Math::Vector3&, float, float, const Camera3D&) {}
-void GPURenderer3D::AddWaterRipple(const Math::Vector3&, float, float) noexcept {}
+void GPURenderer3D::AddWaterRipple(const Math::Vector3&, float, float, float, float) noexcept {}
 void GPURenderer3D::ClearWaterRipples() noexcept {}
 void GPURenderer3D::SetWaterBodies(const float*, int) noexcept {}
 void GPURenderer3D::SetWaterBodyFoam(const float*, int) noexcept {}
@@ -121,8 +121,6 @@ void GPURenderer3D::RenderShadowMaps(const std::vector<ShadowCaster3D>&,
 void GPURenderer3D::DrawGrid(const Camera3D&, float, const Color&) {}
 void GPURenderer3D::DrawLine3D(const Math::Vector3&, const Math::Vector3&,
                                const Camera3D&, const Color&) {}
-void GPURenderer3D::DrawSplashSheet(const SplashSheetVertex*, int, const Camera3D&) {}
-void GPURenderer3D::DrawSplashDroplets(const SplashDropletInstance*, int, const Camera3D&) {}
 void GPURenderer3D::SetPointLights(const std::vector<PointLight3D>& lights) {
     m_PointLights.clear();
     for (const auto& light : lights) {
@@ -618,109 +616,6 @@ void main() {
 }
 )GLSL";
 
-// ── Splash sheet (coroa do splash / jato central) ────────────
-// Lamina fina de agua "de verdade": uma tira de triangulos, nao
-// linhas. Cor e fade ja vem calculados por vertice da CPU; o
-// shader so acrescenta uma variacao procedural leve (textura de
-// espuma/quebra) e clareia a crista, sem nenhuma textura nova.
-static const char* kSplashSheetVert = R"GLSL(#version 300 es
-layout(location = 0) in vec3 aPosition;
-layout(location = 1) in vec2 aUV;
-layout(location = 2) in vec4 aColor;
-uniform highp mat4 uVP;
-out vec2 vUV;
-out vec4 vColor;
-void main() {
-    vUV = aUV;
-    vColor = aColor;
-    gl_Position = uVP * vec4(aPosition, 1.0);
-}
-)GLSL";
-
-static const char* kSplashSheetFrag = R"GLSL(#version 300 es
-precision highp float;
-in vec2 vUV;
-in vec4 vColor;
-out vec4 fragColor;
-
-highp float Hash(highp float n) {
-    return fract(sin(n) * 43758.5453123);
-}
-
-void main() {
-    // Quebra a uniformidade da lamina (espuma/agua se rasgando),
-    // barato: so um hash de seno, sem textura.
-    highp float cell = floor(vUV.x * 28.0) + floor(vUV.y * 3.0) * 97.0;
-    float fleck = mix(0.60, 1.0, Hash(cell));
-    // Crista (topo da coroa/jato) espuma e clareia; a base, mais
-    // funda, fica mais azulada e transparente.
-    float crest = smoothstep(0.5, 1.0, vUV.y);
-    vec3 foam = vec3(0.97, 0.99, 1.0);
-    vec3 color = mix(vColor.rgb, foam, crest * 0.85);
-    color *= 0.72 + 0.30 * vUV.y;
-    float alpha = vColor.a * fleck;
-    if (alpha < 0.012) discard;
-    fragColor = vec4(color, alpha);
-}
-)GLSL";
-
-// ── Splash droplet (gota de verdade, instanciada) ────────────
-// Billboard por instancia, esticado na direcao da velocidade
-// (gota alongada em voo) e sombreado no fragment como uma
-// mini-esfera (fresnel + brilho), nao um risco/linha.
-static const char* kSplashDropVert = R"GLSL(#version 300 es
-layout(location = 0) in vec2 aCorner;
-layout(location = 1) in vec2 aUV;
-layout(location = 2) in vec3 iPosition;
-layout(location = 3) in vec3 iVelocity;
-layout(location = 4) in float iSize;
-layout(location = 5) in vec4 iColor;
-uniform highp mat4 uVP;
-uniform highp vec3 uCameraRight;
-uniform highp vec3 uCameraUp;
-out vec2 vUV;
-out vec4 vColor;
-out float vStretch;
-void main() {
-    vUV = aUV;
-    vColor = iColor;
-    highp float speed = length(iVelocity);
-    highp vec3 dir = speed > 0.001 ? (iVelocity / speed) : uCameraUp;
-    highp float stretch = clamp(speed * 0.05, 0.0, 1.6);
-    vStretch = stretch;
-    highp vec3 up = normalize(mix(uCameraUp, dir, min(stretch, 1.0)));
-    highp vec3 worldOffset =
-        uCameraRight * (aCorner.x * iSize) +
-        up * (aCorner.y * iSize * (1.0 + stretch));
-    gl_Position = uVP * vec4(iPosition + worldOffset, 1.0);
-}
-)GLSL";
-
-static const char* kSplashDropFrag = R"GLSL(#version 300 es
-precision highp float;
-in vec2 vUV;
-in vec4 vColor;
-in float vStretch;
-out vec4 fragColor;
-void main() {
-    vec2 p = vUV * 2.0 - 1.0;
-    // Achata o eixo esticado mas mantem a ponta arredondada:
-    // continua parecendo uma gota, nao um traco reto.
-    float r = length(vec2(p.x, p.y / (1.0 + vStretch * 0.6)));
-    if (r > 1.0) discard;
-    float sphere = sqrt(max(1.0 - r * r, 0.0));
-    float fresnel = pow(1.0 - sphere, 2.2);
-    vec3 rim = vec3(0.85, 0.95, 1.0);
-    vec3 color = mix(vColor.rgb, rim, fresnel * 0.8);
-    vec2 hi = p - vec2(-0.3, 0.35);
-    float specular = smoothstep(0.22, 0.0, length(hi));
-    color += specular * 0.6;
-    float alpha = vColor.a * (0.35 + 0.65 * sphere);
-    if (alpha < 0.02) discard;
-    fragColor = vec4(color, alpha);
-}
-)GLSL";
-
 // ── Sky vertex shader (fullscreen triangle trick) ────────────
 static const char* kSkyVert = R"GLSL(#version 300 es
 layout(location = 0) in vec2 aPos;
@@ -980,6 +875,7 @@ uniform vec2 uFlow;
 // Mesmos uniforms do fragment shader (um unico uniform do programa):
 // ate 8 impactos recentes (x, z, instante de nascimento, forca).
 uniform vec4 uRipples[8];
+uniform vec4 uRippleShapes[8]; // x=raio, y=amplitude (m)
 uniform highp int uRippleCount;
 out vec3 vWorldPos;
 out vec2 vPlaneUv;
@@ -1006,24 +902,36 @@ float vnoisev(vec2 p) {
 // do impacto — e o ruido angular quebra o circulo perfeito (nunca um
 // anel liso). Devolve a altura em metros e acumula o empurrao
 // horizontal (choppy, ideia de Tessendorf) e a inclinacao radial.
-float rippleDisp(vec2 p, vec4 ripple, inout vec2 horizPush, inout vec2 radialSlope) {
+float rippleDisp(vec2 p, vec4 ripple, vec4 shape, inout vec2 horizPush, inout vec2 radialSlope) {
     float age = uTime - ripple.z;
     if (age < 0.0 || age > 4.5 || ripple.w <= 0.001) return 0.0;
     vec2 d = p - ripple.xy;
     float r = length(d);
+    float radius = clamp(shape.x, 0.08, 3.0);
+    float amp = shape.y > 0.001 ? clamp(shape.y, 0.0, 1.6) : ripple.w * 0.35;
     float ang = atan(d.y, d.x);
-    float n = 0.55 + 0.9 * vnoisev(vec2(ang * 1.6 + ripple.x * 0.31, age * 0.9));
-    float fade = smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(3.0, 4.5, age));
-    float r0 = age * 1.8;
-    float wdt = 0.20 + age * 0.22;
-    float front = exp(-pow((r - r0) / wdt, 2.0));
-    float trail = sin((r - r0) * 9.0) * exp(-max(r0 - r, 0.0) * 0.9) * step(r, r0);
-    float trail2 = sin((r - r0 * 0.8) * 16.0) * exp(-max(r0 * 0.8 - r, 0.0) * 1.4) * step(r, r0 * 0.8);
-    float crown = exp(-r * r * 1.8) * exp(-age * 2.0);
+    float n = 0.72 + 0.55 * vnoisev(vec2(ang * 1.7 + ripple.x * 0.31, age * 0.7));
+    // 1) Depressao: a superficie afunda onde o corpo entra.
+    float depression = -amp * 0.85 * exp(-pow(r / radius, 2.0)) * exp(-age * 2.6);
+    // 2) Coroa na propria superficie: anel levantado ao redor,
+    //    abrindo e baixando (sem folha/sprite separado).
+    float rimR = radius * (0.85 + age * 1.35);
+    float rimW = radius * (0.38 + age * 0.30);
+    float rimEnv = smoothstep(0.0, 0.08, age) * exp(-age * 1.55);
+    float rim = amp * 1.05 * exp(-pow((r - rimR) / max(rimW, 0.03), 2.0)) * rimEnv;
+    // 3) Rebote central: cavidade fecha e a superficie sobe no meio.
+    float reboundPulse = exp(-pow((age - 0.38) / 0.20, 2.0));
+    float rebound = amp * 0.80 * exp(-pow(r / (radius * 0.62), 2.0)) * reboundPulse;
+    // 4) Ondas expandindo a partir do impacto.
+    float frontR = radius + age * 1.9;
+    float front = amp * 0.38 * exp(-pow((r - frontR) / (0.22 + age * 0.28), 2.0)) * exp(-age * 0.85);
+    float trail = amp * 0.16 * sin((r - frontR) * 8.0) *
+                  exp(-max(frontR - r, 0.0) * 0.75) * step(r, frontR) * exp(-age * 0.7);
     vec2 radial = r > 1e-4 ? d / r : vec2(0.0);
-    horizPush += radial * ripple.w * front * 0.10 * n * fade;
-    radialSlope += radial * ripple.w * (front * 0.9 + trail * 0.4) * n * fade;
-    return ripple.w * (front * 0.55 + trail * 0.35 + trail2 * 0.12 + crown * 0.9) * n * fade * 0.11 * exp(-age * 0.45);
+    horizPush += radial * (rim * 0.22 + front * 0.18) * n;
+    radialSlope += radial * ((rim + front) / max(radius, 0.12) * 0.55 -
+                             depression / max(radius, 0.12) * 0.35) * n;
+    return (depression + rim + rebound + front + trail) * n;
 }
 
 // Ondas de Gerstner: cristas pontudas e vales largos, como o mar de verdade.
@@ -1081,7 +989,7 @@ void main() {
     vec2 baseXZ = uPosition.xz + p;
     for (int i = 0; i < 8; ++i) {
         if (i >= uRippleCount) break;
-        offset.y += rippleDisp(baseXZ, uRipples[i], horizPush, radialSlope);
+        offset.y += rippleDisp(baseXZ, uRipples[i], uRippleShapes[i], horizPush, radialSlope);
     }
     offset.xz += horizPush;
     if (isBottom) offset = vec3(0.0, -waterDepth, 0.0);
@@ -1122,6 +1030,7 @@ uniform float uTime;
 uniform vec2 uFlow;
 uniform float uFoamIntensity;
 uniform vec4 uRipples[8];
+uniform vec4 uRippleShapes[8]; // x=raio, y=amplitude (m)
 uniform highp int uRippleCount;
 // Objetos na agua: xyz = centro, w = raio.
 uniform vec4 uBodies[4];
@@ -1383,7 +1292,6 @@ void main() {
     float detail = clamp(1.0 - dist / 120.0, 0.0, 1.0);
     vec2 currentP = p - uFlow * uTime * 0.025;
 
-    // Splash do impacto: mesma frente em expansao do vertex shader,
     // mas aqui vira espuma com ruido — a espuma se desfaz em manchas
     // (nao some por fade uniforme) e a inclinacao radial entra na
     // normal, entao o anel reflete a luz de verdade em vez de so
@@ -1404,7 +1312,9 @@ void main() {
         float wdt = 0.20 + age * 0.22;
         float front = exp(-pow((r - r0) / wdt, 2.0));
         float trail = max(sin((r - r0) * 9.0), 0.0) * exp(-max(r0 - r, 0.0) * 0.9) * step(r, r0);
-        float crown = exp(-r * r * 1.8) * exp(-age * 2.0);
+        float shapeR = clamp(uRippleShapes[i].x, 0.08, 3.0);
+        float rimR = shapeR * (0.85 + age * 1.35);
+        float crown = exp(-pow((r - rimR) / max(shapeR * 0.45, 0.05), 2.0)) * exp(-age * 1.6);
         float breakup = smoothstep(0.30, 0.75, n + (1.0 - age / 4.5) * 0.75);
         splashFoam += (front * 0.22 * exp(-age * 1.4) + trail * 0.08 * exp(-age * 2.0) + crown * 0.8) *
                       (0.35 + 0.9 * n) * breakup * decay * ripple.w * 0.5;
@@ -1686,6 +1596,9 @@ uniform float uWaveHeight;
 uniform float uWaveScale;
 uniform float uTime;
 uniform vec2 uFlow;
+uniform vec4 uRipples[8];
+uniform vec4 uRippleShapes[8];
+uniform highp int uRippleCount;
 out vec3 vWorldPos;
 out vec2 vPlaneUv;
 out float vCrest;
@@ -1723,6 +1636,22 @@ void main() {
     float edge = smoothstep(0.0, 0.14, min(rim.x, rim.y));
     wave *= edge;
     grad *= uWaveHeight * 0.55 * edge;
+    if (!isBottom) {
+        vec2 bp = uPosition.xz + p;
+        for (int i = 0; i < 8; ++i) {
+            if (i >= uRippleCount) break;
+            vec4 rp = uRipples[i];
+            float age = uTime - rp.z;
+            if (age < 0.0 || age > 4.5 || rp.w <= 0.001) continue;
+            float r = length(bp - rp.xy);
+            float radius = clamp(uRippleShapes[i].x, 0.08, 3.0);
+            float amp = uRippleShapes[i].y > 0.001 ? clamp(uRippleShapes[i].y, 0.0, 1.6) : rp.w * 0.35;
+            float rimR = radius * (0.85 + age * 1.35);
+            wave += (-amp * 0.85 * exp(-pow(r / radius, 2.0)) * exp(-age * 2.6)
+                     + amp * 1.05 * exp(-pow((r - rimR) / max(radius * 0.45, 0.03), 2.0)) * exp(-age * 1.55)
+                     + amp * 0.80 * exp(-pow(r / (radius * 0.62), 2.0)) * exp(-pow((age - 0.38) / 0.20, 2.0))) * edge;
+        }
+    }
     vec3 worldPos = uPosition + vec3(p.x, isBottom ? -depth : wave, p.y);
     vWorldPos = worldPos;
     vPlaneUv = grid + 0.5;
@@ -2286,6 +2215,8 @@ bool GPURenderer3D::CompileShaders() {
         for (int i = 0; i < 8; ++i) {
             const std::string name = "uRipples[" + std::to_string(i) + "]";
             m_wRipples[i] = glGetUniformLocation(m_WaterProg, name.c_str());
+            const std::string shapeName = "uRippleShapes[" + std::to_string(i) + "]";
+            m_wRippleShapes[i] = glGetUniformLocation(m_WaterProg, shapeName.c_str());
         }
     }
 
@@ -2303,30 +2234,6 @@ bool GPURenderer3D::CompileShaders() {
         m_bTint    = glGetUniformLocation(m_BillboardProg, "uTint");
     }
 
-    // ── Splash sheet program (coroa / jato) ───────────────────
-    {
-        GLuint v = CompileShader(GL_VERTEX_SHADER,   kSplashSheetVert);
-        GLuint f = CompileShader(GL_FRAGMENT_SHADER, kSplashSheetFrag);
-        m_SplashSheetProg = LinkProgram(v, f);
-        if (v) glDeleteShader(v);
-        if (f) glDeleteShader(f);
-        if (!m_SplashSheetProg) LOGE("Splash sheet shader falhou; coroa/jato nao desenham");
-        m_ssVP = glGetUniformLocation(m_SplashSheetProg, "uVP");
-    }
-
-    // ── Splash droplet program (gota instanciada) ─────────────
-    {
-        GLuint v = CompileShader(GL_VERTEX_SHADER,   kSplashDropVert);
-        GLuint f = CompileShader(GL_FRAGMENT_SHADER, kSplashDropFrag);
-        m_SplashDropProg = LinkProgram(v, f);
-        if (v) glDeleteShader(v);
-        if (f) glDeleteShader(f);
-        if (!m_SplashDropProg) LOGE("Splash droplet shader falhou; gotas nao desenham");
-        m_sdVP          = glGetUniformLocation(m_SplashDropProg, "uVP");
-        m_sdCameraRight = glGetUniformLocation(m_SplashDropProg, "uCameraRight");
-        m_sdCameraUp    = glGetUniformLocation(m_SplashDropProg, "uCameraUp");
-    }
-
     m_ShadersReady = true;
     return true;
 }
@@ -2338,16 +2245,6 @@ void GPURenderer3D::DestroyShaders() {
     if (m_SkyProg)  { glDeleteProgram(m_SkyProg);  m_SkyProg  = 0; }
     if (m_WaterProg) { glDeleteProgram(m_WaterProg); m_WaterProg = 0; }
     if (m_BillboardProg) { glDeleteProgram(m_BillboardProg); m_BillboardProg = 0; }
-    if (m_SplashSheetProg) { glDeleteProgram(m_SplashSheetProg); m_SplashSheetProg = 0; }
-    if (m_SplashDropProg)  { glDeleteProgram(m_SplashDropProg);  m_SplashDropProg  = 0; }
-    if (m_SplashSheetVAO) { glDeleteVertexArrays(1, &m_SplashSheetVAO); m_SplashSheetVAO = 0; }
-    if (m_SplashSheetVBO) { glDeleteBuffers(1, &m_SplashSheetVBO); m_SplashSheetVBO = 0; }
-    m_SplashSheetVBOCapacity = 0;
-    if (m_SplashDropQuadVAO) { glDeleteVertexArrays(1, &m_SplashDropQuadVAO); m_SplashDropQuadVAO = 0; }
-    if (m_SplashDropQuadVBO) { glDeleteBuffers(1, &m_SplashDropQuadVBO); m_SplashDropQuadVBO = 0; }
-    if (m_SplashDropInstanceVBO) { glDeleteBuffers(1, &m_SplashDropInstanceVBO); m_SplashDropInstanceVBO = 0; }
-    m_SplashDropInstanceCapacity = 0;
-    m_SplashDropGeometryReady = false;
     for (auto& [key, tex] : m_BillboardTextures) {
         (void)key;
         if (tex) glDeleteTextures(1, &tex);
@@ -2740,7 +2637,9 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
 
 void GPURenderer3D::AddWaterRipple(const Math::Vector3& position,
                                    float strength,
-                                   float time) noexcept {
+                                   float time,
+                                   float radius,
+                                   float amplitude) noexcept {
     if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
         !std::isfinite(position.z) || !std::isfinite(strength) ||
         !std::isfinite(time)) {
@@ -2760,7 +2659,9 @@ void GPURenderer3D::AddWaterRipple(const Math::Vector3& position,
             slot = i;
         }
     }
-    m_WaterRipples[slot] = {position, std::clamp(strength, 0.0f, 2.0f), time};
+    m_WaterRipples[slot] = {position, std::clamp(strength, 0.0f, 2.0f), time,
+                            std::isfinite(radius) ? std::clamp(radius, 0.08f, 3.0f) : 0.4f,
+                            std::isfinite(amplitude) ? std::clamp(amplitude, 0.0f, 1.6f) : 0.0f};
 }
 
 void GPURenderer3D::SetWaterBodies(const float* xyzr, int count) noexcept {
@@ -2969,6 +2870,8 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
         }
         glUniform4f(m_wRipples[rippleCount],
                     ripple.position.x, ripple.position.z, ripple.birthTime, ripple.strength);
+        glUniform4f(m_wRippleShapes[rippleCount],
+                    ripple.radius, ripple.amplitude, 0.0f, 0.0f);
         ++rippleCount;
     }
     glUniform1i(m_wRippleCount, rippleCount);
@@ -3581,48 +3484,28 @@ void GPURenderer3D::DrawLine3D(const Math::Vector3& start,
 }
 
 // ============================================================
-//  Splash: lamina de agua (coroa / jato) + gotas instanciadas
 // ============================================================
 
-void GPURenderer3D::EnsureSplashSheetBuffer(int vertexCount) {
-    if (!m_SplashSheetVAO) {
-        glGenVertexArrays(1, &m_SplashSheetVAO);
-        glGenBuffers(1, &m_SplashSheetVBO);
-        glBindVertexArray(m_SplashSheetVAO);
-        glBindBuffer(GL_ARRAY_BUFFER, m_SplashSheetVBO);
-        constexpr GLsizei stride = sizeof(SplashSheetVertex);
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride,
-            reinterpret_cast<void*>(offsetof(SplashSheetVertex, x)));
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride,
-            reinterpret_cast<void*>(offsetof(SplashSheetVertex, u)));
         glEnableVertexAttribArray(2);
         glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, stride,
-            reinterpret_cast<void*>(offsetof(SplashSheetVertex, r)));
         glBindVertexArray(0);
     }
-    if (vertexCount > m_SplashSheetVBOCapacity) {
-        glBindBuffer(GL_ARRAY_BUFFER, m_SplashSheetVBO);
         glBufferData(GL_ARRAY_BUFFER,
                      static_cast<GLsizeiptr>(vertexCount) *
-                         static_cast<GLsizeiptr>(sizeof(SplashSheetVertex)),
                      nullptr, GL_DYNAMIC_DRAW);
-        m_SplashSheetVBOCapacity = vertexCount;
     }
 }
 
-void GPURenderer3D::DrawSplashSheet(const SplashSheetVertex* vertices,
                                      int vertexCount,
                                      const Camera3D& camera) {
-    if (!m_SplashSheetProg || !vertices || vertexCount < 3) return;
 
-    EnsureSplashSheetBuffer(vertexCount);
 
-    glBindBuffer(GL_ARRAY_BUFFER, m_SplashSheetVBO);
     glBufferSubData(GL_ARRAY_BUFFER, 0,
                      static_cast<GLsizeiptr>(vertexCount) *
-                         static_cast<GLsizeiptr>(sizeof(SplashSheetVertex)),
                      vertices);
 
     const Math::Matrix4x4 vp = camera.GetViewProjectionMatrix();
@@ -3641,10 +3524,7 @@ void GPURenderer3D::DrawSplashSheet(const SplashSheetVertex* vertices,
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE); // lamina fina: visivel dos dois lados
 
-    glUseProgram(m_SplashSheetProg);
-    glUniformMatrix4fv(m_ssVP, 1, GL_FALSE, vpF);
 
-    glBindVertexArray(m_SplashSheetVAO);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, vertexCount);
     glBindVertexArray(0);
 
@@ -3653,8 +3533,6 @@ void GPURenderer3D::DrawSplashSheet(const SplashSheetVertex* vertices,
     if (!blendWasEnabled) glDisable(GL_BLEND);
 }
 
-void GPURenderer3D::EnsureSplashDropletGeometry() {
-    if (m_SplashDropGeometryReady) return;
     // Quad base: corner(-1..1) + uv(0..1), compartilhado por
     // todas as instancias (so a instancia muda por gota).
     static const float kQuad[] = {
@@ -3664,13 +3542,8 @@ void GPURenderer3D::EnsureSplashDropletGeometry() {
         -1.0f,  1.0f,  0.0f, 1.0f,
          1.0f,  1.0f,  1.0f, 1.0f,
     };
-    glGenVertexArrays(1, &m_SplashDropQuadVAO);
-    glGenBuffers(1, &m_SplashDropQuadVBO);
-    glGenBuffers(1, &m_SplashDropInstanceVBO);
 
-    glBindVertexArray(m_SplashDropQuadVAO);
 
-    glBindBuffer(GL_ARRAY_BUFFER, m_SplashDropQuadVBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(kQuad), kQuad, GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
@@ -3679,62 +3552,43 @@ void GPURenderer3D::EnsureSplashDropletGeometry() {
         reinterpret_cast<void*>(2 * sizeof(float)));
 
     // Atributos por instancia (location 2..5) ficam associados ao
-    // instance VBO depois, em EnsureSplashDropletInstanceBuffer,
     // pois so existem quando o buffer e (re)criado/redimensionado.
     glBindVertexArray(0);
-    m_SplashDropGeometryReady = true;
 }
 
-void GPURenderer3D::EnsureSplashDropletInstanceBuffer(int count) {
-    EnsureSplashDropletGeometry();
-    if (count <= m_SplashDropInstanceCapacity) return;
 
-    glBindVertexArray(m_SplashDropQuadVAO);
-    glBindBuffer(GL_ARRAY_BUFFER, m_SplashDropInstanceVBO);
     glBufferData(GL_ARRAY_BUFFER,
                  static_cast<GLsizeiptr>(count) *
-                     static_cast<GLsizeiptr>(sizeof(SplashDropletInstance)),
                  nullptr, GL_DYNAMIC_DRAW);
 
-    constexpr GLsizei stride = sizeof(SplashDropletInstance);
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, stride,
-        reinterpret_cast<void*>(offsetof(SplashDropletInstance, x)));
     glVertexAttribDivisor(2, 1);
 
     glEnableVertexAttribArray(3);
     glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, stride,
-        reinterpret_cast<void*>(offsetof(SplashDropletInstance, vx)));
     glVertexAttribDivisor(3, 1);
 
     glEnableVertexAttribArray(4);
     glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, stride,
-        reinterpret_cast<void*>(offsetof(SplashDropletInstance, size)));
     glVertexAttribDivisor(4, 1);
 
     glEnableVertexAttribArray(5);
     glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, stride,
-        reinterpret_cast<void*>(offsetof(SplashDropletInstance, r)));
     glVertexAttribDivisor(5, 1);
 
     glBindVertexArray(0);
-    m_SplashDropInstanceCapacity = count;
 }
 
-void GPURenderer3D::DrawSplashDroplets(const SplashDropletInstance* drops,
                                         int count,
                                         const Camera3D& camera) {
-    if (!m_SplashDropProg || !drops || count <= 0) return;
     // Teto mobile: nunca mais que 240 gotas vivas de uma vez
     // (ja garantido na spawn, reforcado aqui por seguranca).
     count = std::min(count, 240);
 
-    EnsureSplashDropletInstanceBuffer(count);
 
-    glBindBuffer(GL_ARRAY_BUFFER, m_SplashDropInstanceVBO);
     glBufferSubData(GL_ARRAY_BUFFER, 0,
                      static_cast<GLsizeiptr>(count) *
-                         static_cast<GLsizeiptr>(sizeof(SplashDropletInstance)),
                      drops);
 
     const Math::Matrix4x4 vp = camera.GetViewProjectionMatrix();
@@ -3759,12 +3613,7 @@ void GPURenderer3D::DrawSplashDroplets(const SplashDropletInstance* drops,
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);
 
-    glUseProgram(m_SplashDropProg);
-    glUniformMatrix4fv(m_sdVP, 1, GL_FALSE, vpF);
-    glUniform3f(m_sdCameraRight, right.x, right.y, right.z);
-    glUniform3f(m_sdCameraUp, up.x, up.y, up.z);
 
-    glBindVertexArray(m_SplashDropQuadVAO);
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
     glBindVertexArray(0);
 
@@ -3896,3 +3745,4 @@ void GPURenderer3D::DrawBillboard(const Texture2D& texture,
 #endif
 
 } // namespace Sharp::Renderer
+
