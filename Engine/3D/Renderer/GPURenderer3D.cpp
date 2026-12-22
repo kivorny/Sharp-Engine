@@ -919,7 +919,7 @@ float vnoisev(vec2 p) {
 // direcao do avanco. Tudo na propria malha: nenhum sprite/folha.
 float rippleDisp(vec2 p, vec4 ripple, vec4 shape, inout vec2 horizPush, inout vec2 radialSlope) {
     float age = uTime - ripple.z;
-    if (age < 0.0 || age > 4.5 || ripple.w <= 0.001) return 0.0;
+    if (age < 0.0 || age > 3.2 || ripple.w <= 0.001) return 0.0;
     vec2 d = p - ripple.xy;
     float r = length(d);
     float radius = clamp(shape.x, 0.08, 3.0);
@@ -951,11 +951,15 @@ float rippleDisp(vec2 p, vec4 ripple, vec4 shape, inout vec2 horizPush, inout ve
     // Coroa ALTA e continua: a versao anterior (0,68x amp, ruido
     // angular forte) lia no celular como mancha achatada, sem anel
     // subindo ao redor do corpo. Ruido agora so varia a altura.
-    float rimR = radius * (0.92 + age * (0.95 + 0.45 * big));
-    float rimW = radius * (0.40 + age * 0.32);
-    float rimEnv = smoothstep(0.0, 0.05, age) * exp(-age * (1.12 - 0.42 * big));
-    float rimNoise = 0.78 + 0.50 * vnoisev(vec2(ang * 2.3 + ripple.z * 0.7,
-                                                age * 1.4));
+    float rimR = radius * (0.92 + age * (0.50 + 0.25 * big));
+    float rimW = radius * (0.40 + age * 0.20);
+    float rimEnv = smoothstep(0.0, 0.05, age) * exp(-age * (1.55 - 0.55 * big));
+    // Variacao angular em duas escalas: quebra o donut perfeito
+    // sem voltar aos quadradinhos (ruido suave, nao celula).
+    float rimNoise = 0.62 + 0.55 * vnoisev(vec2(ang * 1.9 + ripple.z * 0.7,
+                                                age * 1.1)) +
+                     0.30 * vnoisev(vec2(ang * 4.7 - ripple.z * 0.4,
+                                         age * 1.7));
     float rim = amp * 1.08 * exp(-pow((r - rimR) / max(rimW, 0.03), 2.0)) *
                 rimEnv * rimNoise * (1.0 + 0.45 * spdF * ahead);
     // 3) Rebote central: a cavidade fecha e a agua sobe no meio;
@@ -966,11 +970,11 @@ float rippleDisp(vec2 p, vec4 ripple, vec4 shape, inout vec2 horizPush, inout ve
     // 4) Ondas expandindo + aneis secundarios atras da frente, com
     //    comprimento de onda proporcional ao tamanho do corpo.
     float front = amp * 0.40 * exp(-pow((r - frontR) / (0.24 + age * 0.30), 2.0)) *
-                  exp(-age * 0.80);
+                  exp(-age * 1.20);
     float waveK = 6.2831853 / (0.75 + 0.55 * radius);
     float trail = amp * 0.17 * sin((r - frontR) * waveK) *
                   exp(-max(frontR - r, 0.0) * 0.65) * step(r, frontR) *
-                  exp(-age * 0.65);
+                  exp(-age * 1.00);
     // 5) Rastro atras do avanco: calha alongada onde o corpo passou
     //    cortando a superficie.
     float wakeTrough = 0.0;
@@ -982,7 +986,7 @@ float rippleDisp(vec2 p, vec4 ripple, vec4 shape, inout vec2 horizPush, inout ve
     // 6) Churn dentro da cavidade: a agua fervendo onde o corpo
     //    entrou, decaindo em ~1 s (a espuma dura mais, no fragment).
     float churn = amp * 0.16 * sin(ang * 5.0 + age * 9.0 + n * 6.0) *
-                  exp(-r / (radius * 1.45)) * exp(-age * 1.05) *
+                  exp(-r / (radius * 1.45)) * exp(-age * 1.45) *
                   smoothstep(0.0, 0.12, age);
     horizPush += radial * (rim * 0.24 + front * 0.18) * n;
     radialSlope += radial * ((rim + front) / max(radius, 0.12) * 0.60 -
@@ -1450,7 +1454,7 @@ void main() {
         if (i >= uRippleCount) break;
         vec4 ripple = uRipples[i];
         float age = uTime - ripple.z;
-        if (age < 0.0 || age > 4.5 || ripple.w <= 0.001) continue;
+        if (age < 0.0 || age > 3.2 || ripple.w <= 0.001) continue;
         vec2 d = p - ripple.xy;
         float r = length(d);
         float shapeR = clamp(uRippleShapes[i].x, 0.08, 3.0);
@@ -1465,7 +1469,7 @@ void main() {
         if (r > frontR + 1.6) continue;
         float ang = atan(d.y, d.x);
         float n = vnoise(vec2(ang * 1.6 + ripple.x * 0.31, age * 0.9));
-        float decay = smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(2.8, 4.5, age));
+        float decay = smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(1.9, 3.2, age));
         float wdt = 0.24 + age * 0.30;
         float front = exp(-pow((r - frontR) / wdt, 2.0));
         float waveK = 6.2831853 / (0.75 + 0.55 * shapeR);
@@ -1473,20 +1477,26 @@ void main() {
                       exp(-max(frontR - r, 0.0) * 0.65) * step(r, frontR);
         // Coroa ao redor do corpo: espuma branca subindo nas
         // laterais, acompanhando a deformacao do vertex shader.
-        float rimR = shapeR * (0.92 + age * (0.95 + 0.45 * big));
+        float rimR = shapeR * (0.92 + age * (0.50 + 0.25 * big));
         float crown = exp(-pow((r - rimR) / max(shapeR * 0.46, 0.05), 2.0)) *
-                      exp(-age * (1.05 - 0.40 * big));
+                      exp(-age * (1.55 - 0.55 * big));
         // Churn: a agua fervendo dentro da cavidade vira espuma
         // densa que persiste e se desfaz em manchas por ~3 s,
         // como atras do carro/iate no video. Ruido organico em
         // duas escalas, sem celula/quadradinho.
-        float churnR = shapeR * (0.95 + age * 0.50);
-        float churnEnv = (exp(-age * 0.55) - exp(-age * 3.2)) * 1.55;
-        float churnNoise = vnoise(p * 1.9 + vec2(age * 0.7, -age * 0.5)) * 0.6 +
-                           vnoise(p * 4.3 - vec2(age * 0.9, age * 0.6)) * 0.4;
-        float churn = exp(-pow(r / max(churnR, 0.05), 2.0)) * churnEnv *
-                      smoothstep(0.28, 0.72, churnNoise + 0.25 * (1.0 - age / 4.5));
-        float breakup = smoothstep(0.20, 0.62, n + (1.0 - age / 4.5) * 0.75);
+        float churnR = shapeR * (0.95 + age * 0.32);
+        float churnEnv = (exp(-age * 1.05) - exp(-age * 3.6)) * 1.85;
+        // Ruido do churn so perto da cavidade: pixel longe nao
+        // paga 2 vnoise por ripple (a frente expande e a area
+        // cara crescia com o quadrado da idade).
+        float churn = 0.0;
+        if (r < churnR * 1.7) {
+            float churnNoise = vnoise(p * 1.9 + vec2(age * 0.7, -age * 0.5)) * 0.6 +
+                               vnoise(p * 4.3 - vec2(age * 0.9, age * 0.6)) * 0.4;
+            churn = exp(-pow(r / max(churnR, 0.05), 2.0)) * churnEnv *
+                    smoothstep(0.28, 0.72, churnNoise + 0.25 * (1.0 - age / 3.2));
+        }
+        float breakup = smoothstep(0.20, 0.62, n + (1.0 - age / 3.2) * 0.75);
         // Forca e amplitude ja carregam o tamanho do impacto:
         // multiplicar os dois cheios saturava a espuma em branco
         // solido (cratera de gelo em vez de agua).
@@ -1908,15 +1918,15 @@ void main() {
             if (i >= uRippleCount) break;
             vec4 rp = uRipples[i];
             float age = uTime - rp.z;
-            if (age < 0.0 || age > 4.5 || rp.w <= 0.001) continue;
+            if (age < 0.0 || age > 3.2 || rp.w <= 0.001) continue;
             float r = length(bp - rp.xy);
             float radius = clamp(uRippleShapes[i].x, 0.08, 3.0);
             float amp = uRippleShapes[i].y > 0.001 ? clamp(uRippleShapes[i].y, 0.0, 1.6) : rp.w * 0.35;
             float big = clamp(amp / 1.2, 0.0, 1.0);
-            float rimR = radius * (0.92 + age * (0.95 + 0.45 * big));
+            float rimR = radius * (0.92 + age * (0.50 + 0.25 * big));
             float reboundT = 0.34 + 0.38 * clamp(radius / 2.5, 0.0, 1.0);
             wave += (-amp * 0.45 * exp(-pow(r / radius, 2.0)) * exp(-age * (2.6 - 1.3 * big))
-                     + amp * 1.08 * exp(-pow((r - rimR) / max(radius * 0.46, 0.03), 2.0)) * exp(-age * (1.12 - 0.42 * big))
+                     + amp * 1.08 * exp(-pow((r - rimR) / max(radius * 0.46, 0.03), 2.0)) * exp(-age * (1.55 - 0.55 * big))
                      + amp * 0.48 * exp(-pow(r / (radius * 0.66), 2.0)) * exp(-pow((age - reboundT) / (0.19 + 0.13 * big), 2.0))) * edge;
         }
         // Bow wave + fervura simplificados (mesma ideia do completo).
@@ -2033,15 +2043,15 @@ void main() {
         if (i >= uRippleCount) break;
         vec4 ripple = uRipples[i];
         float age = uTime - ripple.z;
-        if (age < 0.0 || age > 4.5 || ripple.w <= 0.001) continue;
+        if (age < 0.0 || age > 3.2 || ripple.w <= 0.001) continue;
         float r = length(vWorldPos.xz - ripple.xy);
         float shapeR = clamp(uRippleShapes[i].x, 0.08, 3.0);
         if (r > shapeR + age * 2.6 + 1.6) continue;
-        float rimR = shapeR * (0.92 + age * 1.1);
+        float rimR = shapeR * (0.92 + age * 0.62);
         float crown = exp(-pow((r - rimR) / max(shapeR * 0.46, 0.05), 2.0)) *
-                      exp(-age * 0.95);
+                      exp(-age * 1.45);
         float churn = exp(-pow(r / max(shapeR * (0.95 + age * 0.50), 0.05), 2.0)) *
-                      (exp(-age * 0.55) - exp(-age * 3.2)) * 1.55;
+                      (exp(-age * 1.05) - exp(-age * 3.6)) * 1.85;
         splashFoam += (crown * 1.15 + churn * 0.50) * ripple.w * 0.75 *
                       smoothstep(0.30, 0.75, foamNoise + 0.35);
     }
@@ -2093,10 +2103,10 @@ void main() {
     float along = dot(aPos, dir);
     vec3 side = aPos - dir * along;
     float size = aDropPos.w * alive;
-    vec3 local = dir * (along * size * 2.4) + side * size;
+    vec3 local = dir * (along * size * 3.1) + side * size * 0.78;
     vec3 worldPos = center + local;
     vWorldPos = worldPos;
-    vNormal = normalize(dir * (along / 2.4) + side + vec3(0.0, 0.001, 0.0));
+    vNormal = normalize(dir * (along / 3.1) + side + vec3(0.0, 0.001, 0.0));
     gl_Position = uVP * vec4(worldPos, 1.0);
 }
 )GLSL";
@@ -2119,16 +2129,16 @@ void main() {
                                         : vec3(0.35, 0.62, 0.42);
     float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
     vec3 body = mix(uDeepColor.rgb, uShallowColor.rgb, 0.65);
-    vec3 color = mix(body, mix(uSkyHorizonColor.rgb, vec3(0.93, 0.97, 0.99), 0.55),
-                     clamp(0.35 + fresnel * 1.4, 0.0, 0.92));
+    vec3 color = mix(body, mix(uSkyHorizonColor.rgb, vec3(0.85, 0.92, 0.96), 0.30),
+                     clamp(0.22 + fresnel * 1.1, 0.0, 0.80));
     vec3 H = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), 180.0) * 1.6 +
+    float spec = pow(max(dot(N, H), 0.0), 180.0) * 0.9 +
                  pow(max(dot(N, H), 0.0), 24.0) * 0.15;
     float day = smoothstep(-0.05, 0.08, L.y);
     color += uLightColor * spec * day;
     color = clamp((color * (2.51 * color + 0.03)) /
                   (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
-    fragColor = vec4(color, 0.88);
+    fragColor = vec4(color, 0.58);
 }
 )GLSL";
 
@@ -3075,7 +3085,7 @@ void GPURenderer3D::AddWaterRipple(const Math::Vector3& position,
     float oldest = m_WaterRipples[0].birthTime;
     for (int i = 0; i < 8; ++i) {
         const float age = time - m_WaterRipples[i].birthTime;
-        if (m_WaterRipples[i].strength <= 0.001f || age > 4.5f) {
+        if (m_WaterRipples[i].strength <= 0.001f || age > 3.2f) {
             slot = i;
             break;
         }
@@ -3100,7 +3110,7 @@ void GPURenderer3D::AddWaterRipple(const Math::Vector3& position,
     if (strength >= 0.55f) {
         const float amp = std::isfinite(amplitude) ? std::clamp(amplitude, 0.0f, 1.6f) : 0.0f;
         const int count = static_cast<int>(std::clamp(
-            50.0f + strength * 80.0f + amp * 90.0f, 50.0f, 280.0f));
+            40.0f + strength * 55.0f + amp * 60.0f, 40.0f, 180.0f));
         SpawnWaterDrops(position.x, position.y, position.z,
                         m_WaterRipples[slot].radius, strength, amp,
                         m_WaterRipples[slot].velX, m_WaterRipples[slot].velZ,
@@ -3130,7 +3140,7 @@ void GPURenderer3D::SpawnWaterDrops(float cx, float cy, float cz, float radius,
         drop.pos[0] = cx + std::cos(ang) * rr;
         drop.pos[1] = cy + 0.06f + 0.25f * amplitude * rand01();
         drop.pos[2] = cz + std::sin(ang) * rr;
-        drop.size = 0.020f + 0.042f * rand01() * (0.7f + 0.5f * energy);
+        drop.size = 0.013f + 0.027f * rand01() * (0.7f + 0.5f * energy);
         // Radial para fora + para cima, herdando parte do avanco do
         // corpo (o carro do video joga agua para a frente tambem).
         drop.vel[0] = std::cos(ang) * outSpeed + velX * 0.35f;
@@ -3208,7 +3218,7 @@ int GPURenderer3D::GetWaterRippleCount(float time) const noexcept {
     int count = 0;
     for (const auto& ripple : m_WaterRipples) {
         const float age = time - ripple.birthTime;
-        if (ripple.strength > 0.001f && age >= 0.0f && age <= 4.5f) ++count;
+        if (ripple.strength > 0.001f && age >= 0.0f && age <= 3.2f) ++count;
     }
     return count;
 }
@@ -3378,7 +3388,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     for (int i = 0; i < 8; ++i) {
         const auto& ripple = m_WaterRipples[i];
         const float age = time - ripple.birthTime;
-        if (!std::isfinite(ripple.birthTime) || age < 0.0f || age > 4.5f ||
+        if (!std::isfinite(ripple.birthTime) || age < 0.0f || age > 3.2f ||
             ripple.strength <= 0.001f) {
             continue;
         }
@@ -3407,7 +3417,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
         for (int i = 0; i < 8; ++i) {
             const auto& ripple = m_WaterRipples[i];
             const float age = time - ripple.birthTime;
-            if (ripple.strength < 0.5f || age < 0.0f || age > 2.2f) continue;
+            if (ripple.strength < 0.5f || age < 0.0f || age > 1.4f) continue;
             if (age < bestAge) {
                 bestAge = age;
                 patchCx = ripple.position.x;
@@ -3418,7 +3428,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
         }
         if (!patchActive) {
             for (int i = 0; i < m_WaterBodyCount; ++i) {
-                if (m_WaterBodyMotion[i * 4 + 3] < 0.20f) continue;
+                if (m_WaterBodyMotion[i * 4 + 3] < 0.38f) continue;
                 patchCx = m_WaterBodies[i * 4 + 0];
                 patchCz = m_WaterBodies[i * 4 + 2];
                 bestRadius = m_WaterBodies[i * 4 + 3];
@@ -3427,9 +3437,12 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
             }
         }
         if (patchActive) {
-            patchSpan = std::min(std::clamp(15.0f + 7.0f * bestRadius, 16.0f, 30.0f),
+            // Patch menor: so precisa cobrir cavidade/coroa/gotas
+            // (~2-3 raios), nao 30 m de superficie com fragment
+            // completo. Area ~1/3 da anterior no impacto tipico.
+            patchSpan = std::min(std::clamp(8.0f + 4.5f * bestRadius, 9.0f, 18.0f),
                                  std::min(width, length) * 0.92f);
-            if (patchSpan < 10.0f) {
+            if (patchSpan < 6.0f) {
                 patchActive = false;
             } else {
                 // Centro dentro da agua (impacto na borda continua
@@ -3513,9 +3526,10 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     }
     if (patchActive) {
         if (!m_WaterPatchVAO) {
-            // 128 segmentos sobre ~16-30 m: celula de 0,12-0,23 m,
-            // a coroa de um corpo de ~2 m ganha dezenas de vertices.
-            constexpr int patchSegments = 128;
+            // 96 segmentos sobre ~9-18 m: celula de 0,09-0,19 m,
+            // a coroa de um corpo de ~2 m ganha dezenas de vertices
+            // com ~43% menos vertices que os 128 de antes.
+            constexpr int patchSegments = 96;
             std::vector<float> patchVertices;
             std::vector<uint16_t> patchIndices;
             patchVertices.reserve((patchSegments + 1) * (patchSegments + 1) * 2);
@@ -3573,7 +3587,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
             for (int i = 0; i < m_WaterBodyCount; ++i) {
                 const float churn = m_WaterBodyMotion[i * 4 + 3];
                 const float submerged = m_WaterBodyMotion[i * 4 + 2];
-                if (churn < 0.55f || submerged < 0.03f || submerged > 0.985f) continue;
+                if (churn < 0.72f || submerged < 0.03f || submerged > 0.985f) continue;
                 SpawnWaterDrops(m_WaterBodies[i * 4 + 0], position.y,
                                 m_WaterBodies[i * 4 + 2],
                                 std::clamp(m_WaterBodies[i * 4 + 3], 0.15f, 3.0f),
