@@ -419,7 +419,7 @@ void main() {
     vec3 skyAmbient = vec3(0.42, 0.60, 1.05);
     vec3 groundAmbient = vec3(0.05, 0.06, 0.11);
     vec3 hemisphere = mix(groundAmbient, skyAmbient, hemiWeight);
-    vec3 ambient = base.rgb * uAmbient * hemisphere * 1.35 * ao;
+    vec3 ambient = base.rgb * uAmbient * hemisphere * 0.85 * ao;
     vec3 sunTint = vec3(1.06, 0.90, 0.72);
     vec3 fillDir = normalize(vec3(-L.x, 0.45, -L.z) + vec3(0.00001));
     vec3 fillColor = vec3(0.25, 0.45, 0.95);
@@ -445,10 +445,10 @@ void main() {
     // Bounce frio do lado oposto ao sol: levanta a sombra sem lavar,
     // sem sombra propria (e luz rebatida do ambiente).
     vec3 fill = base.rgb / 3.14159265 * nDotFill * fillColor * 0.55 *
-                ao * mix(0.15, 1.0, sunHeightFade);
+                ao * mix(0.10, 0.65, sunHeightFade);
     // Contato: dentro da sombra o ambiente tambem cai um pouco,
     // assentando o objeto no chao em vez de flutuar iluminado.
-    ambient *= mix(0.80, 1.0, sunVisibility);
+    ambient *= mix(0.52, 1.0, sunVisibility);
     // Rim duplo: quente do lado do sol, frio do lado do fill.
     float rimBase = 1.0 - nDotV;
     vec3 rim = (uLightColor * sunTint * pow(rimBase, 2.0) * nDotL *
@@ -536,7 +536,7 @@ void main() {
     // Bloom aproximado sem passe extra: so o que passa do limiar
     // ganha um halo proporcional antes do ACES.
     float lum = dot(lit, vec3(0.299, 0.587, 0.114));
-    lit += lit * smoothstep(0.85, 1.6, lum) * 0.35;
+    lit += lit * smoothstep(1.1, 1.9, lum) * 0.18;
 
     // Tone mapping / gamma: o tonemap so comprime o HDR para 0..1 em
     // espaco linear, ainda precisa do gamma por cima para virar sRGB.
@@ -705,9 +705,9 @@ void main() {
     if (t >= 0.0) {
         sky = mix(uSkyHorizon, uSkyTop, pow(t, 0.42));
         // brilho atmosferico no horizonte
-        sky += uSkyHorizon * 0.08 * exp(-t * 12.0);
+        sky += uSkyHorizon * 0.035 * exp(-t * 12.0);
     } else {
-        sky = mix(uSkyHorizon * 0.92, uSkyHorizon * 0.55, smoothstep(0.0, 0.6, -t));
+        sky = mix(uSkyHorizon * 0.88, uSkyHorizon * 0.62, smoothstep(0.0, 0.35, -t));
     }
 
     float cosTheta = dot(rayDir, sunDirection);
@@ -1088,6 +1088,10 @@ vec2 detailSlope(vec2 p, float t, float detail) {
     mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
     mat2 m = mat2(1.0);
     for (int i = 0; i < 3; ++i) {
+        // Octava menor que o pixel: nem calcula o ruido (era calculado
+        // e depois multiplicado por fade ~0, custo puro no celular).
+        if (footprint * freq > 0.7) break;
+        if (i == 2 && detail < 0.45) break;
         vec2 d = vec2(cos(angle), sin(angle));
         vec3 n = noiseD(m * p * freq + d * t * uWaveSpeed * (1.4 + float(i) * 0.7));
         float fade = (1.0 - smoothstep(0.25, 0.7, footprint * freq)) * mix(0.55, 1.0, detail);
@@ -1187,13 +1191,13 @@ vec3 waterAbsorb(vec3 deep) {
 float sunShafts(vec3 rd, float len) {
     vec3 sun = normalize(uLightDir);
     if (uRays < 0.5 || uFx <= 0 || sun.y <= 0.02) return 0.0;
-    int steps = uFx == 1 ? 5 : (uFx == 2 ? 8 : 14);
+    int steps = uFx == 1 ? 4 : (uFx == 2 ? 6 : 10);
     float reach = min(len, 14.0);
     float stepLen = reach / float(steps);
     float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     vec3 wave = vec3(uWaveSpeed, uWaveScale, uWaveHeight);
     float sum = 0.0;
-    for (int i = 0; i < 14; ++i) {
+    for (int i = 0; i < 10; ++i) {
         if (i >= steps) break;
         float dist = (float(i) + dither) * stepLen;
         vec3 q = uCameraPos + rd * dist;
@@ -1289,7 +1293,7 @@ void main() {
     float dist = length(toCam);
     vec3 V = toCam / max(dist, 0.0001);
 
-    float detail = clamp(1.0 - dist / 120.0, 0.0, 1.0);
+    float detail = clamp(1.0 - dist / 260.0, 0.0, 1.0); detail *= detail * (3.0 - 2.0 * detail);
     vec2 currentP = p - uFlow * uTime * 0.025;
 
     // mas aqui vira espuma com ruido — a espuma se desfaz em manchas
@@ -1428,7 +1432,7 @@ void main() {
     // Causticas falsas: rede de luz tremulando no raso, some com a
     // profundidade e com o angulo rasante (so aparece olhando p/ baixo).
     float causticNoise = 0.0;
-    if (detail > 0.05 && lookDown > 0.15 && depthMix < 0.85) {
+    if (detail > 0.35 && lookDown > 0.25 && depthMix < 0.85) {
         // Mesma luz focada pelas ondas do subaquatico (waterLight):
         // filamentos tremulando, nao manchas nem celulas quadradas.
         causticNoise = waterLight(currentP, uTime,
@@ -1510,13 +1514,14 @@ void main() {
     // em faixas alongadas na direcao da onda dominante (nao manchas
     // redondas), e cresce com a altura e o choppiness das ondas: mar
     // calmo quase nao espuma, mar agitado espuma muito.
-    float foamNoise = vnoise(currentP * 5.1 + uTime * 0.12);
+    float foamPotential = clamp(vCrest + (1.0 - clamp(normalize(vNormal).y,0.0,1.0)) + (1.0 - smoothstep(0.0,1.6,edgeDistance * min(uSize.x,uSize.y))) + splashFoam + contactFoam, 0.0, 2.0);
+    float foamNoise = foamPotential > 0.25 ? vnoise(currentP * 5.1 + uTime * 0.12) : 0.5;
     // Ruido esticado ao longo da onda dominante: a espuma vira faixas,
     // como o rastro branco no topo das ondas de verdade.
     vec2 foamDir = normalize(vec2(1.0, 0.25));
     vec2 foamPerp = vec2(-foamDir.y, foamDir.x);
-    float streakNoise = vnoise(vec2(dot(currentP, foamDir) * 0.9 + uTime * 0.05,
-                                    dot(currentP, foamPerp) * 3.4 - uTime * 0.10));
+    float streakNoise = foamPotential > 0.25 ? vnoise(vec2(dot(currentP, foamDir) * 0.9 + uTime * 0.05,
+                                    dot(currentP, foamPerp) * 3.4 - uTime * 0.10)) : 0.5;
     float tilt = 1.0 - clamp(normalize(vNormal).y, 0.0, 1.0);
     float foamEnergy = clamp(uWaveHeight * 2.2, 0.2, 1.6) * (0.45 + 0.55 * uChoppiness);
     float crestFoam = (smoothstep(0.68, 0.95, vCrest + (foamNoise - 0.5) * 0.30) * 0.7 +
@@ -1561,8 +1566,9 @@ void main() {
     color = mix(color, foamColor, foam);
 
     // Perspectiva aerea: funde suavemente com o horizonte.
-    float fog = 1.0 - exp(-max(dist - 40.0, 0.0) * 0.0065);
-    color = mix(color, uSkyHorizonColor.rgb * mix(0.2, 1.0, day), clamp(fog, 0.0, 0.9));
+    float fog = 1.0 - exp(-max(dist - 60.0, 0.0) * 0.0035);
+    vec3 horizonTone = mix(uDeepColor.rgb, uSkyHorizonColor.rgb, 0.55);
+    color = mix(color, horizonTone * mix(0.2, 1.0, day), clamp(fog, 0.0, 0.65));
 
     // Tonemapping filmico para combinar com o ceu
     color = max(color, vec3(0.0));
@@ -1959,18 +1965,18 @@ bool GPURenderer3D::BeginPlanarReflection(float planeY,
     const std::uint64_t age = m_FrameCounter - m_ReflectionFrame;
     const float camMoved = (camera.position - m_ReflectionCameraPos).Length();
     const bool force = !m_ReflectionReady ||
-        std::abs(planeY - m_ReflectionPlaneY) > 0.01f || age > 8 ||
+        std::abs(planeY - m_ReflectionPlaneY) > 0.01f || age > 12 ||
         camMoved > 2.5f;
     if (!force) {
         // Reflexo distorcido nao precisa de 60 Hz: 30 Hz no leve,
         // ~12-20 Hz quando o frame ja esta pesado.
-        const std::uint64_t cadence = frameDeltaTime > 0.040f ? 5
-                                    : frameDeltaTime > 0.025f ? 3 : 2;
+        const std::uint64_t cadence = frameDeltaTime > 0.040f ? 6
+                                    : frameDeltaTime > 0.025f ? 4 : 3;
         if (age < cadence) return false;
     }
     // Baixa resolucao: teto de 256 px. O reflexo e distorcido
     // pelas ondas, nao precisa de nitidez total.
-    const float scale = std::min(0.35f, 256.0f /
+    const float scale = std::min(0.30f, 192.0f /
         static_cast<float>(std::max(std::max(m_Width, m_Height), 1)));
     const int reflW = std::max(64, static_cast<int>(m_Width * scale));
     const int reflH = std::max(64, static_cast<int>(m_Height * scale));
@@ -2889,7 +2895,7 @@ void GPURenderer3D::DrawWater(const Math::Vector3& position,
     const bool reflectionUsable = m_ReflectionReady && m_ReflectionTex &&
         std::abs(position.y - m_ReflectionPlaneY) < 0.05f &&
         camera.position.y > m_ReflectionPlaneY + 0.02f &&
-        m_FrameCounter - m_ReflectionFrame <= 10;
+        m_FrameCounter - m_ReflectionFrame <= 14;
     glActiveTexture(GL_TEXTURE8);
     glBindTexture(GL_TEXTURE_2D, reflectionUsable ? m_ReflectionTex : 0);
     glUniform1i(m_wReflectionTex, 8);
@@ -3339,7 +3345,7 @@ void GPURenderer3D::DrawGrid(const Camera3D& camera, float spacing, const Color&
     MatToFloat(vp, vpF);
 
     // Determine visible range from camera position
-    const float range = 50.0f + std::abs(camera.position.y) * 2.0f;
+    const float range = std::min(50.0f, 30.0f + std::abs(camera.position.y) * 1.5f);
     const float camX  = camera.position.x;
     const float camZ  = camera.position.z;
     const float minX  = std::floor((camX - range) / spacing) * spacing;
