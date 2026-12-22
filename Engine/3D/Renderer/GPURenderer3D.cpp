@@ -1110,6 +1110,10 @@ void main() {
     vec2 realUv = p / uSize + 0.5;
     vec2 rim = 0.5 - abs(realUv - 0.5);
     offset *= smoothstep(0.0, 0.14, min(rim.x, rim.y));
+    // Crista so das ondas: se o deslocamento do impacto contasse,
+    // a area inteira da coroa/cavidade viraria "crista" saturada
+    // (cor rasa + translucidez + espuma de crista num disco liso).
+    float waveY = offset.y;
     // Ondulacoes de impacto: deslocam a malha de verdade (a grade tem
     // 96x96 segmentos, densa o bastante para o anel aparecer em 3D).
     vec2 horizPush = vec2(0.0);
@@ -1136,7 +1140,7 @@ void main() {
     vec3 nrm = cross(binormal, tangent) + vec3(-radialSlope.x, 0.0, -radialSlope.y);
     nrm.y = max(nrm.y, 0.25);
     vNormal = normalize(nrm);
-    vCrest = clamp((offset.y / max(H, 0.0001)) * 1.15 + 0.12, 0.0, 1.0);
+    vCrest = clamp((waveY / max(H, 0.0001)) * 1.15 + 0.12, 0.0, 1.0);
     gl_Position = uVP * vec4(worldPos, 1.0);
 }
 )GLSL";
@@ -1370,7 +1374,13 @@ void main() {
     vec3 rd = normalize(vWorldPos - uCameraPos);
     bool inside = all(greaterThan(uCameraPos, boxMin)) && all(lessThan(uCameraPos, boxMax));
     vec3 inv = 1.0 / (sign(rd) * max(abs(rd), vec3(1e-4)));
-    vec3 exits = max((boxMin - vWorldPos) * inv, (boxMax - vWorldPos) * inv);
+    // Referencia no plano da agua: a espessura/cor de profundidade
+    // nao pode depender da altura interpolada, senao o patch denso
+    // (altura exata) e a malha principal (altura cortada entre
+    // vertices) leem profundidades diferentes no mesmo ponto e a
+    // fronteira do patch aparece como um disco.
+    vec3 surfRef = vec3(vWorldPos.x, uPosition.y, vWorldPos.z);
+    vec3 exits = max((boxMin - surfRef) * inv, (boxMax - surfRef) * inv);
     float thickness = inside ? length(vWorldPos - uCameraPos)
                              : max(min(exits.x, min(exits.y, exits.z)), 0.0);
     float fill = 1.0 - exp(-thickness * 0.3);
@@ -1448,6 +1458,7 @@ void main() {
     // normal, entao o anel reflete a luz de verdade em vez de so
     // clarear um circulo branco.
     float splashFoam = 0.0;
+    float splashActivity = 0.0;
     float cavityShade = 0.0;
     vec2 rippleSlope = vec2(0.0);
     for (int i = 0; i < 8; ++i) {
@@ -1493,8 +1504,11 @@ void main() {
         if (r < churnR * 1.7) {
             float churnNoise = vnoise(p * 1.9 + vec2(age * 0.7, -age * 0.5)) * 0.6 +
                                vnoise(p * 4.3 - vec2(age * 0.9, age * 0.6)) * 0.4;
+            // Gate de ruido forte: a espuma do churn vira manchas
+            // com agua aparecendo entre elas, nao um disco cheio.
             churn = exp(-pow(r / max(churnR, 0.05), 2.0)) * churnEnv *
-                    smoothstep(0.28, 0.72, churnNoise + 0.25 * (1.0 - age / 3.2));
+                    smoothstep(0.38, 0.88, churnNoise * 1.18 +
+                               0.18 * (1.0 - age / 3.2));
         }
         float breakup = smoothstep(0.20, 0.62, n + (1.0 - age / 3.2) * 0.75);
         // Forca e amplitude ja carregam o tamanho do impacto:
@@ -1508,6 +1522,7 @@ void main() {
                       (0.45 + 0.75 * n) * breakup * decay * foamScale * 0.85;
         // Cavidade sombreada: dentro da depressao a agua fica mais
         // escura/funda antes da espuma entrar por cima.
+        splashActivity += (crown + churn) * decay * foamScale;
         cavityShade += exp(-pow(r / max(shapeR, 0.05), 2.0)) *
                        exp(-age * (2.4 - 1.1 * big)) * clamp(amp, 0.0, 1.2);
         vec2 radial = r > 1e-4 ? d / r : vec2(0.0);
@@ -1575,6 +1590,10 @@ void main() {
     }
 
     vec2 slope = detail > 0.03 ? detailSlope(currentP, uTime, detail) * clamp(uWaveHeight + 0.25, 0.25, 1.5) : vec2(0.0);
+    // Dentro da coroa/churn a superficie esta fervendo: micro-onda
+    // mais forte ali, para a area do impacto ter textura de agua
+    // agitada em vez de gelatina lisa.
+    slope *= 1.0 + 0.9 * clamp(splashActivity, 0.0, 1.0);
     vec3 N = normalize(normalize(vNormal) + vec3(-slope.x - rippleSlope.x, 0.0, -slope.y - rippleSlope.y));
     // longe a superficie fica mais lisa (como o mar visto do horizonte)
     N = normalize(mix(vec3(0.0, 1.0, 0.0), N, mix(0.35, 1.0, detail)));
@@ -1607,7 +1626,9 @@ void main() {
     // de rasante o caminho na agua e longo e ela fica escura/azul.
     float edgeDistance = min(min(vPlaneUv.x, 1.0 - vPlaneUv.x),
                              min(vPlaneUv.y, 1.0 - vPlaneUv.y));
-    float lookDown = clamp(V.y, 0.0, 1.0);
+    // Angulo de visao contra o plano (nao contra o ponto deslocado):
+    // igual no patch e na malha principal no mesmo ponto do mundo.
+    float lookDown = clamp(normalize(uCameraPos - surfRef).y, 0.0, 1.0);
     vec3 refl = skyColor(R, L) * mix(0.2, 1.0, day);
     // Reflexo dos objetos (raio refletido x esfera) e anel de espuma
     // animado onde cada um corta a superficie.
@@ -1829,7 +1850,14 @@ void main() {
     float edgeFade = 1.0; // a lateral fecha o volume
     float baseAlpha = mix(0.55, 0.85, max(uShallowColor.a, uDeepColor.a));
     baseAlpha = mix(baseAlpha + 0.12, baseAlpha - 0.10, lookDown);
-    float alpha = clamp(mix(baseAlpha, 1.0, fresnel) + foam + min(spec, 1.0) * 0.4, 0.0, 1.0) * edgeFade;
+    // Alpha so de quantidades suaves do mundo (angulo contra o
+    // plano + profundidade do plano). Antes espuma/spec/Fresnel da
+    // normal entravam no alpha: na malha principal grossa eles
+    // saturavam o alpha em 1 e no patch denso (normal lisa) nao,
+    // entao o fundo vazava so dentro do patch e a area do impacto
+    // lia como um disco turquesa liso desenhado na agua.
+    float planeFresnel = fresnelFast(lookDown);
+    float alpha = clamp(mix(baseAlpha, 1.0, planeFresnel), 0.0, 1.0) * edgeFade;
     float spark = causticNoise * causticNoise;
     float faceDot = max(dot(N, normalize(L + V)), 0.0);
     float face2 = faceDot * faceDot; float face4 = face2 * face2;
@@ -1837,14 +1865,19 @@ void main() {
     float facing = face16 * face16;
     color += uLightColor * smoothstep(0.65, 0.95, spark) * facing * 0.18 * day * detail;
     color = mix(color, volume, fill * 0.12 * (1.0 - clamp(foam, 0.0, 1.0)));
-    float clearShallow = (1.0 - depthMix) * lookDown * (1.0 - fresnel);
+    float clearShallow = (1.0 - depthMix) * lookDown * (1.0 - planeFresnel);
     alpha = max(alpha, mix(0.38, 0.94, clamp(depthMix + fill * 0.35, 0.0, 1.0)));
     alpha = clamp(alpha - clearShallow * 0.30 * (1.0 - foam), 0.45, 1.0);
-    if (uPatch.w > 0.5) {
-        // Fade na borda do patch: a sobreposicao com o desenho
-        // principal vira transicao, nao um arco mais opaco.
+    if (vSide < 0.001 && abs(uPatch.w) > 0.5) {
+        // Crossfade complementar no anel de sobreposicao: o
+        // principal entra com alpha*f e o patch (desenhado depois)
+        // com alpha*(1-f)/(1-alpha*f), entao o alpha combinado e
+        // exatamente o de um desenho so em todo o anel -- sem arco
+        // mais opaco nem fronteira visivel do patch.
         float patchDist = length(vWorldPos.xz - uPatch.xy);
-        alpha *= 1.0 - 0.85 * smoothstep(uPatch.z * 0.46, uPatch.z * 0.5, patchDist);
+        float f = smoothstep(uPatch.z * 0.46, uPatch.z * 0.5, patchDist);
+        if (uPatch.w > 0.5) alpha = alpha * (1.0 - f) / max(1.0 - alpha * f, 0.05);
+        else alpha *= f;
     }
     fragColor = vec4(color, alpha);
 }
@@ -1912,6 +1945,7 @@ void main() {
     float edge = smoothstep(0.0, 0.14, min(rim.x, rim.y));
     wave *= edge;
     grad *= uWaveHeight * 0.55 * edge;
+    float waveBase = wave;
     if (!isBottom) {
         vec2 bp = uPosition.xz + p;
         for (int i = 0; i < 8; ++i) {
@@ -1958,7 +1992,7 @@ void main() {
     vec3 worldPos = uPosition + vec3(p.x, isBottom ? -depth : wave, p.y);
     vWorldPos = worldPos;
     vPlaneUv = realUv;
-    vCrest = clamp(wave / max(uWaveHeight, 0.0001) * 0.9 + 0.35, 0.0, 1.0);
+    vCrest = clamp(waveBase / max(uWaveHeight, 0.0001) * 0.9 + 0.35, 0.0, 1.0);
     vNormal = isBottom ? vec3(0.0, 1.0, 0.0)
                        : normalize(vec3(-grad.x, 1.0, -grad.y));
     vSide = isFloor ? 2.0 : (isBottom ? 1.0 : 0.0);
@@ -2063,11 +2097,16 @@ void main() {
                 clamp(foam, 0.0, 0.8));
     color = clamp((color * (2.51 * color + 0.03)) /
                   (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
+    // Alpha so do angulo contra o plano (sem espuma): igual no
+    // patch e no principal, como no shader completo.
+    float planeFresnel = 0.02 + 0.98 * pow(1.0 - clamp(V.y, 0.0, 1.0), 5.0);
     float alpha = vSide > 0.001 ? 0.88
-                                : clamp(0.72 + fresnel * 0.25 + foam, 0.0, 0.97);
-    if (vSide < 0.001 && uPatch.w > 0.5) {
+                                : clamp(0.72 + planeFresnel * 0.25, 0.0, 0.97);
+    if (vSide < 0.001 && abs(uPatch.w) > 0.5) {
         float patchDist = length(vWorldPos.xz - uPatch.xy);
-        alpha *= 1.0 - 0.85 * smoothstep(uPatch.z * 0.46, uPatch.z * 0.5, patchDist);
+        float f = smoothstep(uPatch.z * 0.46, uPatch.z * 0.5, patchDist);
+        if (uPatch.w > 0.5) alpha = alpha * (1.0 - f) / max(1.0 - alpha * f, 0.05);
+        else alpha *= f;
     }
     fragColor = vec4(color, alpha);
 }
