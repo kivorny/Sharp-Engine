@@ -1429,9 +1429,9 @@ void main() {
     // profundidade e com o angulo rasante (so aparece olhando p/ baixo).
     float causticNoise = 0.0;
     if (detail > 0.05 && lookDown > 0.15 && depthMix < 0.85) {
-        causticNoise = vnoise(currentP * 4.4 + vec2(uTime * 0.5, uTime * 0.34));
-        float caustic = causticNoise * causticNoise * causticNoise;
-        body += uLightColor * caustic * 1.1 * (1.0 - depthMix) * lookDown * day * detail;
+        causticNoise = vnoise(currentP * 1.35 + vec2(uTime * 0.22, uTime * 0.16)) * 0.65 + vnoise(currentP * 2.7 - vec2(uTime * 0.18, uTime * 0.12)) * 0.35;
+        float caustic = smoothstep(0.55, 0.95, causticNoise);
+        body += uLightColor * caustic * 0.28 * (1.0 - depthMix) * lookDown * day * detail;
     }
 
     // Sombreado da ondulacao: e o que mostra o relevo mesmo sem reflexo.
@@ -1463,10 +1463,7 @@ void main() {
     float sparkle = 0.95;
     // Cintilas: pontos minusculos que piscam no caminho do sol, como
     // o mar de verdade em dia ensolarado.
-    float glintCell = hash12(floor(currentP * 14.0) + floor(uTime * 6.0));
-    // cintilas so onde o pixel e menor que a celula (senao pisca serrilhado)
-    float glintAA = 1.0 - smoothstep(0.03, 0.08, length(fwidth(currentP)));
-    sparkle += smoothstep(0.985, 1.0, glintCell) * 6.0 * detail * glintAA;
+    // Sem celulas de hash: brilho vem so do GGX suave (sem quadradinhos).
     // Ls (kentril0): brilho direto do sol; o peso de Fresnel entra uma
     // unica vez na composicao abaixo, nao aqui dentro.
     // Dois lobos: nucleo nitido do sol + brilho largo e suave em volta
@@ -1537,11 +1534,10 @@ void main() {
     float footprintFoam = length(fwidth(currentP));
     float foam = 0.0;
     if (foamRaw > 0.02) {
-        float speck = vnoise(currentP * 11.0 + vec2(uTime * 0.25, -uTime * 0.18));
+        float speck = vnoise(currentP * 2.6 + vec2(uTime * 0.12, -uTime * 0.09)) * 0.65 + vnoise(currentP * 5.2 - uTime * 0.08) * 0.35;
         // Renda de espuma: filamentos finos onde o ruido cruza o meio,
         // como a rede de bolhas que fica depois que a onda quebra.
-        float lace = 1.0 - smoothstep(0.0, 0.09, abs(vnoise(currentP * 11.0 + uTime * 0.18) - 0.5));
-        speck = clamp(speck + lace * 0.45, 0.0, 1.3);
+        speck = clamp(speck, 0.0, 1.0);
         float speckAA = 1.0 - smoothstep(0.05, 0.16, footprintFoam);
         float foamTex = mix(0.7, smoothstep(0.25, 0.75, speck) * 1.3, speckAA);
         foam = clamp(foamRaw * foamTex, 0.0, 0.85);
@@ -1572,7 +1568,7 @@ void main() {
     float face2 = faceDot * faceDot; float face4 = face2 * face2;
     float face8 = face4 * face4; float face16 = face8 * face8;
     float facing = face16 * face16;
-    color += uLightColor * smoothstep(0.45, 0.75, spark) * facing * 0.9 * day * detail;
+    color += uLightColor * smoothstep(0.65, 0.95, spark) * facing * 0.18 * day * detail;
     color = mix(color, volume, fill * 0.12 * (1.0 - clamp(foam, 0.0, 1.0)));
     float clearShallow = (1.0 - depthMix) * lookDown * (1.0 - fresnel);
     alpha = max(alpha, mix(0.38, 0.94, clamp(depthMix + fill * 0.35, 0.0, 1.0)));
