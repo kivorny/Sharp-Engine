@@ -1724,6 +1724,21 @@ void EditorView::BuildPlayPhysics() {
                     if (!triangles.empty()) {
                         m_PlayPhysics.AddStaticMeshTriangles(triangles);
                         addedTriangles = true;
+                        // Plataforma de cubo padrao: caixa estatica junto
+                        // garante descanso firme no topo (varredura
+                        // anti-tunel), sem depender so dos triangulos.
+                        if (node->meshPath.empty()) {
+                            const auto axisLen2 = [&](int c) {
+                                return Math::Vector3(worldMatrix(0, c), worldMatrix(1, c),
+                                                     worldMatrix(2, c)).Length();
+                            };
+                            Collision::AABBCollider3D topBox;
+                            topBox.center = worldMatrix.MultiplyPoint(Math::Vector3::Zero);
+                            topBox.halfExtents = {std::max(axisLen2(0) * 0.5f, 0.01f),
+                                                  std::max(axisLen2(1) * 0.5f, 0.01f),
+                                                  std::max(axisLen2(2) * 0.5f, 0.01f)};
+                            m_PlayPhysics.AddStaticBox(topBox);
+                        }
                     }
                 }
             }
@@ -3039,7 +3054,10 @@ void EditorView::RenderEngineScene3D(int width, int height) {
 #if SHARP_EDITOR_HAS_GPU_3D
     // Android GPUs work much faster with an internally scaled viewport while
     // the final framebuffer is stretched to the editor panel.
-    constexpr float kMobileRenderScale = 0.72f;
+    // Resolucao dinamica: frame pesado (agua tela cheia) baixa a
+    // resolucao interna em vez de travar em ~19 FPS.
+    const float kMobileRenderScale = m_FrameDeltaTime > 0.040f ? 0.55f
+                                   : m_FrameDeltaTime > 0.025f ? 0.62f : 0.72f;
     constexpr int kMobileMaxDimension = 720;
     const float dimensionScale = std::min(
         kMobileRenderScale,
@@ -3145,6 +3163,9 @@ void EditorView::RenderEngineScene3D(int width, int height) {
         gridColor = Renderer::Color(0.36f, 0.43f, 0.52f, 0.55f);
     }
     if (m_Show3DGrid && !m_PlayerMode) {
+        // Grade discreta: com alfa cheio ela atravessava a agua
+        // transparente e parecia parte da cena.
+        gridColor.a *= 0.35f;
         renderer->DrawGrid(camera, 1.0f, gridColor);
     }
 
@@ -3428,6 +3449,16 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                 .MultiplyPoint(Math::Vector3::Zero).y;
             float bestDist = 1e30f;
             for (const auto& [water, waterMatrix] : waterNodes) {
+        // Escala absurda (8000 x 331 com tamanho 20 x 20) virava um
+        // oceano de 160 km: fragmento em tela cheia, horizonte
+        // chapado e fisica sobre agua em todo lugar. Normaliza:
+        // dobra a escala no tamanho (teto 600 m) e volta escala 1.
+        if (std::abs(water->scale[0]) > 25.0f || std::abs(water->scale[2]) > 25.0f) {
+            water->waterWidth = std::clamp(water->waterWidth * std::abs(water->scale[0]), 0.1f, 600.0f);
+            water->waterLength = std::clamp(water->waterLength * std::abs(water->scale[2]), 0.1f, 600.0f);
+            water->scale[0] = 1.0f;
+            water->scale[2] = 1.0f;
+        }
                 const Math::Vector3 wp =
                     waterMatrix.MultiplyPoint(Math::Vector3::Zero);
                 const float dx = wp.x - camera.position.x;
