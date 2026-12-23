@@ -954,27 +954,29 @@ float rippleDisp(vec2 p, vec4 ripple, vec4 shape, inout vec2 horizPush, inout ve
     float rimR = radius * (0.92 + age * (0.50 + 0.25 * big));
     float rimW = radius * (0.40 + age * 0.20);
     float rimEnv = smoothstep(0.0, 0.05, age) * exp(-age * (1.55 - 0.55 * big));
-    // Variacao angular em duas escalas: quebra o donut perfeito
-    // sem voltar aos quadradinhos (ruido suave, nao celula).
-    float rimNoise = 0.62 + 0.55 * vnoisev(vec2(ang * 1.9 + ripple.z * 0.7,
+    // Variacao angular em tres escalas: quebra o donut perfeito em
+    // jatos/dedos organicos de agua sem voltar aos quadradinhos.
+    float rimNoise = 0.56 + 0.52 * vnoisev(vec2(ang * 2.1 + ripple.z * 0.7,
                                                 age * 1.1)) +
-                     0.30 * vnoisev(vec2(ang * 4.7 - ripple.z * 0.4,
-                                         age * 1.7));
-    float rim = amp * 1.08 * exp(-pow((r - rimR) / max(rimW, 0.03), 2.0)) *
-                rimEnv * rimNoise * (1.0 + 0.45 * spdF * ahead);
+                     0.32 * vnoisev(vec2(ang * 5.3 - ripple.z * 0.4,
+                                         age * 1.7)) +
+                     0.18 * pow(vnoisev(vec2(ang * 9.7 + ripple.x * 0.5,
+                                             age * 2.3)), 2.0);
+    float rim = amp * 1.15 * exp(-pow((r - rimR) / max(rimW, 0.03), 2.0)) *
+                rimEnv * rimNoise * (1.0 + 0.48 * spdF * ahead);
     // 3) Rebote central: a cavidade fecha e a agua sobe no meio;
     //    corpo maior demora mais para fechar.
     float reboundT = 0.34 + 0.38 * clamp(radius / 2.5, 0.0, 1.0);
     float reboundPulse = exp(-pow((age - reboundT) / (0.19 + 0.13 * big), 2.0));
-    float rebound = amp * 0.48 * exp(-pow(r / (radius * 0.66), 2.0)) * reboundPulse;
-    // 4) Ondas expandindo + aneis secundarios atras da frente, com
-    //    comprimento de onda proporcional ao tamanho do corpo.
-    float front = amp * 0.40 * exp(-pow((r - frontR) / (0.24 + age * 0.30), 2.0)) *
-                  exp(-age * 1.20);
-    float waveK = 6.2831853 / (0.75 + 0.55 * radius);
-    float trail = amp * 0.17 * sin((r - frontR) * waveK) *
-                  exp(-max(frontR - r, 0.0) * 0.65) * step(r, frontR) *
-                  exp(-age * 1.00);
+    float rebound = amp * 0.52 * exp(-pow(r / (radius * 0.64), 2.0)) * reboundPulse;
+    // 4) Ondas expandindo + aneis secundarios e ondulacao capilar fina.
+    float front = amp * 0.42 * exp(-pow((r - frontR) / (0.22 + age * 0.28), 2.0)) *
+                  exp(-age * 1.18);
+    float waveK = 6.2831853 / (0.72 + 0.52 * radius);
+    float trail = amp * (0.17 * sin((r - frontR) * waveK) +
+                         0.06 * sin((r - frontR) * waveK * 2.15 + 0.8)) *
+                  exp(-max(frontR - r, 0.0) * 0.62) * step(r, frontR) *
+                  exp(-age * 0.96);
     // 5) Rastro atras do avanco: calha alongada onde o corpo passou
     //    cortando a superficie.
     float wakeTrough = 0.0;
@@ -1501,25 +1503,26 @@ void main() {
         // paga 2 vnoise por ripple (a frente expande e a area
         // cara crescia com o quadrado da idade).
         float churn = 0.0;
-        if (r < churnR * 1.7) {
-            float churnNoise = vnoise(p * 1.9 + vec2(age * 0.7, -age * 0.5)) * 0.6 +
-                               vnoise(p * 4.3 - vec2(age * 0.9, age * 0.6)) * 0.4;
-            // Gate de ruido forte: a espuma do churn vira manchas
-            // com agua aparecendo entre elas, nao um disco cheio.
+        if (r < churnR * 1.75) {
+            float churnNoise = vnoise(p * 1.85 + vec2(age * 0.72, -age * 0.52)) * 0.50 +
+                               vnoise(p * 4.4 - vec2(age * 0.95, age * 0.65)) * 0.33 +
+                               vnoise(p * 9.8 + vec2(-age * 1.1, age * 0.85)) * 0.17;
+            // Gate de ruido forte: a espuma do churn vira manchas rendadas
+            // com agua escura aparecendo entre elas, nao um disco cheio.
             churn = exp(-pow(r / max(churnR, 0.05), 2.0)) * churnEnv *
-                    smoothstep(0.38, 0.88, churnNoise * 1.18 +
-                               0.18 * (1.0 - age / 3.2));
+                    smoothstep(0.36, 0.84, churnNoise * 1.22 +
+                               0.16 * (1.0 - age / 3.2));
         }
-        float breakup = smoothstep(0.20, 0.62, n + (1.0 - age / 3.2) * 0.75);
+        float breakup = smoothstep(0.18, 0.60, n + (1.0 - age / 3.2) * 0.72);
         // Forca e amplitude ja carregam o tamanho do impacto:
         // multiplicar os dois cheios saturava a espuma em branco
         // solido (cratera de gelo em vez de agua).
         float foamScale = (0.35 + 0.45 * clamp(amp, 0.0, 1.2)) *
                           clamp(ripple.w, 0.0, 1.2);
-        splashFoam += (front * 0.30 * exp(-age * 1.2) +
-                       trail * 0.12 * exp(-age * 1.6) +
-                       crown * 1.05 + churn * 0.38) *
-                      (0.45 + 0.75 * n) * breakup * decay * foamScale * 0.85;
+        splashFoam += (front * 0.34 * exp(-age * 1.15) +
+                       trail * 0.14 * exp(-age * 1.55) +
+                       crown * 1.15 + churn * 0.42) *
+                      (0.42 + 0.78 * n) * breakup * decay * foamScale * 0.86;
         // Cavidade sombreada: dentro da depressao a agua fica mais
         // escura/funda antes da espuma entrar por cima.
         splashActivity += (crown + churn) * decay * foamScale;
@@ -2128,24 +2131,35 @@ uniform mat4 uVP;
 uniform float uTime;
 out vec3 vWorldPos;
 out vec3 vNormal;
+out float vLifeAlpha;
 void main() {
     float age = uTime - aDropVel.w;
-    vec3 vel = aDropVel.xyz + vec3(0.0, -9.8, 0.0) * age;
+    // Arrasto leve do ar: spray desacelera horizontalmente de forma natural.
+    float drag = exp(-age * 0.85);
+    float horizFactor = (1.0 - drag) / 0.85;
+    vec3 vel = vec3(aDropVel.x * drag, aDropVel.y - 9.8 * age, aDropVel.z * drag);
     // Vida = tempo ate voltar a superficie (nasce um pouco acima).
     float life = (aDropVel.y + sqrt(aDropVel.y * aDropVel.y + 2.0)) / 9.8;
     float alive = step(0.0, age) * step(age, life);
-    vec3 center = aDropPos.xyz + aDropVel.xyz * age +
-                  vec3(0.0, -4.9, 0.0) * age * age;
+    float t = clamp(age / max(life, 0.001), 0.0, 1.0);
+    // Fade suave no nascimento e no fim da trajetoria.
+    vLifeAlpha = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.72, 1.0, t)) * alive;
+    vec3 center = aDropPos.xyz +
+                  vec3(aDropVel.x * horizFactor,
+                       aDropVel.y * age - 4.9 * age * age,
+                       aDropVel.z * horizFactor);
     float speed = length(vel);
     vec3 dir = speed > 0.01 ? vel / speed : vec3(0.0, 1.0, 0.0);
-    // Alongada na direcao do voo, fina de lado: gota, nao bolinha.
+    // Alongada proporcionalmente a velocidade: no apice fica mais
+    // redonda (tensao superficial), na subida/queda vira gota esticada.
+    float stretch = mix(1.25, 3.6, clamp(speed / 6.5, 0.0, 1.0));
     float along = dot(aPos, dir);
     vec3 side = aPos - dir * along;
-    float size = aDropPos.w * alive;
-    vec3 local = dir * (along * size * 3.1) + side * size * 0.78;
+    float size = aDropPos.w * alive * mix(1.05, 0.82, t);
+    vec3 local = dir * (along * size * stretch) + side * size * mix(0.95, 0.68, clamp(speed / 6.5, 0.0, 1.0));
     vec3 worldPos = center + local;
     vWorldPos = worldPos;
-    vNormal = normalize(dir * (along / 3.1) + side + vec3(0.0, 0.001, 0.0));
+    vNormal = normalize(dir * (along / stretch) + side + vec3(0.0, 0.001, 0.0));
     gl_Position = uVP * vec4(worldPos, 1.0);
 }
 )GLSL";
@@ -2159,25 +2173,37 @@ uniform vec4 uDeepColor;
 uniform vec4 uSkyHorizonColor;
 in vec3 vWorldPos;
 in vec3 vNormal;
+in float vLifeAlpha;
 out vec4 fragColor;
 void main() {
+    if (vLifeAlpha <= 0.005) discard;
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCameraPos - vWorldPos);
-    if (dot(N, V) < 0.0) N = -N;
+    float ndv = dot(N, V);
+    if (ndv < 0.0) {
+        N = -N;
+        ndv = -ndv;
+    }
     vec3 L = length(uLightDir) > 0.0001 ? normalize(uLightDir)
                                         : vec3(0.35, 0.62, 0.42);
-    float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
-    vec3 body = mix(uDeepColor.rgb, uShallowColor.rgb, 0.65);
-    vec3 color = mix(body, mix(uSkyHorizonColor.rgb, vec3(0.85, 0.92, 0.96), 0.30),
-                     clamp(0.22 + fresnel * 1.1, 0.0, 0.80));
-    vec3 H = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), 180.0) * 0.9 +
-                 pow(max(dot(N, H), 0.0), 24.0) * 0.15;
     float day = smoothstep(-0.05, 0.08, L.y);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(ndv, 0.0, 1.0), 4.0);
+    // Mistura do corpo da agua com reflexo do ceu e borda aerada.
+    vec3 body = mix(uDeepColor.rgb, uShallowColor.rgb, 0.72);
+    vec3 skyRef = mix(uSkyHorizonColor.rgb, vec3(0.92, 0.96, 1.0), 0.42);
+    vec3 color = mix(body, skyRef, clamp(0.28 + fresnel * 0.95, 0.0, 0.88));
+    // Translucidez/backlight: gotas contra o sol brilham em ciano-branco.
+    float sss = pow(clamp(dot(-V, L), 0.0, 1.0), 3.0) * (0.45 + 0.55 * (1.0 - clamp(ndv, 0.0, 1.0)));
+    color += mix(uShallowColor.rgb, vec3(1.0), 0.62) * uLightColor * sss * 0.85 * day;
+    // Brilho especular duplo (ponto nitido + halo suave).
+    vec3 H = normalize(L + V);
+    float spec = pow(max(dot(N, H), 0.0), 220.0) * 1.15 +
+                 pow(max(dot(N, H), 0.0), 28.0) * 0.22;
     color += uLightColor * spec * day;
     color = clamp((color * (2.51 * color + 0.03)) /
                   (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
-    fragColor = vec4(color, 0.58);
+    float alpha = clamp((0.36 + fresnel * 0.52 + sss * 0.18) * vLifeAlpha, 0.0, 0.82);
+    fragColor = vec4(color, alpha);
 }
 )GLSL";
 
@@ -3170,24 +3196,54 @@ void GPURenderer3D::SpawnWaterDrops(float cx, float cy, float cz, float radius,
     };
     const float energy = (0.45f + 0.55f * std::clamp(amplitude, 0.0f, 1.6f) +
                           0.25f * std::clamp(strength, 0.0f, 2.0f)) * speedScale;
+    const int numJets = 5 + static_cast<int>(rand01() * 4.0f);
+    const float jetPhase = rand01() * 6.2831853f;
     for (int i = 0; i < count; ++i) {
         WaterDrop& drop = m_WaterDrops[m_WaterDropCursor];
         m_WaterDropCursor = (m_WaterDropCursor + 1) % kMaxWaterDrops;
-        const float ang = rand01() * 6.2831853f;
-        const float rr = radius * (0.70f + 0.45f * rand01());
-        const float outSpeed = (0.7f + 2.4f * rand01()) * energy;
-        drop.pos[0] = cx + std::cos(ang) * rr;
-        drop.pos[1] = cy + 0.06f + 0.25f * amplitude * rand01();
-        drop.pos[2] = cz + std::sin(ang) * rr;
-        drop.size = 0.013f + 0.027f * rand01() * (0.7f + 0.5f * energy);
-        // Radial para fora + para cima, herdando parte do avanco do
-        // corpo (o carro do video joga agua para a frente tambem).
-        drop.vel[0] = std::cos(ang) * outSpeed + velX * 0.35f;
-        drop.vel[1] = (2.4f + 3.6f * rand01()) * energy;
-        drop.vel[2] = std::sin(ang) * outSpeed + velZ * 0.35f;
-        // Nascimento escalonado em ~0,12 s: a coroa sobe e as gotas
-        // saem da borda dela, nao todas no mesmo frame.
-        drop.birth = time + rand01() * 0.12f;
+        const float tier = static_cast<float>(i) / static_cast<float>(std::max(count, 1));
+        if (tier < 0.45f) {
+            // 1) Jatos da coroa: agrupados em "dedos" angulares, gotas maiores.
+            const int jetIdx = static_cast<int>(rand01() * static_cast<float>(numJets));
+            const float baseAng = jetPhase + (static_cast<float>(jetIdx) / static_cast<float>(numJets)) * 6.2831853f;
+            const float ang = baseAng + (rand01() - 0.5f) * 0.42f;
+            const float rr = radius * (0.76f + 0.34f * rand01());
+            const float outSpeed = (1.1f + 2.2f * rand01()) * energy;
+            drop.pos[0] = cx + std::cos(ang) * rr;
+            drop.pos[1] = cy + 0.08f + 0.30f * amplitude * rand01();
+            drop.pos[2] = cz + std::sin(ang) * rr;
+            drop.size = 0.018f + 0.030f * rand01() * (0.75f + 0.45f * energy);
+            drop.vel[0] = std::cos(ang) * outSpeed + velX * 0.38f;
+            drop.vel[1] = (2.8f + 3.8f * rand01()) * energy;
+            drop.vel[2] = std::sin(ang) * outSpeed + velZ * 0.38f;
+            drop.birth = time + rand01() * 0.10f;
+        } else if (tier < 0.80f) {
+            // 2) Spray fino / nevoa: gotas menores, mais rapidas e espalhadas.
+            const float ang = rand01() * 6.2831853f;
+            const float rr = radius * (0.62f + 0.62f * rand01());
+            const float outSpeed = (1.4f + 3.1f * rand01()) * energy;
+            drop.pos[0] = cx + std::cos(ang) * rr;
+            drop.pos[1] = cy + 0.10f + 0.35f * amplitude * rand01();
+            drop.pos[2] = cz + std::sin(ang) * rr;
+            drop.size = 0.008f + 0.015f * rand01() * (0.7f + 0.4f * energy);
+            drop.vel[0] = std::cos(ang) * outSpeed + velX * 0.32f;
+            drop.vel[1] = (3.2f + 4.4f * rand01()) * energy;
+            drop.vel[2] = std::sin(ang) * outSpeed + velZ * 0.32f;
+            drop.birth = time + 0.02f + rand01() * 0.14f;
+        } else {
+            // 3) Rebote central secundario: nasce um pouco depois no meio.
+            const float ang = rand01() * 6.2831853f;
+            const float rr = radius * (0.12f + 0.38f * rand01());
+            const float outSpeed = (0.35f + 1.15f * rand01()) * energy;
+            drop.pos[0] = cx + std::cos(ang) * rr;
+            drop.pos[1] = cy + 0.05f + 0.20f * amplitude * rand01();
+            drop.pos[2] = cz + std::sin(ang) * rr;
+            drop.size = 0.014f + 0.024f * rand01() * (0.7f + 0.45f * energy);
+            drop.vel[0] = std::cos(ang) * outSpeed + velX * 0.20f;
+            drop.vel[1] = (2.2f + 3.2f * rand01()) * energy;
+            drop.vel[2] = std::sin(ang) * outSpeed + velZ * 0.20f;
+            drop.birth = time + 0.10f + rand01() * 0.20f;
+        }
     }
 }
 
