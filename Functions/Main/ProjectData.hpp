@@ -28,6 +28,10 @@ struct ProjectInfo {
     // Game options (Project hub, "Opcoes do jogo"). All off by default:
     // a feature only runs in the user's game if they enable it here.
     bool worldStreaming = false; // Load the world in parts as the camera moves
+    // Debug do World Streaming: minimapa de cima no Play do editor
+    // (cone da camera, ativo x dormindo). So aparece no Play do
+    // editor; no APK exportado nunca aparece.
+    bool worldStreamingDebug = false;
 
     // Serialize to simple key=value format for project.sharp
     std::string Serialize() const {
@@ -47,6 +51,7 @@ struct ProjectInfo {
         ss << "versionCode=" << versionCode << "\n";
         ss << "permissions=" << permissions << "\n";
         ss << "worldStreaming=" << (worldStreaming ? "1" : "0") << "\n";
+        ss << "worldStreamingDebug=" << (worldStreamingDebug ? "1" : "0") << "\n";
         return ss.str();
     }
 
@@ -92,6 +97,7 @@ struct ProjectInfo {
             }
             else if (key == "permissions") info.permissions = val;
             else if (key == "worldStreaming") info.worldStreaming = (val == "1" || val == "true");
+            else if (key == "worldStreamingDebug") info.worldStreamingDebug = (val == "1" || val == "true");
         }
 
         // Like Godot and modern game engines, projects support both 2D and 3D

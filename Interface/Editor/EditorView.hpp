@@ -296,6 +296,26 @@ private:
     WorldStreamingSettings m_WorldStreamingSettings;
     std::unordered_set<WorldStreamingRegion, WorldStreamingRegionHash> m_ActiveStreamingRegions;
     std::unordered_set<WorldStreamingRegion, WorldStreamingRegionHash> m_PrefetchStreamingRegions;
+    // Streaming por visibilidade (Play/jogo exportado, opcao ligada):
+    // node ativo ou dormindo. Fora do Play ou com a opcao desligada
+    // todo node conta como ativo (editor intocado).
+    std::unordered_map<uint32_t, bool> m_StreamingNodeActive;
+    struct StreamingDebugDot {
+        Math::Vector3 position{0.0f, 0.0f, 0.0f};
+        float radius = 0.5f;
+        bool active = true;
+    };
+    std::vector<StreamingDebugDot> m_StreamingDebugDots;
+    std::size_t m_StreamingActiveCount = 0;
+    std::size_t m_StreamingTotalCount = 0;
+    float m_LastViewportAspect = 16.0f / 9.0f;
+    [[nodiscard]] bool IsNodeStreamingActive(uint32_t nodeId) const {
+        if (!IsWorldStreamingEnabled() || !IsPlaying()) return true;
+        const auto it = m_StreamingNodeActive.find(nodeId);
+        return it == m_StreamingNodeActive.end() || it->second;
+    }
+    void RenderWorldStreamingDebug(const ImVec2& viewportPos,
+                                   const ImVec2& contentSize, float scale);
     std::string m_CurrentProjectPath;
     bool m_ShouldReturnToHub = false;
     WorkspaceMode m_WorkspaceMode = WorkspaceMode::Mode2D;
@@ -314,6 +334,7 @@ private:
     int m_VersionCodeBuf = 1;
     bool m_PermStates[40] = {};
     bool m_WorldStreamingBuf = false; // Project hub toggle (Opcoes do jogo)
+    bool m_WorldStreamingDebugBuf = false; // minimapa de debug no Play
     std::string m_ProjectHubStatus;
     bool m_ShowExportHub = false;
     int m_ExportPlatform = 0; // 0 Android, 1 Windows, 2 Linux
