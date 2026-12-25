@@ -449,6 +449,7 @@ bool EditorFunctions::SaveProjectInfo(const ProjectInfo& info) {
     m_CurrentProject.versionCode = info.versionCode;
     m_CurrentProject.permissions = info.permissions;
     m_CurrentProject.worldStreaming = info.worldStreaming;
+    m_CurrentProject.worldStreamingDebug = info.worldStreamingDebug;
     if (!info.name.empty()) m_CurrentProject.name = info.name;
     return WriteProjectFile();
 }

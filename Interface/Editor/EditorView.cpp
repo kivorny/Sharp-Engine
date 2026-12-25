@@ -787,8 +787,17 @@ void EditorView::ClearStreamedMeshes() {
 bool EditorView::IsStreamingPositionActiveForTest(
     const Math::Vector3& position) const {
     if (!IsWorldStreamingEnabled()) return true;
-    return m_ActiveStreamingRegions.contains(
-        WorldStreamingRegionForPosition(position, m_WorldStreamingSettings.regionSize));
+    StreamingObjectBounds bounds;
+    bounds.center = position;
+    bounds.halfExtents = {0.5f, 0.5f, 0.5f};
+    bounds.radius = 0.87f;
+    StreamingCameraView camera;
+    camera.position = m_CameraPos;
+    camera.forward = ComputeCameraForward();
+    camera.aspect = m_LastViewportAspect;
+    return DecideStreamingObjectActive(
+        bounds, 0, camera, m_WorldStreamingSettings, true,
+        nullptr, 0, nullptr);
 }
 
 std::size_t EditorView::GetStreamedMeshBytesForTest() const noexcept {
@@ -801,33 +810,56 @@ std::size_t EditorView::GetStreamedMeshBytesForTest() const noexcept {
 }
 
 void EditorView::ProcessWorldStreaming() {
-    // Opcao do projeto (hub Projeto): sem o usuario ligar o World
-    // Streaming, nada de regioes/prefetch/prune por distancia. Todos os
-    // meshes da cena carregam e desenham, como um jogo comum.
+    // Opcao do projeto (hub Projeto > Opcoes do jogo): sem o usuario
+    // ligar o World Streaming, nada de regioes/prefetch/prune nem
+    // sono por visibilidade. Todos os meshes carregam e desenham,
+    // como um jogo comum. No editor editando tambem e assim: o
+    // streaming por visibilidade so vale no Play/jogo exportado.
     const bool streamingEnabled = IsWorldStreamingEnabled();
+    const bool visibilityStreaming = streamingEnabled && IsPlaying();
     ++m_EditorFrame;
     m_ActiveStreamingAssets.clear();
     m_ActiveStreamingRegions.clear();
     m_PrefetchStreamingRegions.clear();
+    m_StreamingDebugDots.clear();
+    if (!visibilityStreaming) {
+        m_StreamingNodeActive.clear();
+        m_StreamingActiveCount = 0;
+        m_StreamingTotalCount = 0;
+        // Desligou no meio do Play: nenhum corpo fica dormindo.
+        for (auto& [id, info] : m_PlayBodies) {
+            (void)id;
+            if (info.body) info.body->enabled = true;
+        }
+    }
 
-    struct StreamableMesh {
-        std::string assetKey;
-        Math::Vector3 position;
+    // Unidade de streaming: o objeto de cima (MeshInstance3D ou
+    // Node3D com corpo/script) e todos os descendentes dele dormem
+    // e acordam juntos, para um modelo nao aparecer pela metade.
+    struct StreamingUnit {
+        std::vector<uint32_t> nodeIds;
+        std::vector<std::string> assetKeys;
+        Math::Vector3 min{1e30f, 1e30f, 1e30f};
+        Math::Vector3 max{-1e30f, -1e30f, -1e30f};
+        bool alwaysActive = false;
+        bool occluderCandidate = true;
+        bool hasBounds = false;
     };
-    std::vector<StreamableMesh> sceneMeshes;
-    std::optional<Math::Vector3> selectedPosition;
+    std::vector<StreamingUnit> units;
+    std::vector<std::string> looseAssets; // mesh fora de unidade (nao deve ocorrer)
     if (m_WorkspaceMode == WorkspaceMode::Mode3D) {
         const auto root = m_Functions.GetRootNode();
         std::function<void(const std::shared_ptr<Functions::SceneNode>&,
-                           const Math::Matrix4x4&)> collectAssets;
-        collectAssets = [&](const std::shared_ptr<Functions::SceneNode>& node,
-                            const Math::Matrix4x4& parentMatrix) {
+                           const Math::Matrix4x4&, int)> collect;
+        collect = [&](const std::shared_ptr<Functions::SceneNode>& node,
+                      const Math::Matrix4x4& parentMatrix, int unitIndex) {
             if (!node || !node->visible) return;
             Math::Matrix4x4 worldMatrix = parentMatrix;
             if (node->type == "MeshInstance3D" || node->type == "Node3D" ||
                 node->type == Functions::EditorTools::kWater3DType ||
                 node->type == "Light3D" || node->type == "Camera3D" ||
-                node->type == Functions::EditorTools::kSun3DType) {
+                node->type == Functions::EditorTools::kSun3DType ||
+                node->type == "Animacao") {
                 const Math::Transform3D transform(
                     Math::Vector3(node->position[0], node->position[1], node->position[2]),
                     Math::Quaternion::FromEuler(node->rotation[0] * kDegToRad,
@@ -836,57 +868,212 @@ void EditorView::ProcessWorldStreaming() {
                     Math::Vector3(node->scale[0], node->scale[1], node->scale[2]));
                 worldMatrix = parentMatrix * transform.GetWorldMatrix();
             }
-            const Math::Vector3 worldPosition = worldMatrix.MultiplyPoint(Math::Vector3::Zero);
-            if (node->id == m_Functions.GetSelectedNodeId()) {
-                selectedPosition = worldPosition;
+            const Math::Vector3 worldPosition =
+                worldMatrix.MultiplyPoint(Math::Vector3::Zero);
+
+            const bool startsUnit = unitIndex < 0 &&
+                (node->type == "MeshInstance3D" ||
+                 (node->type == "Node3D" &&
+                  (node->isRigidBody || !node->scriptPath.empty())));
+            if (startsUnit) {
+                units.push_back(StreamingUnit{});
+                unitIndex = static_cast<int>(units.size()) - 1;
+                // Corpo dinamico em movimento nao serve de occluder
+                // (a caixa dele anda); estatico/sem corpo, sim.
+                if (node->isRigidBody &&
+                    node->bodyType != Functions::PhysicsBodyType::Static) {
+                    units[static_cast<size_t>(unitIndex)].occluderCandidate = false;
+                }
             }
-            if (node->type == "MeshInstance3D" && !node->meshPath.empty() &&
-                node->meshPartIndex != Functions::kMeshPartGroupOnly) {
-                sceneMeshes.push_back({node->meshPath, worldPosition});
+            if (unitIndex >= 0) {
+                StreamingUnit& unit = units[static_cast<size_t>(unitIndex)];
+                unit.nodeIds.push_back(node->id);
+                // Camera/luz/agua/ceu/sol dentro do objeto: nunca dorme.
+                if (node->type == "Camera3D" || node->type == "Light3D" ||
+                    node->type == Functions::EditorTools::kWater3DType ||
+                    node->type == Functions::EditorTools::kSun3DType ||
+                    node->type == "Sky3D") {
+                    unit.alwaysActive = true;
+                }
+                if (node->type == "MeshInstance3D" &&
+                    node->meshPartIndex != Functions::kMeshPartGroupOnly) {
+                    if (!node->meshPath.empty()) {
+                        unit.assetKeys.push_back(node->meshPath);
+                    }
+                    // Caixa no mundo a partir dos bounds do mesh
+                    // (cubo padrao quando nao ha arquivo/carregou).
+                    Math::Vector3 boundsCenter{0.0f, 0.0f, 0.0f};
+                    Math::Vector3 boundsExtent{1.0f, 1.0f, 1.0f};
+                    if (!node->meshPath.empty()) {
+                        const auto it = m_MeshCache.find(node->meshPath);
+                        if (it != m_MeshCache.end() && it->second) {
+                            const auto bounds = it->second->mesh.ComputeBounds();
+                            if (bounds.valid) {
+                                boundsCenter = bounds.center;
+                                boundsExtent = bounds.extent;
+                            }
+                        }
+                    }
+                    const auto axisLen = [&](int c) {
+                        return Math::Vector3(worldMatrix(0, c), worldMatrix(1, c),
+                                             worldMatrix(2, c)).Length();
+                    };
+                    const Math::Vector3 center =
+                        worldMatrix.MultiplyPoint(boundsCenter);
+                    const Math::Vector3 half{
+                        std::max(boundsExtent.x * 0.5f * axisLen(0), 0.01f),
+                        std::max(boundsExtent.y * 0.5f * axisLen(1), 0.01f),
+                        std::max(boundsExtent.z * 0.5f * axisLen(2), 0.01f)};
+                    unit.min.x = std::min(unit.min.x, center.x - half.x);
+                    unit.min.y = std::min(unit.min.y, center.y - half.y);
+                    unit.min.z = std::min(unit.min.z, center.z - half.z);
+                    unit.max.x = std::max(unit.max.x, center.x + half.x);
+                    unit.max.y = std::max(unit.max.y, center.y + half.y);
+                    unit.max.z = std::max(unit.max.z, center.z + half.z);
+                    unit.hasBounds = true;
+                }
+            } else if (node->type == "MeshInstance3D" &&
+                       !node->meshPath.empty()) {
+                looseAssets.push_back(node->meshPath);
             }
-            for (const auto& child : node->children) collectAssets(child, worldMatrix);
+            (void)worldPosition;
+            for (const auto& child : node->children) {
+                collect(child, worldMatrix, unitIndex);
+            }
         };
         if (root) {
             for (const auto& child : root->children) {
-                collectAssets(child, Math::Matrix4x4::Identity());
+                collect(child, Math::Matrix4x4::Identity(), -1);
             }
-        }
-
-        if (streamingEnabled) {
-            const WorldStreamingRegionPlan plan = PlanWorldStreamingRegions(
-                m_CameraPos, ComputeCameraForward(), m_WorldStreamingSettings);
-            m_ActiveStreamingRegions = plan.active;
-            m_PrefetchStreamingRegions = plan.prefetch;
-        }
-        if (streamingEnabled && selectedPosition) {
-            const auto selectedRegion = WorldStreamingRegionForPosition(
-                *selectedPosition, m_WorldStreamingSettings.regionSize);
-            m_ActiveStreamingRegions.insert(selectedRegion);
-            m_PrefetchStreamingRegions.erase(selectedRegion);
         }
     }
 
-    std::unordered_map<std::string, float> prioritizedAssets;
-    for (const auto& mesh : sceneMeshes) {
-        const WorldStreamingRegion region = WorldStreamingRegionForPosition(
-            mesh.position, m_WorldStreamingSettings.regionSize);
-        const bool active = !streamingEnabled ||
-            m_ActiveStreamingRegions.contains(region);
-        const bool prefetch = streamingEnabled &&
-            m_PrefetchStreamingRegions.contains(region);
-        if (!active && !prefetch) continue;
+    // Decisao por visibilidade (so Play/exportado com a opcao ligada).
+    std::vector<bool> unitDesired(units.size(), true);
+    std::vector<bool> unitCurrent(units.size(), true);
+    std::vector<float> unitDistance(units.size(), 0.0f);
+    if (visibilityStreaming && !units.empty()) {
+        // Regioes continuam como dica de prefetch de mesh.
+        const WorldStreamingRegionPlan plan = PlanWorldStreamingRegions(
+            m_CameraPos, ComputeCameraForward(), m_WorldStreamingSettings);
+        m_ActiveStreamingRegions = plan.active;
+        m_PrefetchStreamingRegions = plan.prefetch;
 
-        const Math::Vector3 offset = mesh.position - m_CameraPos;
-        const float distanceSquared = offset.LengthSquared();
-        const float priority = distanceSquared + (active ? 0.0f : 1'000'000.0f);
-        const auto existing = prioritizedAssets.find(mesh.assetKey);
-        if (existing == prioritizedAssets.end() || priority < existing->second) {
-            prioritizedAssets.insert_or_assign(mesh.assetKey, priority);
+        std::vector<StreamingObjectBounds> bounds(units.size());
+        std::vector<StreamingOccluder> occluders;
+        occluders.reserve(units.size());
+        for (std::size_t i = 0; i < units.size(); ++i) {
+            const StreamingUnit& unit = units[i];
+            StreamingObjectBounds b;
+            if (unit.hasBounds) {
+                b.center = (unit.min + unit.max) * 0.5f;
+                b.halfExtents = (unit.max - unit.min) * 0.5f;
+            } else {
+                b.center = m_CameraPos; // sem geometria: perto, ativo
+                b.halfExtents = {0.5f, 0.5f, 0.5f};
+            }
+            b.radius = std::max(b.halfExtents.Length(), 0.01f);
+            bounds[i] = b;
+            unitDistance[i] = (b.center - m_CameraPos).Length();
+            const float minHalf = std::min(
+                {b.halfExtents.x, b.halfExtents.y, b.halfExtents.z});
+            const float maxHalf = std::max(
+                {b.halfExtents.x, b.halfExtents.y, b.halfExtents.z});
+            if (unit.occluderCandidate && unit.hasBounds &&
+                minHalf >= 0.75f && maxHalf <= 200.0f &&
+                !unit.nodeIds.empty()) {
+                occluders.push_back(
+                    StreamingOccluder{b.center, b.halfExtents, unit.nodeIds[0]});
+            }
+        }
+
+        StreamingCameraView camera;
+        camera.position = m_CameraPos;
+        camera.forward = ComputeCameraForward();
+        camera.aspect = m_LastViewportAspect;
+        std::size_t occlusionBudget =
+            m_WorldStreamingSettings.maxOcclusionTestsPerFrame;
+        const bool firstDecision = m_StreamingNodeActive.empty();
+        std::vector<StreamingTransition> transitions;
+        for (std::size_t i = 0; i < units.size(); ++i) {
+            const uint32_t rootId =
+                units[i].nodeIds.empty() ? 0 : units[i].nodeIds[0];
+            const auto it = m_StreamingNodeActive.find(rootId);
+            unitCurrent[i] = it == m_StreamingNodeActive.end() || it->second;
+            unitDesired[i] = units[i].alwaysActive ||
+                DecideStreamingObjectActive(
+                    bounds[i], rootId, camera, m_WorldStreamingSettings,
+                    unitCurrent[i], occluders.data(), occluders.size(),
+                    &occlusionBudget);
+            if (unitDesired[i] != unitCurrent[i]) {
+                transitions.push_back(StreamingTransition{
+                    i, unitDesired[i], unitDistance[i]});
+            }
+        }
+        // Orcamento por frame (na primeira decisao do Play aplica
+        // tudo de uma vez, para nao desenhar o mundo inteiro e ir
+        // apagando aos poucos na frente do jogador).
+        std::vector<bool> apply(units.size(), firstDecision);
+        if (!firstDecision) {
+            for (const std::size_t index : SelectStreamingTransitions(
+                     transitions,
+                     m_WorldStreamingSettings.maxTransitionsPerFrame)) {
+                apply[transitions[index].index] = true;
+            }
+        }
+        m_StreamingActiveCount = 0;
+        m_StreamingTotalCount = units.size();
+        const bool debugDots = m_Functions.GetCurrentProject()
+                                       .worldStreamingDebug &&
+                                   !m_PlayerMode;
+        for (std::size_t i = 0; i < units.size(); ++i) {
+            const bool active = apply[i] ? unitDesired[i] : unitCurrent[i];
+            unitCurrent[i] = active;
+            if (active) ++m_StreamingActiveCount;
+            for (const uint32_t nodeId : units[i].nodeIds) {
+                m_StreamingNodeActive[nodeId] = active;
+                const auto body = m_PlayBodies.find(nodeId);
+                if (body != m_PlayBodies.end() && body->second.body) {
+                    // Dormindo: fisica pausa preservando posicao e
+                    // velocidade; acordar retoma de onde parou.
+                    body->second.body->enabled = active;
+                }
+            }
+            if (debugDots) {
+                m_StreamingDebugDots.push_back(StreamingDebugDot{
+                    bounds[i].center, bounds[i].radius, active});
+            }
+        }
+    }
+
+    // Assets: ativo carrega/mantem; dormindo mas desejado ou em
+    // regiao de prefetch so pre-carrega; resto pode ser podado.
+    std::unordered_map<std::string, float> prioritizedAssets;
+    const auto offerAsset = [&](const std::string& assetKey, bool active,
+                                float distance) {
+        const float priority = distance * distance +
+            (active ? 0.0f : 1'000'000.0f);
+        const auto existing = prioritizedAssets.find(assetKey);
+        if (existing == prioritizedAssets.end() ||
+            priority < existing->second) {
+            prioritizedAssets.insert_or_assign(assetKey, priority);
         }
         if (active) {
-            m_ActiveStreamingAssets.insert(mesh.assetKey);
-            m_MeshLastUseFrame[mesh.assetKey] = m_EditorFrame;
+            m_ActiveStreamingAssets.insert(assetKey);
+            m_MeshLastUseFrame[assetKey] = m_EditorFrame;
         }
+    };
+    for (std::size_t i = 0; i < units.size(); ++i) {
+        const bool active = !visibilityStreaming || unitCurrent[i];
+        const bool wanted = !visibilityStreaming || unitDesired[i];
+        for (const std::string& assetKey : units[i].assetKeys) {
+            if (active || wanted) {
+                offerAsset(assetKey, active, unitDistance[i]);
+            }
+        }
+    }
+    for (const std::string& assetKey : looseAssets) {
+        offerAsset(assetKey, true, 0.0f);
     }
 
     std::vector<std::pair<std::string, float>> requests;
@@ -2237,6 +2424,9 @@ void EditorView::StartPlayScripts(
 void EditorView::UpdatePlayScripts(float deltaTime) {
     for (auto& play : m_PlayScripts) {
         if (!play.runtime || play.updateFailed) continue;
+        // World Streaming: script de objeto dormindo pausa junto
+        // (sem resetar estado); script da cena/raiz sempre roda.
+        if (play.node && !IsNodeStreamingActive(play.node->id)) continue;
         // atualizar(delta) ou update(delta), se o script definiu.
         const char* fn = play.runtime->HasGlobal("atualizar")
                              ? "atualizar"
@@ -3361,12 +3551,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                 modelMatrix = parentMatrix * transform.GetWorldMatrix();
             }
 
-            const Math::Vector3 worldPosition =
-                modelMatrix.MultiplyPoint(Math::Vector3::Zero);
-            const bool regionActive = !IsWorldStreamingEnabled() ||
-                m_ActiveStreamingRegions.contains(
-                WorldStreamingRegionForPosition(
-                    worldPosition, m_WorldStreamingSettings.regionSize));
+            const bool regionActive = IsNodeStreamingActive(node->id);
             if (node->type == "MeshInstance3D" && regionActive &&
                 node->meshPartIndex != Functions::kMeshPartGroupOnly) {
                 const Geometry::Mesh3D* mesh = &m_CubeMesh;
@@ -3468,11 +3653,7 @@ void EditorView::RenderEngineScene3D(int width, int height) {
                      node->type == "Animacao")) {
                     markerNodes.emplace_back(node, modelMatrix);
                 }
-                const Math::Vector3 worldPosition = modelMatrix.MultiplyPoint(Math::Vector3::Zero);
-                const bool regionActive = !IsWorldStreamingEnabled() ||
-                    m_ActiveStreamingRegions.contains(
-                    WorldStreamingRegionForPosition(
-                        worldPosition, m_WorldStreamingSettings.regionSize));
+                const bool regionActive = IsNodeStreamingActive(node->id);
                 if (node->type == "MeshInstance3D" && regionActive &&
                     (node->meshPartIndex != Functions::kMeshPartGroupOnly ||
                      node->children.empty())) {
@@ -5583,6 +5764,94 @@ void EditorView::RenderRightHub(const ImVec2& pos, const ImVec2& size, float sca
     dl->AddLine(ImVec2(corner.x + 4.0f * scale, corner.y), ImVec2(corner.x, corner.y - 4.0f * scale), gripCol, 1.5f * scale);
 }
 
+
+void EditorView::RenderWorldStreamingDebug(const ImVec2& viewportPos,
+                                           const ImVec2& contentSize,
+                                           float scale) {
+    // So no Play do editor, com as duas opcoes ligadas. No APK
+    // exportado (player mode) nunca aparece.
+    if (m_PlayerMode || !IsPlaying() || !IsWorldStreamingEnabled() ||
+        !m_Functions.GetCurrentProject().worldStreamingDebug) {
+        return;
+    }
+    const float mapW = std::min(250.0f * scale, contentSize.x * 0.38f);
+    const float mapH = mapW * 0.78f;
+    if (mapW < 90.0f * scale || contentSize.y < mapH + 20.0f * scale) return;
+    const ImVec2 mapPos(viewportPos.x + contentSize.x - mapW - 10.0f * scale,
+                        viewportPos.y + 10.0f * scale);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(mapPos, ImVec2(mapPos.x + mapW, mapPos.y + mapH),
+                      IM_COL32(7, 10, 18, 215), 8.0f * scale);
+    dl->AddRect(mapPos, ImVec2(mapPos.x + mapW, mapPos.y + mapH),
+                IM_COL32(37, 99, 235, 220), 8.0f * scale, 0, 1.5f * scale);
+
+    // Alcance do mapa: cobre os objetos, com teto na distancia de sono.
+    float range = 60.0f;
+    for (const StreamingDebugDot& dot : m_StreamingDebugDots) {
+        range = std::max(range, std::abs(dot.position.x - m_CameraPos.x));
+        range = std::max(range, std::abs(dot.position.z - m_CameraPos.z));
+    }
+    range = std::min(range, m_WorldStreamingSettings.sleepDistance);
+    const ImVec2 center(mapPos.x + mapW * 0.5f, mapPos.y + mapH * 0.54f);
+    const float pixelsPerMeter = (mapW * 0.46f) / range;
+    const auto toMap = [&](const Math::Vector3& world) {
+        // Cima = -Z, direita = +X (vista de cima do mundo).
+        return ImVec2(
+            center.x + (world.x - m_CameraPos.x) * pixelsPerMeter,
+            center.y + (world.z - m_CameraPos.z) * pixelsPerMeter);
+    };
+
+    // Cone do frustum (amarelo, igual ao video de referencia).
+    const Math::Vector3 forward = ComputeCameraForward();
+    Math::Vector3 forwardXZ(forward.x, 0.0f, forward.z);
+    if (forwardXZ.LengthSquared() < 1e-6f) forwardXZ = {0.0f, 0.0f, -1.0f};
+    forwardXZ = forwardXZ.Normalized();
+    const float halfHorizontal = std::atan(
+        std::tan(1.04719755f * 0.5f) *
+        std::clamp(m_LastViewportAspect, 0.25f, 4.0f));
+    const float coneLength = range * 0.92f;
+    const auto coneEdge = [&](float sign) {
+        const float c = std::cos(sign * halfHorizontal);
+        const float sn = std::sin(sign * halfHorizontal);
+        const Math::Vector3 dir(
+            forwardXZ.x * c - forwardXZ.z * sn, 0.0f,
+            forwardXZ.x * sn + forwardXZ.z * c);
+        return toMap(m_CameraPos + dir * coneLength);
+    };
+    const ImVec2 edgeA = coneEdge(1.0f);
+    const ImVec2 edgeB = coneEdge(-1.0f);
+    dl->AddTriangleFilled(center, edgeA, edgeB, IM_COL32(250, 204, 21, 70));
+    dl->AddLine(center, edgeA, IM_COL32(250, 204, 21, 230), 1.5f * scale);
+    dl->AddLine(center, edgeB, IM_COL32(250, 204, 21, 230), 1.5f * scale);
+    dl->AddLine(edgeA, edgeB, IM_COL32(250, 204, 21, 160), 1.0f * scale);
+
+    // Objetos: verde ativo, cinza dormindo.
+    for (const StreamingDebugDot& dot : m_StreamingDebugDots) {
+        const ImVec2 p = toMap(dot.position);
+        if (p.x < mapPos.x + 3.0f * scale ||
+            p.x > mapPos.x + mapW - 3.0f * scale ||
+            p.y < mapPos.y + 3.0f * scale ||
+            p.y > mapPos.y + mapH - 3.0f * scale) {
+            continue;
+        }
+        const float r = std::clamp(dot.radius * pixelsPerMeter,
+                                   2.0f * scale, 6.0f * scale);
+        dl->AddCircleFilled(p, r, dot.active
+            ? IM_COL32(74, 222, 128, 235)
+            : IM_COL32(120, 130, 145, 200));
+    }
+    // Camera/jogador no centro.
+    dl->AddCircleFilled(center, 4.0f * scale, IM_COL32(255, 255, 255, 255));
+    dl->AddCircle(center, 4.0f * scale, IM_COL32(37, 99, 235, 255),
+                  0, 1.5f * scale);
+
+    char label[64];
+    std::snprintf(label, sizeof(label), "Streaming: %zu/%zu ativos",
+                  m_StreamingActiveCount, m_StreamingTotalCount);
+    dl->AddText(ImVec2(mapPos.x + 8.0f * scale, mapPos.y + 6.0f * scale),
+                IM_COL32(255, 255, 255, 240), label);
+}
+
 void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, float scale) {
     if (m_WorkspaceMode != WorkspaceMode::Mode3D) {
         m_LeftStick = Math::Vector2(0.0f, 0.0f);
@@ -5604,6 +5873,10 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
         int vpW = static_cast<int>(contentSize.x);
         int vpH = static_cast<int>(contentSize.y);
         const bool has3DViewport = m_WorkspaceMode == WorkspaceMode::Mode3D && vpW > 4 && vpH > 4;
+        if (vpW > 4 && vpH > 4) {
+            m_LastViewportAspect =
+                static_cast<float>(vpW) / static_cast<float>(vpH);
+        }
         const float joystickOuterRadius = 65.0f * scale;
         const float joystickKnobRadius = 28.0f * scale;
         const float joystickMargin = 16.0f * scale;
@@ -5671,6 +5944,9 @@ void EditorView::RenderCentralViewport(const ImVec2& pos, const ImVec2& size, fl
             }
 
             ImDrawList* dl = ImGui::GetWindowDrawList();
+            if (has3DViewport) {
+                RenderWorldStreamingDebug(viewportPos, contentSize, scale);
+            }
             if (!has3DViewport) {
                 // Viewport Overlay Indicator (shows current scene and engine mode: 2D / 3D)
                 ImVec2 tagPos(viewportPos.x + 10.0f * scale, viewportPos.y + 10.0f * scale);
@@ -8044,6 +8320,7 @@ void EditorView::RenderProjectHub(float scale) {
                 info.permissions.find(kHubPermissions[i].name) != std::string::npos;
         }
         m_WorldStreamingBuf = info.worldStreaming;
+        m_WorldStreamingDebugBuf = info.worldStreamingDebug;
         m_ProjectHubStatus.clear();
         m_ProjectHubLoaded = true;
     }
@@ -8135,7 +8412,11 @@ void EditorView::RenderProjectHub(float scale) {
             ImGui::TextDisabled("Ajudas que o jogo pode usar. Só funciona o que você ligar aqui.");
             ImGui::Spacing();
             ImGui::Checkbox("World Streaming", &m_WorldStreamingBuf);
-            ImGui::TextDisabled("Carrega o mundo por partes conforme a câmera anda. Desligado por padrão.");
+            ImGui::TextDisabled("Só fica ativo o que a câmera vê ou está perto dela; o resto dorme. Vale no Play e no jogo exportado. Desligado por padrão.");
+            if (!m_WorldStreamingBuf) ImGui::BeginDisabled();
+            ImGui::Checkbox("Ver World Streaming no Play", &m_WorldStreamingDebugBuf);
+            if (!m_WorldStreamingBuf) ImGui::EndDisabled();
+            ImGui::TextDisabled("Minimapa de cima no Play do editor: cone da câmera, verde ativo, cinza dormindo. Nunca aparece no jogo exportado.");
         } else {
             ImGui::TextColored(ImVec4(0.376f, 0.647f, 0.980f, 1.0f), "Permissões");
             ImGui::TextDisabled("Só liga o que o jogo realmente usa.");
@@ -8176,6 +8457,7 @@ void EditorView::RenderProjectHub(float scale) {
             }
             info.permissions = perms;
             info.worldStreaming = m_WorldStreamingBuf;
+            info.worldStreamingDebug = m_WorldStreamingDebugBuf;
             if (m_Functions.SaveProjectInfo(info)) {
                 m_ShowProjectHub = false;
             } else {

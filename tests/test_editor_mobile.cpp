@@ -130,6 +130,82 @@ int main() {
     }
 
     {
+        // Streaming por visibilidade: frustum + oclusao + histerese.
+        const WorldStreamingSettings settings;
+        StreamingCameraView camera;
+        camera.position = {0.0f, 0.0f, 0.0f};
+        camera.forward = {0.0f, 0.0f, -1.0f};
+        const auto boundsAt = [](float x, float y, float z, float r = 1.0f) {
+            StreamingObjectBounds b;
+            b.center = {x, y, z};
+            b.halfExtents = {r, r, r};
+            b.radius = r * 1.732f;
+            return b;
+        };
+        // Perto atras da camera: sempre ativo (virada rapida).
+        assert(DecideStreamingObjectActive(
+            boundsAt(0, 0, 5), 1, camera, settings, false, nullptr, 0, nullptr));
+        // Longe atras: dorme.
+        assert(!DecideStreamingObjectActive(
+            boundsAt(0, 0, 80), 2, camera, settings, true, nullptr, 0, nullptr));
+        // Na frente dentro do frustum: ativo; longe demais: dorme.
+        assert(DecideStreamingObjectActive(
+            boundsAt(0, 0, -100), 3, camera, settings, false, nullptr, 0, nullptr));
+        assert(!DecideStreamingObjectActive(
+            boundsAt(0, 0, -400), 4, camera, settings, true, nullptr, 0, nullptr));
+        // Histerese de distancia: dormindo nao acorda a 285 m,
+        // ativo nao dorme a 285 m.
+        assert(!DecideStreamingObjectActive(
+            boundsAt(0, 0, -285), 5, camera, settings, false, nullptr, 0, nullptr));
+        assert(DecideStreamingObjectActive(
+            boundsAt(0, 0, -285), 5, camera, settings, true, nullptr, 0, nullptr));
+        // Fora do frustum de lado: dorme; grande na borda: ativo.
+        assert(!DecideStreamingObjectActive(
+            boundsAt(100, 0, -20), 6, camera, settings, true, nullptr, 0, nullptr));
+        assert(DecideStreamingObjectActive(
+            boundsAt(60, 0, -60, 30.0f), 7, camera, settings, false,
+            nullptr, 0, nullptr));
+        // Oclusao: parede grande esconde o objeto atras dela.
+        StreamingOccluder wall;
+        wall.center = {0.0f, 0.0f, -30.0f};
+        wall.halfExtents = {10.0f, 10.0f, 1.0f};
+        wall.ownerId = 99;
+        std::size_t budget = 96;
+        assert(!DecideStreamingObjectActive(
+            boundsAt(0, 0, -60), 8, camera, settings, true, &wall, 1, &budget));
+        // Aparecendo ao lado da parede: ativo.
+        assert(DecideStreamingObjectActive(
+            boundsAt(25, 0, -60), 9, camera, settings, true, &wall, 1, &budget));
+        // Poste fino nao occlui; sem orcamento, fica ativo.
+        StreamingOccluder pole;
+        pole.center = {0.0f, 0.0f, -30.0f};
+        pole.halfExtents = {0.3f, 10.0f, 0.3f};
+        pole.ownerId = 98;
+        assert(DecideStreamingObjectActive(
+            boundsAt(0, 0, -60), 10, camera, settings, true, &pole, 1, &budget));
+        std::size_t noBudget = 0;
+        assert(DecideStreamingObjectActive(
+            boundsAt(0, 0, -60), 11, camera, settings, true, &wall, 1,
+            &noBudget));
+        // Orcamento de transicoes: acorda o perto primeiro.
+        const std::vector<StreamingTransition> transitions{
+            {0, false, 200.0f}, {1, true, 50.0f},
+            {2, true, 20.0f}, {3, false, 300.0f}};
+        const auto selected = SelectStreamingTransitions(transitions, 2);
+        assert(selected.size() == 2 && selected[0] == 2 && selected[1] == 1);
+        // Persistencia do debug no project.sharp (ida e volta).
+        Sharp::Functions::ProjectInfo info;
+        info.worldStreaming = true;
+        info.worldStreamingDebug = true;
+        const auto restored =
+            Sharp::Functions::ProjectInfo::FromString(info.Serialize());
+        assert(restored.worldStreaming && restored.worldStreamingDebug);
+        const auto legacy = Sharp::Functions::ProjectInfo::FromString(
+            "name=Antigo\nworldStreaming=1\n");
+        assert(legacy.worldStreaming && !legacy.worldStreamingDebug);
+    }
+
+    {
         const auto streamingProject = std::filesystem::temp_directory_path() /
             ("sharp-world-streaming-" + std::to_string(
                 std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -137,6 +213,8 @@ int main() {
         {
             std::ofstream projectFile(streamingProject / "project.sharp");
             projectFile << "name=WorldStreamingTest\n";
+            projectFile << "worldStreaming=1\n";
+            projectFile << "worldStreamingDebug=1\n";
             std::ofstream meshFile(streamingProject / "Assets" / "3D" / "triangle.obj");
             meshFile << "o Triangle\n"
                         "v 0 0 0\n"
@@ -191,11 +269,13 @@ int main() {
         RenderFrame(streamingEditor, 320, 240);
         assert(!streamingEditor.IsStreamingPositionActiveForTest(
             Sharp::Math::Vector3{0.0f, 0.0f, 0.0f}));
+        // Editando (fora do Play) o streaming nao esconde nem poda:
+        // a cena inteira continua visivel/editavel no editor.
         for (int frame = 0; frame < 130; ++frame) {
             RenderFrame(streamingEditor, 320, 240);
         }
-        assert(!streamingEditor.IsStreamedMeshCachedForTest("Assets/3D/streamed.obj"));
-        assert(streamingEditor.GetStreamedMeshBytesForTest() == 0);
+        assert(streamingEditor.IsStreamedMeshCachedForTest("Assets/3D/streamed.obj"));
+        assert(streamingEditor.GetStreamedMeshBytesForTest() > 0);
         assert(sceneRoot->FindById(streamedModel->id) == streamedModel);
         assert(streamedModel->meshPath == "Assets/3D/streamed.obj");
 
