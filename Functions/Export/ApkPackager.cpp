@@ -7,6 +7,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <ctime>
+#include <initializer_list>
+#include <random>
+#include <utility>
 
 namespace Sharp::Functions {
 namespace {
@@ -122,18 +126,45 @@ std::array<uint8_t,32> Sha256Of(const uint8_t* p, std::size_t n) {
 }
 
 // ---------------------------------------------------------------- RSA sign
-// Engine game signing key (like a debug key: same for every exported game
-// until per-user keys exist). Generated for Sharp Engine exports.
-#include "ApkPackagerKey.inc"
+// Per-project signing key, generated on the device on first export and
+// stored as sharp-signing.key in the project folder (never inside the
+// exported APK, never in this repository). Each game keeps its own key so
+// updates install over previous versions; losing the file means future
+// exports get a new key and Android will refuse to update the installed
+// game. There is deliberately NO embedded/shared private key in the
+// Engine: a key shipped in the source would let anyone sign as any game.
+
+struct SigningKey {
+    Bytes modulus;          // 256 bytes, big-endian
+    Bytes privateExponent;  // big-endian
+    Bytes certDer;
+    Bytes spkiDer;
+};
 
 using BigNum = std::vector<uint32_t>; // little-endian limbs
+
+void NormalizeBig(BigNum& a) {
+    while (a.size() > 1 && a.back() == 0) a.pop_back();
+    if (a.empty()) a.push_back(0);
+}
 BigNum FromBytesBE(const uint8_t* p, std::size_t n) {
     BigNum out((n + 3) / 4, 0);
     for (std::size_t i = 0; i < n; ++i) {
         std::size_t fromEnd = n - 1 - i;
         out[fromEnd / 4] |= static_cast<uint32_t>(p[i]) << (8 * (fromEnd % 4));
     }
-    while (out.size() > 1 && out.back() == 0) out.pop_back();
+    NormalizeBig(out);
+    return out;
+}
+Bytes ToBytesBE(const BigNum& a, std::size_t size) {
+    Bytes out(size, 0);
+    for (std::size_t i = 0; i < a.size() && i * 4 < size; ++i)
+        for (int j = 0; j < 4; ++j) {
+            std::size_t pos = i * 4 + j;
+            if (pos < size)
+                out[size - 1 - pos] =
+                    static_cast<uint8_t>((a[i] >> (8 * j)) & 0xff);
+        }
     return out;
 }
 int CmpBig(const BigNum& a, const BigNum& b) {
@@ -142,75 +173,514 @@ int CmpBig(const BigNum& a, const BigNum& b) {
         if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
     return 0;
 }
+BigNum AddBig(const BigNum& a, const BigNum& b) {
+    BigNum out(std::max(a.size(), b.size()) + 1, 0);
+    uint64_t carry = 0;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        uint64_t cur = carry + (i < a.size() ? a[i] : 0) +
+                       (i < b.size() ? b[i] : 0);
+        out[i] = static_cast<uint32_t>(cur);
+        carry = cur >> 32;
+    }
+    NormalizeBig(out);
+    return out;
+}
+// Requires a >= b.
 BigNum SubBig(BigNum a, const BigNum& b) {
     int64_t borrow = 0;
     for (std::size_t i = 0; i < a.size(); ++i) {
         int64_t cur = static_cast<int64_t>(a[i]) - borrow -
                       (i < b.size() ? static_cast<int64_t>(b[i]) : 0);
-        if (cur < 0) { cur += (int64_t(1) << 32); borrow = 1; } else borrow = 0;
+        if (cur < 0) { cur += (int64_t(1) << 32); borrow = 1; }
+        else borrow = 0;
         a[i] = static_cast<uint32_t>(cur);
     }
-    while (a.size() > 1 && a.back() == 0) a.pop_back();
+    NormalizeBig(a);
     return a;
 }
-BigNum ModBig(BigNum a, const BigNum& mod) {
-    // Bit-by-bit long division; sizes are small (<= 4096 bits).
-    BigNum rem(1, 0);
-    std::size_t bits = a.size() * 32;
-    for (std::size_t i = bits; i-- > 0;) {
-        uint32_t carry = (a[i / 32] >> (i % 32)) & 1u;
-        for (std::size_t j = 0; j < rem.size(); ++j) {
-            uint32_t next = rem[j] >> 31;
-            rem[j] = (rem[j] << 1) | carry;
-            carry = next;
-        }
-        if (carry) rem.push_back(carry);
-        if (CmpBig(rem, mod) >= 0) rem = SubBig(rem, mod);
+bool IsEvenBig(const BigNum& a) { return (a[0] & 1u) == 0; }
+bool IsOneBig(const BigNum& a) { return a.size() == 1 && a[0] == 1; }
+void Shr1Big(BigNum& a) {
+    uint32_t carry = 0;
+    for (std::size_t i = a.size(); i-- > 0;) {
+        uint32_t next = a[i] & 1u;
+        a[i] = (a[i] >> 1) | (carry << 31);
+        carry = next;
     }
-    return rem;
+    NormalizeBig(a);
 }
-BigNum MulModBig(const BigNum& a, const BigNum& b, const BigNum& mod) {
-    BigNum prod(a.size() + b.size(), 0);
+uint32_t ModSmallBig(const BigNum& a, uint32_t m) {
+    uint64_t rem = 0;
+    for (std::size_t i = a.size(); i-- > 0;)
+        rem = ((rem << 32) | a[i]) % m;
+    return static_cast<uint32_t>(rem);
+}
+BigNum MulBig(const BigNum& a, const BigNum& b) {
+    BigNum out(a.size() + b.size(), 0);
     for (std::size_t i = 0; i < a.size(); ++i) {
         uint64_t carry = 0;
         for (std::size_t j = 0; j < b.size(); ++j) {
-            uint64_t cur = prod[i+j] + static_cast<uint64_t>(a[i]) * b[j] + carry;
-            prod[i+j] = static_cast<uint32_t>(cur);
+            uint64_t cur = out[i + j] +
+                           static_cast<uint64_t>(a[i]) * b[j] + carry;
+            out[i + j] = static_cast<uint32_t>(cur);
             carry = cur >> 32;
         }
-        prod[i + b.size()] = static_cast<uint32_t>(carry);
+        out[i + b.size()] = static_cast<uint32_t>(carry);
     }
-    while (prod.size() > 1 && prod.back() == 0) prod.pop_back();
-    return ModBig(prod, mod);
+    NormalizeBig(out);
+    return out;
 }
-Bytes RsaSignPkcs1Sha256(const Bytes& message) {
+
+// Montgomery multiplication: fast enough to generate RSA-2048 primes and
+// sign on a phone, unlike bit-by-bit long division.
+struct Montgomery {
+    BigNum n;
+    std::size_t k = 0;   // limbs
+    uint32_t nPrime = 0; // -n^-1 mod 2^32
+    BigNum r2;           // R^2 mod n, R = 2^(32k)
+
+    explicit Montgomery(BigNum modulus) : n(std::move(modulus)) {
+        k = n.size();
+        uint32_t inv = 1;
+        for (int i = 0; i < 5; ++i) inv = inv * (2 - n[0] * inv);
+        nPrime = 0u - inv;
+        // R^2 mod n by repeated doubling.
+        BigNum r(1, 1);
+        for (std::size_t i = 0; i < 64 * k; ++i) {
+            r = AddBig(r, r);
+            if (CmpBig(r, n) >= 0) r = SubBig(r, n);
+        }
+        r2 = r;
+    }
+    BigNum Mul(const BigNum& a, const BigNum& b) const {
+        BigNum t(2 * k + 2, 0);
+        for (std::size_t i = 0; i < k; ++i) {
+            uint64_t carry = 0;
+            uint32_t ai = i < a.size() ? a[i] : 0;
+            for (std::size_t j = 0; j < k; ++j) {
+                uint64_t cur = t[i + j] +
+                               static_cast<uint64_t>(ai) *
+                                   (j < b.size() ? b[j] : 0) +
+                               carry;
+                t[i + j] = static_cast<uint32_t>(cur);
+                carry = cur >> 32;
+            }
+            std::size_t pos = i + k;
+            while (carry) {
+                uint64_t cur = static_cast<uint64_t>(t[pos]) + carry;
+                t[pos] = static_cast<uint32_t>(cur);
+                carry = cur >> 32;
+                ++pos;
+            }
+        }
+        for (std::size_t i = 0; i < k; ++i) {
+            uint32_t m = t[i] * nPrime;
+            uint64_t carry = 0;
+            for (std::size_t j = 0; j < k; ++j) {
+                uint64_t cur = t[i + j] +
+                               static_cast<uint64_t>(m) * n[j] + carry;
+                t[i + j] = static_cast<uint32_t>(cur);
+                carry = cur >> 32;
+            }
+            std::size_t pos = i + k;
+            while (carry) {
+                uint64_t cur = static_cast<uint64_t>(t[pos]) + carry;
+                t[pos] = static_cast<uint32_t>(cur);
+                carry = cur >> 32;
+                ++pos;
+            }
+        }
+        BigNum out(t.begin() + static_cast<std::ptrdiff_t>(k), t.end());
+        NormalizeBig(out);
+        if (CmpBig(out, n) >= 0) out = SubBig(out, n);
+        return out;
+    }
+    BigNum ToMont(const BigNum& a) const { return Mul(a, r2); }
+    BigNum FromMont(const BigNum& a) const { return Mul(a, BigNum(1, 1)); }
+    BigNum Pow(const BigNum& base, const BigNum& exp) const {
+        BigNum result = ToMont(BigNum(1, 1));
+        BigNum b = ToMont(base);
+        std::size_t bits = exp.size() * 32;
+        for (std::size_t i = bits; i-- > 0;) {
+            result = Mul(result, result);
+            if ((exp[i / 32] >> (i % 32)) & 1u) result = Mul(result, b);
+        }
+        return FromMont(result);
+    }
+};
+
+// Modular inverse for odd modulus (binary extended GCD). Returns empty
+// when not invertible.
+BigNum ModInverseBig(const BigNum& a, const BigNum& mod) {
+    struct Signed {
+        bool neg = false;
+        BigNum mag{0};
+    };
+    auto addSigned = [](Signed x, const Signed& y) {
+        if (x.neg == y.neg) {
+            x.mag = AddBig(x.mag, y.mag);
+            return x;
+        }
+        int cmp = CmpBig(x.mag, y.mag);
+        if (cmp == 0) return Signed{false, BigNum(1, 0)};
+        if (cmp > 0) { x.mag = SubBig(x.mag, y.mag); return x; }
+        return Signed{y.neg, SubBig(y.mag, x.mag)};
+    };
+    auto halveEven = [](Signed x) {
+        Shr1Big(x.mag);
+        if (x.mag.size() == 1 && x.mag[0] == 0) x.neg = false;
+        return x;
+    };
+    BigNum u = a, v = mod;
+    Signed x1{false, BigNum(1, 1)}, x2{false, BigNum(1, 0)};
+    while (!IsOneBig(u) && !IsOneBig(v)) {
+        while (IsEvenBig(u)) {
+            Shr1Big(u);
+            if (IsEvenBig(x1.mag)) x1 = halveEven(x1);
+            else x1 = halveEven(addSigned(x1, Signed{false, mod}));
+        }
+        while (IsEvenBig(v)) {
+            Shr1Big(v);
+            if (IsEvenBig(x2.mag)) x2 = halveEven(x2);
+            else x2 = halveEven(addSigned(x2, Signed{false, mod}));
+        }
+        if (CmpBig(u, v) >= 0) {
+            u = SubBig(u, v);
+            x1 = addSigned(x1, Signed{!x2.neg, x2.mag});
+        } else {
+            v = SubBig(v, u);
+            x2 = addSigned(x2, Signed{!x1.neg, x1.mag});
+        }
+        if ((u.size() == 1 && u[0] == 0) || (v.size() == 1 && v[0] == 0))
+            return {};
+    }
+    Signed result = IsOneBig(u) ? x1 : x2;
+    if (!result.neg) {
+        while (CmpBig(result.mag, mod) >= 0)
+            result.mag = SubBig(result.mag, mod);
+        return result.mag;
+    }
+    BigNum mag = result.mag;
+    while (CmpBig(mag, mod) >= 0) mag = SubBig(mag, mod);
+    if (mag.size() == 1 && mag[0] == 0) return mag;
+    return SubBig(mod, mag);
+}
+
+Bytes RandomBytes(std::size_t count) {
+    Bytes out(count);
+    std::random_device rd;
+    for (std::size_t i = 0; i < count; i += 4) {
+        uint32_t v = rd();
+        for (int j = 0; j < 4 && i + j < count; ++j)
+            out[i + j] = static_cast<uint8_t>((v >> (8 * j)) & 0xff);
+    }
+    return out;
+}
+
+bool IsProbablePrime(const BigNum& candidate) {
+    static const uint32_t kSmallPrimes[] = {
+        3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61,
+        67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131,
+        137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197,
+        199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271,
+        277, 281, 283, 293, 307, 311, 313, 317, 331, 337, 347, 349, 353,
+        359, 367, 373, 379, 383, 389, 397, 401, 409, 419, 421, 431, 433,
+        439, 443, 449, 457, 461, 463, 467, 479, 487, 491, 499, 503, 509,
+        521, 523, 541, 547, 557, 563, 571, 577, 587, 593, 599, 601, 607,
+        613, 617, 619, 631, 641, 643, 647, 653, 659, 661, 673, 677, 683,
+        691, 701, 709, 719, 727, 733, 739, 743, 751, 757, 761, 769, 773,
+        787, 797, 809, 811, 821, 823, 827, 829, 839, 853, 857, 859, 863,
+        877, 881, 883, 887, 907, 911, 919, 929, 937, 941, 947, 953, 967,
+        971, 977, 983, 991, 997};
+    for (uint32_t p : kSmallPrimes)
+        if (ModSmallBig(candidate, p) == 0) return false;
+    // Miller-Rabin: candidate - 1 = 2^s * d, d odd.
+    BigNum d = SubBig(candidate, BigNum(1, 1));
+    int s = 0;
+    while (IsEvenBig(d)) { Shr1Big(d); ++s; }
+    Montgomery mont(candidate);
+    BigNum oneMont = mont.ToMont(BigNum(1, 1));
+    BigNum minusOneMont =
+        mont.ToMont(SubBig(candidate, BigNum(1, 1)));
+    static const uint32_t kBases[] = {2, 3, 5, 7, 11, 13,
+                                      17, 19, 23, 29, 31, 37};
+    for (uint32_t base : kBases) {
+        BigNum x = mont.ToMont(mont.Pow(BigNum(1, base), d));
+        if (CmpBig(x, oneMont) == 0 || CmpBig(x, minusOneMont) == 0)
+            continue;
+        bool composite = true;
+        for (int r = 1; r < s; ++r) {
+            x = mont.Mul(x, x);
+            if (CmpBig(x, minusOneMont) == 0) { composite = false; break; }
+        }
+        if (composite) return false;
+    }
+    return true;
+}
+
+BigNum GeneratePrime1024() {
+    while (true) {
+        Bytes raw = RandomBytes(128);
+        raw[0] |= 0xc0;  // top two bits: product stays 2048-bit
+        raw[127] |= 0x01;
+        BigNum candidate = FromBytesBE(raw.data(), raw.size());
+        // e = 65537 must be coprime with p - 1.
+        if (ModSmallBig(SubBig(candidate, BigNum(1, 1)), 65537) == 0)
+            continue;
+        if (IsProbablePrime(candidate)) return candidate;
+    }
+}
+
+// ------------------------------------------------------------- DER / X.509
+Bytes DerLength(std::size_t len) {
+    Bytes out;
+    if (len < 128) {
+        out.push_back(static_cast<uint8_t>(len));
+        return out;
+    }
+    Bytes tmp;
+    while (len) {
+        tmp.insert(tmp.begin(), static_cast<uint8_t>(len & 0xff));
+        len >>= 8;
+    }
+    out.push_back(static_cast<uint8_t>(0x80 | tmp.size()));
+    out.insert(out.end(), tmp.begin(), tmp.end());
+    return out;
+}
+Bytes DerTlv(uint8_t tag, const Bytes& content) {
+    Bytes out{tag};
+    Bytes len = DerLength(content.size());
+    out.insert(out.end(), len.begin(), len.end());
+    out.insert(out.end(), content.begin(), content.end());
+    return out;
+}
+Bytes DerConcat(std::initializer_list<Bytes> parts) {
+    Bytes out;
+    for (const Bytes& p : parts) out.insert(out.end(), p.begin(), p.end());
+    return out;
+}
+Bytes DerInteger(const Bytes& bigEndian) {
+    Bytes value = bigEndian;
+    std::size_t first = 0;
+    while (first + 1 < value.size() && value[first] == 0) ++first;
+    if (first) value.erase(value.begin(),
+                           value.begin() + static_cast<std::ptrdiff_t>(first));
+    if (value.empty()) value.push_back(0);
+    if (value[0] & 0x80) value.insert(value.begin(), 0);
+    return DerTlv(0x02, value);
+}
+Bytes DerOid(std::initializer_list<uint8_t> encoded) {
+    return DerTlv(0x06, Bytes(encoded));
+}
+Bytes DerName() {
+    auto rdn = [](std::initializer_list<uint8_t> oid, const char* value) {
+        Bytes utf8(value, value + std::strlen(value));
+        return DerTlv(0x31, DerConcat({DerTlv(0x30, DerConcat(
+                                           {DerOid(oid), DerTlv(0x0c, utf8)}))}));
+    };
+    return DerTlv(0x30, DerConcat({rdn({0x55, 0x04, 0x03}, "Sharp Engine Game"),
+                                   rdn({0x55, 0x04, 0x0a}, "Kivorny")}));
+}
+Bytes DerGeneralizedTime(std::time_t when) {
+    std::tm tm{};
+#if defined(_WIN32)
+    gmtime_s(&tm, &when);
+#else
+    gmtime_r(&when, &tm);
+#endif
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%04d%02d%02d%02d%02d%02dZ",
+                  tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
+                  tm.tm_min, tm.tm_sec);
+    return DerTlv(0x18, Bytes(buf, buf + std::strlen(buf)));
+}
+Bytes RsaAlgorithmId() {
+    // sha256WithRSAEncryption
+    return DerTlv(0x30, DerConcat({DerOid({0x2a, 0x86, 0x48, 0x86, 0xf7,
+                                           0x0d, 0x01, 0x01, 0x0b}),
+                                   DerTlv(0x05, Bytes())}));
+}
+
+Bytes RsaSignPkcs1Sha256(const Bytes& message, const SigningKey& key) {
     auto digest = Sha256Of(message.data(), message.size());
     static const uint8_t kDigestInfoPrefix[] = {
         0x30,0x31,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x01,0x05,0x00,0x04,0x20};
-    const std::size_t keyBytes = kRsaModulusSize;
+    const std::size_t keyBytes = key.modulus.size();
     Bytes em(keyBytes, 0xff);
     em[0] = 0x00; em[1] = 0x01;
     std::size_t tail = sizeof(kDigestInfoPrefix) + digest.size();
     em[keyBytes - tail - 1] = 0x00;
-    std::memcpy(em.data() + keyBytes - tail, kDigestInfoPrefix, sizeof(kDigestInfoPrefix));
-    std::memcpy(em.data() + keyBytes - digest.size(), digest.data(), digest.size());
+    std::memcpy(em.data() + keyBytes - tail, kDigestInfoPrefix,
+                sizeof(kDigestInfoPrefix));
+    std::memcpy(em.data() + keyBytes - digest.size(), digest.data(),
+                digest.size());
+    Montgomery mont(FromBytesBE(key.modulus.data(), key.modulus.size()));
+    BigNum result = mont.Pow(
+        FromBytesBE(em.data(), em.size()),
+        FromBytesBE(key.privateExponent.data(), key.privateExponent.size()));
+    return ToBytesBE(result, keyBytes);
+}
 
-    BigNum mod = FromBytesBE(kRsaModulus, kRsaModulusSize);
-    BigNum exp = FromBytesBE(kRsaPrivateExponent, kRsaPrivateExponentSize);
-    BigNum base = ModBig(FromBytesBE(em.data(), em.size()), mod);
-    BigNum result(1, 1);
-    std::size_t bits = exp.size() * 32;
-    for (std::size_t i = 0; i < bits; ++i) {
-        if ((exp[i / 32] >> (i % 32)) & 1u) result = MulModBig(result, base, mod);
-        if (i + 1 < bits) base = MulModBig(base, base, mod);
+SigningKey GenerateSigningKey() {
+    BigNum p = GeneratePrime1024();
+    BigNum q = GeneratePrime1024();
+    while (CmpBig(p, q) == 0) q = GeneratePrime1024();
+    BigNum n = MulBig(p, q);
+    BigNum phi = MulBig(SubBig(p, BigNum(1, 1)), SubBig(q, BigNum(1, 1)));
+    BigNum d = ModInverseBig(BigNum(1, 65537), phi);
+
+    SigningKey key;
+    key.modulus = ToBytesBE(n, 256);
+    Bytes dBytes = ToBytesBE(d, 256);
+    std::size_t first = 0;
+    while (first + 1 < dBytes.size() && dBytes[first] == 0) ++first;
+    key.privateExponent.assign(dBytes.begin() +
+                                   static_cast<std::ptrdiff_t>(first),
+                               dBytes.end());
+
+    Bytes publicKey = DerTlv(
+        0x30, DerConcat({DerInteger(key.modulus),
+                         DerInteger(Bytes{0x01, 0x00, 0x01})}));
+    Bytes bitStringPublic{0};
+    bitStringPublic.insert(bitStringPublic.end(), publicKey.begin(),
+                           publicKey.end());
+    key.spkiDer = DerTlv(
+        0x30,
+        DerConcat({DerTlv(0x30, DerConcat({DerOid({0x2a, 0x86, 0x48, 0x86,
+                                                   0xf7, 0x0d, 0x01, 0x01,
+                                                   0x01}),
+                                           DerTlv(0x05, Bytes())})),
+                   DerTlv(0x03, bitStringPublic)}));
+
+    Bytes serial = RandomBytes(16);
+    serial[0] &= 0x7f;
+    if (serial[0] == 0) serial[0] = 1;
+    std::time_t now = std::time(nullptr);
+    Bytes name = DerName();
+    Bytes tbs = DerTlv(
+        0x30,
+        DerConcat({
+            DerTlv(0xa0, DerInteger(Bytes{2})),
+            DerInteger(serial),
+            RsaAlgorithmId(),
+            name,
+            DerTlv(0x30, DerConcat({DerGeneralizedTime(now - 86400),
+                                    DerGeneralizedTime(
+                                        now + 30LL * 365 * 86400)})),
+            name,
+            key.spkiDer,
+        }));
+    Bytes signature = RsaSignPkcs1Sha256(tbs, key);
+    Bytes bitStringSig{0};
+    bitStringSig.insert(bitStringSig.end(), signature.begin(),
+                        signature.end());
+    key.certDer = DerTlv(0x30, DerConcat({tbs, RsaAlgorithmId(),
+                                          DerTlv(0x03, bitStringSig)}));
+    return key;
+}
+
+std::string ToHex(const Bytes& bytes) {
+    static const char* digits = "0123456789abcdef";
+    std::string out;
+    out.reserve(bytes.size() * 2);
+    for (uint8_t b : bytes) {
+        out += digits[b >> 4];
+        out += digits[b & 0xf];
     }
-    Bytes out(keyBytes, 0);
-    for (std::size_t i = 0; i < result.size() && i * 4 < keyBytes; ++i)
-        for (int j = 0; j < 4; ++j) {
-            std::size_t pos = i * 4 + j;
-            if (pos < keyBytes) out[keyBytes - 1 - pos] = static_cast<uint8_t>((result[i] >> (8*j)) & 0xff);
-        }
     return out;
+}
+bool FromHex(const std::string& hex, Bytes& out) {
+    if (hex.size() % 2) return false;
+    out.clear();
+    auto value = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    for (std::size_t i = 0; i < hex.size(); i += 2) {
+        int hi = value(hex[i]), lo = value(hex[i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out.push_back(static_cast<uint8_t>((hi << 4) | lo));
+    }
+    return true;
+}
+
+bool LoadSigningKey(const fs::path& path, SigningKey& key) {
+    std::ifstream in(path);
+    if (!in) return false;
+    std::string line;
+    if (!std::getline(in, line) || line != "SHARP-SIGNING-KEY-1")
+        return false;
+    auto readField = [&](const char* name, Bytes& out) {
+        std::string l;
+        if (!std::getline(in, l)) return false;
+        std::string prefix = std::string(name) + "=";
+        if (l.rfind(prefix, 0) != 0) return false;
+        return FromHex(l.substr(prefix.size()), out);
+    };
+    if (!readField("modulus", key.modulus) ||
+        !readField("privateExponent", key.privateExponent) ||
+        !readField("cert", key.certDer) ||
+        !readField("spki", key.spkiDer))
+        return false;
+    return key.modulus.size() == 256 && (key.modulus.back() & 1) &&
+           !key.privateExponent.empty() && key.privateExponent.size() <= 256 &&
+           !key.certDer.empty() && !key.spkiDer.empty();
+}
+
+bool SaveSigningKey(const fs::path& path, const SigningKey& key) {
+    fs::path tmp = path;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out << "SHARP-SIGNING-KEY-1\n";
+        out << "modulus=" << ToHex(key.modulus) << "\n";
+        out << "privateExponent=" << ToHex(key.privateExponent) << "\n";
+        out << "cert=" << ToHex(key.certDer) << "\n";
+        out << "spki=" << ToHex(key.spkiDer) << "\n";
+        if (!out) return false;
+    }
+    std::error_code ec;
+    fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write,
+                    fs::perm_options::replace, ec);
+    fs::rename(tmp, path, ec);
+    if (ec) {
+        fs::remove(path, ec);
+        ec.clear();
+        fs::rename(tmp, path, ec);
+    }
+    return !ec;
+}
+
+// Loads the project key, generating and persisting one on first export.
+bool EnsureSigningKey(const fs::path& projectRoot, SigningKey& key,
+                      const ApkPackager::LogFn& log, std::string& error) {
+    fs::path path = projectRoot / "sharp-signing.key";
+    std::error_code ec;
+    if (fs::exists(path, ec)) {
+        if (LoadSigningKey(path, key)) return true;
+        error = "O arquivo sharp-signing.key do projeto esta corrompido. "
+                "Restaura o backup dele ou apaga o arquivo para gerar uma "
+                "chave nova (o jogo instalado nao vai aceitar atualizacao "
+                "com chave nova).";
+        return false;
+    }
+    if (log)
+        log("Gerando a chave de assinatura deste jogo (so na primeira vez, "
+            "pode demorar alguns segundos)...");
+    key = GenerateSigningKey();
+    if (!SaveSigningKey(path, key)) {
+        error = "Nao consegui salvar a chave de assinatura em " +
+                path.string() + ".";
+        return false;
+    }
+    if (log)
+        log("Chave salva em sharp-signing.key na pasta do projeto. "
+            "Faz backup dela: sem ela nao da para atualizar o jogo "
+            "instalado.");
+    return true;
 }
 
 // ---------------------------------------------------------------- zip
@@ -619,7 +1089,8 @@ void PutLenPrefixed(Bytes& out, const Bytes& value) {
     out.insert(out.end(), value.begin(), value.end());
 }
 
-Bytes BuildSigningBlock(const Bytes& zip, std::size_t cdOffset) {
+Bytes BuildSigningBlock(const Bytes& zip, std::size_t cdOffset,
+                        const SigningKey& key) {
     // Content digest per APK Signature Scheme v2.
     std::size_t eocdPos = zip.size() - 22;
     Bytes eocd(zip.begin() + eocdPos, zip.end());
@@ -665,14 +1136,14 @@ Bytes BuildSigningBlock(const Bytes& zip, std::size_t cdOffset) {
         PutLenPrefixed(digestsSeq, entry);
     }
     Bytes certsSeq;
-    PutLenPrefixed(certsSeq, Bytes(kCertDer, kCertDer + kCertDerSize));
+    PutLenPrefixed(certsSeq, key.certDer);
     Bytes signedData;
     PutLenPrefixed(signedData, digestsSeq);
     PutLenPrefixed(signedData, certsSeq);
     PutLenPrefixed(signedData, Bytes()); // additional attributes
     PutLenPrefixed(signedData, Bytes()); // trailing empty field (v2 format)
 
-    Bytes signature = RsaSignPkcs1Sha256(signedData);
+    Bytes signature = RsaSignPkcs1Sha256(signedData, key);
     Bytes signaturesSeq;
     {
         Bytes entry;
@@ -683,7 +1154,7 @@ Bytes BuildSigningBlock(const Bytes& zip, std::size_t cdOffset) {
     Bytes signer;
     PutLenPrefixed(signer, signedData);
     PutLenPrefixed(signer, signaturesSeq);
-    PutLenPrefixed(signer, Bytes(kSpkiDer, kSpkiDer + kSpkiDerSize));
+    PutLenPrefixed(signer, key.spkiDer);
     Bytes signersSeq;
     {
         Bytes signerSeq;
@@ -799,6 +1270,8 @@ bool ApkPackager::BuildGameApk(const std::vector<uint8_t>& templateApk,
     std::size_t cdOffset = 0;
     Bytes zip = WriteZip(outEntries, cdOffset);
 
+    SigningKey signingKey;
+    if (!EnsureSigningKey(root, signingKey, log, error)) return fail(error);
     if (log) log("Assinando o APK...");
     // Signing block must start on a 4096-byte boundary; pad with zeros
     // before it (the padding is part of the digested contents).
@@ -807,7 +1280,7 @@ bool ApkPackager::BuildGameApk(const std::vector<uint8_t>& templateApk,
     paddedZip.insert(paddedZip.end(), pad, 0);
     paddedZip.insert(paddedZip.end(), zip.begin() + cdOffset, zip.end());
     std::size_t paddedCdOffset = cdOffset + pad;
-    Bytes block = BuildSigningBlock(paddedZip, paddedCdOffset);
+    Bytes block = BuildSigningBlock(paddedZip, paddedCdOffset, signingKey);
     Bytes finalApk;
     finalApk.insert(finalApk.end(), paddedZip.begin(),
                     paddedZip.begin() + paddedCdOffset);
@@ -828,6 +1301,21 @@ bool ApkPackager::BuildGameApk(const std::vector<uint8_t>& templateApk,
     if (!out) return fail("Falha ao gravar o APK.");
     if (log) log("APK pronto: " + outputApkPath + " (" +
                  std::to_string(finalApk.size() / 1024) + " KB)");
+    return true;
+}
+
+
+bool ApkPackager::EnsureProjectSigningKey(const std::string& projectPath,
+                                          std::vector<uint8_t>& outCertDer,
+                                          const LogFn& log,
+                                          std::string* outError) {
+    SigningKey key;
+    std::string error;
+    if (!EnsureSigningKey(fs::path(projectPath), key, log, error)) {
+        if (outError) *outError = error;
+        return false;
+    }
+    outCertDer = key.certDer;
     return true;
 }
 
