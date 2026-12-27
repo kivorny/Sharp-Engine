@@ -21,9 +21,49 @@ A proposta é direta: **potência no nível das engines grandes, leveza e
 facilidade no uso, e Simplicidade em tudo**. Nada de editor complicado: o que
 você precisa está na tela, e o que não precisa não atrapalha.
 
-> **Status:** em desenvolvimento (`0.1.0-alpha`). Ainda não há lançamento
-> público. Quando houver, o público terá acesso ao **aplicativo instalável**
-> da Engine — não ao código-fonte.
+> **Status:** em desenvolvimento (`0.1.0-alpha`), código-fonte público.
+> Ainda não há lançamento estável: espere mudanças e quebras entre versões.
+>
+> *English summary: Sharp Engine is a 2D/3D game engine in C++20,
+> Android-first, built to create the whole game on the phone — scenes,
+> scripts, testing and APK export inside the Engine itself, no PC needed.
+> Alpha software; expect breaking changes.*
+
+## Compilar
+
+Requisitos: Android 7+ (arm64-v8a, OpenGL ES 3) para rodar; para compilar,
+JDK 17, Android SDK/NDK 25 e CMake 3.22 (o workflow
+`.github/workflows/android.yml` mostra o passo a passo usado no CI,
+incluindo a geração do template do player antes do APK do editor).
+
+```sh
+./gradlew assembleRelease
+```
+
+Sem nenhuma chave configurada, o APK sai assinado com a chave de debug
+local — bom para testar, mas não é o caminho oficial de atualização.
+Builds oficiais definem `SHARP_KEYSTORE_PATH`, `SHARP_KEYSTORE_PASSWORD`,
+`SHARP_KEY_ALIAS` e `SHARP_KEY_PASSWORD` no ambiente. **Nenhuma chave de
+assinatura vive neste repositório.**
+
+Jogos exportados pela Engine são assinados com uma chave gerada no
+aparelho, por projeto, salva como `sharp-signing.key` na pasta do projeto
+(fora do APK). Faça backup desse arquivo: sem ele, uma nova exportação
+usa outra chave e o Android não aceita atualizar o jogo já instalado.
+
+Para desenvolver no desktop (testes):
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build
+```
+
+## Licença
+
+A licença do código da Sharp Engine ainda será definida pelo autor antes
+do lançamento público estável. Componentes de terceiros mantêm as
+licenças deles — veja [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Identidade
 
@@ -245,7 +285,6 @@ de verdade.
 
 Itens decididos, mas **ainda não lançados**:
 
-- **Versões Free e Pro**, com plugins pagos.
 - **AAB** gerado dentro da Engine.
 - Plugin de joystick para quem quiser controles prontos no jogo exportado.
 - Suporte a Windows.
