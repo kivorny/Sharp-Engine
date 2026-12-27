@@ -1,4 +1,5 @@
 #include "Engine/Scene/SceneLoader.hpp"
+#include "Functions/Export/ApkPackager.hpp"
 #include "Functions/Export/ZipArchive.hpp"
 
 #include <cassert>
@@ -70,6 +71,26 @@ int main() {
     }
     std::filesystem::remove_all(tempRoot);
     std::filesystem::remove(tempRoot.parent_path() / "export-test.zip");
+
+    // Per-project signing key: generated on first use, stable afterwards,
+    // and different projects get different keys. No embedded shared key.
+    const std::filesystem::path keyRoot = "tests/temp_signing_key";
+    std::filesystem::remove_all(keyRoot);
+    std::filesystem::create_directories(keyRoot / "game-a");
+    std::filesystem::create_directories(keyRoot / "game-b");
+    std::vector<uint8_t> certA, certAAgain, certB;
+    std::string keyError;
+    assert(Sharp::Functions::ApkPackager::EnsureProjectSigningKey(
+        (keyRoot / "game-a").string(), certA, nullptr, &keyError));
+    assert(!certA.empty());
+    assert(std::filesystem::exists(keyRoot / "game-a" / "sharp-signing.key"));
+    assert(Sharp::Functions::ApkPackager::EnsureProjectSigningKey(
+        (keyRoot / "game-a").string(), certAAgain, nullptr, &keyError));
+    assert(certA == certAAgain);
+    assert(Sharp::Functions::ApkPackager::EnsureProjectSigningKey(
+        (keyRoot / "game-b").string(), certB, nullptr, &keyError));
+    assert(certA != certB);
+    std::filesystem::remove_all(keyRoot);
 
     std::cout << "Scene loader export tests passed\n";
     return 0;
