@@ -1055,16 +1055,26 @@ fi
 
 zipalign -f 4 build/jogo-unsigned.apk build/jogo-aligned.apk
 
-# Assinatura local (keystore gerada no aparelho se nao existir)
+# Assinatura local: keystore gerada no aparelho, senha aleatoria guardada
+# num arquivo local (nunca no codigo). Faz backup dos dois arquivos.
 if [ ! -f sharp-game.keystore ]; then
+  if [ -z "$SHARP_GAME_KEYSTORE_PASSWORD" ]; then
+    SHARP_GAME_KEYSTORE_PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    printf '%s' "$SHARP_GAME_KEYSTORE_PASSWORD" > .sharp-keystore-password
+    chmod 600 .sharp-keystore-password
+  fi
   keytool -genkeypair -keystore sharp-game.keystore -alias sharp-game \
     -keyalg RSA -keysize 2048 -validity 10000 \
-    -storepass sharpengine -keypass sharpengine \
+    -storepass "$SHARP_GAME_KEYSTORE_PASSWORD" \
+    -keypass "$SHARP_GAME_KEYSTORE_PASSWORD" \
     -dname "CN=Sharp Engine Game" 2>/dev/null || \
   echo "keytool nao encontrado: instala com pkg install openjdk-17"
+elif [ -z "$SHARP_GAME_KEYSTORE_PASSWORD" ] && [ -f .sharp-keystore-password ]; then
+  SHARP_GAME_KEYSTORE_PASSWORD=$(cat .sharp-keystore-password)
 fi
 apksigner sign --ks sharp-game.keystore \
-  --ks-pass pass:sharpengine --key-pass pass:sharpengine \
+  --ks-pass "pass:$SHARP_GAME_KEYSTORE_PASSWORD" \
+  --key-pass "pass:$SHARP_GAME_KEYSTORE_PASSWORD" \
   --out jogo.apk build/jogo-aligned.apk
 
 echo "APK pronto: $(pwd)/jogo.apk"
@@ -1077,8 +1087,10 @@ if [ "$FORMATO" = "aab" ]; then
     cp app/src/main/AndroidManifest.xml build/bundle/base/manifest/
     (cd build/bundle && zip -q -r ../base.zip base)
     bundletool build-bundle --modules=build/base.zip --output=jogo.aab \
-      --ks=sharp-game.keystore --ks-pass=pass:sharpengine \
-      --ks-key-alias=sharp-game --key-pass=pass:sharpengine
+      --ks=sharp-game.keystore \
+      --ks-pass="pass:$SHARP_GAME_KEYSTORE_PASSWORD" \
+      --ks-key-alias=sharp-game \
+      --key-pass="pass:$SHARP_GAME_KEYSTORE_PASSWORD"
     echo "AAB pronto: $(pwd)/jogo.aab"
   else
     echo "bundletool nao encontrado (pkg install bundletool) - APK gerado mesmo assim."
