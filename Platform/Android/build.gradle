@@ -45,23 +45,31 @@ android {
         }
     }
 
+    // Signing keys never live in this repository. Official builds set
+    // SHARP_KEYSTORE_PATH / SHARP_KEYSTORE_PASSWORD / SHARP_KEY_ALIAS /
+    // SHARP_KEY_PASSWORD in the environment (CI secrets or local shell);
+    // without them the APK is signed with the local Android debug key,
+    // which is fine for testing but is NOT an official update path.
     signingConfigs {
         release {
-            storeFile file('sharpengine.keystore')
-            storePassword 'sharpengine'
-            keyAlias 'sharpengine'
-            keyPassword 'sharpengine'
+            if (System.getenv('SHARP_KEYSTORE_PATH')) {
+                storeFile file(System.getenv('SHARP_KEYSTORE_PATH'))
+                storePassword System.getenv('SHARP_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('SHARP_KEY_ALIAS')
+                keyPassword System.getenv('SHARP_KEY_PASSWORD')
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig signingConfigs.release
+            signingConfig System.getenv('SHARP_KEYSTORE_PATH') ?
+                signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {
-            signingConfig signingConfigs.release
+            signingConfig signingConfigs.debug
             debuggable true
             jniDebuggable true
         }
