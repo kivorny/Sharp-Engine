@@ -7,9 +7,9 @@
 <p align="center"><em>Precisão. Velocidade. Simplicidade.</em></p>
 
 <p align="center">
-  <a href="https://github.com/kivorny/Sharp-Engine/actions/workflows/android.yml">
-    <img src="https://github.com/kivorny/Sharp-Engine/actions/workflows/android.yml/badge.svg" alt="Android APK Build">
-  </a>
+  <a href="https://kivorny.github.io/sharpengine/">Site oficial</a> ·
+  <a href="LICENSE.md">Licença</a> ·
+  <a href="CONTRIBUTING.md">Contribuir</a>
 </p>
 
 A **Sharp Engine** é uma engine de jogos **2D e 3D** da **Kivorny**, feita em
@@ -17,9 +17,9 @@ A **Sharp Engine** é uma engine de jogos **2D e 3D** da **Kivorny**, feita em
 criar o projeto, montar as cenas, escrever os scripts, testar e exportar o
 APK — tudo dentro da própria Engine, sem PC e sem ferramentas externas.
 
-A proposta é direta: **potência no nível das engines grandes, leveza e
-facilidade no uso, e Simplicidade em tudo**. Nada de editor complicado: o que
-você precisa está na tela, e o que não precisa não atrapalha.
+A proposta é direta: **leveza, facilidade e Simplicidade em tudo**, sem
+abrir mão de recursos de verdade. Nada de editor complicado: o que você
+precisa está na tela, e o que não precisa não atrapalha.
 
 > **Status:** em desenvolvimento (`0.1.0-alpha`), código-fonte público.
 > Ainda não há lançamento estável: espere mudanças e quebras entre versões.
@@ -29,10 +29,40 @@ você precisa está na tela, e o que não precisa não atrapalha.
 > scripts, testing and APK export inside the Engine itself, no PC needed.
 > Alpha software; expect breaking changes.*
 
+## O que ela já faz
+
+- **Editor completo no celular**, em paisagem 16:9, com projetos **2D + 3D
+  juntos** — sem templates: todo projeto já nasce dos dois jeitos.
+- **Scripts `.shscripts`** conectados aos nodes, controlando o node e todos
+  os descendentes dele, no Play e no jogo exportado.
+- **Exportar APK direto no aparelho**, só com a Engine instalada: sem PC,
+  sem Termux e sem ferramentas externas.
+- **Água 3D que reage**: cor por profundidade, espuma, reflexo, flutuação
+  e, no impacto, coroa de splash e gotas 3D conforme a queda e o peso.
+- **World Streaming** por visibilidade (opcional): só fica ativo o que a
+  câmera vê ou está perto; o resto dorme sem perder estado.
+- **Animação com keyframes** no 2D e no 3D, rodando também no APK
+  exportado.
+- **Colisão pela forma real** do modelo, triângulo por triângulo, com
+  anti-túnel para quedas rápidas.
+- **Plugins em C++**: pacotes `.zip` com biblioteca nativa arm64 que a
+  Engine carrega de verdade (veja `examples/plugin-exemplo/`).
+
+Algumas áreas ainda são experimentais e mudam rápido — é um alpha.
+
+## Baixar e usar
+
+O caminho mais fácil é o [site oficial](https://kivorny.github.io/sharpengine/),
+que tem a página de download da Engine. Como ainda é alpha, pode não haver
+uma versão estável publicada: nesse caso, compile você mesmo pelo passo a
+passo abaixo.
+
+Requisitos para rodar: **Android 7 ou mais novo, arm64-v8a e OpenGL ES 3**.
+Para projetos 3D maiores, 4 GB de RAM ou mais é o recomendado.
+
 ## Compilar
 
-Requisitos: Android 7+ (arm64-v8a, OpenGL ES 3) para rodar; para compilar,
-JDK 17, Android SDK/NDK 25 e CMake 3.22 (o workflow
+Para compilar: JDK 17, Android SDK/NDK 25 e CMake 3.22 (o workflow
 `.github/workflows/android.yml` mostra o passo a passo usado no CI,
 incluindo a geração do template do player antes do APK do editor).
 
@@ -58,23 +88,6 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build
 ```
-
-## Licença
-
-A Sharp Engine usa a [Licença Sharp Engine](LICENSE.md), licença própria
-da Kivorny: uso livre, pessoal e comercial, sem royalty — você pode
-criar e vender seus jogos e plugins, e o código deles continua seu.
-Distribuir a Engine ou uma versão modificada dela exige crédito
-("Sharp Engine — Kivorny") e o código das modificações aberto sob a
-mesma licença. Componentes de terceiros mantêm as licenças deles — veja
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Contribuir
-
-Bug, ideia, teste no celular, documentação, tradução, plugin ou código:
-veja [CONTRIBUTING.md](CONTRIBUTING.md) para os jeitos de contribuir e
-as regras da casa. Convivência: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-Falha de segurança: [SECURITY.md](SECURITY.md).
 
 ## Identidade
 
@@ -260,9 +273,13 @@ em três abas:
   exportado só pede as permissões que você marcar aqui; se não marcar
   nenhuma, ele não pede nenhuma.
 - **Opções do jogo** — opções que o seu jogo pode usar. A primeira é o
-  **World Streaming**, que vem **desligado por padrão** e só funciona se você
-  ativar aqui: desligado, o jogo carrega tudo de uma vez; ligado, carrega
-  por partes conforme a câmera se move.
+  **World Streaming**, que vem **desligado por padrão**: desligado, tudo fica
+  ativo; ligado, no Play e no jogo exportado só fica ativo o que está no
+  campo de visão da câmera ou perto dela — o resto dorme (sem desenhar, sem
+  física e com o script pausado) e acorda sem perder estado. O toggle
+  **Ver World Streaming no Play** mostra um minimapa de cima com o cone de
+  visão da câmera e o que está ativo ou dormindo; ele só aparece no Play do
+  editor, nunca no APK exportado. Editando, tudo continua visível.
 
 Tudo isso fica salvo no `project.sharp`.
 
@@ -291,6 +308,14 @@ em C++** (`GeneratedProject.cpp`), para compilar o jogo como código nativo
 nos builds de desktop/CI. É o caminho que mantém a Sharp diferente: no
 celular, o APK sai direto da Engine; no desktop/CI, o jogo vira código C++
 de verdade.
+
+## Plugins
+
+Plugins da Sharp são **código C++ de verdade**, não HTML/JSON: um pacote
+`.zip` com `plugin.json` e a biblioteca nativa `lib<id>.so` (arm64-v8a)
+exportando `sharp_plugin_register`. A Engine baixa, extrai para a pasta do
+projeto e carrega a biblioteca com `dlopen`. O catálogo no site só aponta
+para o pacote. Veja o exemplo em `examples/plugin-exemplo/`.
 
 ## Planos
 
@@ -322,8 +347,29 @@ Platform/     Integração Android
 Logo/         Identidade visual (logo e ícones)
 examples/     Exemplos e sandboxes
 tests/        Testes
-.github/      Workflows de build (Android e desktop)
+.github/      Workflows de build (Android e desktop) e templates
+LICENSE.md    Licença Sharp Engine 1.0
+CONTRIBUTING.md  Como contribuir
 ```
+
+## Licença
+
+A Sharp Engine usa a [Licença Sharp Engine](LICENSE.md), licença própria
+da Kivorny: uso livre, pessoal e comercial, sem royalty — você pode
+criar e vender seus jogos e plugins, e o código deles continua seu.
+Distribuir a Engine ou uma versão modificada dela exige crédito
+("Sharp Engine — Kivorny") e o código das modificações aberto sob a
+mesma licença. Componentes de terceiros mantêm as licenças deles — veja
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Contribuir
+
+Bug, ideia, teste no celular, documentação, tradução, plugin ou código:
+tudo ajuda. Veja [CONTRIBUTING.md](CONTRIBUTING.md) para os jeitos de
+contribuir, como abrir issue e as regras da casa. Convivência:
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Falha de segurança:
+[SECURITY.md](SECURITY.md). Créditos de terceiros:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 
