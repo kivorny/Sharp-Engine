@@ -61,9 +61,20 @@ ctest --test-dir build
 
 ## Licença
 
-A licença do código da Sharp Engine ainda será definida pelo autor antes
-do lançamento público estável. Componentes de terceiros mantêm as
-licenças deles — veja [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+A Sharp Engine usa a [Licença Sharp Engine](LICENSE.md), licença própria
+da Kivorny: uso livre, pessoal e comercial, sem royalty — você pode
+criar e vender seus jogos e plugins, e o código deles continua seu.
+Distribuir a Engine ou uma versão modificada dela exige crédito
+("Sharp Engine — Kivorny") e o código das modificações aberto sob a
+mesma licença. Componentes de terceiros mantêm as licenças deles — veja
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Contribuir
+
+Bug, ideia, teste no celular, documentação, tradução, plugin ou código:
+veja [CONTRIBUTING.md](CONTRIBUTING.md) para os jeitos de contribuir e
+as regras da casa. Convivência: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+Falha de segurança: [SECURITY.md](SECURITY.md).
 
 ## Identidade
 
